@@ -185,6 +185,13 @@ Instance* InstanceManager::FindById(const std::string& id) {
     return nullptr;
 }
 
+const Instance* InstanceManager::FindById(const std::string& id) const {
+    for (const auto& inst : instances_) {
+        if (inst.id == id) return &inst;
+    }
+    return nullptr;
+}
+
 Instance& InstanceManager::CreateInstance(const std::string& name, const std::string& mc_version, int ram_mb) {
     std::string base = MakeSlugId(name);
     std::string id = base;
@@ -209,6 +216,59 @@ Instance& InstanceManager::CreateInstance(const std::string& name, const std::st
     selected_id_ = instances_.back().id;
     Save();
     return instances_.back();
+}
+
+Instance* InstanceManager::DuplicateInstance(const std::string& id) {
+    const Instance* src = FindById(id);
+    if (!src) return nullptr;
+
+    Instance src_copy = *src;
+    std::string copy_name = src_copy.name + " (Copy)";
+    std::string base = MakeSlugId(copy_name);
+    std::string new_id = base;
+    int suffix = 2;
+    while (FindById(new_id) != nullptr) {
+        new_id = base + "-" + std::to_string(suffix++);
+    }
+
+    Instance dup = src_copy;
+    dup.id = new_id;
+    dup.name = copy_name;
+    dup.last_played = "Ready to play";
+    dup.badge = MakeBadge(dup.name);
+
+    std::filesystem::path src_dir = InstanceGameDir(src_copy);
+    std::filesystem::path dst_dir = InstanceGameDir(dup);
+    std::error_code ec;
+    std::filesystem::create_directories(dst_dir, ec);
+
+    for (const char* sub : {"mods", "config", "resourcepacks", "shaderpacks"}) {
+        if (std::filesystem::exists(src_dir / sub, ec)) {
+            std::filesystem::copy(
+                src_dir / sub,
+                dst_dir / sub,
+                std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing,
+                ec);
+        }
+    }
+    if (std::filesystem::exists(src_dir / "options.txt", ec)) {
+        std::filesystem::copy_file(
+            src_dir / "options.txt", dst_dir / "options.txt", std::filesystem::copy_options::overwrite_existing, ec);
+    }
+
+    instances_.push_back(std::move(dup));
+    selected_id_ = instances_.back().id;
+    Save();
+    return &instances_.back();
+}
+
+bool InstanceManager::SetInstanceVersion(const std::string& id, const std::string& mc_version) {
+    if (mc_version.empty()) return false;
+    auto* inst = FindById(id);
+    if (!inst || inst->mc_version == mc_version) return false;
+    inst->mc_version = mc_version;
+    Save();
+    return true;
 }
 
 bool InstanceManager::DeleteInstance(const std::string& id) {

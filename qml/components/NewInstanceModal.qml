@@ -11,122 +11,126 @@ Popup {
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
     onOpened: {
-        nameField.text = "New Adventure"
+        nameField.text = "New Instance"
         ramSlider.value = blaze.defaultRamMb
         if (versionCombo.count > 0) versionCombo.currentIndex = 0
     }
 
     Overlay.modal: Rectangle {
-        color: "#A8090B0F"
+        color: "#B806060A"
     }
 
     background: Rectangle {
-        color: "#181C24"
-        radius: 16
-        border.color: "#323A4D"
+        color: "#12121C"
+        radius: 2
+        border.color: "#32324E"
         border.width: 1
     }
 
     contentItem: ColumnLayout {
         spacing: 12
-        anchors.margins: 22
+        anchors.margins: 20
 
         Text {
             text: "Create New Instance"
-            color: "#FAF4EA"
-            font.family: "Segoe UI"
-            font.pixelSize: 18
-            font.weight: Font.Bold
+            color: "#F4F4FC"
+            font.family: blaze.pixelFontFamily
+            font.pixelSize: 16
         }
 
         Text {
             text: "Isolated .minecraft directory with automatic Mojang assets and Java matching."
-            color: "#8E99AD"
+            color: "#8A8AA6"
             font.pixelSize: 12
             wrapMode: Text.WordWrap
             Layout.fillWidth: true
         }
 
         Text {
-            text: "Instance Name"
-            color: "#C2CBD9"
-            font.pixelSize: 12
-            font.weight: Font.DemiBold
+            text: "INSTANCE NAME"
+            color: "#9A9AB8"
+            font.pixelSize: 10
+            font.weight: Font.Bold
+            font.letterSpacing: 0.9
         }
 
         TextField {
             id: nameField
             Layout.fillWidth: true
-            implicitHeight: 38
-            text: "New Adventure"
-            color: "#FAF4EA"
+            implicitHeight: 36
+            text: "New Instance"
+            color: "#F4F4FC"
             font.pixelSize: 13
-            leftPadding: 12
+            leftPadding: 10
             background: Rectangle {
-                radius: 9
-                color: "#0E1117"
-                border.color: nameField.activeFocus ? "#FF9436" : "#2D3546"
+                radius: 2
+                color: "#090910"
+                border.color: nameField.activeFocus ? "#7857FF" : "#27273C"
                 border.width: 1
             }
         }
 
         Text {
-            text: "Minecraft Version"
-            color: "#C2CBD9"
-            font.pixelSize: 12
-            font.weight: Font.DemiBold
+            text: "MINECRAFT VERSION"
+            color: "#9A9AB8"
+            font.pixelSize: 10
+            font.weight: Font.Bold
+            font.letterSpacing: 0.9
         }
 
         ComboBox {
             id: versionCombo
             Layout.fillWidth: true
-            implicitHeight: 38
+            implicitHeight: 36
             model: blaze.versionOptions
 
             contentItem: Text {
-                leftPadding: 12
+                leftPadding: 10
                 text: versionCombo.displayText
-                color: "#FAF4EA"
+                color: "#F4F4FC"
+                font.family: "Consolas"
                 font.pixelSize: 13
                 verticalAlignment: Text.AlignVCenter
             }
 
             background: Rectangle {
-                radius: 9
-                color: "#0E1117"
-                border.color: versionCombo.activeFocus ? "#FF9436" : "#2D3546"
+                radius: 2
+                color: "#090910"
+                border.color: versionCombo.activeFocus ? "#7857FF" : "#27273C"
                 border.width: 1
             }
 
             delegate: ItemDelegate {
                 width: versionCombo.width
+                height: 30
                 contentItem: Text {
                     text: modelData
-                    color: "#FAF4EA"
-                    font.pixelSize: 13
+                    color: "#F4F4FC"
+                    font.family: "Consolas"
+                    font.pixelSize: 12
                     verticalAlignment: Text.AlignVCenter
                 }
                 background: Rectangle {
-                    color: highlighted ? "#283042" : "#181C24"
+                    color: highlighted ? "#28224A" : "#12121C"
                 }
             }
 
             popup: Popup {
-                y: versionCombo.height + 4
+                y: versionCombo.height + 2
                 width: versionCombo.width
-                implicitHeight: Math.min(260, contentItem.implicitHeight + 8)
-                padding: 4
+                implicitHeight: Math.min(250, contentItem.implicitHeight + 4)
+                padding: 2
                 contentItem: ListView {
                     clip: true
                     implicitHeight: contentHeight
                     model: versionCombo.popup.visible ? versionCombo.delegateModel : null
-                    ScrollIndicator.vertical: ScrollIndicator {}
+                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
                 }
                 background: Rectangle {
-                    color: "#181C24"
-                    border.color: "#384257"
+                    color: "#12121C"
+                    border.color: "#3C356E"
                     border.width: 1
-                    radius: 10
+                    radius: 2
                 }
             }
         }
@@ -134,15 +138,17 @@ Popup {
         RowLayout {
             Layout.fillWidth: true
             Text {
-                text: "Memory Allocation"
-                color: "#C2CBD9"
-                font.pixelSize: 12
-                font.weight: Font.DemiBold
+                text: "ALLOCATED MEMORY"
+                color: "#9A9AB8"
+                font.pixelSize: 10
+                font.weight: Font.Bold
+                font.letterSpacing: 0.9
                 Layout.fillWidth: true
             }
             Text {
                 text: Math.round(ramSlider.value) + " MB"
-                color: "#FFD291"
+                color: "#B4A3FF"
+                font.family: "Consolas"
                 font.pixelSize: 13
                 font.weight: Font.Bold
             }
@@ -158,27 +164,28 @@ Popup {
 
             background: Rectangle {
                 x: ramSlider.leftPadding
-                y: ramSlider.topPadding + ramSlider.availableHeight / 2 - height / 2
+                y: ramSlider.topPadding + ramSlider.availableHeight / 2 - 3
                 width: ramSlider.availableWidth
                 height: 6
-                radius: 3
-                color: "#0E1117"
+                radius: 0
+                color: "#090910"
+                border.color: "#27273C"
+                border.width: 1
                 Rectangle {
                     width: ramSlider.visualPosition * parent.width
                     height: parent.height
-                    radius: 3
-                    color: "#FF9436"
+                    color: "#6945FF"
                 }
             }
 
             handle: Rectangle {
                 x: ramSlider.leftPadding + ramSlider.visualPosition * (ramSlider.availableWidth - width)
                 y: ramSlider.topPadding + ramSlider.availableHeight / 2 - height / 2
-                implicitWidth: 18
+                implicitWidth: 14
                 implicitHeight: 18
-                radius: 9
-                color: "#FFF4E3"
-                border.color: "#FF9436"
+                radius: 1
+                color: "#F4F4FC"
+                border.color: "#6945FF"
                 border.width: 2
             }
         }
@@ -191,15 +198,15 @@ Popup {
             TactileButton {
                 text: "Cancel"
                 variant: "ghost"
-                implicitWidth: 86
                 implicitHeight: 36
                 onClicked: modal.close()
             }
 
             TactileButton {
                 text: "Create Instance"
-                variant: "emerald"
-                implicitWidth: 140
+                variant: "primary"
+                pixelFont: true
+                implicitWidth: 160
                 implicitHeight: 36
                 onClicked: {
                     blaze.createInstance(nameField.text, versionCombo.currentText, Math.round(ramSlider.value))

@@ -19,11 +19,11 @@ ScrollView {
     }
 
     function modeBg(mode) {
-        if (mode === "Creative") return "#15293D"
-        if (mode === "Hardcore") return "#3A161C"
-        if (mode === "Adventure") return "#382612"
-        if (mode === "Spectator") return "#271E3D"
-        return "#143422"
+        if (mode === "Creative") return "#122436"
+        if (mode === "Hardcore") return "#331218"
+        if (mode === "Adventure") return "#332210"
+        if (mode === "Spectator") return "#221938"
+        return "#112E1E"
     }
 
     function matchesFilter(group, world) {
@@ -36,49 +36,47 @@ ScrollView {
     }
 
     ColumnLayout {
-        width: root.availableWidth - 44
-        x: 22
-        y: 20
-        spacing: 14
+        width: root.availableWidth - 40
+        x: 20
+        y: 18
+        spacing: 12
 
-        // Top Worlds Header + Search + Refresh
         RowLayout {
             Layout.fillWidth: true
             spacing: 10
 
             ColumnLayout {
                 Layout.fillWidth: true
-                spacing: 2
+                spacing: 3
                 RowLayout {
                     spacing: 10
                     Text {
                         text: "Worlds"
-                        color: "#FFF6E8"
-                        font.family: "Bahnschrift"
-                        font.pixelSize: 22
-                        font.weight: Font.Bold
+                        color: "#F4F4FC"
+                        font.family: blaze.pixelFontFamily
+                        font.pixelSize: 18
                     }
                     Rectangle {
-                        radius: 99
-                        color: "#1F2533"
-                        border.color: "#2F374A"
+                        radius: 2
+                        color: "#161624"
+                        border.color: "#2A2A40"
                         border.width: 1
-                        implicitWidth: cntLbl.implicitWidth + 18
-                        implicitHeight: 23
+                        implicitWidth: cntLbl.implicitWidth + 16
+                        implicitHeight: 22
                         Text {
                             id: cntLbl
                             anchors.centerIn: parent
                             text: blaze.totalWorldCount + (blaze.totalWorldCount === 1 ? " world" : " worlds") +
-                                  "  |  " + blaze.worldGroups.length + (blaze.worldGroups.length === 1 ? " instance" : " instances")
-                            color: "#A8B3C7"
+                                  "  ·  " + blaze.worldGroups.length + (blaze.worldGroups.length === 1 ? " instance" : " instances")
+                            color: "#A4A4C0"
                             font.pixelSize: 11
                             font.weight: Font.DemiBold
                         }
                     }
                 }
                 Text {
-                    text: "Saved singleplayer worlds grouped by instance. Launch straight into any 1.20+ world with one click."
-                    color: "#8A95A9"
+                    text: "Singleplayer worlds grouped per instance. Launch directly into any Minecraft 1.20+ world in one click."
+                    color: "#8888A4"
                     font.pixelSize: 12
                 }
             }
@@ -86,17 +84,17 @@ ScrollView {
             TextField {
                 id: searchBox
                 Layout.preferredWidth: 230
-                implicitHeight: 36
+                implicitHeight: 34
                 placeholderText: "Filter worlds or instances..."
-                placeholderTextColor: "#6B758A"
-                color: "#FAF4EA"
-                font.pixelSize: 13
-                leftPadding: 12
+                placeholderTextColor: "#62627C"
+                color: "#F4F4FC"
+                font.pixelSize: 12
+                leftPadding: 10
                 onTextChanged: root.searchQuery = text
                 background: Rectangle {
-                    radius: 9
-                    color: "#151922"
-                    border.color: searchBox.activeFocus ? "#FF9436" : "#2B3242"
+                    radius: 2
+                    color: "#12121C"
+                    border.color: searchBox.activeFocus ? "#7857FF" : "#27273B"
                     border.width: 1
                 }
             }
@@ -104,13 +102,11 @@ ScrollView {
             TactileButton {
                 text: "Refresh"
                 variant: "ghost"
-                implicitWidth: 86
-                implicitHeight: 36
+                implicitHeight: 34
                 onClicked: blaze.refreshWorlds()
             }
         }
 
-        // Per-Instance World Groups
         Repeater {
             model: blaze.worldGroups
             delegate: Rectangle {
@@ -135,39 +131,35 @@ ScrollView {
 
                 visible: showGroup
                 Layout.fillWidth: true
-                implicitHeight: groupCol.implicitHeight + 28
-                radius: 15
-                color: "#171B23"
-                border.width: grp.running ? 1.5 : 1
-                border.color: grp.running ? "#2DD870" : "#262D3B"
+                implicitHeight: groupCol.implicitHeight + 26
+                radius: 2
+                color: "#11111B"
+                border.width: 1
+                border.color: grp.running ? "#2DD870" : "#222234"
 
                 ColumnLayout {
                     id: groupCol
                     anchors.fill: parent
-                    anchors.margins: 14
+                    anchors.margins: 13
                     spacing: 10
 
-                    // Instance Group Header
                     RowLayout {
                         Layout.fillWidth: true
-                        spacing: 12
+                        spacing: 10
 
                         Rectangle {
-                            Layout.preferredWidth: 38
-                            Layout.preferredHeight: 38
-                            radius: 9
-                            border.color: grp.running ? "#2DD870" : "#3A4459"
+                            Layout.preferredWidth: 34
+                            Layout.preferredHeight: 34
+                            radius: 2
+                            color: "#1B1932"
+                            border.color: grp.running ? "#2DD870" : "#383263"
                             border.width: 1
-                            gradient: Gradient {
-                                GradientStop { position: 0.0; color: "#2B3244" }
-                                GradientStop { position: 1.0; color: "#1B202C" }
-                            }
                             Text {
                                 anchors.centerIn: parent
                                 text: grp.badge || "MC"
-                                color: "#FFC57E"
-                                font.pixelSize: 13
-                                font.weight: Font.Bold
+                                color: "#B5A4FF"
+                                font.family: blaze.pixelFontFamily
+                                font.pixelSize: 11
                             }
                         }
 
@@ -178,38 +170,38 @@ ScrollView {
                                 spacing: 8
                                 Text {
                                     text: grp.instanceName || "Instance"
-                                    color: "#FAF4EA"
-                                    font.family: "Segoe UI"
-                                    font.pixelSize: 15
+                                    color: "#F4F4FC"
+                                    font.pixelSize: 14
                                     font.weight: Font.Bold
                                 }
                                 Rectangle {
-                                    radius: 6
-                                    color: "#222836"
-                                    border.color: "#333C4F"
+                                    radius: 2
+                                    color: "#191928"
+                                    border.color: "#2C2C44"
                                     border.width: 1
-                                    implicitWidth: verTag.implicitWidth + 12
-                                    implicitHeight: 20
+                                    implicitWidth: verTag.implicitWidth + 10
+                                    implicitHeight: 19
                                     Text {
                                         id: verTag
                                         anchors.centerIn: parent
                                         text: (grp.loader || "Vanilla") + " " + (grp.mcVersion || "")
-                                        color: "#B4BFCF"
+                                        color: "#A8A8C4"
+                                        font.family: "Consolas"
                                         font.pixelSize: 11
                                     }
                                 }
                                 Rectangle {
-                                    radius: 6
-                                    color: "#2C2014"
-                                    border.color: "#66FF9436"
+                                    radius: 2
+                                    color: "#1E1938"
+                                    border.color: "#4B3B8C"
                                     border.width: 1
-                                    implicitWidth: wcTag.implicitWidth + 12
-                                    implicitHeight: 20
+                                    implicitWidth: wcTag.implicitWidth + 10
+                                    implicitHeight: 19
                                     Text {
                                         id: wcTag
                                         anchors.centerIn: parent
                                         text: grp.worldCount + (grp.worldCount === 1 ? " world" : " worlds")
-                                        color: "#FFCA8A"
+                                        color: "#C4B5FF"
                                         font.pixelSize: 11
                                         font.weight: Font.DemiBold
                                     }
@@ -220,60 +212,52 @@ ScrollView {
                         TactileButton {
                             text: "Saves Folder"
                             variant: "ghost"
-                            implicitWidth: 106
-                            implicitHeight: 32
+                            implicitHeight: 30
                             onClicked: blaze.openWorldFolder(grp.instanceId, "")
                         }
 
                         TactileButton {
                             text: groupCard.expanded ? "Collapse" : "Expand"
                             variant: "ghost"
-                            implicitWidth: 84
-                            implicitHeight: 32
+                            implicitHeight: 30
                             onClicked: groupCard.expanded = !groupCard.expanded
                         }
                     }
 
-                    // Divider
                     Rectangle {
                         visible: groupCard.expanded
                         Layout.fillWidth: true
                         height: 1
-                        color: "#232938"
+                        color: "#1E1E30"
                     }
 
-                    // Empty Instance State
                     RowLayout {
                         visible: groupCard.expanded && groupCard.filteredWorlds.length === 0
                         Layout.fillWidth: true
-                        Layout.topMargin: 2
-                        Layout.bottomMargin: 2
                         spacing: 12
 
                         Text {
                             Layout.fillWidth: true
                             text: grp.worldCount === 0
-                                  ? "No saved worlds in this instance yet. Launch it once and create a world to see it here."
+                                  ? "No saved worlds in this instance yet. Launch it once and create a singleplayer world."
                                   : "No worlds in this instance match your search filter."
-                            color: "#7E899E"
+                            color: "#7E7E9A"
                             font.pixelSize: 12
                         }
 
                         TactileButton {
                             visible: grp.worldCount === 0 && !blaze.isBusy && !blaze.isRunning
                             text: "Launch Instance"
-                            variant: "emerald"
-                            implicitWidth: 132
-                            implicitHeight: 32
+                            variant: "primary"
+                            implicitHeight: 30
                             onClicked: blaze.playInstance(grp.instanceId)
                         }
                     }
 
-                    // World Rows inside this Instance
                     ColumnLayout {
                         visible: groupCard.expanded && groupCard.filteredWorlds.length > 0
                         Layout.fillWidth: true
-                        spacing: 8
+                        spacing: 6
 
                         Repeater {
                             model: groupCard.filteredWorlds
@@ -284,12 +268,11 @@ ScrollView {
                                 readonly property bool confirmingDelete: root.pendingDeleteKey === delKey
 
                                 Layout.fillWidth: true
-                                implicitHeight: 64
-                                radius: 11
-                                color: wHover.containsMouse ? "#1D222E" : "#12151C"
-                                border.color: wHover.containsMouse ? "#343D52" : "#222836"
+                                implicitHeight: 60
+                                radius: 2
+                                color: wHover.containsMouse ? "#171726" : "#0C0C14"
+                                border.color: wHover.containsMouse ? "#32324E" : "#1E1E2E"
                                 border.width: 1
-                                Behavior on color { ColorAnimation { duration: 100 } }
 
                                 MouseArea {
                                     id: wHover
@@ -300,16 +283,15 @@ ScrollView {
                                 RowLayout {
                                     anchors.fill: parent
                                     anchors.leftMargin: 10
-                                    anchors.rightMargin: 12
+                                    anchors.rightMargin: 10
                                     spacing: 12
 
-                                    // World Thumbnail (icon.png or voxel grass fallback)
                                     Rectangle {
-                                        Layout.preferredWidth: 44
-                                        Layout.preferredHeight: 44
-                                        radius: 9
-                                        color: "#1B2620"
-                                        border.color: "#2F3B4D"
+                                        Layout.preferredWidth: 42
+                                        Layout.preferredHeight: 42
+                                        radius: 2
+                                        color: "#162019"
+                                        border.color: "#2C3446"
                                         border.width: 1
                                         clip: true
 
@@ -317,44 +299,42 @@ ScrollView {
                                             visible: Boolean(w.hasIcon)
                                             anchors.fill: parent
                                             source: w.hasIcon ? w.iconUrl : ""
+                                            smooth: false
                                             fillMode: Image.PreserveAspectCrop
                                         }
 
-                                        // Clean voxel-block fallback when Minecraft hasn't saved icon.png yet
                                         Column {
                                             visible: !Boolean(w.hasIcon)
                                             anchors.fill: parent
-                                            Rectangle { width: parent.width; height: 14; color: "#4EB545" }
-                                            Rectangle { width: parent.width; height: 30; color: "#6E4C32" }
+                                            Rectangle { width: parent.width; height: 13; color: "#52BA47" }
+                                            Rectangle { width: parent.width; height: 29; color: "#6E4C32" }
                                         }
                                     }
 
-                                    // World Metadata
                                     ColumnLayout {
                                         Layout.fillWidth: true
-                                        spacing: 3
+                                        spacing: 2
 
                                         RowLayout {
                                             spacing: 8
                                             Text {
                                                 text: w.displayName || w.folderName
-                                                color: "#FAF4EA"
-                                                font.family: "Segoe UI"
-                                                font.pixelSize: 14
+                                                color: "#F4F4FC"
+                                                font.pixelSize: 13
                                                 font.weight: Font.Bold
                                                 elide: Text.ElideRight
                                             }
                                             Rectangle {
-                                                radius: 6
+                                                radius: 2
                                                 color: root.modeBg(w.gameMode)
                                                 border.color: root.modeColor(w.gameMode)
                                                 border.width: 1
-                                                implicitWidth: gmTxt.implicitWidth + 12
-                                                implicitHeight: 19
+                                                implicitWidth: gmTxt.implicitWidth + 10
+                                                implicitHeight: 18
                                                 Text {
                                                     id: gmTxt
                                                     anchors.centerIn: parent
-                                                    text: (w.gameMode || "Survival") + " Mode"
+                                                    text: (w.gameMode || "Survival")
                                                     color: root.modeColor(w.gameMode)
                                                     font.pixelSize: 10
                                                     font.weight: Font.Bold
@@ -363,9 +343,9 @@ ScrollView {
                                         }
 
                                         Text {
-                                            text: "Folder: " + w.folderName + "  |  MC " + (w.mcVersion || grp.mcVersion) +
-                                                  "  |  Last played: " + (w.lastPlayed || "Unknown")
-                                            color: "#8893A8"
+                                            text: "Folder: " + w.folderName + "  ·  MC " + (w.mcVersion || grp.mcVersion) +
+                                                  "  ·  Last played: " + (w.lastPlayed || "Unknown")
+                                            color: "#8585A2"
                                             font.pixelSize: 11
                                             elide: Text.ElideRight
                                             Layout.fillWidth: true
@@ -374,18 +354,18 @@ ScrollView {
 
                                     TactileButton {
                                         text: "Play World"
-                                        variant: "emerald"
+                                        variant: "primary"
+                                        pixelFont: true
+                                        fontSize: 11
                                         enabledButton: !blaze.isBusy && !blaze.isRunning
-                                        implicitWidth: 104
-                                        implicitHeight: 34
+                                        implicitHeight: 32
                                         onClicked: blaze.playWorld(w.instanceId, w.folderName)
                                     }
 
                                     TactileButton {
                                         text: "Folder"
                                         variant: "ghost"
-                                        implicitWidth: 68
-                                        implicitHeight: 34
+                                        implicitHeight: 32
                                         onClicked: blaze.openWorldFolder(w.instanceId, w.folderName)
                                     }
 
@@ -393,8 +373,7 @@ ScrollView {
                                         visible: !worldRow.confirmingDelete
                                         text: "Delete"
                                         variant: "danger"
-                                        implicitWidth: 68
-                                        implicitHeight: 34
+                                        implicitHeight: 32
                                         onClicked: root.pendingDeleteKey = worldRow.delKey
                                     }
 
@@ -402,8 +381,7 @@ ScrollView {
                                         visible: worldRow.confirmingDelete
                                         text: "Confirm?"
                                         variant: "danger"
-                                        implicitWidth: 82
-                                        implicitHeight: 34
+                                        implicitHeight: 32
                                         onClicked: {
                                             root.pendingDeleteKey = ""
                                             blaze.deleteWorld(w.instanceId, w.folderName)

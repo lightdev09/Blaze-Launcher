@@ -23,10 +23,14 @@ class PlayerHeadProvider;
 class BlazeBackend : public QObject {
     Q_OBJECT
 
+    Q_PROPERTY(QString selectedId READ selectedId NOTIFY stateChanged)
     Q_PROPERTY(QString selectedName READ selectedName NOTIFY stateChanged)
     Q_PROPERTY(QString selectedVersion READ selectedVersion NOTIFY stateChanged)
     Q_PROPERTY(QString selectedLoader READ selectedLoader NOTIFY stateChanged)
     Q_PROPERTY(int selectedRamMb READ selectedRamMb NOTIFY stateChanged)
+    Q_PROPERTY(QString selectedLastPlayed READ selectedLastPlayed NOTIFY stateChanged)
+    Q_PROPERTY(QString selectedGameDir READ selectedGameDir NOTIFY stateChanged)
+    Q_PROPERTY(QString pixelFontFamily READ pixelFontFamily CONSTANT)
 
     Q_PROPERTY(QString accountName READ accountName NOTIFY stateChanged)
     Q_PROPERTY(QString accountType READ accountType NOTIFY stateChanged)
@@ -38,6 +42,7 @@ class BlazeBackend : public QObject {
     Q_PROPERTY(bool isRunning READ isRunning NOTIFY stateChanged)
     Q_PROPERTY(QString statusText READ statusText NOTIFY stateChanged)
     Q_PROPERTY(QString errorBanner READ errorBanner NOTIFY stateChanged)
+    Q_PROPERTY(QString noticeBanner READ noticeBanner NOTIFY stateChanged)
     Q_PROPERTY(int progressPercent READ progressPercent NOTIFY stateChanged)
     Q_PROPERTY(QString manifestStatus READ manifestStatus NOTIFY stateChanged)
 
@@ -66,11 +71,16 @@ public:
     ~BlazeBackend() override;
 
     void Initialize();
+    void SetPixelFontFamily(const QString& family) { pixel_font_family_ = family; }
 
+    QString selectedId() const;
     QString selectedName() const;
     QString selectedVersion() const;
     QString selectedLoader() const;
     int selectedRamMb() const;
+    QString selectedLastPlayed() const;
+    QString selectedGameDir() const;
+    QString pixelFontFamily() const { return pixel_font_family_; }
 
     QString accountName() const;
     QString accountType() const;
@@ -82,6 +92,7 @@ public:
     bool isRunning() const { return is_running_; }
     QString statusText() const { return status_text_; }
     QString errorBanner() const { return error_banner_; }
+    QString noticeBanner() const { return notice_banner_; }
     int progressPercent() const { return progress_pct_; }
     QString manifestStatus() const { return manifest_status_; }
 
@@ -114,6 +125,11 @@ public:
     Q_INVOKABLE void deleteWorld(const QString& instanceId, const QString& worldFolder);
     Q_INVOKABLE void stopOrCancel();
     Q_INVOKABLE void createInstance(const QString& name, const QString& mcVersion, int ramMb);
+    Q_INVOKABLE void duplicateInstance(const QString& id);
+    Q_INVOKABLE void changeSelectedVersion(const QString& mcVersion);
+    Q_INVOKABLE void prepareSelectedAgain();
+    Q_INVOKABLE void createDesktopShortcut(const QString& id);
+    Q_INVOKABLE void launchFromCli(const QString& id);
     Q_INVOKABLE void deleteInstance(const QString& id);
     Q_INVOKABLE void openInstanceFolder(const QString& id);
 
@@ -131,6 +147,7 @@ public:
     Q_INVOKABLE void openUrl(const QString& url);
     Q_INVOKABLE void clearLogs();
     Q_INVOKABLE void clearError();
+    Q_INVOKABLE void clearNotice();
 
 signals:
     void stateChanged();
@@ -145,7 +162,9 @@ private:
     void AppendLog(const std::string& line);
     void RefreshSkinPreview();
     void RefreshManifestAsync(bool force_online);
-    void StartLaunchWorkflow(const std::string& instance_id, const std::string& quick_play_world = "");
+    void StartLaunchWorkflow(const std::string& instance_id,
+                             const std::string& quick_play_world = "",
+                             bool launch_after = true);
 
     PlayerHeadProvider* head_provider_ = nullptr;
 
@@ -171,6 +190,9 @@ private:
     bool is_running_ = false;
     QString status_text_ = QStringLiteral("Ready to play");
     QString error_banner_;
+    QString notice_banner_;
+    QString pixel_font_family_ = QStringLiteral("Blaze Pixel");
+    QString pending_cli_launch_id_;
     int progress_pct_ = 0;
     QString manifest_status_ = QStringLiteral("Loading Mojang versions...");
 

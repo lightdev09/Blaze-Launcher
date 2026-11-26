@@ -1,5 +1,6 @@
 #include "ui/blaze_backend.h"
 #include "core/paths.h"
+#include "core/shortcut.h"
 #include "mojang/downloader.h"
 #include "ui/hero_scene_3d.h"
 
@@ -45,6 +46,11 @@ void BlazeBackend::Initialize() {
     rescanJava();
 }
 
+QString BlazeBackend::selectedId() const {
+    if (const auto* s = instances_.SelectedInstance()) return QString::fromStdString(s->id);
+    return QString();
+}
+
 QString BlazeBackend::selectedName() const {
     if (const auto* s = instances_.SelectedInstance()) return QString::fromStdString(s->name);
     return QStringLiteral("No Instance");
@@ -63,6 +69,18 @@ QString BlazeBackend::selectedLoader() const {
 int BlazeBackend::selectedRamMb() const {
     if (const auto* s = instances_.SelectedInstance()) return s->ram_mb;
     return instances_.Config().default_ram_mb;
+}
+
+QString BlazeBackend::selectedLastPlayed() const {
+    if (const auto* s = instances_.SelectedInstance()) return QString::fromStdString(s->last_played);
+    return QStringLiteral("Never");
+}
+
+QString BlazeBackend::selectedGameDir() const {
+    if (const auto* s = instances_.SelectedInstance()) {
+        return QString::fromStdString(instances_.InstanceGameDir(*s).string());
+    }
+    return QString::fromStdString(paths::InstancesDir().string());
 }
 
 QString BlazeBackend::accountName() const {
@@ -226,6 +244,11 @@ void BlazeBackend::RefreshManifestAsync(bool force_online) {
             }
             refreshWorlds();
             emit stateChanged();
+            if (!pending_cli_launch_id_.isEmpty()) {
+                QString cli_id = pending_cli_launch_id_;
+                pending_cli_launch_id_.clear();
+                playInstance(cli_id);
+            }
         }, Qt::QueuedConnection);
     });
 }
@@ -327,7 +350,68 @@ void BlazeBackend::createInstance(const QString& name, const QString& mcVersion,
     if (ver.empty()) ver = manifest_.latest_release.empty() ? "1.21.4" : manifest_.latest_release;
     instances_.CreateInstance(name.toStdString(), ver, ramMb);
     AppendLog("[BLAZE] Created instance '" + name.toStdString() + "' (" + ver + ")");
+    notice_banner_ = QString("Created instance '%1' (Minecraft %2).").arg(name, QString::fromStdString(ver));
     refreshWorlds();
+    emit stateChanged();
+}
+
+void BlazeBackend::duplicateInstance(const QString& id) {
+    std::string target = id.isEmpty() ? instances_.SelectedInstanceId() : id.toStdString();
+    if (auto* dup = instances_.DuplicateInstance(target)) {
+        AppendLog("[BLAZE] Duplicated instance as '" + dup->name + "'");
+        notice_banner_ = QString::fromStdString("Copied instance as '" + dup->name + "'.");
+        refreshWorlds();
+        emit stateChanged();
+    }
+}
+
+void BlazeBackend::changeSelectedVersion(const QString& mcVersion) {
+    if (is_busy_ || is_running_) return;
+    std::string target = instances_.SelectedInstanceId();
+    if (instances_.SetInstanceVersion(target, mcVersion.trimmed().toStdString())) {
+        AppendLog("[BLAZE] Switched instance version to Minecraft " + mcVersion.trimmed().toStdString());
+        status_text_ = QStringLiteral("Ready to play");
+        emit stateChanged();
+    }
+}
+
+void BlazeBackend::prepareSelectedAgain() {
+    if (is_busy_ || is_running_) return;
+    if (const auto* sel = instances_.SelectedInstance()) {
+        StartLaunchWorkflow(sel->id, "", false);
+    }
+}
+
+void BlazeBackend::createDesktopShortcut(const QString& id) {
+    std::string target = id.isEmpty() ? instances_.SelectedInstanceId() : id.toStdString();
+    const auto* inst = instances_.FindById(target);
+    if (!inst) return;
+
+    std::filesystem::path shortcut_path;
+    std::string err;
+    if (shortcut::CreateInstanceDesktopShortcut(inst->id, inst->name, shortcut_path, err)) {
+        AppendLog("[BLAZE] Created Desktop shortcut: " + shortcut_path.string());
+        error_banner_.clear();
+        notice_banner_ = QString::fromStdString("Desktop shortcut created: " + shortcut_path.filename().string());
+    } else {
+        AppendLog("[ERROR] Desktop shortcut failed: " + err);
+        error_banner_ = QString::fromStdString(err);
+    }
+    emit stateChanged();
+}
+
+void BlazeBackend::launchFromCli(const QString& id) {
+    if (id.trimmed().isEmpty()) return;
+    std::string sid = id.trimmed().toStdString();
+    if (instances_.FindById(sid)) {
+        instances_.SetSelectedInstanceId(sid);
+    }
+    AppendLog("[BLAZE] CLI --launch requested for instance: " + sid);
+    if (!manifest_.versions.empty()) {
+        playInstance(id.trimmed());
+    } else {
+        pending_cli_launch_id_ = id.trimmed();
+    }
     emit stateChanged();
 }
 
@@ -345,7 +429,9 @@ void BlazeBackend::openInstanceFolder(const QString& id) {
     }
 }
 
-void BlazeBackend::StartLaunchWorkflow(const std::string& instance_id, const std::string& quick_play_world) {
+void BlazeBackend::StartLaunchWorkflow(const std::string& instance_id,
+                                       const std::string& quick_play_world,
+                                       bool launch_after) {
     if (is_busy_ || is_running_) return;
 
     auto* inst_ptr = instances_.FindById(instance_id);
@@ -355,16 +441,19 @@ void BlazeBackend::StartLaunchWorkflow(const std::string& instance_id, const std
         return;
     }
 
-    auto* acc_ptr = accounts_.ActiveAccount();
-    if (!acc_ptr) {
-        emit requestAuthModal();
-        return;
+    auth::Account acc_copy;
+    if (launch_after) {
+        auto* acc_ptr = accounts_.ActiveAccount();
+        if (!acc_ptr) {
+            emit requestAuthModal();
+            return;
+        }
+        acc_copy = *acc_ptr;
     }
 
     if (launch_thread_.joinable()) launch_thread_.join();
 
     instances::Instance inst_copy = *inst_ptr;
-    auth::Account acc_copy = *acc_ptr;
     std::string client_id = instances_.Config().ms_client_id;
     std::string custom_java = instances_.Config().custom_java_path;
     auto runtimes_copy = java_runtimes_;
@@ -372,15 +461,16 @@ void BlazeBackend::StartLaunchWorkflow(const std::string& instance_id, const std
 
     is_busy_ = true;
     error_banner_.clear();
+    notice_banner_.clear();
     progress_pct_ = 2;
     status_text_ = QString::fromStdString("Preparing " + inst_copy.name + " (" + inst_copy.mc_version + ")...");
     cancel_download_.store(false);
     emit stateChanged();
 
-    AppendLog("[BLAZE] Preparing launch for '" + inst_copy.name + "' (Minecraft " + inst_copy.mc_version + ")" +
+    AppendLog("[BLAZE] Preparing resources for '" + inst_copy.name + "' (Minecraft " + inst_copy.mc_version + ")" +
               (quick_play_world.empty() ? "..." : (" -> World: " + quick_play_world + "...")));
 
-    launch_thread_ = std::thread([this, inst_copy, acc_copy, client_id, custom_java, runtimes_copy, manifest_copy, quick_play_world]() mutable {
+    launch_thread_ = std::thread([this, inst_copy, acc_copy, client_id, custom_java, runtimes_copy, manifest_copy, quick_play_world, launch_after]() mutable {
         auto set_status = [this](const std::string& msg, int pct) {
             QString qmsg = QString::fromStdString(msg);
             int clamped = std::clamp(pct, 0, 100);
@@ -406,7 +496,7 @@ void BlazeBackend::StartLaunchWorkflow(const std::string& instance_id, const std
         std::string err;
 
         // 1. Refresh Microsoft token if needed
-        if (acc_copy.is_microsoft) {
+        if (launch_after && acc_copy.is_microsoft) {
             if (!auth::MicrosoftAuth::EnsureFreshToken(
                     client_id, acc_copy, [&](const std::string& s) { set_status(s, 5); }, err)) {
                 fail(err);
@@ -477,6 +567,18 @@ void BlazeBackend::StartLaunchWorkflow(const std::string& instance_id, const std
             err);
         if (!prepared) {
             fail(err);
+            return;
+        }
+
+        if (!launch_after) {
+            AppendLog("[BLAZE] Verified and prepared all files for Minecraft " + details.id + ".");
+            QMetaObject::invokeMethod(this, [this, ver = details.id]() {
+                is_busy_ = false;
+                status_text_ = QStringLiteral("Ready to play");
+                progress_pct_ = 0;
+                notice_banner_ = QString::fromStdString("Prepared all game files and Java runtime for Minecraft " + ver + ".");
+                emit stateChanged();
+            }, Qt::QueuedConnection);
             return;
         }
 
@@ -684,6 +786,11 @@ void BlazeBackend::clearLogs() {
 
 void BlazeBackend::clearError() {
     error_banner_.clear();
+    emit stateChanged();
+}
+
+void BlazeBackend::clearNotice() {
+    notice_banner_.clear();
     emit stateChanged();
 }
 

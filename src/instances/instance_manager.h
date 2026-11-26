@@ -52,8 +52,11 @@ public:
     Instance* SelectedInstance();
     const Instance* SelectedInstance() const;
     Instance* FindById(const std::string& id);
+    const Instance* FindById(const std::string& id) const;
 
     Instance& CreateInstance(const std::string& name, const std::string& mc_version, int ram_mb);
+    Instance* DuplicateInstance(const std::string& id);
+    bool SetInstanceVersion(const std::string& id, const std::string& mc_version);
     bool DeleteInstance(const std::string& id);
     void EnsureDefaultInstance(const std::string& latest_release_version);
     void TouchLastPlayed(const std::string& id);

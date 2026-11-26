@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.21)
 set(CMAKE_POLICY_VERSION_MINIMUM 3.5 CACHE STRING "Minimum policy version for subprojects" FORCE)
 
 project(BlazeLauncher
-    VERSION 0.1.0
+    VERSION 0.2.0
     DESCRIPTION "Blaze Launcher - Fast, open-source native C++20 Qt 6 Quick Minecraft launcher"
     LANGUAGES C CXX
 )
@@ -27,6 +27,10 @@ find_package(Qt6 6.5 REQUIRED COMPONENTS
     OpenGL
 )
 
+if(COMMAND qt_policy)
+    qt_policy(SET QTP0004 NEW)
+endif()
+
 qt_standard_project_setup(REQUIRES 6.5)
 
 include(FetchContent)
@@ -46,7 +50,7 @@ FetchContent_Declare(
 FetchContent_MakeAvailable(nlohmann_json)
 
 # ------------------------------------------------------------------------------
-# 2. miniz (lightweight ZIP extraction for Mojang native JARs)
+# 2. miniz (lightweight ZIP extraction & creation for Mojang JARs / modpacks)
 # ------------------------------------------------------------------------------
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 set(BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
@@ -71,6 +75,7 @@ qt_add_executable(BlazeLauncher
     src/core/http_client.cpp
     src/core/zip_util.cpp
     src/core/process.cpp
+    src/core/shortcut.cpp
     src/auth/microsoft_auth.cpp
     src/mojang/java_finder.cpp
     src/mojang/version_manifest.cpp
@@ -89,10 +94,14 @@ qt_add_qml_module(BlazeLauncher
     QML_FILES
         qml/Main.qml
         qml/components/TactileButton.qml
-        qml/components/InstanceCard.qml
+        qml/components/HomeView.qml
         qml/components/WorldsView.qml
+        qml/components/ConsoleView.qml
+        qml/components/SettingsView.qml
         qml/components/AuthModal.qml
         qml/components/NewInstanceModal.qml
+    RESOURCES
+        assets/fonts/BlazePixel.ttf
 )
 
 target_include_directories(BlazeLauncher PRIVATE
@@ -135,6 +144,8 @@ if(WIN32)
         crypt32
         shell32
         ole32
+        uuid
+        ws2_32
         advapi32
         opengl32
     )

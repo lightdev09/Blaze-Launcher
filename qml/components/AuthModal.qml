@@ -24,55 +24,52 @@ Popup {
     }
 
     Overlay.modal: Rectangle {
-        color: "#A8090B0F"
+        color: "#B806060A"
     }
 
     background: Rectangle {
-        color: "#181C24"
-        radius: 16
-        border.color: "#323A4D"
+        color: "#12121C"
+        radius: 2
+        border.color: "#32324E"
         border.width: 1
     }
 
     contentItem: ColumnLayout {
         spacing: 12
-        anchors.margins: 22
+        anchors.margins: 20
 
         RowLayout {
             Layout.fillWidth: true
             ColumnLayout {
                 Layout.fillWidth: true
-                spacing: 2
+                spacing: 3
                 Text {
                     text: "Accounts & Microsoft Sign-In"
-                    color: "#FAF4EA"
-                    font.family: "Segoe UI"
-                    font.pixelSize: 18
-                    font.weight: Font.Bold
+                    color: "#F4F4FC"
+                    font.family: blaze.pixelFontFamily
+                    font.pixelSize: 15
                 }
                 Text {
                     text: "Refresh tokens are encrypted locally via Windows DPAPI."
-                    color: "#8E99AD"
+                    color: "#8A8AA6"
                     font.pixelSize: 12
                 }
             }
             TactileButton {
                 text: "Close"
                 variant: "ghost"
-                implicitWidth: 68
-                implicitHeight: 32
+                implicitHeight: 30
                 onClicked: modal.close()
             }
         }
 
-        // Error banner
         Rectangle {
             visible: blaze.authError.length > 0
             Layout.fillWidth: true
             implicitHeight: errTxt.implicitHeight + 18
-            radius: 10
-            color: "#36181C"
-            border.color: "#D94C5C"
+            radius: 2
+            color: "#2E1218"
+            border.color: "#D94452"
             border.width: 1
 
             Text {
@@ -80,7 +77,7 @@ Popup {
                 anchors.fill: parent
                 anchors.margins: 9
                 text: blaze.authError
-                color: "#FFD2D7"
+                color: "#FFD4D8"
                 font.pixelSize: 12
                 wrapMode: Text.WordWrap
             }
@@ -90,24 +87,24 @@ Popup {
         ColumnLayout {
             visible: blaze.accounts.length > 0
             Layout.fillWidth: true
-            spacing: 8
+            spacing: 6
 
             Text {
                 text: "SAVED ACCOUNTS"
-                color: "#8792A6"
-                font.pixelSize: 11
+                color: "#82829E"
+                font.pixelSize: 10
                 font.weight: Font.Bold
-                font.letterSpacing: 0.7
+                font.letterSpacing: 1.0
             }
 
             Repeater {
                 model: blaze.accounts
                 delegate: Rectangle {
                     Layout.fillWidth: true
-                    implicitHeight: 54
-                    radius: 10
-                    color: "#12151C"
-                    border.color: modelData.active ? "#FF9436" : "#262C3A"
+                    implicitHeight: 50
+                    radius: 2
+                    color: "#0C0C14"
+                    border.color: modelData.active ? "#7857FF" : "#222234"
                     border.width: 1
 
                     RowLayout {
@@ -121,29 +118,29 @@ Popup {
                             spacing: 1
                             Text {
                                 text: modelData.username
-                                color: "#FAF4EA"
+                                color: "#F4F4FC"
                                 font.pixelSize: 13
                                 font.weight: Font.Bold
                             }
                             Text {
-                                text: modelData.kind + "  |  " + modelData.uuidShort
-                                color: "#8B95A8"
+                                text: modelData.kind + "  ·  " + modelData.uuidShort
+                                color: "#8888A4"
                                 font.pixelSize: 11
                             }
                         }
 
                         Rectangle {
                             visible: modelData.active
-                            radius: 6
-                            color: "#3B2614"
-                            border.color: "#FF9436"
+                            radius: 2
+                            color: "#211B3D"
+                            border.color: "#7857FF"
                             border.width: 1
-                            implicitWidth: 62
-                            implicitHeight: 24
+                            implicitWidth: 60
+                            implicitHeight: 22
                             Text {
                                 anchors.centerIn: parent
                                 text: "ACTIVE"
-                                color: "#FFD09A"
+                                color: "#C8BAFF"
                                 font.pixelSize: 10
                                 font.weight: Font.Bold
                             }
@@ -151,18 +148,16 @@ Popup {
 
                         TactileButton {
                             visible: !modelData.active
-                            text: "Use"
-                            variant: "emerald"
-                            implicitWidth: 64
-                            implicitHeight: 30
+                            text: "Switch"
+                            variant: "primary"
+                            implicitHeight: 28
                             onClicked: blaze.selectAccount(modelData.id)
                         }
 
                         TactileButton {
                             text: "Remove"
                             variant: "danger"
-                            implicitWidth: 74
-                            implicitHeight: 30
+                            implicitHeight: 28
                             onClicked: blaze.removeAccount(modelData.id)
                         }
                     }
@@ -174,9 +169,9 @@ Popup {
         Rectangle {
             Layout.fillWidth: true
             implicitHeight: msCol.implicitHeight + 24
-            radius: 12
-            color: "#13161D"
-            border.color: "#272D3C"
+            radius: 2
+            color: "#0D0D15"
+            border.color: "#242438"
             border.width: 1
 
             ColumnLayout {
@@ -186,11 +181,11 @@ Popup {
                 spacing: 10
 
                 Text {
-                    text: "MICROSOFT ACCOUNT (ONLINE)"
-                    color: "#8792A6"
-                    font.pixelSize: 11
+                    text: "MICROSOFT ACCOUNT (XBOX LIVE / MOJANG)"
+                    color: "#82829E"
+                    font.pixelSize: 10
                     font.weight: Font.Bold
-                    font.letterSpacing: 0.7
+                    font.letterSpacing: 1.0
                 }
 
                 TactileButton {
@@ -198,7 +193,8 @@ Popup {
                     Layout.fillWidth: true
                     text: "Sign In with Microsoft"
                     variant: "emerald"
-                    implicitHeight: 40
+                    pixelFont: true
+                    implicitHeight: 38
                     onClicked: blaze.startMicrosoftLogin()
                 }
 
@@ -209,7 +205,7 @@ Popup {
 
                     Text {
                         text: blaze.authStatus
-                        color: "#C5D0E0"
+                        color: "#CACAE0"
                         font.pixelSize: 12
                         wrapMode: Text.WordWrap
                         Layout.fillWidth: true
@@ -218,10 +214,10 @@ Popup {
                     Rectangle {
                         visible: blaze.authUserCode.length > 0
                         Layout.fillWidth: true
-                        implicitHeight: 74
-                        radius: 10
-                        color: "#0D1015"
-                        border.color: "#FF9436"
+                        implicitHeight: 72
+                        radius: 2
+                        color: "#08080D"
+                        border.color: "#7857FF"
                         border.width: 1
 
                         ColumnLayout {
@@ -230,7 +226,7 @@ Popup {
                             Text {
                                 Layout.alignment: Qt.AlignHCenter
                                 text: "Enter this code at " + blaze.authUrl
-                                color: "#9AA4B8"
+                                color: "#9898B4"
                                 font.pixelSize: 11
                             }
                             RowLayout {
@@ -238,16 +234,15 @@ Popup {
                                 spacing: 12
                                 Text {
                                     text: blaze.authUserCode
-                                    color: "#FFD699"
+                                    color: "#E0D8FF"
                                     font.family: "Consolas"
-                                    font.pixelSize: 24
+                                    font.pixelSize: 22
                                     font.weight: Font.Bold
                                     font.letterSpacing: 4
                                 }
                                 TactileButton {
                                     text: "Copy"
                                     variant: "ghost"
-                                    implicitWidth: 64
                                     implicitHeight: 28
                                     onClicked: blaze.copyToClipboard(blaze.authUserCode)
                                 }
@@ -258,20 +253,20 @@ Popup {
                     TactileButton {
                         text: "Cancel Sign-In"
                         variant: "danger"
-                        implicitHeight: 34
+                        implicitHeight: 32
                         onClicked: blaze.cancelMicrosoftLogin()
                     }
                 }
             }
         }
 
-        // Dev Offline Test Profile card
+        // Offline Test Profile card
         Rectangle {
             Layout.fillWidth: true
             implicitHeight: offCol.implicitHeight + 24
-            radius: 12
-            color: "#13161D"
-            border.color: "#272D3C"
+            radius: 2
+            color: "#0D0D15"
+            border.color: "#242438"
             border.width: 1
 
             ColumnLayout {
@@ -281,19 +276,11 @@ Popup {
                 spacing: 8
 
                 Text {
-                    text: "DEV OFFLINE TEST PROFILE (SINGLEPLAYER)"
-                    color: "#8792A6"
-                    font.pixelSize: 11
+                    text: "OFFLINE PROFILE (LOCAL / SINGLEPLAYER)"
+                    color: "#82829E"
+                    font.pixelSize: 10
                     font.weight: Font.Bold
-                    font.letterSpacing: 0.7
-                }
-
-                Text {
-                    text: "Launch vanilla Minecraft locally while waiting for Azure Client ID whitelisting."
-                    color: "#95A0B3"
-                    font.pixelSize: 12
-                    wrapMode: Text.WordWrap
-                    Layout.fillWidth: true
+                    font.letterSpacing: 1.0
                 }
 
                 RowLayout {
@@ -303,26 +290,25 @@ Popup {
                     TextField {
                         id: offlineInput
                         Layout.fillWidth: true
-                        implicitHeight: 38
+                        implicitHeight: 36
                         text: "BlazePlayer"
-                        color: "#FAF4EA"
-                        placeholderText: "Test username..."
-                        placeholderTextColor: "#6B758A"
+                        color: "#F4F4FC"
+                        placeholderText: "Username..."
+                        placeholderTextColor: "#62627C"
                         font.pixelSize: 13
-                        leftPadding: 12
+                        leftPadding: 10
                         background: Rectangle {
-                            radius: 9
-                            color: "#0D1015"
-                            border.color: offlineInput.activeFocus ? "#FF9436" : "#2D3546"
+                            radius: 2
+                            color: "#08080D"
+                            border.color: offlineInput.activeFocus ? "#7857FF" : "#26263A"
                             border.width: 1
                         }
                     }
 
                     TactileButton {
                         text: "Add Profile"
-                        variant: "amber"
-                        implicitWidth: 118
-                        implicitHeight: 38
+                        variant: "primary"
+                        implicitHeight: 36
                         onClicked: blaze.addOfflineAccount(offlineInput.text)
                     }
                 }

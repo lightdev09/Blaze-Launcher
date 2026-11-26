@@ -1,0 +1,60 @@
+# Blaze Launcher — Development Progress & Agent Context
+
+## Project Overview
+- **Name:** Blaze Launcher (`d:\NewGen\Blaze Launcher`)
+- **Stack:** C++20 + Qt 6.8.3 Quick / QML + Native OpenGL 3.3 Core + WinHTTP + Windows DPAPI + `nlohmann_json` + `miniz`
+- **Design Constraint:** Zero Chromium/Electron/WebView2 overhead; zero emoji placeholders; authentic blocky Minecraft/OreUI/Horizon dark obsidian aesthetic with embedded `BlazePixel.ttf` pixel display font.
+- **Toolchain on Machine:**
+  - Qt 6.8.3 (`win64_mingw`): `C:\Qt\6.8.3\mingw_64`
+  - Matching MinGW GCC 13.1.0 (`msvcrt`): `C:\Qt\Tools\mingw1310_64`
+  - *(Important: System `C:\mingw64` is GCC 15 UCRT; always prepend `C:\Qt\Tools\mingw1310_64\bin;C:\Qt\6.8.3\mingw_64\bin` to `PATH` when configuring/building!)*
+
+## Build & Verification Commands (PowerShell)
+```powershell
+Set-Location "d:\NewGen\Blaze Launcher"
+$env:PATH = "C:\Qt\Tools\mingw1310_64\bin;C:\Qt\6.8.3\mingw_64\bin;$env:PATH"
+cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release `
+  -DCMAKE_C_COMPILER="C:/Qt/Tools/mingw1310_64/bin/gcc.exe" `
+  -DCMAKE_CXX_COMPILER="C:/Qt/Tools/mingw1310_64/bin/g++.exe" `
+  -DCMAKE_PREFIX_PATH="C:/Qt/6.8.3/mingw_64"
+cmake --build build -j 8
+C:\Qt\6.8.3\mingw_64\bin\qmllint.exe -I build qml/Main.qml
+```
+
+---
+
+## Multi-Phase Roadmap & Status
+
+### [DONE] Foundation (Phase 1)
+- Mojang Piston Meta v2 manifest & version JSON fetcher, OS/arch rule evaluator, 8-thread SHA-1 downloader (`client.jar`, libraries, assets, native DLL extraction).
+- Automatic Java runtime discovery (Blaze `runtime/`, Modrinth, Prism, Official Launcher, Adoptium/Zulu/Oracle, `PATH`) + automatic Mojang JRE download (`java-runtime-epsilon` Java 25 for Minecraft 26.3, `java-runtime-delta` Java 21, etc.).
+- GZIP + NBT `level.dat` world parser (`WorldsView.qml`) grouped per instance with `--quickPlaySingleplayer` launch support.
+- Live 4x MSAA OpenGL 3.3 3D voxel viewport (`HeroViewportItem`) + crisp player head image provider (`PlayerHeadProvider`).
+
+### [DONE] Phase A — Authentic Minecraft Launcher UI Overhaul & Desktop Shortcuts
+- **UI Principles Overhaul:**
+  - Bundled custom TrueType pixel font `assets/fonts/BlazePixel.ttf` (`Blaze Pixel`) loaded via `QFontDatabase`.
+  - Sharp blocky geometry (`0px–2px` radius), `1px` crisp dark obsidian borders (`#0C0C12` / `#11111B` / `#222234`), 3D beveled buttons (`TactileButton.qml`), and `smooth: false` nearest-neighbor pixel rendering for avatars and world icons.
+  - Horizon-style layout: slim frameless titlebar -> horizontal top nav bar (`Home`, `Mods`, `Worlds`, `Skins`, `Servers`, `Console` + Account Pill + Settings button) -> persistent left `INSTANCES` sidebar with isometric 3D voxel block icons -> Pixel Sunset Voxel Hero Banner (with toggleable 3D player preview, inline `VERSION` dropdown, chunky beveled `> Play` button) + structured `Instance`, `Resources`, and `Minecraft Folder` cards.
+- **Desktop Shortcut Support (Checklist Item 4):**
+  - `src/core/shortcut.h/.cpp`: COM `IShellLinkW` + `IPersistFile` `.lnk` creation on Windows Desktop (`BlazeLauncher.exe --launch "<instance_id>"`).
+  - `--launch <instance_id>` CLI startup flag handled in `src/main.cpp` & `BlazeBackend::launchFromCli`.
+  - Instance duplication (`Copy...`) and non-launching verification (`Prepare again`).
+
+### [PENDING] Phase B — Complete Microsoft Login (PKCE + Device Code), Fabric/Quilt Loaders, Modrinth & CurseForge Integration
+- OAuth2 PKCE Browser Loopback (`http://127.0.0.1:<port>`) + Device Code Flow, game ownership check, full skins & capes profile fetch.
+- Native Fabric (`meta.fabricmc.net/v2`) & Quilt (`meta.quiltmc.org/v3`) loader installer & profile merger.
+- Built-in **Modrinth API v2** & **CurseForge Core API v1** browser (`ModsBrowserView.qml`) for Mods, Modpacks (`.mrpack` & CF `.zip`), Resource Packs, and Shader Packs, plus modpack selection inside `NewInstanceModal.qml`.
+
+### [PENDING] Phase C — Comprehensive Instance Settings, Content Manager, Debugging & Instance Export
+- Enable/disable mods (`.jar` <-> `.jar.disabled`), delete/import mods, resource packs, and shader packs per instance.
+- Per-instance min/max RAM, Java runtime selector, custom JVM args, custom pre-launch / wrapper / post-exit commands, JDWP remote debug support, built-in instance game console, and `.zip` / `.mrpack` instance exporter (`InstanceDetailModal.qml`).
+
+### [PENDING] Phase D — Skin & Cape Changer
+- Quick skin switcher (upload local `.png`, URL, import by Minecraft username, Classic 4px vs Slim 3px arms, local Skin Wardrobe) + Mojang Skin Upload API.
+- Owned Capes viewer & one-click Equip/Unequip via Mojang Cape API + live interactive 3D player + cape preview (`SkinsView.qml`).
+
+### [PENDING] Phase E — Quick Server Creator, Manager & Interactive Server Console
+- Writable `stdin` pipe support in `ProcessRunner`.
+- One-click server creator & downloader for **Vanilla**, **Paper**, **Purpur**, and **Fabric** (`src/servers/server_manager.h/.cpp`).
+- `eula.txt` toggle, `server.properties` editor, concurrent client+server execution, graceful `stop`, and interactive live Server Console (`ServersView.qml`).

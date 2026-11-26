@@ -1,102 +1,141 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Layouts
 
 Item {
     id: root
 
-    property string text: "PLAY"
-    property string variant: "emerald" // "emerald", "amber", "danger", "ghost"
-    property int fontSize: 13
-    property int cornerRadius: 10
-    property bool bold: true
+    property string text: "Play"
+    // Variants: "primary" (Horizon royal indigo), "emerald", "amber", "danger", "ghost", "link"
+    property string variant: "primary"
+    property int fontSize: 12
+    property int cornerRadius: 2
+    property bool pixelFont: false
+    property bool showPlayTriangle: false
     property bool enabledButton: true
     signal clicked()
 
-    implicitWidth: Math.max(92, labelText.implicitWidth + 32)
-    implicitHeight: 38
+    readonly property bool isLink: variant === "link"
+    readonly property bool isBeveled: variant === "primary" || variant === "emerald" || variant === "amber" || variant === "danger"
+
+    implicitWidth: isLink ? (rowContent.implicitWidth + 4) : Math.max(76, rowContent.implicitWidth + 26)
+    implicitHeight: isLink ? 24 : 34
 
     readonly property bool isPressed: mouseArea.pressed && root.enabledButton
     readonly property bool isHovered: mouseArea.containsMouse && root.enabledButton
 
-    readonly property color topColor: {
-        if (variant === "emerald") return isHovered ? "#45EA85" : "#33DC74"
-        if (variant === "amber")   return isHovered ? "#FFAE52" : "#FF9938"
-        if (variant === "danger")  return isHovered ? "#F25E66" : "#E04850"
-        return isHovered ? "#2D3444" : "#222733"
+    readonly property color faceColor: {
+        if (variant === "primary") return isHovered ? "#7857FF" : "#6642FA"
+        if (variant === "emerald") return isHovered ? "#35D973" : "#25C05F"
+        if (variant === "amber")   return isHovered ? "#F79B39" : "#E38222"
+        if (variant === "danger")  return isHovered ? "#E84B58" : "#CF3542"
+        if (variant === "link")    return "transparent"
+        return isHovered ? "#1E1E2E" : "#151521"
     }
-    readonly property color bottomColor: {
-        if (variant === "emerald") return isHovered ? "#24BD60" : "#1CA451"
-        if (variant === "amber")   return isHovered ? "#EB6B2B" : "#D9561C"
-        if (variant === "danger")  return isHovered ? "#C42F38" : "#AD232B"
-        return isHovered ? "#272D3B" : "#1D222D"
-    }
+
     readonly property color lipColor: {
-        if (variant === "emerald") return "#0F6430"
-        if (variant === "amber")   return "#8B2F0B"
-        if (variant === "danger")  return "#6B1218"
-        return "#11141B"
+        if (variant === "primary") return "#3A1FA8"
+        if (variant === "emerald") return "#116631"
+        if (variant === "amber")   return "#874308"
+        if (variant === "danger")  return "#731720"
+        return "#0A0A10"
     }
-    readonly property color highlightColor: {
-        if (variant === "emerald") return "#8BF7B5"
-        if (variant === "amber")   return "#FFD6A3"
-        if (variant === "danger")  return "#FF999F"
-        return "#374054"
+
+    readonly property color topHighlight: {
+        if (variant === "primary") return "#9F87FF"
+        if (variant === "emerald") return "#7CF0A6"
+        if (variant === "amber")   return "#FFC98B"
+        if (variant === "danger")  return "#FF919A"
+        return "#2A2A40"
     }
 
     opacity: enabledButton ? 1.0 : 0.45
 
-    // Tactile bottom 3D Minecraft bevel lip
+    // 3D Minecraft / OreUI bottom shadow lip
     Rectangle {
+        visible: root.isBeveled
         anchors.fill: parent
         radius: root.cornerRadius
         color: root.lipColor
-        visible: root.variant !== "ghost"
     }
 
-    // Button face
+    // Main blocky button face
     Rectangle {
         id: face
+        visible: !root.isLink
         anchors.left: parent.left
         anchors.right: parent.right
-        y: root.isPressed ? 2 : 0
-        height: root.variant === "ghost" ? parent.height : (parent.height - (root.isPressed ? 2 : 4))
+        y: (root.isBeveled && root.isPressed) ? 2 : 0
+        height: root.isBeveled ? (parent.height - (root.isPressed ? 2 : 3)) : parent.height
         radius: root.cornerRadius
+        color: root.faceColor
         border.width: 1
-        border.color: root.variant === "ghost"
-                      ? (root.isHovered ? "#434E66" : "#31384A")
-                      : Qt.rgba(1, 1, 1, 0.14)
+        border.color: root.isBeveled
+                      ? "#26000000"
+                      : (root.isHovered ? "#3E3E5C" : "#27273A")
 
-        gradient: Gradient {
-            GradientStop { position: 0.0; color: root.topColor }
-            GradientStop { position: 1.0; color: root.bottomColor }
-        }
+        Behavior on y { NumberAnimation { duration: 45 } }
 
-        Behavior on y { NumberAnimation { duration: 60 } }
-
-        // Crisp top specular highlight line
+        // Crisp 1px top inner specular edge
         Rectangle {
-            visible: root.variant !== "ghost"
+            visible: root.isBeveled
             anchors.top: parent.top
             anchors.left: parent.left
             anchors.right: parent.right
-            anchors.topMargin: 1
-            anchors.leftMargin: 6
-            anchors.rightMargin: 6
-            height: 2
-            radius: 1
-            color: root.highlightColor
-            opacity: 0.55
+            anchors.margins: 1
+            height: 1
+            color: root.topHighlight
+            opacity: 0.65
+        }
+    }
+
+    RowLayout {
+        id: rowContent
+        anchors.centerIn: parent
+        anchors.verticalCenterOffset: (root.isBeveled && !root.isPressed) ? -1 : 0
+        spacing: 8
+
+        Canvas {
+            visible: root.showPlayTriangle
+            Layout.preferredWidth: 11
+            Layout.preferredHeight: 12
+            onPaint: {
+                var ctx = getContext("2d")
+                ctx.clearRect(0, 0, width, height)
+                ctx.strokeStyle = "#FFFFFF"
+                ctx.lineWidth = 1.8
+                ctx.lineJoin = "miter"
+                ctx.beginPath()
+                ctx.moveTo(2, 1.5)
+                ctx.lineTo(9.5, 6)
+                ctx.lineTo(2, 10.5)
+                ctx.closePath()
+                ctx.stroke()
+            }
         }
 
-        Text {
-            id: labelText
-            anchors.centerIn: parent
-            text: root.text
-            color: root.variant === "ghost" ? "#E2E8F2" : "#FFFFFF"
-            font.family: "Segoe UI"
-            font.pixelSize: root.fontSize
-            font.weight: root.bold ? Font.Bold : Font.DemiBold
-            font.letterSpacing: root.fontSize >= 15 ? 1.0 : 0.2
+        Column {
+            spacing: 1
+            Text {
+                id: labelText
+                text: root.text
+                color: {
+                    if (root.isLink) return root.isHovered ? "#FFFFFF" : "#C5C5DC"
+                    if (root.variant === "ghost") return root.isHovered ? "#FFFFFF" : "#D6D6EA"
+                    return "#FFFFFF"
+                }
+                font.family: root.pixelFont ? blaze.pixelFontFamily : "Segoe UI"
+                font.pixelSize: root.fontSize
+                font.weight: root.pixelFont ? Font.Normal : Font.DemiBold
+            }
+
+            // Crisp Horizon-style dotted/solid subtle underline on action links
+            Rectangle {
+                visible: root.isLink
+                width: labelText.implicitWidth
+                height: 1
+                color: root.isHovered ? "#8F75FF" : "#40405C"
+            }
         }
     }
 
