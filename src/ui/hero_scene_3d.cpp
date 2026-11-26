@@ -211,13 +211,13 @@ void main() {
     vec3 baseColor;
     if (uUseCapeColor == 1) {
         vec2 capeUv = fract(vUv);
-        vec3 topC = vec3(1.0, 0.62, 0.20);
-        vec3 botC = vec3(0.84, 0.23, 0.14);
+        vec3 topC = vec3(0.45, 0.30, 0.95);
+        vec3 botC = vec3(0.22, 0.14, 0.56);
         baseColor = mix(topC, botC, capeUv.y);
         float border = step(capeUv.x, 0.11) + step(0.89, capeUv.x) + step(capeUv.y, 0.07) + step(0.93, capeUv.y);
-        if (border > 0.5) baseColor = vec3(0.24, 0.12, 0.10);
+        if (border > 0.5) baseColor = vec3(0.12, 0.09, 0.24);
         vec2 p = abs(capeUv - vec2(0.5, 0.48)) * vec2(1.0, 1.5);
-        if (p.x + p.y < 0.24) baseColor = vec3(1.0, 0.90, 0.48);
+        if (p.x + p.y < 0.24) baseColor = vec3(1.0, 0.84, 0.42);
     } else {
         vec4 tex = texture(uSkin, vUv);
         if (tex.a < 0.1) discard;
@@ -347,6 +347,7 @@ public:
     ~HeroRenderer() override {
         if (!gl_ready_) return;
         if (skin_tex_) glDeleteTextures(1, &skin_tex_);
+        if (cape_tex_) glDeleteTextures(1, &cape_tex_);
         if (sky_prog_) glDeleteProgram(sky_prog_);
         if (block_prog_) glDeleteProgram(block_prog_);
         if (skin_prog_) glDeleteProgram(skin_prog_);
@@ -354,7 +355,7 @@ public:
         if (sky_vbo_) glDeleteBuffers(1, &sky_vbo_);
         if (world_vao_) glDeleteVertexArrays(1, &world_vao_);
         if (world_vbo_) glDeleteBuffers(1, &world_vbo_);
-        for (int i = 0; i < 7; ++i) {
+        for (int i = 0; i < 10; ++i) {
             if (part_vao_[i]) glDeleteVertexArrays(1, &part_vao_[i]);
             if (part_vbo_[i]) glDeleteBuffers(1, &part_vbo_[i]);
         }
@@ -371,6 +372,9 @@ public:
         auto* hero = static_cast<HeroViewportItem*>(item);
         if (!hero) return;
         time_sec_ = hero->ElapsedSeconds();
+        slim_arms_ = hero->slimArms();
+        show_cape_ = hero->showCape();
+        yaw_rad_ = hero->yawOffset() * kPi / 180.0f;
         window_ = hero->window();
 
         bool dirty = false;
@@ -379,14 +383,27 @@ public:
             pending_skin_ = img;
             has_pending_skin_ = true;
         }
+
+        bool c_dirty = false;
+        bool has_ctex = false;
+        QImage cimg = hero->TakePendingCape(c_dirty, has_ctex);
+        has_real_cape_tex_ = has_ctex;
+        if (c_dirty && !cimg.isNull()) {
+            pending_cape_ = cimg;
+            has_pending_cape_ = true;
+        }
     }
 
     void render() override {
         if (!gl_ready_ || !sky_prog_ || !block_prog_ || !skin_prog_) return;
 
         if (has_pending_skin_) {
-            UploadSkin(pending_skin_);
+            UploadTexture(skin_tex_, pending_skin_);
             has_pending_skin_ = false;
+        }
+        if (has_pending_cape_) {
+            UploadTexture(cape_tex_, pending_cape_);
+            has_pending_cape_ = false;
         }
 
         const QSize sz = framebufferObject()->size();
@@ -438,16 +455,16 @@ public:
         GLint loc_cape = glGetUniformLocation(skin_prog_, "uUseCapeColor");
 
         constexpr float p = 0.0625f;
-        float body_yaw = std::sin(time_sec_ * 0.7f) * 0.24f - 0.12f;
+        float body_yaw = yaw_rad_ + std::sin(time_sec_ * 0.7f) * 0.16f;
         float bob = std::sin(time_sec_ * 2.2f) * 0.015f;
         Mat4 root = Mat4::Multiply(Mat4::Translate(0.0f, 1.0f + bob, 0.0f), Mat4::RotateY(body_yaw));
 
-        auto draw_part = [&](int idx, const Mat4& local, bool is_cape = false) {
+        auto draw_part = [&](int idx, const Mat4& local, bool use_procedural_cape = false) {
             Mat4 model = Mat4::Multiply(root, local);
             Mat4 mvp = Mat4::Multiply(vp, model);
             glUniformMatrix4fv(loc_mvp, 1, GL_FALSE, mvp.m);
             glUniformMatrix4fv(loc_model, 1, GL_FALSE, model.m);
-            glUniform1i(loc_cape, is_cape ? 1 : 0);
+            glUniform1i(loc_cape, use_procedural_cape ? 1 : 0);
             glBindVertexArray(part_vao_[idx]);
             glDrawArrays(GL_TRIANGLES, 0, 36);
         };
@@ -457,21 +474,32 @@ public:
         draw_part(5, Mat4::Multiply(Mat4::Translate(2 * p, 12 * p, 0), Mat4::RotateX(-leg_sway)));
         draw_part(1, Mat4::Translate(0, 12 * p, 0));
 
-        float head_yaw = std::sin(time_sec_ * 1.05f) * 0.22f;
-        float head_pitch = std::sin(time_sec_ * 0.8f) * 0.06f;
+        float head_yaw = std::sin(time_sec_ * 1.05f) * 0.18f;
+        float head_pitch = std::sin(time_sec_ * 0.8f) * 0.05f;
         draw_part(0, Mat4::Multiply(Mat4::Translate(0, 24 * p, 0),
                                     Mat4::Multiply(Mat4::RotateY(head_yaw), Mat4::RotateX(head_pitch))));
 
         float r_arm = std::sin(time_sec_ * 1.8f) * 0.08f;
-        draw_part(2, Mat4::Multiply(Mat4::Translate(-4 * p, 22 * p, 0),
-                                    Mat4::Multiply(Mat4::RotateZ(-0.08f), Mat4::RotateX(r_arm))));
+        int r_arm_idx = slim_arms_ ? 7 : 2;
+        int l_arm_idx = slim_arms_ ? 8 : 3;
+        draw_part(r_arm_idx, Mat4::Multiply(Mat4::Translate(-4 * p, 22 * p, 0),
+                                            Mat4::Multiply(Mat4::RotateZ(-0.08f), Mat4::RotateX(r_arm))));
 
         float wave_z = 2.45f + std::sin(time_sec_ * 4.2f) * 0.28f;
-        draw_part(3, Mat4::Multiply(Mat4::Translate(4 * p, 22 * p, 0),
-                                    Mat4::Multiply(Mat4::RotateZ(wave_z), Mat4::RotateX(0.18f))));
+        draw_part(l_arm_idx, Mat4::Multiply(Mat4::Translate(4 * p, 22 * p, 0),
+                                            Mat4::Multiply(Mat4::RotateZ(wave_z), Mat4::RotateX(0.18f))));
 
-        float cape_pitch = 0.22f + std::sin(time_sec_ * 2.8f) * 0.10f;
-        draw_part(6, Mat4::Multiply(Mat4::Translate(0, 24 * p, -2.1f * p), Mat4::RotateX(cape_pitch)), true);
+        if (show_cape_) {
+            float cape_pitch = 0.22f + std::sin(time_sec_ * 2.8f) * 0.10f;
+            Mat4 cape_xform = Mat4::Multiply(Mat4::Translate(0, 24 * p, -2.1f * p), Mat4::RotateX(cape_pitch));
+            if (has_real_cape_tex_ && cape_tex_) {
+                glBindTexture(GL_TEXTURE_2D, cape_tex_);
+                draw_part(9, cape_xform, false);
+                glBindTexture(GL_TEXTURE_2D, skin_tex_);
+            } else {
+                draw_part(6, cape_xform, true);
+            }
+        }
 
         glBindVertexArray(0);
         glUseProgram(0);
@@ -519,10 +547,10 @@ private:
         return prog;
     }
 
-    void UploadSkin(const QImage& img) {
+    void UploadTexture(GLuint& tex_id, const QImage& img) {
         QImage rgba = img.convertToFormat(QImage::Format_RGBA8888);
-        if (!skin_tex_) glGenTextures(1, &skin_tex_);
-        glBindTexture(GL_TEXTURE_2D, skin_tex_);
+        if (!tex_id) glGenTextures(1, &tex_id);
+        glBindTexture(GL_TEXTURE_2D, tex_id);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, rgba.width(), rgba.height(), 0,
                      GL_RGBA, GL_UNSIGNED_BYTE, rgba.constBits());
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
@@ -616,7 +644,7 @@ private:
         glVertexAttribPointer(2, 3, GL_FLOAT, GL_FALSE, sizeof(ColorVertex), reinterpret_cast<void*>(6 * sizeof(float)));
 
         constexpr float p = 0.0625f;
-        std::array<std::vector<SkinVertex>, 7> parts;
+        std::array<std::vector<SkinVertex>, 10> parts;
         parts[0] = BuildMinecraftPartBox(-4 * p, 0, -4 * p, 4 * p, 8 * p, 4 * p, 0, 0, 8, 8, 8);
         parts[1] = BuildMinecraftPartBox(-4 * p, 0, -2 * p, 4 * p, 12 * p, 2 * p, 16, 16, 8, 12, 4);
         parts[2] = BuildMinecraftPartBox(-4 * p, -10 * p, -2 * p, 0, 2 * p, 2 * p, 40, 16, 4, 12, 4);
@@ -624,10 +652,16 @@ private:
         parts[4] = BuildMinecraftPartBox(-2 * p, -12 * p, -2 * p, 2 * p, 0, 2 * p, 0, 16, 4, 12, 4);
         parts[5] = BuildMinecraftPartBox(-2 * p, -12 * p, -2 * p, 2 * p, 0, 2 * p, 16, 48, 4, 12, 4);
         parts[6] = BuildMinecraftPartBox(-5 * p, -16 * p, -1 * p, 5 * p, 0, 0, 0, 0, 1, 1, 0, 1.0f, 1.0f);
+        // Slim 3px Alex arms (indices 7 & 8)
+        parts[7] = BuildMinecraftPartBox(-3 * p, -10 * p, -2 * p, 0, 2 * p, 2 * p, 40, 16, 3, 12, 4);
+        parts[8] = BuildMinecraftPartBox(0, -10 * p, -2 * p, 3 * p, 2 * p, 2 * p, 32, 48, 3, 12, 4);
+        // Authentic Mojang 64x32 Cape UV box (index 9: 10x16x1 at u=0, v=0; outer cape face is -Z back!)
+        // Flip X/Z UV orientation so outer cape design faces -Z cleanly when viewing character's back
+        parts[9] = BuildMinecraftPartBox(-5 * p, -16 * p, -1 * p, 5 * p, 0, 0, 0, 0, 10, 16, 1, 64.0f, 32.0f);
 
-        glGenVertexArrays(7, part_vao_);
-        glGenBuffers(7, part_vbo_);
-        for (int i = 0; i < 7; ++i) {
+        glGenVertexArrays(10, part_vao_);
+        glGenBuffers(10, part_vbo_);
+        for (int i = 0; i < 10; ++i) {
             glBindVertexArray(part_vao_[i]);
             glBindBuffer(GL_ARRAY_BUFFER, part_vbo_[i]);
             glBufferData(GL_ARRAY_BUFFER,
@@ -642,7 +676,7 @@ private:
             glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, sizeof(SkinVertex), reinterpret_cast<void*>(6 * sizeof(float)));
         }
 
-        UploadSkin(BuildDefaultSkinImage());
+        UploadTexture(skin_tex_, BuildDefaultSkinImage());
         glBindVertexArray(0);
         glBindBuffer(GL_ARRAY_BUFFER, 0);
     }
@@ -650,10 +684,17 @@ private:
     bool gl_ready_ = false;
     QQuickWindow* window_ = nullptr;
     float time_sec_ = 0.0f;
+    bool slim_arms_ = false;
+    bool show_cape_ = true;
+    float yaw_rad_ = 0.0f;
     QImage pending_skin_;
+    QImage pending_cape_;
     bool has_pending_skin_ = false;
+    bool has_pending_cape_ = false;
+    bool has_real_cape_tex_ = false;
 
     GLuint skin_tex_ = 0;
+    GLuint cape_tex_ = 0;
     GLuint sky_prog_ = 0;
     GLuint block_prog_ = 0;
     GLuint skin_prog_ = 0;
@@ -662,8 +703,8 @@ private:
     GLuint world_vao_ = 0;
     GLuint world_vbo_ = 0;
     int world_vertex_count_ = 0;
-    GLuint part_vao_[7]{};
-    GLuint part_vbo_[7]{};
+    GLuint part_vao_[10]{};
+    GLuint part_vbo_[10]{};
 };
 
 } // namespace
@@ -810,11 +851,59 @@ void HeroViewportItem::setSkinPath(const QString& path) {
     update();
 }
 
+void HeroViewportItem::setCapePath(const QString& path) {
+    if (cape_path_ == path) return;
+    cape_path_ = path;
+    QImage loaded;
+    bool valid = false;
+    if (!path.isEmpty()) {
+        loaded = QImage(path);
+        valid = !loaded.isNull();
+    }
+    {
+        QMutexLocker lk(&skin_mutex_);
+        current_cape_ = std::move(loaded);
+        has_cape_tex_ = valid;
+        cape_dirty_ = valid;
+    }
+    emit capePathChanged();
+    update();
+}
+
+void HeroViewportItem::setSlimArms(bool slim) {
+    if (slim_arms_ == slim) return;
+    slim_arms_ = slim;
+    emit slimArmsChanged();
+    update();
+}
+
+void HeroViewportItem::setShowCape(bool show) {
+    if (show_cape_ == show) return;
+    show_cape_ = show;
+    emit showCapeChanged();
+    update();
+}
+
+void HeroViewportItem::setYawOffset(float yaw_deg) {
+    if (std::abs(yaw_offset_ - yaw_deg) < 0.01f) return;
+    yaw_offset_ = yaw_deg;
+    emit yawOffsetChanged();
+    update();
+}
+
 QImage HeroViewportItem::TakePendingSkin(bool& out_dirty) {
     QMutexLocker lk(&skin_mutex_);
     out_dirty = skin_dirty_;
     skin_dirty_ = false;
     return current_skin_;
+}
+
+QImage HeroViewportItem::TakePendingCape(bool& out_dirty, bool& out_has_cape_tex) {
+    QMutexLocker lk(&skin_mutex_);
+    out_dirty = cape_dirty_;
+    cape_dirty_ = false;
+    out_has_cape_tex = has_cape_tex_;
+    return current_cape_;
 }
 
 float HeroViewportItem::ElapsedSeconds() const {

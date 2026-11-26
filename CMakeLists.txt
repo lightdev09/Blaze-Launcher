@@ -77,6 +77,7 @@ qt_add_executable(BlazeLauncher
     src/core/process.cpp
     src/core/shortcut.cpp
     src/auth/microsoft_auth.cpp
+    src/auth/skin_cape_service.cpp
     src/mojang/java_finder.cpp
     src/mojang/version_manifest.cpp
     src/mojang/loader_installer.cpp
@@ -99,6 +100,7 @@ qt_add_qml_module(BlazeLauncher
         qml/components/TactileButton.qml
         qml/components/HomeView.qml
         qml/components/ModsBrowserView.qml
+        qml/components/SkinsView.qml
         qml/components/WorldsView.qml
         qml/components/ConsoleView.qml
         qml/components/SettingsView.qml

@@ -31,6 +31,7 @@ BlazeBackend::~BlazeBackend() {
     if (launch_thread_.joinable()) launch_thread_.join();
     if (auth_thread_.joinable()) auth_thread_.join();
     if (mods_thread_.joinable()) mods_thread_.join();
+    if (skins_thread_.joinable()) skins_thread_.join();
 }
 
 void BlazeBackend::Initialize() {
@@ -45,6 +46,7 @@ void BlazeBackend::Initialize() {
     refreshWorlds();
     emit stateChanged();
     emit contentChanged();
+    emit skinsChanged();
     emit settingsChanged();
 
     RefreshManifestAsync(true);
@@ -173,6 +175,53 @@ bool BlazeBackend::hasAccount() const {
     return accounts_.ActiveAccount() != nullptr;
 }
 
+QString BlazeBackend::activeCapeId() const {
+    if (const auto* a = accounts_.ActiveAccount()) {
+        return QString::fromStdString(a->active_cape_id);
+    }
+    return QString();
+}
+
+bool BlazeBackend::activeSkinSlim() const {
+    if (const auto* a = accounts_.ActiveAccount()) {
+        return a->skin_slim;
+    }
+    return false;
+}
+
+QVariantList BlazeBackend::skinWardrobe() const {
+    QVariantList out;
+    auto list = auth::SkinCapeService::LoadWardrobe();
+    for (const auto& s : list) {
+        QVariantMap m;
+        m["id"] = QString::fromStdString(s.id);
+        m["name"] = QString::fromStdString(s.name);
+        m["pngPath"] = QString::fromStdString(s.png_path);
+        m["fileUrl"] = QUrl::fromLocalFile(QString::fromStdString(s.png_path)).toString();
+        m["slim"] = s.slim;
+        out.append(m);
+    }
+    return out;
+}
+
+QVariantList BlazeBackend::ownedCapes() const {
+    QVariantList out;
+    const auto* acc = accounts_.ActiveAccount();
+    if (!acc) return out;
+    for (const auto& c : acc->capes) {
+        QVariantMap m;
+        m["id"] = QString::fromStdString(c.id);
+        m["alias"] = QString::fromStdString(c.alias);
+        m["active"] = (c.id == acc->active_cape_id || c.state == "ACTIVE");
+        m["cachedPath"] = QString::fromStdString(c.cached_path);
+        m["fileUrl"] = c.cached_path.empty()
+                           ? QString()
+                           : QUrl::fromLocalFile(QString::fromStdString(c.cached_path)).toString();
+        out.append(m);
+    }
+    return out;
+}
+
 QVariantList BlazeBackend::instances() const {
     QVariantList list;
     const auto* sel = instances_.SelectedInstance();
@@ -288,11 +337,16 @@ void BlazeBackend::RefreshSkinPreview() {
     QString path = (acc && !acc->cached_skin_path.empty())
                        ? QString::fromStdString(acc->cached_skin_path)
                        : QString();
+    QString cpath = (acc && !acc->cached_cape_path.empty())
+                        ? QString::fromStdString(acc->cached_cape_path)
+                        : QString();
     active_skin_path_ = path;
+    active_cape_path_ = cpath;
     ++skin_revision_;
     if (head_provider_) {
         head_provider_->SetSkinPath(path);
     }
+    emit skinsChanged();
 }
 
 void BlazeBackend::RefreshManifestAsync(bool force_online) {
@@ -1086,6 +1140,172 @@ void BlazeBackend::copyToClipboard(const QString& text) {
     if (auto* cb = QGuiApplication::clipboard()) {
         cb->setText(text);
     }
+}
+
+void BlazeBackend::uploadAndEquipSkin(const QString& fileUrlOrPath, bool slim) {
+    if (skins_busy_ || fileUrlOrPath.trimmed().isEmpty()) return;
+    QUrl qurl(fileUrlOrPath);
+    QString local_str = qurl.isLocalFile() ? qurl.toLocalFile() : fileUrlOrPath;
+    std::filesystem::path src(paths::Utf8ToWide(local_str.toStdString()));
+
+    auth::WardrobeSkin added;
+    std::string add_err;
+    if (!auth::SkinCapeService::AddLocalSkinToWardrobe(src, "", slim, added, add_err)) {
+        error_banner_ = QString::fromStdString(add_err);
+        emit stateChanged();
+        return;
+    }
+    emit skinsChanged();
+    equipWardrobeSkin(QString::fromStdString(added.png_path), slim);
+}
+
+void BlazeBackend::importSkinFromUsername(const QString& mcUsername) {
+    if (skins_busy_ || mcUsername.trimmed().isEmpty()) return;
+    if (skins_thread_.joinable()) skins_thread_.join();
+
+    skins_busy_ = true;
+    emit skinsChanged();
+    std::string uname = mcUsername.trimmed().toStdString();
+
+    skins_thread_ = std::thread([this, uname]() {
+        auth::WardrobeSkin imported;
+        std::string err;
+        bool ok = auth::SkinCapeService::ImportSkinByUsername(uname, imported, err);
+
+        QMetaObject::invokeMethod(this, [this, ok, imported, err]() {
+            skins_busy_ = false;
+            if (ok) {
+                notice_banner_ = QString::fromStdString("Imported skin for '" + imported.name + "' into Wardrobe.");
+                AppendLog("[SKINS] Imported skin from Mojang player: " + imported.name);
+            } else {
+                error_banner_ = QString::fromStdString(err);
+            }
+            emit skinsChanged();
+            emit stateChanged();
+        }, Qt::QueuedConnection);
+    });
+}
+
+void BlazeBackend::equipWardrobeSkin(const QString& pngPath, bool slim) {
+    if (skins_busy_ || pngPath.trimmed().isEmpty()) return;
+    auto* active = accounts_.ActiveAccount();
+    if (!active) {
+        emit requestAuthModal();
+        return;
+    }
+
+    if (skins_thread_.joinable()) skins_thread_.join();
+    skins_busy_ = true;
+    emit skinsChanged();
+
+    auth::Account acc_copy = *active;
+    std::string client_id = instances_.Config().ms_client_id;
+    std::filesystem::path p(paths::Utf8ToWide(pngPath.toStdString()));
+
+    skins_thread_ = std::thread([this, p, slim, client_id, acc_copy]() mutable {
+        std::string err;
+        bool ok = auth::SkinCapeService::EquipSkinFromFile(p, slim, client_id, acc_copy, err);
+
+        QMetaObject::invokeMethod(this, [this, ok, acc_copy, err]() {
+            skins_busy_ = false;
+            if (ok) {
+                accounts_.UpsertAccount(acc_copy, true);
+                RefreshSkinPreview();
+                notice_banner_ = acc_copy.is_microsoft
+                                     ? QStringLiteral("Uploaded and equipped skin on your Microsoft Minecraft profile!")
+                                     : QStringLiteral("Equipped skin on your active profile!");
+                AppendLog("[SKINS] Equipped skin for " + acc_copy.username);
+            } else {
+                error_banner_ = QString::fromStdString(err);
+                AppendLog("[SKINS ERROR] " + err);
+            }
+            emit skinsChanged();
+            emit stateChanged();
+        }, Qt::QueuedConnection);
+    });
+}
+
+void BlazeBackend::removeWardrobeSkin(const QString& skinId) {
+    if (auth::SkinCapeService::RemoveFromWardrobe(skinId.toStdString())) {
+        emit skinsChanged();
+    }
+}
+
+void BlazeBackend::equipCape(const QString& capeId) {
+    if (skins_busy_) return;
+    auto* active = accounts_.ActiveAccount();
+    if (!active) {
+        emit requestAuthModal();
+        return;
+    }
+
+    if (skins_thread_.joinable()) skins_thread_.join();
+    skins_busy_ = true;
+    emit skinsChanged();
+
+    auth::Account acc_copy = *active;
+    std::string client_id = instances_.Config().ms_client_id;
+    std::string cid = capeId.trimmed().toStdString();
+
+    skins_thread_ = std::thread([this, cid, client_id, acc_copy]() mutable {
+        std::string err;
+        bool ok = cid.empty()
+                      ? auth::SkinCapeService::UnequipCape(client_id, acc_copy, err)
+                      : auth::SkinCapeService::EquipOwnedCape(cid, client_id, acc_copy, err);
+
+        QMetaObject::invokeMethod(this, [this, ok, cid, acc_copy, err]() {
+            skins_busy_ = false;
+            if (ok) {
+                accounts_.UpsertAccount(acc_copy, true);
+                RefreshSkinPreview();
+                notice_banner_ = cid.empty()
+                                     ? QStringLiteral("Unequipped active cape.")
+                                     : QStringLiteral("Equipped cape on your Minecraft profile!");
+                AppendLog(cid.empty() ? "[CAPES] Unequipped cape." : ("[CAPES] Equipped cape ID: " + cid));
+            } else {
+                error_banner_ = QString::fromStdString(err);
+                AppendLog("[CAPES ERROR] " + err);
+            }
+            emit skinsChanged();
+            emit stateChanged();
+        }, Qt::QueuedConnection);
+    });
+}
+
+void BlazeBackend::refreshOwnedCapes() {
+    if (skins_busy_) return;
+    auto* active = accounts_.ActiveAccount();
+    if (!active || !active->is_microsoft) {
+        error_banner_ = QStringLiteral("Sign in with a Microsoft account to sync owned capes from Mojang.");
+        emit stateChanged();
+        return;
+    }
+
+    if (skins_thread_.joinable()) skins_thread_.join();
+    skins_busy_ = true;
+    emit skinsChanged();
+
+    auth::Account acc_copy = *active;
+    std::string client_id = instances_.Config().ms_client_id;
+
+    skins_thread_ = std::thread([this, client_id, acc_copy]() mutable {
+        std::string err;
+        bool ok = auth::MicrosoftAuth::EnsureFreshToken(client_id, acc_copy, nullptr, err) &&
+                  auth::MicrosoftAuth::RefreshMinecraftProfile(acc_copy, err);
+
+        QMetaObject::invokeMethod(this, [this, ok, acc_copy, err]() {
+            skins_busy_ = false;
+            if (ok) {
+                accounts_.UpsertAccount(acc_copy, true);
+                RefreshSkinPreview();
+                notice_banner_ = QString("Synced %1 owned cape(s) from Mojang.").arg(acc_copy.capes.size());
+            } else {
+                error_banner_ = QString::fromStdString(err);
+            }
+            emit skinsChanged();
+            emit stateChanged();
+        }, Qt::QueuedConnection);
+    });
 }
 
 void BlazeBackend::searchMods(const QString& platform,

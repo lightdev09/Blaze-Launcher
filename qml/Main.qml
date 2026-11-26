@@ -519,6 +519,11 @@ ApplicationWindow {
                 visible: win.activeTab === "mods"
             }
 
+            SkinsView {
+                anchors.fill: parent
+                visible: win.activeTab === "skins"
+            }
+
             ConsoleView {
                 anchors.fill: parent
                 visible: win.activeTab === "console"
@@ -529,10 +534,10 @@ ApplicationWindow {
                 visible: win.activeTab === "settings"
             }
 
-            // Placeholder views wired to be replaced immediately in Phases D & E
+            // Placeholder view wired to be replaced immediately in Phase E
             Rectangle {
                 anchors.fill: parent
-                visible: win.activeTab === "skins" || win.activeTab === "servers"
+                visible: win.activeTab === "servers"
                 color: "#0C0C12"
 
                 ColumnLayout {
@@ -540,7 +545,7 @@ ApplicationWindow {
                     spacing: 8
                     Text {
                         Layout.alignment: Qt.AlignHCenter
-                        text: win.activeTab === "skins" ? "Skin & Cape Changer" : "Quick Server Manager"
+                        text: "Quick Server Manager"
                         color: "#F4F4FC"
                         font.family: blaze.pixelFontFamily
                         font.pixelSize: 18

@@ -459,6 +459,9 @@ RowLayout {
                     HeroViewport {
                         anchors.fill: parent
                         skinPath: blaze.activeSkinPath
+                        capePath: blaze.activeCapePath
+                        slimArms: blaze.activeSkinSlim
+                        showCape: blaze.activeCapePath.length > 0 || !blaze.hasAccount
                     }
                 }
 

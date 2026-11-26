@@ -1,6 +1,7 @@
 #pragma once
 
 #include "auth/microsoft_auth.h"
+#include "auth/skin_cape_service.h"
 #include "core/process.h"
 #include "instances/instance_content.h"
 #include "instances/instance_manager.h"
@@ -42,7 +43,13 @@ class BlazeBackend : public QObject {
     Q_PROPERTY(QString accountType READ accountType NOTIFY stateChanged)
     Q_PROPERTY(bool hasAccount READ hasAccount NOTIFY stateChanged)
     Q_PROPERTY(QString activeSkinPath READ activeSkinPath NOTIFY stateChanged)
+    Q_PROPERTY(QString activeCapePath READ activeCapePath NOTIFY stateChanged)
+    Q_PROPERTY(QString activeCapeId READ activeCapeId NOTIFY stateChanged)
+    Q_PROPERTY(bool activeSkinSlim READ activeSkinSlim NOTIFY stateChanged)
     Q_PROPERTY(int skinRevision READ skinRevision NOTIFY stateChanged)
+    Q_PROPERTY(QVariantList skinWardrobe READ skinWardrobe NOTIFY skinsChanged)
+    Q_PROPERTY(QVariantList ownedCapes READ ownedCapes NOTIFY skinsChanged)
+    Q_PROPERTY(bool skinsBusy READ skinsBusy NOTIFY skinsChanged)
 
     Q_PROPERTY(bool isBusy READ isBusy NOTIFY stateChanged)
     Q_PROPERTY(bool isRunning READ isRunning NOTIFY stateChanged)
@@ -102,7 +109,13 @@ public:
     QString accountType() const;
     bool hasAccount() const;
     QString activeSkinPath() const { return active_skin_path_; }
+    QString activeCapePath() const { return active_cape_path_; }
+    QString activeCapeId() const;
+    bool activeSkinSlim() const;
     int skinRevision() const { return skin_revision_; }
+    QVariantList skinWardrobe() const;
+    QVariantList ownedCapes() const;
+    bool skinsBusy() const { return skins_busy_; }
 
     bool isBusy() const { return is_busy_; }
     bool isRunning() const { return is_running_; }
@@ -190,6 +203,13 @@ public:
     Q_INVOKABLE void removeAccount(const QString& id);
     Q_INVOKABLE void copyToClipboard(const QString& text);
 
+    Q_INVOKABLE void uploadAndEquipSkin(const QString& fileUrlOrPath, bool slim);
+    Q_INVOKABLE void importSkinFromUsername(const QString& mcUsername);
+    Q_INVOKABLE void equipWardrobeSkin(const QString& pngPath, bool slim);
+    Q_INVOKABLE void removeWardrobeSkin(const QString& skinId);
+    Q_INVOKABLE void equipCape(const QString& capeId);
+    Q_INVOKABLE void refreshOwnedCapes();
+
     Q_INVOKABLE void saveSettings(const QString& clientId,
                                   const QString& cfApiKey,
                                   int ramMb,
@@ -208,6 +228,7 @@ signals:
     void contentChanged();
     void worldsChanged();
     void authChanged();
+    void skinsChanged();
     void modsChanged();
     void settingsChanged();
     void logsChanged();
@@ -238,9 +259,12 @@ private:
     std::thread launch_thread_;
     std::thread auth_thread_;
     std::thread mods_thread_;
+    std::thread skins_thread_;
 
     QString running_instance_id_;
     QString active_skin_path_;
+    QString active_cape_path_;
+    bool skins_busy_ = false;
     int skin_revision_ = 1;
 
     bool is_busy_ = false;

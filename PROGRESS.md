@@ -57,9 +57,12 @@ C:\Qt\6.8.3\mingw_64\bin\qmllint.exe -I build qml/Main.qml
 - **Advanced Instance Settings & Debugging (`qml/components/InstanceDetailModal.qml`, `src/core/process.*`):**
   - Per-instance Min/Max RAM, Loader (`Vanilla` / `Fabric` / `Quilt`) + version, Per-Instance Java runtime selector, custom JVM flags, Pre-launch / Wrapper / Post-exit console commands (`RunShellCommand`), JDWP Remote Debugger (`-agentlib:jdwp=...`) + port, verbose logging, embedded per-instance Game Console, and one-click jump into Modrinth/CurseForge Hub.
 
-### [PENDING] Phase D — Skin & Cape Changer
-- Quick skin switcher (upload local `.png`, URL, import by Minecraft username, Classic 4px vs Slim 3px arms, local Skin Wardrobe) + Mojang Skin Upload API.
-- Owned Capes viewer & one-click Equip/Unequip via Mojang Cape API + live interactive 3D player + cape preview (`SkinsView.qml`).
+### [DONE] Phase D — Skin & Cape Changer
+- **Skin & Cape Service (`src/auth/skin_cape_service.*`):**
+  - Local Skin Wardrobe (`%APPDATA%/BlazeLauncher/skins_library/`), import local `.png`, import any Java player's skin via Mojang UUID + SessionServer API, Classic (4px) vs Slim (3px) arm variant selector, and Mojang `multipart/form-data` skin uploader (`POST /minecraft/profile/skins`).
+  - Owned Capes viewer & one-click Equip/Unequip (`PUT`/`DELETE /minecraft/profile/capes/active`).
+- **Interactive 360-Degree 3D Preview (`src/ui/hero_scene_3d.*`, `qml/components/SkinsView.qml`):**
+  - Mouse-drag 360-degree rotation (`Front` / `Back (Cape)` buttons), Slim 3px vs Classic 4px arm geometry, and real 64x32 Cape PNG texture rendering.
 
 ### [PENDING] Phase E — Quick Server Creator, Manager & Interactive Server Console
 - Writable `stdin` pipe support in `ProcessRunner`.
