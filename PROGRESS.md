@@ -41,10 +41,14 @@ C:\Qt\6.8.3\mingw_64\bin\qmllint.exe -I build qml/Main.qml
   - `--launch <instance_id>` CLI startup flag handled in `src/main.cpp` & `BlazeBackend::launchFromCli`.
   - Instance duplication (`Copy...`) and non-launching verification (`Prepare again`).
 
-### [PENDING] Phase B — Complete Microsoft Login (PKCE + Device Code), Fabric/Quilt Loaders, Modrinth & CurseForge Integration
-- OAuth2 PKCE Browser Loopback (`http://127.0.0.1:<port>`) + Device Code Flow, game ownership check, full skins & capes profile fetch.
-- Native Fabric (`meta.fabricmc.net/v2`) & Quilt (`meta.quiltmc.org/v3`) loader installer & profile merger.
-- Built-in **Modrinth API v2** & **CurseForge Core API v1** browser (`ModsBrowserView.qml`) for Mods, Modpacks (`.mrpack` & CF `.zip`), Resource Packs, and Shader Packs, plus modpack selection inside `NewInstanceModal.qml`.
+### [DONE] Phase B — Complete Microsoft Login (PKCE + Device Code), Fabric/Quilt Loaders, Modrinth & CurseForge Integration
+- **OAuth2 PKCE + Device Code Auth (`src/auth/microsoft_auth.*`, `src/core/crypto.*`):**
+  - Pure C++ SHA-256 + Base64URL PKCE generator & Winsock2 `http://localhost:<port>` loopback listener (`LoginWithBrowserPkce`) alongside Device Code Flow, plus full Minecraft profile, skin, and owned capes (`capes[]`) persistence.
+- **Mod Loaders (`src/mojang/loader_installer.*`):**
+  - Automatic **Fabric** (`meta.fabricmc.net/v2`) and **Quilt** (`meta.quiltmc.org/v3`) profile resolution, Maven library prepending, and `mainClass`/argument merging during launch.
+- **Modrinth v2 & CurseForge v1 Hub (`src/mods/mod_platform.*`, `qml/components/ModsBrowserView.qml`):**
+  - Search & one-click install for Mods, Modpacks, Resource Packs, and Shader Packs across Modrinth (zero API key) and CurseForge (`cf_api_key` in Settings).
+  - Parallel 8-thread `.mrpack` (`modrinth.index.json`) and CurseForge `.zip` (`manifest.json`) modpack installer + local archive importer in `ModsBrowserView.qml` and `NewInstanceModal.qml`.
 
 ### [PENDING] Phase C — Comprehensive Instance Settings, Content Manager, Debugging & Instance Export
 - Enable/disable mods (`.jar` <-> `.jar.disabled`), delete/import mods, resource packs, and shader packs per instance.

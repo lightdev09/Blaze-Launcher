@@ -188,14 +188,30 @@ Popup {
                     font.letterSpacing: 1.0
                 }
 
-                TactileButton {
+                RowLayout {
                     visible: !blaze.authInProgress
                     Layout.fillWidth: true
-                    text: "Sign In with Microsoft"
-                    variant: "emerald"
-                    pixelFont: true
-                    implicitHeight: 38
-                    onClicked: blaze.startMicrosoftLogin()
+                    spacing: 8
+
+                    TactileButton {
+                        Layout.fillWidth: true
+                        text: "Browser Sign-In (PKCE)"
+                        variant: "emerald"
+                        pixelFont: true
+                        fontSize: 11
+                        implicitHeight: 38
+                        onClicked: blaze.startMicrosoftBrowserLogin()
+                    }
+
+                    TactileButton {
+                        Layout.fillWidth: true
+                        text: "Device Code Sign-In"
+                        variant: "primary"
+                        pixelFont: true
+                        fontSize: 11
+                        implicitHeight: 38
+                        onClicked: blaze.startMicrosoftLogin()
+                    }
                 }
 
                 ColumnLayout {

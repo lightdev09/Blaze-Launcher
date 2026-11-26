@@ -12,6 +12,7 @@ namespace blaze::instances {
 
 struct LauncherConfig {
     std::string ms_client_id;
+    std::string cf_api_key;
     int default_ram_mb = 4096;
     std::string custom_java_path;
     bool show_snapshots = false;
@@ -22,8 +23,17 @@ struct Instance {
     std::string name;
     std::string mc_version;
     std::string loader = "Vanilla";
+    std::string loader_version;
+    int min_ram_mb = 512;
     int ram_mb = 4096;
+    std::string java_path_override;
     std::string extra_jvm_args;
+    std::string pre_launch_cmd;
+    std::string wrapper_cmd;
+    std::string post_exit_cmd;
+    bool enable_jdwp_debug = false;
+    int jdwp_port = 5005;
+    bool verbose_logging = false;
     std::string last_played;
     std::string badge = "MC";
 };
@@ -54,7 +64,11 @@ public:
     Instance* FindById(const std::string& id);
     const Instance* FindById(const std::string& id) const;
 
-    Instance& CreateInstance(const std::string& name, const std::string& mc_version, int ram_mb);
+    Instance& CreateInstance(const std::string& name,
+                             const std::string& mc_version,
+                             int ram_mb,
+                             const std::string& loader = "Vanilla",
+                             const std::string& loader_version = "");
     Instance* DuplicateInstance(const std::string& id);
     bool SetInstanceVersion(const std::string& id, const std::string& mc_version);
     bool DeleteInstance(const std::string& id);

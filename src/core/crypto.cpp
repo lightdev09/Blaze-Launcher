@@ -4,6 +4,7 @@
 #include <cstring>
 #include <fstream>
 #include <iomanip>
+#include <random>
 #include <sstream>
 
 #ifdef _WIN32
@@ -17,6 +18,10 @@ namespace {
 
 inline uint32_t RotL(uint32_t v, unsigned int n) {
     return (v << n) | (v >> (32U - n));
+}
+
+inline uint32_t RotR(uint32_t v, unsigned int n) {
+    return (v >> n) | (v << (32U - n));
 }
 
 struct Sha1State {
@@ -218,6 +223,80 @@ std::optional<std::string> Sha1FileHex(const std::filesystem::path& path) {
     return st.FinalHex();
 }
 
+std::array<uint8_t, 32> Sha256Bytes(const std::string& data) {
+    static constexpr uint32_t kK[64] = {
+        0x428a2f98U, 0x71374491U, 0xb5c0fbcfU, 0xe9b5dba5U, 0x3956c25bU, 0x59f111f1U, 0x923f82a4U, 0xab1c5ed5U,
+        0xd807aa98U, 0x12835b01U, 0x243185beU, 0x550c7dc3U, 0x72be5d74U, 0x80deb1feU, 0x9bdc06a7U, 0xc19bf174U,
+        0xe49b69c1U, 0xefbe4786U, 0x0fc19dc6U, 0x240ca1ccU, 0x2de92c6fU, 0x4a7484aaU, 0x5cb0a9dcU, 0x76f988daU,
+        0x983e5152U, 0xa831c66dU, 0xb00327c8U, 0xbf597fc7U, 0xc6e00bf3U, 0xd5a79147U, 0x06ca6351U, 0x14292967U,
+        0x27b70a85U, 0x2e1b2138U, 0x4d2c6dfcU, 0x53380d13U, 0x650a7354U, 0x766a0abbU, 0x81c2c92eU, 0x92722c85U,
+        0xa2bfe8a1U, 0xa81a664bU, 0xc24b8b70U, 0xc76c51a3U, 0xd192e819U, 0xd6990624U, 0xf40e3585U, 0x106aa070U,
+        0x19a4c116U, 0x1e376c08U, 0x2748774cU, 0x34b0bcb5U, 0x391c0cb3U, 0x4ed8aa4aU, 0x5b9cca4fU, 0x682e6ff3U,
+        0x748f82eeU, 0x78a5636fU, 0x84c87814U, 0x8cc70208U, 0x90befffaU, 0xa4506cebU, 0xbef9a3f7U, 0xc67178f2U
+    };
+
+    uint32_t h[8] = {
+        0x6a09e667U, 0xbb67ae85U, 0x3c6ef372U, 0xa54ff53aU,
+        0x510e527fU, 0x9b05688cU, 0x1f83d9abU, 0x5be0cd19U
+    };
+
+    std::vector<uint8_t> msg(data.begin(), data.end());
+    uint64_t bit_len = static_cast<uint64_t>(msg.size()) * 8ULL;
+    msg.push_back(0x80);
+    while ((msg.size() % 64) != 56) msg.push_back(0x00);
+    for (int i = 7; i >= 0; --i) {
+        msg.push_back(static_cast<uint8_t>((bit_len >> (i * 8)) & 0xFF));
+    }
+
+    for (size_t offset = 0; offset < msg.size(); offset += 64) {
+        uint32_t w[64]{};
+        for (int i = 0; i < 16; ++i) {
+            w[i] = (static_cast<uint32_t>(msg[offset + i * 4]) << 24) |
+                   (static_cast<uint32_t>(msg[offset + i * 4 + 1]) << 16) |
+                   (static_cast<uint32_t>(msg[offset + i * 4 + 2]) << 8) |
+                   static_cast<uint32_t>(msg[offset + i * 4 + 3]);
+        }
+        for (int i = 16; i < 64; ++i) {
+            uint32_t s0 = RotR(w[i - 15], 7) ^ RotR(w[i - 15], 18) ^ (w[i - 15] >> 3);
+            uint32_t s1 = RotR(w[i - 2], 17) ^ RotR(w[i - 2], 19) ^ (w[i - 2] >> 10);
+            w[i] = w[i - 16] + s0 + w[i - 7] + s1;
+        }
+
+        uint32_t a = h[0], b = h[1], c = h[2], d = h[3];
+        uint32_t e = h[4], f = h[5], g = h[6], hh = h[7];
+
+        for (int i = 0; i < 64; ++i) {
+            uint32_t S1 = RotR(e, 6) ^ RotR(e, 11) ^ RotR(e, 25);
+            uint32_t ch = (e & f) ^ ((~e) & g);
+            uint32_t temp1 = hh + S1 + ch + kK[i] + w[i];
+            uint32_t S0 = RotR(a, 2) ^ RotR(a, 13) ^ RotR(a, 22);
+            uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
+            uint32_t temp2 = S0 + maj;
+
+            hh = g;
+            g = f;
+            f = e;
+            e = d + temp1;
+            d = c;
+            c = b;
+            b = a;
+            a = temp1 + temp2;
+        }
+
+        h[0] += a; h[1] += b; h[2] += c; h[3] += d;
+        h[4] += e; h[5] += f; h[6] += g; h[7] += hh;
+    }
+
+    std::array<uint8_t, 32> out{};
+    for (int i = 0; i < 8; ++i) {
+        out[i * 4 + 0] = static_cast<uint8_t>((h[i] >> 24) & 0xFF);
+        out[i * 4 + 1] = static_cast<uint8_t>((h[i] >> 16) & 0xFF);
+        out[i * 4 + 2] = static_cast<uint8_t>((h[i] >> 8) & 0xFF);
+        out[i * 4 + 3] = static_cast<uint8_t>(h[i] & 0xFF);
+    }
+    return out;
+}
+
 std::string OfflineMinecraftUuid(const std::string& username) {
     auto hash = Md5Bytes("OfflinePlayer:" + username);
     // RFC 4122 version 3 (MD5) & variant 1
@@ -257,6 +336,37 @@ std::string Base64Encode(const std::vector<uint8_t>& bytes) {
         out.push_back('=');
     }
     return out;
+}
+
+std::string Base64UrlEncode(const uint8_t* data, size_t len) {
+    std::vector<uint8_t> vec(data, data + len);
+    std::string b64 = Base64Encode(vec);
+    std::string out;
+    out.reserve(b64.size());
+    for (char c : b64) {
+        if (c == '+') out.push_back('-');
+        else if (c == '/') out.push_back('_');
+        else if (c != '=') out.push_back(c);
+    }
+    return out;
+}
+
+std::string GeneratePkceVerifier() {
+    std::array<uint8_t, 32> rnd{};
+    std::random_device rd;
+    for (size_t i = 0; i < rnd.size(); i += 4) {
+        uint32_t v = rd();
+        rnd[i + 0] = static_cast<uint8_t>(v & 0xFF);
+        rnd[i + 1] = static_cast<uint8_t>((v >> 8) & 0xFF);
+        rnd[i + 2] = static_cast<uint8_t>((v >> 16) & 0xFF);
+        rnd[i + 3] = static_cast<uint8_t>((v >> 24) & 0xFF);
+    }
+    return Base64UrlEncode(rnd.data(), rnd.size());
+}
+
+std::string ComputePkceChallenge(const std::string& verifier) {
+    auto digest = Sha256Bytes(verifier);
+    return Base64UrlEncode(digest.data(), digest.size());
 }
 
 std::optional<std::vector<uint8_t>> Base64Decode(const std::string& b64) {

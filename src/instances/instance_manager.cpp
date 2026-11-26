@@ -86,6 +86,7 @@ void InstanceManager::Load() {
             json cj;
             ifs >> cj;
             config_.ms_client_id = cj.value("ms_client_id", "");
+            config_.cf_api_key = cj.value("cf_api_key", "");
             config_.default_ram_mb = std::clamp(cj.value("default_ram_mb", 4096), 1024, 32768);
             config_.custom_java_path = cj.value("custom_java_path", "");
             config_.show_snapshots = cj.value("show_snapshots", false);
@@ -107,8 +108,17 @@ void InstanceManager::Load() {
                     inst.name = it.value("name", "Untitled");
                     inst.mc_version = it.value("mc_version", "1.21.4");
                     inst.loader = it.value("loader", "Vanilla");
+                    inst.loader_version = it.value("loader_version", "");
+                    inst.min_ram_mb = std::clamp(it.value("min_ram_mb", 512), 256, 32768);
                     inst.ram_mb = std::clamp(it.value("ram_mb", config_.default_ram_mb), 1024, 32768);
+                    inst.java_path_override = it.value("java_path_override", "");
                     inst.extra_jvm_args = it.value("extra_jvm_args", "");
+                    inst.pre_launch_cmd = it.value("pre_launch_cmd", "");
+                    inst.wrapper_cmd = it.value("wrapper_cmd", "");
+                    inst.post_exit_cmd = it.value("post_exit_cmd", "");
+                    inst.enable_jdwp_debug = it.value("enable_jdwp_debug", false);
+                    inst.jdwp_port = std::clamp(it.value("jdwp_port", 5005), 1024, 65535);
+                    inst.verbose_logging = it.value("verbose_logging", false);
                     inst.last_played = it.value("last_played", "Never played");
                     inst.badge = it.value("badge", MakeBadge(inst.name));
                     if (!inst.id.empty()) {
@@ -129,6 +139,7 @@ void InstanceManager::SaveConfig() const {
     paths::EnsureBaseDirs();
     json cj = {
         {"ms_client_id", config_.ms_client_id},
+        {"cf_api_key", config_.cf_api_key},
         {"default_ram_mb", config_.default_ram_mb},
         {"custom_java_path", config_.custom_java_path},
         {"show_snapshots", config_.show_snapshots}
@@ -146,8 +157,17 @@ void InstanceManager::Save() const {
             {"name", inst.name},
             {"mc_version", inst.mc_version},
             {"loader", inst.loader},
+            {"loader_version", inst.loader_version},
+            {"min_ram_mb", inst.min_ram_mb},
             {"ram_mb", inst.ram_mb},
+            {"java_path_override", inst.java_path_override},
             {"extra_jvm_args", inst.extra_jvm_args},
+            {"pre_launch_cmd", inst.pre_launch_cmd},
+            {"wrapper_cmd", inst.wrapper_cmd},
+            {"post_exit_cmd", inst.post_exit_cmd},
+            {"enable_jdwp_debug", inst.enable_jdwp_debug},
+            {"jdwp_port", inst.jdwp_port},
+            {"verbose_logging", inst.verbose_logging},
             {"last_played", inst.last_played},
             {"badge", inst.badge}
         });
@@ -192,7 +212,11 @@ const Instance* InstanceManager::FindById(const std::string& id) const {
     return nullptr;
 }
 
-Instance& InstanceManager::CreateInstance(const std::string& name, const std::string& mc_version, int ram_mb) {
+Instance& InstanceManager::CreateInstance(const std::string& name,
+                                          const std::string& mc_version,
+                                          int ram_mb,
+                                          const std::string& loader,
+                                          const std::string& loader_version) {
     std::string base = MakeSlugId(name);
     std::string id = base;
     int suffix = 2;
@@ -204,13 +228,17 @@ Instance& InstanceManager::CreateInstance(const std::string& name, const std::st
     inst.id = id;
     inst.name = name.empty() ? ("Minecraft " + mc_version) : name;
     inst.mc_version = mc_version;
-    inst.loader = "Vanilla";
+    inst.loader = loader.empty() ? "Vanilla" : loader;
+    inst.loader_version = loader_version;
     inst.ram_mb = std::clamp(ram_mb, 1024, 32768);
     inst.last_played = "Ready to play";
     inst.badge = MakeBadge(inst.name);
 
     std::error_code ec;
     std::filesystem::create_directories(InstanceGameDir(inst), ec);
+    std::filesystem::create_directories(InstanceGameDir(inst) / "mods", ec);
+    std::filesystem::create_directories(InstanceGameDir(inst) / "resourcepacks", ec);
+    std::filesystem::create_directories(InstanceGameDir(inst) / "shaderpacks", ec);
 
     instances_.push_back(std::move(inst));
     selected_id_ = instances_.back().id;
@@ -322,7 +350,8 @@ bool InstanceManager::BuildLaunchCommand(const Instance& inst,
                                          LaunchCommand& out_cmd,
                                          std::string& out_error,
                                          const std::string& quick_play_world) const {
-    auto selected_java = mojang::JavaFinder::SelectBest(runtimes, details.java_major_version, config_.custom_java_path);
+    std::string java_override = !inst.java_path_override.empty() ? inst.java_path_override : config_.custom_java_path;
+    auto selected_java = mojang::JavaFinder::SelectBest(runtimes, details.java_major_version, java_override);
     if (!selected_java) {
         out_error = "No Java installation found. Install Java " + std::to_string(details.java_major_version) + " or set a custom Java path in Settings.";
         return false;
@@ -392,10 +421,20 @@ bool InstanceManager::BuildLaunchCommand(const Instance& inst,
     out_cmd.game_dir = game_dir;
 
     // Memory & modern GC defaults
-    int xms = std::min(inst.ram_mb, 512);
+    int xms = std::clamp(inst.min_ram_mb, 256, inst.ram_mb);
     out_cmd.args.push_back("-Xms" + std::to_string(xms) + "M");
     out_cmd.args.push_back("-Xmx" + std::to_string(inst.ram_mb) + "M");
     out_cmd.args.push_back("-XX:+UseG1GC");
+
+    // Optional JDWP remote debugger & verbose diagnostics
+    if (inst.enable_jdwp_debug) {
+        out_cmd.args.push_back("-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=*:" +
+                               std::to_string(inst.jdwp_port));
+    }
+    if (inst.verbose_logging) {
+        out_cmd.args.push_back("-Dfabric.log.level=debug");
+        out_cmd.args.push_back("-Dfml.debugExit=true");
+    }
 
     // Optional custom user JVM flags
     if (!inst.extra_jvm_args.empty()) {

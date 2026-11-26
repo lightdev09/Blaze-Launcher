@@ -3,6 +3,7 @@
 #include "auth/microsoft_auth.h"
 #include "core/process.h"
 #include "instances/instance_manager.h"
+#include "mods/mod_platform.h"
 #include "mojang/java_finder.h"
 #include "mojang/version_manifest.h"
 #include "mojang/world_scanner.h"
@@ -53,10 +54,16 @@ class BlazeBackend : public QObject {
     Q_PROPERTY(QString authError READ authError NOTIFY authChanged)
 
     Q_PROPERTY(QString msClientId READ msClientId NOTIFY settingsChanged)
+    Q_PROPERTY(QString cfApiKey READ cfApiKey NOTIFY settingsChanged)
     Q_PROPERTY(int defaultRamMb READ defaultRamMb NOTIFY settingsChanged)
     Q_PROPERTY(QString customJavaPath READ customJavaPath NOTIFY settingsChanged)
     Q_PROPERTY(bool showSnapshots READ showSnapshots NOTIFY settingsChanged)
     Q_PROPERTY(QString settingsNotice READ settingsNotice NOTIFY settingsChanged)
+
+    Q_PROPERTY(QVariantList modSearchResults READ modSearchResults NOTIFY modsChanged)
+    Q_PROPERTY(bool modsBusy READ modsBusy NOTIFY modsChanged)
+    Q_PROPERTY(QString modsStatus READ modsStatus NOTIFY modsChanged)
+    Q_PROPERTY(QString modsError READ modsError NOTIFY modsChanged)
 
     Q_PROPERTY(QVariantList instances READ instances NOTIFY stateChanged)
     Q_PROPERTY(QVariantList worldGroups READ worldGroups NOTIFY worldsChanged)
@@ -103,10 +110,16 @@ public:
     QString authError() const { return auth_error_; }
 
     QString msClientId() const { return QString::fromStdString(instances_.Config().ms_client_id); }
+    QString cfApiKey() const { return QString::fromStdString(instances_.Config().cf_api_key); }
     int defaultRamMb() const { return instances_.Config().default_ram_mb; }
     QString customJavaPath() const { return QString::fromStdString(instances_.Config().custom_java_path); }
     bool showSnapshots() const { return instances_.Config().show_snapshots; }
     QString settingsNotice() const { return settings_notice_; }
+
+    QVariantList modSearchResults() const { return mod_search_results_; }
+    bool modsBusy() const { return mods_busy_; }
+    QString modsStatus() const { return mods_status_; }
+    QString modsError() const { return mods_error_; }
 
     QVariantList instances() const;
     QVariantList worldGroups() const;
@@ -125,6 +138,11 @@ public:
     Q_INVOKABLE void deleteWorld(const QString& instanceId, const QString& worldFolder);
     Q_INVOKABLE void stopOrCancel();
     Q_INVOKABLE void createInstance(const QString& name, const QString& mcVersion, int ramMb);
+    Q_INVOKABLE void createCustomInstance(const QString& name,
+                                          const QString& mcVersion,
+                                          const QString& loader,
+                                          int ramMb);
+    Q_INVOKABLE void setInstanceLoader(const QString& id, const QString& loader, const QString& loaderVersion);
     Q_INVOKABLE void duplicateInstance(const QString& id);
     Q_INVOKABLE void changeSelectedVersion(const QString& mcVersion);
     Q_INVOKABLE void prepareSelectedAgain();
@@ -133,6 +151,21 @@ public:
     Q_INVOKABLE void deleteInstance(const QString& id);
     Q_INVOKABLE void openInstanceFolder(const QString& id);
 
+    Q_INVOKABLE void searchMods(const QString& platform,
+                                const QString& query,
+                                const QString& projectType,
+                                const QString& mcVersion,
+                                const QString& loader);
+    Q_INVOKABLE void installProjectToSelected(const QString& platform,
+                                              const QString& projectId,
+                                              const QString& projectType,
+                                              const QString& title);
+    Q_INVOKABLE void installModpackFromHub(const QString& platform,
+                                           const QString& projectId,
+                                           const QString& mcVersionFilter);
+    Q_INVOKABLE void importModpackFile(const QString& fileUrlOrPath);
+
+    Q_INVOKABLE void startMicrosoftBrowserLogin();
     Q_INVOKABLE void startMicrosoftLogin();
     Q_INVOKABLE void cancelMicrosoftLogin();
     Q_INVOKABLE void addOfflineAccount(const QString& username);
@@ -140,7 +173,11 @@ public:
     Q_INVOKABLE void removeAccount(const QString& id);
     Q_INVOKABLE void copyToClipboard(const QString& text);
 
-    Q_INVOKABLE void saveSettings(const QString& clientId, int ramMb, const QString& customJava, bool showSnapshots);
+    Q_INVOKABLE void saveSettings(const QString& clientId,
+                                  const QString& cfApiKey,
+                                  int ramMb,
+                                  const QString& customJava,
+                                  bool showSnapshots);
     Q_INVOKABLE void rescanJava();
     Q_INVOKABLE void refreshVersions();
     Q_INVOKABLE void openDataDir();
@@ -153,6 +190,7 @@ signals:
     void stateChanged();
     void worldsChanged();
     void authChanged();
+    void modsChanged();
     void settingsChanged();
     void logsChanged();
     void requestAuthModal();
@@ -181,6 +219,7 @@ private:
     std::thread java_thread_;
     std::thread launch_thread_;
     std::thread auth_thread_;
+    std::thread mods_thread_;
 
     QString running_instance_id_;
     QString active_skin_path_;
@@ -203,6 +242,10 @@ private:
     QString auth_error_;
 
     QString settings_notice_;
+    QVariantList mod_search_results_;
+    bool mods_busy_ = false;
+    QString mods_status_;
+    QString mods_error_;
     QStringList logs_;
 };
 

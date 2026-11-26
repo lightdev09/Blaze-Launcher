@@ -85,7 +85,7 @@ HINTERNET SharedSession() {
 #else
         DWORD access_type = WINHTTP_ACCESS_TYPE_DEFAULT_PROXY;
 #endif
-        HINTERNET h = WinHttpOpen(L"BlazeLauncher/0.1 (Windows NT)",
+        HINTERNET h = WinHttpOpen(L"BlazeLauncher/0.2.0 (Windows NT; BlazeLauncher)",
                                   access_type,
                                   WINHTTP_NO_PROXY_NAME,
                                   WINHTTP_NO_PROXY_BYPASS,
@@ -236,6 +236,34 @@ Response Client::PostJson(const std::string& url,
 #endif
 }
 
+Response Client::PutJson(const std::string& url,
+                         const std::string& json_body,
+                         const std::map<std::string, std::string>& headers) {
+    auto all_headers = headers;
+    all_headers["Content-Type"] = "application/json";
+    all_headers["Accept"] = "application/json";
+#ifdef _WIN32
+    return PerformRequest(L"PUT", url, json_body, all_headers);
+#else
+    Response r;
+    r.error = "HTTP client not implemented on this platform yet";
+    return r;
+#endif
+}
+
+Response Client::Delete(const std::string& url,
+                        const std::map<std::string, std::string>& headers) {
+    auto all_headers = headers;
+    all_headers["Accept"] = "application/json";
+#ifdef _WIN32
+    return PerformRequest(L"DELETE", url, {}, all_headers);
+#else
+    Response r;
+    r.error = "HTTP client not implemented on this platform yet";
+    return r;
+#endif
+}
+
 Response Client::PostForm(const std::string& url,
                           const std::map<std::string, std::string>& form_fields,
                           const std::map<std::string, std::string>& headers) {
@@ -258,11 +286,47 @@ Response Client::PostForm(const std::string& url,
 #endif
 }
 
+Response Client::PostMultipart(const std::string& url,
+                               const std::map<std::string, std::string>& fields,
+                               const std::string& file_field_name,
+                               const std::string& file_name,
+                               const std::string& file_content_type,
+                               const std::vector<uint8_t>& file_bytes,
+                               const std::map<std::string, std::string>& headers) {
+    const std::string boundary = "----BlazeLauncherBoundary7MA4YWxkTrZu0gW";
+    std::string body;
+    for (const auto& [k, v] : fields) {
+        body += "--" + boundary + "\r\n";
+        body += "Content-Disposition: form-data; name=\"" + k + "\"\r\n\r\n";
+        body += v + "\r\n";
+    }
+    if (!file_field_name.empty()) {
+        body += "--" + boundary + "\r\n";
+        body += "Content-Disposition: form-data; name=\"" + file_field_name + "\"; filename=\"" + file_name + "\"\r\n";
+        body += "Content-Type: " + file_content_type + "\r\n\r\n";
+        body.append(reinterpret_cast<const char*>(file_bytes.data()), file_bytes.size());
+        body += "\r\n";
+    }
+    body += "--" + boundary + "--\r\n";
+
+    auto all_headers = headers;
+    all_headers["Content-Type"] = "multipart/form-data; boundary=" + boundary;
+    all_headers["Accept"] = "application/json";
+#ifdef _WIN32
+    return PerformRequest(L"POST", url, body, all_headers);
+#else
+    Response r;
+    r.error = "HTTP client not implemented on this platform yet";
+    return r;
+#endif
+}
+
 bool Client::DownloadFile(const std::string& url,
                           const std::filesystem::path& destination,
                           std::string& out_error,
                           ProgressCallback progress,
-                          const std::atomic<bool>* cancel_flag) {
+                          const std::atomic<bool>* cancel_flag,
+                          const std::map<std::string, std::string>& headers) {
 #ifdef _WIN32
     HINTERNET session = SharedSession();
     if (!session) {
@@ -294,7 +358,19 @@ bool Client::DownloadFile(const std::string& url,
         return false;
     }
 
-    if (!WinHttpSendRequest(req.h, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0)) {
+    std::wstring header_block;
+    for (const auto& [k, v] : headers) {
+        header_block += paths::Utf8ToWide(k + ": " + v + "\r\n");
+    }
+
+    if (!WinHttpSendRequest(
+            req.h,
+            header_block.empty() ? WINHTTP_NO_ADDITIONAL_HEADERS : header_block.c_str(),
+            header_block.empty() ? 0 : static_cast<DWORD>(header_block.size()),
+            WINHTTP_NO_REQUEST_DATA,
+            0,
+            0,
+            0)) {
         out_error = LastWinError("WinHttpSendRequest");
         return false;
     }

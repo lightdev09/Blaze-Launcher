@@ -5,9 +5,15 @@
 
 #include <nlohmann/json.hpp>
 
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#endif
+
 #include <algorithm>
 #include <chrono>
 #include <fstream>
+#include <sstream>
 #include <thread>
 
 namespace blaze::auth {
@@ -41,6 +47,41 @@ std::string StripDashes(const std::string& uuid) {
     return clean;
 }
 
+std::string UrlDecode(const std::string& s) {
+    std::string out;
+    out.reserve(s.size());
+    for (size_t i = 0; i < s.size(); ++i) {
+        if (s[i] == '+') {
+            out.push_back(' ');
+        } else if (s[i] == '%' && i + 2 < s.size()) {
+            char hex[3] = {s[i + 1], s[i + 2], '\0'};
+            char* end = nullptr;
+            long val = std::strtol(hex, &end, 16);
+            if (end == hex + 2) {
+                out.push_back(static_cast<char>(val));
+                i += 2;
+            } else {
+                out.push_back(s[i]);
+            }
+        } else {
+            out.push_back(s[i]);
+        }
+    }
+    return out;
+}
+
+std::string ExtractQueryParam(const std::string& query, const std::string& key) {
+    std::stringstream ss(query);
+    std::string kv;
+    while (std::getline(ss, kv, '&')) {
+        size_t eq = kv.find('=');
+        if (eq != std::string::npos && kv.substr(0, eq) == key) {
+            return UrlDecode(kv.substr(eq + 1));
+        }
+    }
+    return {};
+}
+
 std::string DecodeXstsError(uint64_t xerr) {
     switch (xerr) {
         case 2148916233ULL:
@@ -59,11 +100,191 @@ std::string DecodeXstsError(uint64_t xerr) {
 
 } // namespace
 
+bool MicrosoftAuth::LoginWithBrowserPkce(const std::string& client_id,
+                                         const std::atomic<bool>& cancel_flag,
+                                         OpenUrlCallback on_open_url,
+                                         StatusCallback on_status,
+                                         Account& out_account,
+                                         std::string& out_error) {
+    if (client_id.empty()) {
+        out_error = "No Microsoft Azure Client ID configured. Enter your Azure Client ID in Settings (with http://localhost redirect URI enabled) or add an Offline Profile.";
+        return false;
+    }
+
+#ifdef _WIN32
+    WSADATA wsa{};
+    if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) {
+        out_error = "Failed to initialize Winsock2 for OAuth loopback listener.";
+        return false;
+    }
+
+    SOCKET listen_sock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (listen_sock == INVALID_SOCKET) {
+        WSACleanup();
+        out_error = "Could not open local loopback socket for Microsoft OAuth callback.";
+        return false;
+    }
+
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port = 0; // Let Windows assign a free ephemeral port
+
+    if (bind(listen_sock, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == SOCKET_ERROR ||
+        listen(listen_sock, 1) == SOCKET_ERROR) {
+        closesocket(listen_sock);
+        WSACleanup();
+        out_error = "Could not bind local loopback port on 127.0.0.1.";
+        return false;
+    }
+
+    int addr_len = sizeof(addr);
+    getsockname(listen_sock, reinterpret_cast<sockaddr*>(&addr), &addr_len);
+    int port = ntohs(addr.sin_port);
+
+    const std::string redirect_uri = "http://localhost:" + std::to_string(port);
+    const std::string code_verifier = crypto::GeneratePkceVerifier();
+    const std::string code_challenge = crypto::ComputePkceChallenge(code_verifier);
+
+    std::string auth_url =
+        "https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize"
+        "?client_id=" + http::Client::UrlEncode(client_id) +
+        "&response_type=code"
+        "&redirect_uri=" + http::Client::UrlEncode(redirect_uri) +
+        "&response_mode=query"
+        "&scope=" + http::Client::UrlEncode("XboxLive.signin offline_access") +
+        "&code_challenge=" + http::Client::UrlEncode(code_challenge) +
+        "&code_challenge_method=S256"
+        "&prompt=select_account";
+
+    if (on_status) {
+        on_status("Browser opened. Complete Microsoft sign-in in your browser window...");
+    }
+    if (on_open_url) {
+        on_open_url(auth_url);
+    }
+
+    std::string auth_code;
+    std::string oauth_err;
+    const int64_t deadline = NowEpochSec() + 300;
+
+    while (NowEpochSec() < deadline) {
+        if (cancel_flag.load()) {
+            closesocket(listen_sock);
+            WSACleanup();
+            out_error = "Sign-in cancelled.";
+            return false;
+        }
+
+        fd_set rfds;
+        FD_ZERO(&rfds);
+        FD_SET(listen_sock, &rfds);
+        timeval tv{};
+        tv.tv_sec = 0;
+        tv.tv_usec = 150000; // 150 ms slice
+
+        int sel = select(0, &rfds, nullptr, nullptr, &tv);
+        if (sel <= 0) continue;
+
+        SOCKET client_sock = accept(listen_sock, nullptr, nullptr);
+        if (client_sock == INVALID_SOCKET) continue;
+
+        char buf[8192]{};
+        int received = recv(client_sock, buf, sizeof(buf) - 1, 0);
+        if (received > 0) {
+            std::string req(buf, static_cast<size_t>(received));
+            size_t first_line_end = req.find("\r\n");
+            std::string req_line = req.substr(0, first_line_end);
+            // Parse "GET /?code=... HTTP/1.1"
+            size_t qmark = req_line.find('?');
+            size_t sp_after = req_line.find(' ', qmark == std::string::npos ? 4 : qmark);
+            if (qmark != std::string::npos && sp_after != std::string::npos && sp_after > qmark) {
+                std::string query = req_line.substr(qmark + 1, sp_after - qmark - 1);
+                auth_code = ExtractQueryParam(query, "code");
+                oauth_err = ExtractQueryParam(query, "error_description");
+                if (oauth_err.empty()) oauth_err = ExtractQueryParam(query, "error");
+            }
+
+            const bool ok_page = !auth_code.empty();
+            std::string html = ok_page
+                ? "<html><head><title>Blaze Launcher</title></head>"
+                  "<body style='background:#0B0B11;color:#F4F4FC;font-family:Segoe UI,sans-serif;display:flex;align-items:center;justify-content:center;height:90vh;'>"
+                  "<div style='background:#12121C;border:1px solid #6945FF;padding:28px 36px;'>"
+                  "<h2 style='margin:0 0 8px 0;color:#9F87FF;'>Sign-in received</h2>"
+                  "<p style='margin:0;color:#A8A8C4;'>Return to Blaze Launcher. You can close this browser tab.</p>"
+                  "</div></body></html>"
+                : "<html><head><title>Blaze Launcher</title></head>"
+                  "<body style='background:#0B0B11;color:#FFD4D8;font-family:Segoe UI,sans-serif;padding:40px;'>"
+                  "<h2>Sign-in did not complete</h2><p>" + oauth_err + "</p></body></html>";
+
+            std::ostringstream http_resp;
+            http_resp << "HTTP/1.1 200 OK\r\n"
+                      << "Content-Type: text/html; charset=utf-8\r\n"
+                      << "Content-Length: " << html.size() << "\r\n"
+                      << "Connection: close\r\n\r\n"
+                      << html;
+            std::string raw_resp = http_resp.str();
+            send(client_sock, raw_resp.data(), static_cast<int>(raw_resp.size()), 0);
+        }
+        closesocket(client_sock);
+        if (!auth_code.empty() || !oauth_err.empty()) {
+            break;
+        }
+    }
+
+    closesocket(listen_sock);
+    WSACleanup();
+
+    if (!oauth_err.empty() && auth_code.empty()) {
+        out_error = "Microsoft OAuth error: " + oauth_err;
+        return false;
+    }
+    if (auth_code.empty()) {
+        out_error = "Browser sign-in timed out before completing redirect.";
+        return false;
+    }
+
+    if (on_status) on_status("Exchanging OAuth2 PKCE authorization code...");
+    auto tok_resp = http::Client::PostForm(
+        "https://login.microsoftonline.com/consumers/oauth2/v2.0/token",
+        {
+            {"client_id", client_id},
+            {"grant_type", "authorization_code"},
+            {"code", auth_code},
+            {"redirect_uri", redirect_uri},
+            {"code_verifier", code_verifier},
+            {"scope", "XboxLive.signin offline_access"}
+        });
+
+    if (!tok_resp.Ok()) {
+        out_error = "PKCE token exchange failed (HTTP " + std::to_string(tok_resp.status_code) + "): " + tok_resp.body;
+        return false;
+    }
+
+    try {
+        auto j = json::parse(tok_resp.body);
+        std::string ms_access = j.at("access_token").get<std::string>();
+        std::string ms_refresh = j.value("refresh_token", "");
+        return ExchangeTokensToMinecraft(ms_access, ms_refresh, std::move(on_status), out_account, out_error);
+    } catch (const std::exception& e) {
+        out_error = std::string("Invalid PKCE token JSON: ") + e.what();
+        return false;
+    }
+#else
+    (void)cancel_flag;
+    (void)on_open_url;
+    (void)on_status;
+    (void)out_account;
+    out_error = "PKCE loopback listener is currently implemented on Windows.";
+    return false;
+#endif
+}
+
 bool MicrosoftAuth::RequestDeviceCode(const std::string& client_id,
                                       DeviceCodeSession& out_session,
                                       std::string& out_error) {
     if (client_id.empty()) {
-        out_error = "No Microsoft Azure Client ID configured. Set it in Settings (see README for aka.ms/mce-reviewappid) or use a Dev Offline Profile.";
+        out_error = "No Microsoft Azure Client ID configured. Set your Azure Client ID in Settings or add an Offline Profile.";
         return false;
     }
 
@@ -176,7 +397,6 @@ bool MicrosoftAuth::EnsureFreshToken(const std::string& client_id,
                                      StatusCallback on_status,
                                      std::string& out_error) {
     if (!account.is_microsoft) return true;
-    // Still valid with at least 5 minutes left
     if (!account.mc_access_token.empty() && account.mc_expires_epoch > NowEpochSec() + 300) {
         return true;
     }
@@ -209,6 +429,73 @@ bool MicrosoftAuth::EnsureFreshToken(const std::string& client_id,
         out_error = std::string("Invalid refresh response: ") + e.what();
         return false;
     }
+}
+
+bool MicrosoftAuth::RefreshMinecraftProfile(Account& account, std::string& out_error) {
+    if (!account.is_microsoft || account.mc_access_token.empty()) {
+        out_error = "Sign in with a Microsoft account first.";
+        return false;
+    }
+
+    auto prof_resp = http::Client::Get(
+        "https://api.minecraftservices.com/minecraft/profile",
+        {{"Authorization", "Bearer " + account.mc_access_token}});
+
+    if (!prof_resp.Ok()) {
+        if (prof_resp.status_code == 404) {
+            out_error = "This Microsoft account does not own Minecraft: Java Edition (or has not set a profile name).";
+        } else {
+            out_error = "Failed to fetch Minecraft profile (HTTP " + std::to_string(prof_resp.status_code) + ").";
+        }
+        return false;
+    }
+
+    try {
+        auto j = json::parse(prof_resp.body);
+        std::string raw_id = j.at("id").get<std::string>();
+        account.id = StripDashes(raw_id);
+        account.uuid = FormatDashedUuid(raw_id);
+        account.username = j.at("name").get<std::string>();
+
+        account.skin_url.clear();
+        account.skin_slim = false;
+        if (j.contains("skins") && j["skins"].is_array()) {
+            for (const auto& s : j["skins"]) {
+                if (s.value("state", "") == "ACTIVE") {
+                    account.skin_url = s.value("url", "");
+                    account.skin_slim = (s.value("variant", "CLASSIC") == "SLIM");
+                    break;
+                }
+            }
+        }
+
+        account.capes.clear();
+        account.cape_url.clear();
+        account.active_cape_id.clear();
+        account.cached_cape_path.clear();
+        if (j.contains("capes") && j["capes"].is_array()) {
+            for (const auto& c : j["capes"]) {
+                CapeInfo ci;
+                ci.id = c.value("id", "");
+                ci.alias = c.value("alias", "Cape");
+                ci.url = c.value("url", "");
+                ci.state = c.value("state", "INACTIVE");
+                if (!ci.id.empty()) {
+                    if (ci.state == "ACTIVE") {
+                        account.active_cape_id = ci.id;
+                        account.cape_url = ci.url;
+                    }
+                    account.capes.push_back(std::move(ci));
+                }
+            }
+        }
+    } catch (const std::exception& e) {
+        out_error = std::string("Failed to parse Minecraft profile: ") + e.what();
+        return false;
+    }
+
+    CacheAccountSkin(account);
+    return true;
 }
 
 bool MicrosoftAuth::ExchangeTokensToMinecraft(const std::string& ms_access_token,
@@ -309,65 +596,36 @@ bool MicrosoftAuth::ExchangeTokensToMinecraft(const std::string& ms_access_token
         return false;
     }
 
-    // Step 5: Minecraft Profile & Game Ownership
-    if (on_status) on_status("Loading Minecraft profile...");
-    auto prof_resp = http::Client::Get(
-        "https://api.minecraftservices.com/minecraft/profile",
-        {{"Authorization", "Bearer " + mc_token}});
+    out_account.is_microsoft = true;
+    out_account.ms_refresh_token = ms_refresh_token;
+    out_account.mc_access_token = mc_token;
+    out_account.mc_expires_epoch = NowEpochSec() + expires_in;
+    out_account.xuid = xuid;
 
-    if (!prof_resp.Ok()) {
-        if (prof_resp.status_code == 404) {
-            out_error = "This Microsoft account does not own Minecraft: Java Edition (or has not set a profile name).";
-        } else {
-            out_error = "Failed to fetch Minecraft profile (HTTP " + std::to_string(prof_resp.status_code) + ").";
-        }
-        return false;
-    }
-
-    try {
-        auto j = json::parse(prof_resp.body);
-        std::string raw_id = j.at("id").get<std::string>();
-        out_account.id = StripDashes(raw_id);
-        out_account.uuid = FormatDashedUuid(raw_id);
-        out_account.username = j.at("name").get<std::string>();
-        out_account.is_microsoft = true;
-        out_account.ms_refresh_token = ms_refresh_token;
-        out_account.mc_access_token = mc_token;
-        out_account.mc_expires_epoch = NowEpochSec() + expires_in;
-        out_account.xuid = xuid;
-
-        if (j.contains("skins") && j["skins"].is_array()) {
-            for (const auto& s : j["skins"]) {
-                if (s.value("state", "") == "ACTIVE") {
-                    out_account.skin_url = s.value("url", "");
-                    out_account.skin_slim = (s.value("variant", "CLASSIC") == "SLIM");
-                    break;
-                }
-            }
-        }
-        if (j.contains("capes") && j["capes"].is_array()) {
-            for (const auto& c : j["capes"]) {
-                if (c.value("state", "") == "ACTIVE") {
-                    out_account.cape_url = c.value("url", "");
-                    break;
-                }
-            }
-        }
-    } catch (const std::exception& e) {
-        out_error = std::string("Failed to parse Minecraft profile: ") + e.what();
-        return false;
-    }
-
-    CacheAccountSkin(out_account);
-    return true;
+    if (on_status) on_status("Loading Minecraft profile, skins, and capes...");
+    return RefreshMinecraftProfile(out_account, out_error);
 }
 
 void MicrosoftAuth::CacheAccountSkin(Account& account) {
-    if (account.skin_url.empty()) return;
-    auto dest = paths::SkinsCacheDir() / (account.id + ".png");
-    std::string err;
-    if (http::Client::DownloadFile(account.skin_url, dest, err)) {
-        account.cached_skin_path = dest.string();
+    if (!account.skin_url.empty()) {
+        auto dest = paths::SkinsCacheDir() / (account.id + ".png");
+        std::string err;
+        if (http::Client::DownloadFile(account.skin_url, dest, err)) {
+            account.cached_skin_path = dest.string();
+        }
+    }
+
+    for (auto& cape : account.capes) {
+        if (cape.url.empty()) continue;
+        std::string safe_id = StripDashes(cape.id);
+        auto cdest = paths::SkinsCacheDir() / ("cape_" + safe_id + ".png");
+        std::string err;
+        if (std::filesystem::exists(cdest) || http::Client::DownloadFile(cape.url, cdest, err)) {
+            cape.cached_path = cdest.string();
+            if (cape.id == account.active_cape_id || cape.state == "ACTIVE") {
+                account.cached_cape_path = cdest.string();
+            }
+        }
     }
 }
 
@@ -414,8 +672,21 @@ void AccountStore::Load() {
                 acc.xuid = a.value("xuid", "");
                 acc.skin_url = a.value("skin_url", "");
                 acc.cape_url = a.value("cape_url", "");
+                acc.active_cape_id = a.value("active_cape_id", "");
                 acc.skin_slim = a.value("skin_slim", false);
                 acc.cached_skin_path = a.value("cached_skin_path", "");
+                acc.cached_cape_path = a.value("cached_cape_path", "");
+                if (a.contains("capes") && a["capes"].is_array()) {
+                    for (const auto& cj : a["capes"]) {
+                        CapeInfo ci;
+                        ci.id = cj.value("id", "");
+                        ci.alias = cj.value("alias", "Cape");
+                        ci.url = cj.value("url", "");
+                        ci.state = cj.value("state", "INACTIVE");
+                        ci.cached_path = cj.value("cached_path", "");
+                        if (!ci.id.empty()) acc.capes.push_back(std::move(ci));
+                    }
+                }
                 if (!acc.id.empty() && !acc.username.empty()) {
                     accounts_.push_back(std::move(acc));
                 }
@@ -433,6 +704,17 @@ void AccountStore::Save() const {
     paths::EnsureBaseDirs();
     json arr = json::array();
     for (const auto& acc : accounts_) {
+        json capes_arr = json::array();
+        for (const auto& c : acc.capes) {
+            capes_arr.push_back({
+                {"id", c.id},
+                {"alias", c.alias},
+                {"url", c.url},
+                {"state", c.state},
+                {"cached_path", c.cached_path}
+            });
+        }
+
         arr.push_back({
             {"id", acc.id},
             {"username", acc.username},
@@ -444,8 +726,11 @@ void AccountStore::Save() const {
             {"xuid", acc.xuid},
             {"skin_url", acc.skin_url},
             {"cape_url", acc.cape_url},
+            {"active_cape_id", acc.active_cape_id},
             {"skin_slim", acc.skin_slim},
-            {"cached_skin_path", acc.cached_skin_path}
+            {"cached_skin_path", acc.cached_skin_path},
+            {"cached_cape_path", acc.cached_cape_path},
+            {"capes", capes_arr}
         });
     }
 

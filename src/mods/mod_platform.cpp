@@ -1,0 +1,724 @@
+#include "mods/mod_platform.h"
+#include "core/crypto.h"
+#include "core/http_client.h"
+#include "core/paths.h"
+
+#include <miniz.h>
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <cctype>
+#include <mutex>
+#include <thread>
+
+namespace blaze::mods {
+
+namespace {
+
+using json = nlohmann::json;
+
+std::string Lower(std::string s) {
+    for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+
+int CurseForgeClassId(const std::string& project_type) {
+    std::string t = Lower(project_type);
+    if (t == "modpack") return 4471;
+    if (t == "resourcepack") return 12;
+    if (t == "shader") return 6552;
+    return 6; // Mods
+}
+
+int CurseForgeLoaderType(const std::string& loader) {
+    std::string l = Lower(loader);
+    if (l == "forge") return 1;
+    if (l == "fabric") return 4;
+    if (l == "quilt") return 5;
+    if (l == "neoforge") return 6;
+    return 0; // Any
+}
+
+std::filesystem::path SubfolderForProjectType(const std::filesystem::path& game_dir, const std::string& project_type) {
+    std::string t = Lower(project_type);
+    if (t == "resourcepack") return game_dir / "resourcepacks";
+    if (t == "shader") return game_dir / "shaderpacks";
+    return game_dir / "mods";
+}
+
+// Read a single entry from an open miniz archive into a std::string
+bool ReadZipEntryText(mz_zip_archive& zip, const char* entry_name, std::string& out_text) {
+    int idx = mz_zip_reader_locate_file(&zip, entry_name, nullptr, 0);
+    if (idx < 0) return false;
+    size_t sz = 0;
+    void* ptr = mz_zip_reader_extract_to_heap(&zip, static_cast<mz_uint>(idx), &sz, 0);
+    if (!ptr) return false;
+    out_text.assign(static_cast<const char*>(ptr), sz);
+    mz_free(ptr);
+    return true;
+}
+
+// Extract entries starting with `prefix` (e.g. "overrides/") into `dest_dir` with prefix stripped
+bool ExtractZipPrefix(mz_zip_archive& zip,
+                      const std::string& prefix,
+                      const std::filesystem::path& dest_dir,
+                      std::string& out_error) {
+    std::error_code ec;
+    std::filesystem::create_directories(dest_dir, ec);
+    const auto canonical_dest = std::filesystem::weakly_canonical(dest_dir, ec);
+
+    mz_uint num_files = mz_zip_reader_get_num_files(&zip);
+    for (mz_uint i = 0; i < num_files; ++i) {
+        mz_zip_archive_file_stat stat{};
+        if (!mz_zip_reader_file_stat(&zip, i, &stat)) continue;
+
+        std::string entry(stat.m_filename);
+        std::replace(entry.begin(), entry.end(), '\\', '/');
+        if (entry.rfind(prefix, 0) != 0) continue;
+
+        std::string rel = entry.substr(prefix.size());
+        while (!rel.empty() && rel.front() == '/') rel.erase(rel.begin());
+        if (rel.empty() || rel.find("..") != std::string::npos) continue;
+
+        auto target = std::filesystem::weakly_canonical(dest_dir / rel, ec);
+        if (target.string().rfind(canonical_dest.string(), 0) != 0) continue;
+
+        if (mz_zip_reader_is_file_a_directory(&zip, i)) {
+            std::filesystem::create_directories(target, ec);
+            continue;
+        }
+        std::filesystem::create_directories(target.parent_path(), ec);
+        if (!mz_zip_reader_extract_to_file(&zip, i, target.string().c_str(), 0)) {
+            out_error = "Failed to extract modpack override file: " + rel;
+            return false;
+        }
+    }
+    return true;
+}
+
+struct PackDownloadTask {
+    std::string url;
+    std::string sha1;
+    std::filesystem::path dest;
+    std::map<std::string, std::string> headers;
+};
+
+bool DownloadTasksParallel(const std::vector<PackDownloadTask>& tasks,
+                           ModProgressCallback on_progress,
+                           const std::atomic<bool>& cancel_flag,
+                           int base_pct,
+                           int span_pct,
+                           std::string& out_error) {
+    if (tasks.empty()) return true;
+
+    std::atomic<size_t> next_idx{0};
+    std::atomic<size_t> done_cnt{0};
+    std::atomic<bool> failed{false};
+    std::mutex err_mtx;
+    std::string first_err;
+
+    const size_t total = tasks.size();
+    const size_t num_threads = std::min<size_t>(8, total);
+    std::vector<std::thread> workers;
+    workers.reserve(num_threads);
+
+    for (size_t t = 0; t < num_threads; ++t) {
+        workers.emplace_back([&]() {
+            while (!failed.load() && !cancel_flag.load()) {
+                size_t i = next_idx.fetch_add(1);
+                if (i >= total) break;
+
+                const auto& item = tasks[i];
+                std::error_code ec;
+                bool already_ok = false;
+                if (!item.sha1.empty() && std::filesystem::exists(item.dest, ec)) {
+                    auto h = crypto::Sha1FileHex(item.dest);
+                    if (h && Lower(*h) == Lower(item.sha1)) {
+                        already_ok = true;
+                    }
+                }
+
+                if (!already_ok) {
+                    std::string dl_err;
+                    if (!http::Client::DownloadFile(item.url, item.dest, dl_err, nullptr, &cancel_flag, item.headers)) {
+                        failed.store(true);
+                        std::lock_guard<std::mutex> lk(err_mtx);
+                        if (first_err.empty()) first_err = dl_err;
+                        break;
+                    }
+                }
+
+                size_t finished = done_cnt.fetch_add(1) + 1;
+                if (on_progress) {
+                    int pct = base_pct + static_cast<int>((static_cast<double>(finished) / static_cast<double>(total)) * span_pct);
+                    on_progress("Downloading modpack files (" + std::to_string(finished) + "/" + std::to_string(total) + ")...", pct);
+                }
+            }
+        });
+    }
+
+    for (auto& w : workers) {
+        if (w.joinable()) w.join();
+    }
+
+    if (cancel_flag.load()) {
+        out_error = "Modpack installation cancelled.";
+        return false;
+    }
+    if (failed.load()) {
+        out_error = first_err.empty() ? "Failed to download one or more modpack files." : first_err;
+        return false;
+    }
+    return true;
+}
+
+bool SelectModrinthVersionFile(const std::string& project_id,
+                               const std::string& project_type,
+                               const std::string& mc_version,
+                               const std::string& loader,
+                               std::string& out_url,
+                               std::string& out_filename,
+                               std::string& out_error) {
+    auto fetch_versions = [&](bool filter_ver, bool filter_loader) -> http::Response {
+        std::string url = "https://api.modrinth.com/v2/project/" + http::Client::UrlEncode(project_id) + "/version?";
+        bool has_q = false;
+        if (filter_ver && !mc_version.empty() && mc_version != "-" && mc_version != "Any") {
+            json v_arr = json::array({mc_version});
+            url += "game_versions=" + http::Client::UrlEncode(v_arr.dump());
+            has_q = true;
+        }
+        std::string l = Lower(loader);
+        std::string pt = Lower(project_type);
+        if (filter_loader && (pt == "mod" || pt == "modpack") &&
+            !l.empty() && l != "vanilla" && l != "any") {
+            json l_arr = json::array({l});
+            if (has_q) url += "&";
+            url += "loaders=" + http::Client::UrlEncode(l_arr.dump());
+        }
+        return http::Client::Get(url);
+    };
+
+    auto resp = fetch_versions(true, true);
+    json arr = json::array();
+    if (resp.Ok()) {
+        try { arr = json::parse(resp.body); } catch (...) {}
+    }
+    // Fallback if strict loader+version had 0 builds (e.g. resourcepack/shader or compatible minor release)
+    if (!arr.is_array() || arr.empty()) {
+        resp = fetch_versions(true, false);
+        if (resp.Ok()) {
+            try { arr = json::parse(resp.body); } catch (...) {}
+        }
+    }
+    if ((!arr.is_array() || arr.empty()) && (Lower(project_type) == "resourcepack" || Lower(project_type) == "shader")) {
+        resp = fetch_versions(false, false);
+        if (resp.Ok()) {
+            try { arr = json::parse(resp.body); } catch (...) {}
+        }
+    }
+
+    if (!arr.is_array() || arr.empty()) {
+        out_error = "No compatible Modrinth release found for Minecraft " + mc_version +
+                    (Lower(project_type) == "mod" ? (" (" + loader + "). Make sure the instance uses Fabric/Quilt for mods!") : ".");
+        return false;
+    }
+
+    const auto& ver = arr[0];
+    if (!ver.contains("files") || !ver["files"].is_array() || ver["files"].empty()) {
+        out_error = "Modrinth version entry contains no downloadable files.";
+        return false;
+    }
+
+    const json* chosen = &ver["files"][0];
+    for (const auto& f : ver["files"]) {
+        if (f.value("primary", false)) {
+            chosen = &f;
+            break;
+        }
+    }
+
+    out_url = chosen->value("url", "");
+    out_filename = chosen->value("filename", "");
+    if (out_url.empty() || out_filename.empty()) {
+        out_error = "Modrinth file entry missing download URL.";
+        return false;
+    }
+    return true;
+}
+
+std::string BuildForgeCdnFallbackUrl(int file_id, const std::string& file_name) {
+    if (file_id <= 0 || file_name.empty()) return {};
+    std::string id_str = std::to_string(file_id);
+    if (id_str.size() < 4) return {};
+    std::string part1 = id_str.substr(0, 4);
+    std::string part2 = id_str.substr(4);
+    while (part2.size() > 1 && part2.front() == '0') part2.erase(part2.begin());
+    return "https://edge.forgecdn.net/files/" + part1 + "/" + part2 + "/" + http::Client::UrlEncode(file_name);
+}
+
+bool SelectCurseForgeFile(const std::string& project_id,
+                          const std::string& project_type,
+                          const std::string& mc_version,
+                          const std::string& loader,
+                          const std::string& cf_api_key,
+                          std::string& out_url,
+                          std::string& out_filename,
+                          std::string& out_error) {
+    if (cf_api_key.empty()) {
+        out_error = "CurseForge requires an API key. Paste your CurseForge Eternal API key in Settings, or switch platform to Modrinth.";
+        return false;
+    }
+
+    std::string url = "https://api.curseforge.com/v1/mods/" + http::Client::UrlEncode(project_id) + "/files?pageSize=20";
+    if (!mc_version.empty() && mc_version != "-" && mc_version != "Any") {
+        url += "&gameVersion=" + http::Client::UrlEncode(mc_version);
+    }
+    int lt = (Lower(project_type) == "mod" || Lower(project_type) == "modpack") ? CurseForgeLoaderType(loader) : 0;
+    if (lt > 0) {
+        url += "&modLoaderType=" + std::to_string(lt);
+    }
+
+    auto resp = http::Client::Get(url, {{"x-api-key", cf_api_key}, {"Accept", "application/json"}});
+    if (!resp.Ok()) {
+        out_error = "CurseForge files request failed (HTTP " + std::to_string(resp.status_code) + ").";
+        return false;
+    }
+
+    try {
+        auto j = json::parse(resp.body);
+        if (!j.contains("data") || !j["data"].is_array() || j["data"].empty()) {
+            out_error = "No compatible CurseForge files found for Minecraft " + mc_version + ".";
+            return false;
+        }
+        const auto& f = j["data"][0];
+        int fid = f.value("id", 0);
+        out_filename = f.value("fileName", "");
+        out_url = f["downloadUrl"].is_string() ? f["downloadUrl"].get<std::string>() : "";
+        if (out_url.empty()) {
+            out_url = BuildForgeCdnFallbackUrl(fid, out_filename);
+        }
+        if (out_url.empty() || out_filename.empty()) {
+            out_error = "This CurseForge project disallows third-party launcher downloads.";
+            return false;
+        }
+        return true;
+    } catch (const std::exception& e) {
+        out_error = std::string("Invalid CurseForge file JSON: ") + e.what();
+        return false;
+    }
+}
+
+} // namespace
+
+bool ModPlatform::SearchProjects(const std::string& platform,
+                                 const std::string& query,
+                                 const std::string& project_type,
+                                 const std::string& mc_version,
+                                 const std::string& loader,
+                                 const std::string& cf_api_key,
+                                 std::vector<ModSearchHit>& out_hits,
+                                 std::string& out_error) {
+    out_hits.clear();
+    std::string plat = Lower(platform);
+    std::string pt = Lower(project_type);
+    if (pt.empty()) pt = "mod";
+
+    if (plat == "curseforge") {
+        if (cf_api_key.empty()) {
+            out_error = "Enter a CurseForge Eternal API key in Settings -> CurseForge API Key to browse CurseForge, or use Modrinth (no key needed).";
+            return false;
+        }
+
+        std::string url = "https://api.curseforge.com/v1/mods/search?gameId=432"
+                          "&classId=" + std::to_string(CurseForgeClassId(pt)) +
+                          "&sortField=2&sortOrder=desc&pageSize=24"
+                          "&searchFilter=" + http::Client::UrlEncode(query);
+        if (!mc_version.empty() && mc_version != "-" && mc_version != "Any") {
+            url += "&gameVersion=" + http::Client::UrlEncode(mc_version);
+        }
+        int lt = (pt == "mod" || pt == "modpack") ? CurseForgeLoaderType(loader) : 0;
+        if (lt > 0) {
+            url += "&modLoaderType=" + std::to_string(lt);
+        }
+
+        auto resp = http::Client::Get(url, {{"x-api-key", cf_api_key}, {"Accept", "application/json"}});
+        if (!resp.Ok()) {
+            out_error = resp.error.empty()
+                            ? ("CurseForge search failed (HTTP " + std::to_string(resp.status_code) + "). Check your API key in Settings.")
+                            : resp.error;
+            return false;
+        }
+
+        try {
+            auto j = json::parse(resp.body);
+            if (j.contains("data") && j["data"].is_array()) {
+                for (const auto& m : j["data"]) {
+                    ModSearchHit hit;
+                    hit.platform = "curseforge";
+                    hit.project_id = std::to_string(m.value("id", 0));
+                    hit.slug = m.value("slug", "");
+                    hit.title = m.value("name", "Untitled");
+                    hit.summary = m.value("summary", "");
+                    hit.project_type = pt;
+                    hit.downloads = static_cast<uint64_t>(m.value("downloadCount", 0.0));
+                    if (m.contains("authors") && m["authors"].is_array() && !m["authors"].empty()) {
+                        hit.author = m["authors"][0].value("name", "");
+                    }
+                    if (m.contains("logo") && m["logo"].is_object() && m["logo"]["thumbnailUrl"].is_string()) {
+                        hit.icon_url = m["logo"]["thumbnailUrl"].get<std::string>();
+                    }
+                    out_hits.push_back(std::move(hit));
+                }
+            }
+            return true;
+        } catch (const std::exception& e) {
+            out_error = std::string("Failed to parse CurseForge search JSON: ") + e.what();
+            return false;
+        }
+    }
+
+    // Default: Modrinth API v2
+    json facets = json::array();
+    facets.push_back(json::array({"project_type:" + pt}));
+    if (!mc_version.empty() && mc_version != "-" && mc_version != "Any") {
+        facets.push_back(json::array({"versions:" + mc_version}));
+    }
+    std::string l = Lower(loader);
+    if ((pt == "mod" || pt == "modpack") && !l.empty() && l != "vanilla" && l != "any") {
+        facets.push_back(json::array({"categories:" + l}));
+    }
+
+    std::string url = "https://api.modrinth.com/v2/search?limit=24&index=relevance"
+                      "&query=" + http::Client::UrlEncode(query) +
+                      "&facets=" + http::Client::UrlEncode(facets.dump());
+
+    auto resp = http::Client::Get(url);
+    if (!resp.Ok()) {
+        out_error = resp.error.empty()
+                        ? ("Modrinth search failed (HTTP " + std::to_string(resp.status_code) + ")")
+                        : resp.error;
+        return false;
+    }
+
+    try {
+        auto j = json::parse(resp.body);
+        if (j.contains("hits") && j["hits"].is_array()) {
+            for (const auto& h : j["hits"]) {
+                ModSearchHit hit;
+                hit.platform = "modrinth";
+                hit.project_id = h.value("project_id", "");
+                hit.slug = h.value("slug", "");
+                hit.title = h.value("title", "Untitled");
+                hit.author = h.value("author", "");
+                hit.summary = h.value("description", "");
+                hit.icon_url = h["icon_url"].is_string() ? h["icon_url"].get<std::string>() : "";
+                hit.project_type = h.value("project_type", pt);
+                hit.downloads = h.value("downloads", static_cast<uint64_t>(0));
+                if (!hit.project_id.empty()) {
+                    out_hits.push_back(std::move(hit));
+                }
+            }
+        }
+        return true;
+    } catch (const std::exception& e) {
+        out_error = std::string("Failed to parse Modrinth search JSON: ") + e.what();
+        return false;
+    }
+}
+
+bool ModPlatform::InstallProjectToInstance(const std::string& platform,
+                                           const std::string& project_id,
+                                           const std::string& project_type,
+                                           const std::filesystem::path& instance_game_dir,
+                                           const std::string& mc_version,
+                                           const std::string& loader,
+                                           const std::string& cf_api_key,
+                                           std::string& out_installed_filename,
+                                           std::string& out_error) {
+    std::string dl_url;
+    std::string file_name;
+    bool ok = (Lower(platform) == "curseforge")
+                  ? SelectCurseForgeFile(project_id, project_type, mc_version, loader, cf_api_key, dl_url, file_name, out_error)
+                  : SelectModrinthVersionFile(project_id, project_type, mc_version, loader, dl_url, file_name, out_error);
+    if (!ok) return false;
+
+    auto target_folder = SubfolderForProjectType(instance_game_dir, project_type);
+    std::error_code ec;
+    std::filesystem::create_directories(target_folder, ec);
+    auto dest_path = target_folder / file_name;
+
+    if (!http::Client::DownloadFile(dl_url, dest_path, out_error)) {
+        return false;
+    }
+    out_installed_filename = file_name;
+    return true;
+}
+
+bool ModPlatform::DownloadAndExtractModpack(
+    const std::string& platform,
+    const std::string& project_id,
+    const std::string& mc_version_filter,
+    const std::string& cf_api_key,
+    std::function<std::filesystem::path(const InstalledModpackSpec& spec)> create_instance_dir_fn,
+    ModProgressCallback on_progress,
+    const std::atomic<bool>& cancel_flag,
+    InstalledModpackSpec& out_spec,
+    std::string& out_error) {
+    if (on_progress) on_progress("Resolving modpack archive...", 4);
+
+    std::string dl_url;
+    std::string file_name;
+    bool ok = (Lower(platform) == "curseforge")
+                  ? SelectCurseForgeFile(project_id, "modpack", mc_version_filter, "", cf_api_key, dl_url, file_name, out_error)
+                  : SelectModrinthVersionFile(project_id, "modpack", mc_version_filter, "", dl_url, file_name, out_error);
+    if (!ok) return false;
+
+    auto temp_archive = paths::DataDir() / "cache" / file_name;
+    std::error_code ec;
+    std::filesystem::create_directories(temp_archive.parent_path(), ec);
+
+    if (on_progress) on_progress("Downloading modpack archive " + file_name + "...", 12);
+    if (!http::Client::DownloadFile(dl_url, temp_archive, out_error, nullptr, &cancel_flag)) {
+        return false;
+    }
+
+    bool installed = InstallModpackArchive(
+        temp_archive, cf_api_key, std::move(create_instance_dir_fn), std::move(on_progress), cancel_flag, out_spec, out_error);
+    std::filesystem::remove(temp_archive, ec);
+    return installed;
+}
+
+bool ModPlatform::InstallModpackArchive(
+    const std::filesystem::path& archive_path,
+    const std::string& cf_api_key,
+    std::function<std::filesystem::path(const InstalledModpackSpec& spec)> create_instance_dir_fn,
+    ModProgressCallback on_progress,
+    const std::atomic<bool>& cancel_flag,
+    InstalledModpackSpec& out_spec,
+    std::string& out_error) {
+    mz_zip_archive zip{};
+    const std::string archive_str = archive_path.string();
+    if (!mz_zip_reader_init_file(&zip, archive_str.c_str(), 0)) {
+        out_error = "Could not open modpack archive: " + archive_str;
+        return false;
+    }
+
+    std::string mr_index;
+    std::string cf_manifest;
+    std::string blaze_meta;
+
+    const bool is_mrpack = ReadZipEntryText(zip, "modrinth.index.json", mr_index);
+    const bool is_cfpack = !is_mrpack && ReadZipEntryText(zip, "manifest.json", cf_manifest);
+    const bool is_blazepack = !is_mrpack && !is_cfpack && ReadZipEntryText(zip, "blaze-instance.json", blaze_meta);
+
+    if (!is_mrpack && !is_cfpack && !is_blazepack) {
+        mz_zip_reader_end(&zip);
+        out_error = "Archive is not a valid Modrinth (.mrpack), CurseForge (manifest.json), or Blaze instance export.";
+        return false;
+    }
+
+    if (is_mrpack) {
+        try {
+            auto idx = json::parse(mr_index);
+            out_spec = InstalledModpackSpec{};
+            out_spec.name = idx.value("name", archive_path.stem().string());
+            if (idx.contains("dependencies") && idx["dependencies"].is_object()) {
+                const auto& deps = idx["dependencies"];
+                out_spec.mc_version = deps.value("minecraft", "1.21.4");
+                if (deps.contains("fabric-loader")) {
+                    out_spec.loader = "Fabric";
+                    out_spec.loader_version = deps["fabric-loader"].get<std::string>();
+                } else if (deps.contains("quilt-loader")) {
+                    out_spec.loader = "Quilt";
+                    out_spec.loader_version = deps["quilt-loader"].get<std::string>();
+                } else if (deps.contains("neoforge")) {
+                    out_spec.loader = "NeoForge";
+                    out_spec.loader_version = deps["neoforge"].get<std::string>();
+                } else if (deps.contains("forge")) {
+                    out_spec.loader = "Forge";
+                    out_spec.loader_version = deps["forge"].get<std::string>();
+                }
+            }
+
+            std::filesystem::path game_dir = create_instance_dir_fn(out_spec);
+            const auto canonical_game = std::filesystem::weakly_canonical(game_dir);
+
+            std::vector<PackDownloadTask> tasks;
+            if (idx.contains("files") && idx["files"].is_array()) {
+                for (const auto& f : idx["files"]) {
+                    if (f.contains("env") && f["env"].is_object()) {
+                        if (f["env"].value("client", "required") == "unsupported") continue;
+                    }
+                    std::string rel = f.value("path", "");
+                    std::replace(rel.begin(), rel.end(), '\\', '/');
+                    if (rel.empty() || rel.find("..") != std::string::npos || rel.front() == '/') continue;
+                    if (!f.contains("downloads") || !f["downloads"].is_array() || f["downloads"].empty()) continue;
+
+                    std::error_code ec;
+                    auto target = std::filesystem::weakly_canonical(game_dir / rel, ec);
+                    if (target.string().rfind(canonical_game.string(), 0) != 0) continue;
+
+                    PackDownloadTask t;
+                    t.url = f["downloads"][0].get<std::string>();
+                    if (f.contains("hashes") && f["hashes"].is_object()) {
+                        t.sha1 = f["hashes"].value("sha1", "");
+                    }
+                    t.dest = target;
+                    tasks.push_back(std::move(t));
+                }
+            }
+
+            if (!DownloadTasksParallel(tasks, on_progress, cancel_flag, 20, 68, out_error)) {
+                mz_zip_reader_end(&zip);
+                return false;
+            }
+
+            if (on_progress) on_progress("Extracting modpack overrides...", 92);
+            if (!ExtractZipPrefix(zip, "overrides/", game_dir, out_error) ||
+                !ExtractZipPrefix(zip, "client-overrides/", game_dir, out_error)) {
+                mz_zip_reader_end(&zip);
+                return false;
+            }
+
+            mz_zip_reader_end(&zip);
+            if (on_progress) on_progress("Modpack ready", 100);
+            return true;
+        } catch (const std::exception& e) {
+            mz_zip_reader_end(&zip);
+            out_error = std::string("Failed to parse modrinth.index.json: ") + e.what();
+            return false;
+        }
+    }
+
+    if (is_blazepack) {
+        try {
+            auto bj = json::parse(blaze_meta);
+            out_spec = InstalledModpackSpec{};
+            out_spec.name = bj.value("name", archive_path.stem().string());
+            out_spec.mc_version = bj.value("mc_version", "1.21.4");
+            out_spec.loader = bj.value("loader", "Vanilla");
+            out_spec.loader_version = bj.value("loader_version", "");
+
+            std::filesystem::path game_dir = create_instance_dir_fn(out_spec);
+            if (on_progress) on_progress("Extracting exported Blaze instance...", 50);
+            if (!ExtractZipPrefix(zip, "minecraft/", game_dir, out_error)) {
+                mz_zip_reader_end(&zip);
+                return false;
+            }
+            mz_zip_reader_end(&zip);
+            if (on_progress) on_progress("Instance imported", 100);
+            return true;
+        } catch (const std::exception& e) {
+            mz_zip_reader_end(&zip);
+            out_error = std::string("Invalid Blaze export metadata: ") + e.what();
+            return false;
+        }
+    }
+
+    // CurseForge manifest.json modpack
+    try {
+        auto mj = json::parse(cf_manifest);
+        out_spec = InstalledModpackSpec{};
+        out_spec.name = mj.value("name", archive_path.stem().string());
+        std::string overrides_folder = mj.value("overrides", "overrides");
+        if (!overrides_folder.empty() && overrides_folder.back() != '/') overrides_folder.push_back('/');
+
+        if (mj.contains("minecraft") && mj["minecraft"].is_object()) {
+            const auto& mc = mj["minecraft"];
+            out_spec.mc_version = mc.value("version", "1.21.4");
+            if (mc.contains("modLoaders") && mc["modLoaders"].is_array() && !mc["modLoaders"].empty()) {
+                std::string lid = mc["modLoaders"][0].value("id", "");
+                size_t dash = lid.find('-');
+                std::string prefix = Lower(dash == std::string::npos ? lid : lid.substr(0, dash));
+                std::string ver = (dash == std::string::npos) ? "" : lid.substr(dash + 1);
+                if (prefix == "fabric") {
+                    out_spec.loader = "Fabric";
+                    out_spec.loader_version = ver;
+                } else if (prefix == "quilt") {
+                    out_spec.loader = "Quilt";
+                    out_spec.loader_version = ver;
+                } else if (prefix == "neoforge") {
+                    out_spec.loader = "NeoForge";
+                    out_spec.loader_version = ver;
+                } else if (prefix == "forge") {
+                    out_spec.loader = "Forge";
+                    out_spec.loader_version = ver;
+                }
+            }
+        }
+
+        std::filesystem::path game_dir = create_instance_dir_fn(out_spec);
+        std::error_code ec;
+        std::filesystem::create_directories(game_dir / "mods", ec);
+
+        if (mj.contains("files") && mj["files"].is_array() && !mj["files"].empty()) {
+            if (cf_api_key.empty()) {
+                mz_zip_reader_end(&zip);
+                out_error = "CurseForge modpack requires a CurseForge API key in Settings to resolve mod file URLs.";
+                return false;
+            }
+
+            if (on_progress) on_progress("Resolving CurseForge modpack files...", 18);
+            json file_ids = json::array();
+            for (const auto& f : mj["files"]) {
+                if (!f.value("required", true)) continue;
+                int fid = f.value("fileID", 0);
+                if (fid > 0) file_ids.push_back(fid);
+            }
+
+            json req_body = {{"fileIds", file_ids}};
+            auto batch_resp = http::Client::PostJson(
+                "https://api.curseforge.com/v1/mods/files",
+                req_body.dump(),
+                {{"x-api-key", cf_api_key}});
+            if (!batch_resp.Ok()) {
+                mz_zip_reader_end(&zip);
+                out_error = "Failed to query CurseForge modpack files (HTTP " + std::to_string(batch_resp.status_code) + ").";
+                return false;
+            }
+
+            auto bj = json::parse(batch_resp.body);
+            std::vector<PackDownloadTask> tasks;
+            if (bj.contains("data") && bj["data"].is_array()) {
+                for (const auto& fd : bj["data"]) {
+                    int fid = fd.value("id", 0);
+                    std::string fname = fd.value("fileName", "");
+                    std::string durl = fd["downloadUrl"].is_string() ? fd["downloadUrl"].get<std::string>() : "";
+                    if (durl.empty()) durl = BuildForgeCdnFallbackUrl(fid, fname);
+                    if (durl.empty() || fname.empty()) continue;
+
+                    std::string subfolder = "mods";
+                    if (fname.size() > 4 && Lower(fname.substr(fname.size() - 4)) == ".zip") {
+                        subfolder = "resourcepacks";
+                    }
+
+                    PackDownloadTask t;
+                    t.url = durl;
+                    t.dest = game_dir / subfolder / fname;
+                    tasks.push_back(std::move(t));
+                }
+            }
+
+            if (!DownloadTasksParallel(tasks, on_progress, cancel_flag, 25, 65, out_error)) {
+                mz_zip_reader_end(&zip);
+                return false;
+            }
+        }
+
+        if (on_progress) on_progress("Extracting CurseForge overrides...", 92);
+        if (!ExtractZipPrefix(zip, overrides_folder, game_dir, out_error)) {
+            mz_zip_reader_end(&zip);
+            return false;
+        }
+
+        mz_zip_reader_end(&zip);
+        if (on_progress) on_progress("Modpack ready", 100);
+        return true;
+    } catch (const std::exception& e) {
+        mz_zip_reader_end(&zip);
+        out_error = std::string("Failed to parse CurseForge manifest.json: ") + e.what();
+        return false;
+    }
+}
+
+} // namespace blaze::mods

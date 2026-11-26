@@ -79,8 +79,10 @@ qt_add_executable(BlazeLauncher
     src/auth/microsoft_auth.cpp
     src/mojang/java_finder.cpp
     src/mojang/version_manifest.cpp
+    src/mojang/loader_installer.cpp
     src/mojang/downloader.cpp
     src/mojang/world_scanner.cpp
+    src/mods/mod_platform.cpp
     src/instances/instance_manager.cpp
     src/ui/hero_scene_3d.h
     src/ui/hero_scene_3d.cpp
@@ -95,6 +97,7 @@ qt_add_qml_module(BlazeLauncher
         qml/Main.qml
         qml/components/TactileButton.qml
         qml/components/HomeView.qml
+        qml/components/ModsBrowserView.qml
         qml/components/WorldsView.qml
         qml/components/ConsoleView.qml
         qml/components/SettingsView.qml

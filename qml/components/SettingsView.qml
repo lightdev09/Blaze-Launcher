@@ -9,6 +9,7 @@ ScrollView {
 
     Component.onCompleted: {
         clientIdField.text = blaze.msClientId
+        cfKeyField.text = blaze.cfApiKey
         defaultRamSlider.value = blaze.defaultRamMb
         javaPathField.text = blaze.customJavaPath
         snapshotsCheck.checked = blaze.showSnapshots
@@ -214,7 +215,7 @@ ScrollView {
                     id: clientIdField
                     Layout.fillWidth: true
                     implicitHeight: 36
-                    placeholderText: "Default public client ID (or paste your Azure App Client ID)"
+                    placeholderText: "Azure App Client ID (enable http://localhost redirect URI for PKCE)"
                     placeholderTextColor: "#62627A"
                     color: "#F2F2FA"
                     font.family: "Consolas"
@@ -224,6 +225,41 @@ ScrollView {
                         radius: 2
                         color: "#0B0B12"
                         border.color: clientIdField.activeFocus ? "#7857FF" : "#28283C"
+                        border.width: 1
+                    }
+                }
+
+                Text {
+                    text: "CurseForge Eternal API Key (Modrinth works with zero key)"
+                    color: "#F2F2FA"
+                    font.family: blaze.pixelFontFamily
+                    font.pixelSize: 13
+                    Layout.topMargin: 6
+                }
+
+                Text {
+                    text: "Required only when searching or installing mods/modpacks from CurseForge Core API v1."
+                    color: "#8D8DA8"
+                    font.pixelSize: 12
+                    wrapMode: Text.WordWrap
+                    Layout.fillWidth: true
+                }
+
+                TextField {
+                    id: cfKeyField
+                    Layout.fillWidth: true
+                    implicitHeight: 36
+                    echoMode: TextInput.PasswordEchoOnEdit
+                    placeholderText: "Paste $2a$10$... CurseForge Eternal API key"
+                    placeholderTextColor: "#62627A"
+                    color: "#F2F2FA"
+                    font.family: "Consolas"
+                    font.pixelSize: 12
+                    leftPadding: 10
+                    background: Rectangle {
+                        radius: 2
+                        color: "#0B0B12"
+                        border.color: cfKeyField.activeFocus ? "#7857FF" : "#28283C"
                         border.width: 1
                     }
                 }
@@ -337,6 +373,7 @@ ScrollView {
                 implicitHeight: 38
                 onClicked: blaze.saveSettings(
                     clientIdField.text,
+                    cfKeyField.text,
                     Math.round(defaultRamSlider.value),
                     javaPathField.text,
                     snapshotsCheck.checked

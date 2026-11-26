@@ -10,6 +10,14 @@
 
 namespace blaze::auth {
 
+struct CapeInfo {
+    std::string id;
+    std::string alias;
+    std::string url;
+    std::string state; // "ACTIVE" or "INACTIVE"
+    std::string cached_path;
+};
+
 struct Account {
     std::string id;               // Internal ID (usually uuid without dashes)
     std::string username;
@@ -23,8 +31,11 @@ struct Account {
 
     std::string skin_url;
     std::string cape_url;
+    std::string active_cape_id;
     bool skin_slim = false;
     std::string cached_skin_path;
+    std::string cached_cape_path;
+    std::vector<CapeInfo> capes;
 };
 
 struct DeviceCodeSession {
@@ -37,15 +48,23 @@ struct DeviceCodeSession {
 };
 
 using StatusCallback = std::function<void(const std::string& status_msg)>;
+using OpenUrlCallback = std::function<void(const std::string& url)>;
 
 class MicrosoftAuth {
 public:
-    // Step 1: Request Microsoft OAuth2 Device Code (scope: XboxLive.signin offline_access)
+    // Method A (Recommended): OAuth2 Authorization Code + PKCE with localhost loopback listener
+    static bool LoginWithBrowserPkce(const std::string& client_id,
+                                     const std::atomic<bool>& cancel_flag,
+                                     OpenUrlCallback on_open_url,
+                                     StatusCallback on_status,
+                                     Account& out_account,
+                                     std::string& out_error);
+
+    // Method B: Microsoft OAuth2 Device Code Flow (scope: XboxLive.signin offline_access)
     static bool RequestDeviceCode(const std::string& client_id,
                                   DeviceCodeSession& out_session,
                                   std::string& out_error);
 
-    // Step 2-5: Poll for MS OAuth token, then exchange XBL -> XSTS -> Minecraft JWT + Profile
     static bool PollAndCompleteLogin(const std::string& client_id,
                                      const DeviceCodeSession& session,
                                      const std::atomic<bool>& cancel_flag,
@@ -59,10 +78,13 @@ public:
                                  StatusCallback on_status,
                                  std::string& out_error);
 
-    // Download active skin PNG into cache folder (best-effort)
+    // Re-fetch /minecraft/profile (updates skins, owned capes, active cape, and local PNG caches)
+    static bool RefreshMinecraftProfile(Account& account, std::string& out_error);
+
+    // Download active skin & cape PNGs into cache folder (best-effort)
     static void CacheAccountSkin(Account& account);
 
-    // Create a local singleplayer test profile (useful while waiting for Azure Client ID whitelisting)
+    // Create a local singleplayer test profile
     static Account CreateDevOfflineAccount(const std::string& username);
 
 private:
