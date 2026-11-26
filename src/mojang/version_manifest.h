@@ -40,6 +40,7 @@ struct VersionDetails {
     std::string type;
     std::string main_class;
     int java_major_version = 21;
+    std::string java_component = "java-runtime-delta";
 
     DownloadItem client_jar;
     std::vector<DownloadItem> libraries;

@@ -25,6 +25,14 @@ public:
                                DownloadProgressCallback on_progress,
                                const std::atomic<bool>& cancel_flag,
                                std::string& out_error);
+
+    // Download Mojang's official managed Java runtime (e.g. java-runtime-epsilon for Java 25)
+    // into %APPDATA%/BlazeLauncher/runtime/<component> if no compatible local Java was found.
+    static bool DownloadManagedJava(const std::string& component,
+                                    DownloadProgressCallback on_progress,
+                                    const std::atomic<bool>& cancel_flag,
+                                    std::filesystem::path& out_java_exe,
+                                    std::string& out_error);
 };
 
 } // namespace blaze::mojang

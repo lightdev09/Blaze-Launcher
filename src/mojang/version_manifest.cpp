@@ -118,8 +118,16 @@ bool ParseVersionJson(const json& j, VersionDetails& out, std::string& out_error
 
         if (j.contains("javaVersion") && j["javaVersion"].is_object()) {
             out.java_major_version = j["javaVersion"].value("majorVersion", 21);
+            out.java_component = j["javaVersion"].value("component", "");
         } else {
             out.java_major_version = 8;
+            out.java_component = "jre-legacy";
+        }
+        if (out.java_component.empty()) {
+            if (out.java_major_version >= 25) out.java_component = "java-runtime-epsilon";
+            else if (out.java_major_version >= 21) out.java_component = "java-runtime-delta";
+            else if (out.java_major_version >= 17) out.java_component = "java-runtime-gamma";
+            else out.java_component = "jre-legacy";
         }
 
         // Client JAR

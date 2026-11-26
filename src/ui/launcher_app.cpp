@@ -483,6 +483,7 @@ void LauncherApp::StartLaunchWorkflow(const std::string& instance_id) {
     instances::Instance inst_copy = *inst_ptr;
     auth::Account acc_copy = *acc_ptr;
     std::string client_id = instances_.Config().ms_client_id;
+    std::string custom_java_path = instances_.Config().custom_java_path;
     auto runtimes_copy = java_runtimes_;
     mojang::VersionManifest manifest_copy = manifest_;
 
@@ -497,7 +498,7 @@ void LauncherApp::StartLaunchWorkflow(const std::string& instance_id) {
 
     AppendLog("[BLAZE] Preparing launch for '" + inst_copy.name + "' (Minecraft " + inst_copy.mc_version + ")...");
 
-    launch_thread_ = std::thread([this, inst_copy, acc_copy, client_id, runtimes_copy, manifest_copy]() mutable {
+    launch_thread_ = std::thread([this, inst_copy, acc_copy, client_id, custom_java_path, runtimes_copy, manifest_copy]() mutable {
         auto set_status = [this](const std::string& msg, int pct) {
             PostToUi([this, msg, pct]() {
                 status_text_ = msg;
@@ -553,11 +554,45 @@ void LauncherApp::StartLaunchWorkflow(const std::string& instance_id) {
             return;
         }
 
-        // 3. Verify & download client JAR, libraries, assets, and natives
+        // 3. Ensure compatible Java runtime exists (or auto-download Mojang's managed JRE!)
+        auto matched_java = mojang::JavaFinder::SelectBest(
+            runtimes_copy, details.java_major_version, custom_java_path);
+        if (!matched_java) {
+            AppendLog("[BLAZE] Minecraft " + details.id + " requires Java " +
+                      std::to_string(details.java_major_version) + " (" + details.java_component +
+                      "). Downloading official Mojang runtime...");
+            std::filesystem::path downloaded_java;
+            bool j_ok = mojang::GameDownloader::DownloadManagedJava(
+                details.java_component,
+                [&](const mojang::DownloadProgress& p) {
+                    int scaled = 10 + static_cast<int>(p.percent * 0.30f);
+                    std::string label = p.stage;
+                    if (p.total_files > 1) {
+                        label += " (" + std::to_string(p.completed_files) + "/" + std::to_string(p.total_files) + ")";
+                    }
+                    set_status(label, scaled);
+                },
+                cancel_download_,
+                downloaded_java,
+                err);
+            if (!j_ok) {
+                fail("Failed to install Java " + std::to_string(details.java_major_version) + ": " + err);
+                return;
+            }
+            if (auto inspected = mojang::JavaFinder::InspectJava(downloaded_java)) {
+                runtimes_copy.push_back(*inspected);
+                PostToUi([this, rt = *inspected]() {
+                    java_runtimes_.push_back(rt);
+                    SyncViewsFromState();
+                });
+            }
+        }
+
+        // 4. Verify & download client JAR, libraries, assets, and natives
         bool prepared = mojang::GameDownloader::PrepareVersion(
             details,
             [&](const mojang::DownloadProgress& p) {
-                int scaled = 10 + static_cast<int>(p.percent * 0.85f);
+                int scaled = 40 + static_cast<int>(p.percent * 0.55f);
                 std::string label = p.stage;
                 if (p.total_files > 1) {
                     label += " (" + std::to_string(p.completed_files) + "/" + std::to_string(p.total_files) + ")";
@@ -572,7 +607,7 @@ void LauncherApp::StartLaunchWorkflow(const std::string& instance_id) {
             return;
         }
 
-        // 4. Build JVM launch command
+        // 5. Build JVM launch command
         set_status("Starting Minecraft " + details.id + "...", 98);
         instances::LaunchCommand cmd;
         if (!instances_.BuildLaunchCommand(inst_copy, details, acc_copy, runtimes_copy, cmd, err)) {
@@ -584,21 +619,41 @@ void LauncherApp::StartLaunchWorkflow(const std::string& instance_id) {
         AppendLog("[BLAZE] Game Dir: " + cmd.game_dir.string());
         AppendLog("[BLAZE] Main Class: " + details.main_class + " (RAM: " + std::to_string(inst_copy.ram_mb) + " MB)");
 
+        auto last_err_line = std::make_shared<std::string>();
+        auto last_err_mtx = std::make_shared<std::mutex>();
+
         bool started = game_process_.Start(
             cmd.java_exe,
             cmd.args,
             cmd.game_dir,
-            [this](const std::string& line) {
+            [this, last_err_line, last_err_mtx](const std::string& line) {
+                if (line.find("Error") != std::string::npos ||
+                    line.find("Exception") != std::string::npos ||
+                    line.find("FATAL") != std::string::npos ||
+                    line.find("UnsupportedClassVersionError") != std::string::npos) {
+                    std::lock_guard<std::mutex> lk(*last_err_mtx);
+                    *last_err_line = line;
+                }
                 AppendLog(line);
             },
-            [this, inst_id = inst_copy.id, inst_name = inst_copy.name](int exit_code) {
+            [this, inst_id = inst_copy.id, inst_name = inst_copy.name, last_err_line, last_err_mtx](int exit_code) {
                 AppendLog("[BLAZE] '" + inst_name + "' exited with code " + std::to_string(exit_code));
-                PostToUi([this, exit_code]() {
+                std::string captured_err;
+                {
+                    std::lock_guard<std::mutex> lk(*last_err_mtx);
+                    captured_err = *last_err_line;
+                }
+                PostToUi([this, exit_code, captured_err]() {
                     is_running_ = false;
                     running_instance_id_.clear();
-                    status_text_ = (exit_code == 0)
-                                       ? "Ready to play"
-                                       : ("Game closed (exit code " + std::to_string(exit_code) + ")");
+                    if (exit_code == 0) {
+                        status_text_ = "Ready to play";
+                    } else {
+                        status_text_ = "Game closed (exit code " + std::to_string(exit_code) + ")";
+                        error_banner_ = captured_err.empty()
+                                            ? ("Minecraft exited with code " + std::to_string(exit_code) + ". Check the Logs tab for details.")
+                                            : ("Minecraft exited (" + std::to_string(exit_code) + "): " + captured_err);
+                    }
                     progress_pct_ = 0;
                     progress_width_ = "0%";
                     SyncViewsFromState();

@@ -114,10 +114,20 @@ std::vector<JavaRuntime> JavaFinder::DiscoverRuntimes() {
         }
     }
 
+    // Scan Blaze Launcher's own managed runtimes first
+    ScanVendorRoot(paths::RuntimesDir(), seen, candidates);
+
+    if (const wchar_t* appdata = _wgetenv(L"APPDATA"); appdata && *appdata) {
+        std::filesystem::path ad(appdata);
+        ScanVendorRoot(ad / "ModrinthApp" / "meta" / "java_versions", seen, candidates);
+        ScanVendorRoot(ad / "PrismLauncher" / "java", seen, candidates);
+    }
+
     if (const wchar_t* local_app = _wgetenv(L"LOCALAPPDATA"); local_app && *local_app) {
         std::filesystem::path la(local_app);
         ScanVendorRoot(la / "Programs" / "Eclipse Adoptium", seen, candidates);
         ScanVendorRoot(la / "Programs" / "Java", seen, candidates);
+        ScanVendorRoot(la / "Programs" / "Microsoft", seen, candidates);
         ScanVendorRoot(la / "Packages" / "Microsoft.4297127D64EC6_8wekyb3d8bbwe" / "LocalCache" / "Local" / "runtime", seen, candidates);
     }
 
@@ -129,6 +139,11 @@ std::vector<JavaRuntime> JavaFinder::DiscoverRuntimes() {
         ScanVendorRoot(p / "Zulu", seen, candidates);
         ScanVendorRoot(p / "BellSoft", seen, candidates);
         ScanVendorRoot(p / "Minecraft Launcher" / "runtime", seen, candidates);
+    }
+
+    if (const wchar_t* pf86 = _wgetenv(L"ProgramFiles(x86)"); pf86 && *pf86) {
+        std::filesystem::path p86(pf86);
+        ScanVendorRoot(p86 / "Minecraft Launcher" / "runtime", seen, candidates);
     }
 #endif
 
@@ -189,8 +204,8 @@ std::optional<JavaRuntime> JavaFinder::SelectBest(const std::vector<JavaRuntime>
     }
     if (best_higher) return best_higher;
 
-    // 3. Fallback to highest installed Java
-    return runtimes.front();
+    // Do NOT silently fall back to an older Java (e.g. Java 21 for MC 26.3 which requires Java 25)
+    return std::nullopt;
 }
 
 } // namespace blaze::mojang

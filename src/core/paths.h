@@ -19,6 +19,7 @@ std::filesystem::path VersionsDir();
 std::filesystem::path LibrariesDir();
 std::filesystem::path AssetsDir();
 std::filesystem::path InstancesDir();
+std::filesystem::path RuntimesDir();
 std::filesystem::path SkinsCacheDir();
 
 // Config files

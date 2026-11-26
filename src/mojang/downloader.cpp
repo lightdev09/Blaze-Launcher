@@ -223,4 +223,95 @@ bool GameDownloader::PrepareVersion(const VersionDetails& details,
     return true;
 }
 
+bool GameDownloader::DownloadManagedJava(const std::string& component,
+                                         DownloadProgressCallback on_progress,
+                                         const std::atomic<bool>& cancel_flag,
+                                         std::filesystem::path& out_java_exe,
+                                         std::string& out_error) {
+    paths::EnsureBaseDirs();
+    auto rt_root = paths::RuntimesDir() / component;
+    auto java_exe = rt_root / "bin" / "java.exe";
+
+    if (on_progress) {
+        on_progress({"Fetching Mojang Java runtime index (" + component + ")...", 0, 1, 2.0f});
+    }
+
+    constexpr const char* kJavaAllUrl =
+        "https://piston-meta.mojang.com/v1/products/java-runtime/2ec0cc96c44e5a76b9c8b7c39df7210883d12871/all.json";
+    auto all_resp = http::Client::Get(kJavaAllUrl);
+    if (!all_resp.Ok()) {
+        out_error = "Failed to fetch Mojang Java runtime manifest: " +
+                    (all_resp.error.empty() ? ("HTTP " + std::to_string(all_resp.status_code)) : all_resp.error);
+        return false;
+    }
+
+    std::string manifest_url;
+    try {
+        auto j = json::parse(all_resp.body);
+        const std::string plat = "windows-x64";
+        if (!j.contains(plat) || !j[plat].contains(component) || j[plat][component].empty()) {
+            out_error = "Mojang Java runtime '" + component + "' not found for " + plat;
+            return false;
+        }
+        manifest_url = j[plat][component][0].at("manifest").at("url").get<std::string>();
+    } catch (const std::exception& e) {
+        out_error = std::string("Failed to parse Java runtime index: ") + e.what();
+        return false;
+    }
+
+    auto man_resp = http::Client::Get(manifest_url);
+    if (!man_resp.Ok()) {
+        out_error = "Failed to fetch Java component manifest: " +
+                    (man_resp.error.empty() ? ("HTTP " + std::to_string(man_resp.status_code)) : man_resp.error);
+        return false;
+    }
+
+    std::vector<DownloadItem> files;
+    std::error_code ec;
+    std::filesystem::create_directories(rt_root, ec);
+
+    try {
+        auto mj = json::parse(man_resp.body);
+        if (mj.contains("files") && mj["files"].is_object()) {
+            for (auto it = mj["files"].begin(); it != mj["files"].end(); ++it) {
+                const std::string rel = it.key();
+                const auto& entry = it.value();
+                const std::string type = entry.value("type", "");
+                auto dest = rt_root / rel;
+                if (type == "directory") {
+                    std::filesystem::create_directories(dest, ec);
+                } else if (type == "file" && entry.contains("downloads") && entry["downloads"].contains("raw")) {
+                    const auto& raw = entry["downloads"]["raw"];
+                    DownloadItem di;
+                    di.url = raw.at("url").get<std::string>();
+                    di.sha1 = raw.value("sha1", "");
+                    di.size = raw.value("size", static_cast<uint64_t>(0));
+                    di.path = dest;
+                    files.push_back(std::move(di));
+                }
+            }
+        }
+    } catch (const std::exception& e) {
+        out_error = std::string("Failed to parse Java component files: ") + e.what();
+        return false;
+    }
+
+    if (!DownloadBatchParallel("Downloading Java runtime (" + component + ")...",
+                               files,
+                               0,
+                               static_cast<int>(files.size()),
+                               on_progress,
+                               cancel_flag,
+                               out_error)) {
+        return false;
+    }
+
+    if (!std::filesystem::exists(java_exe, ec)) {
+        out_error = "Downloaded Java runtime is missing bin/java.exe";
+        return false;
+    }
+    out_java_exe = java_exe;
+    return true;
+}
+
 } // namespace blaze::mojang
