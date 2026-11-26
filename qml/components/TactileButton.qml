@@ -6,136 +6,106 @@ Item {
     id: root
 
     property string text: "Play"
-    // Variants: "primary" (Horizon royal indigo), "emerald", "amber", "danger", "ghost", "link"
+    // Variants: "primary" (Blaze Molten Ember), "emerald" (Launch/Online), "amber", "danger", "ghost", "link"
     property string variant: "primary"
-    property int fontSize: 12
-    property int cornerRadius: 2
+    property int fontSize: 13
+    property int cornerRadius: 8
     property bool pixelFont: false
     property bool showPlayTriangle: false
     property bool enabledButton: true
     signal clicked()
 
     readonly property bool isLink: variant === "link"
-    readonly property bool isBeveled: variant === "primary" || variant === "emerald" || variant === "amber" || variant === "danger"
+    readonly property bool isSolid: variant === "primary" || variant === "emerald" || variant === "amber" || variant === "danger"
 
-    implicitWidth: isLink ? (rowContent.implicitWidth + 4) : Math.max(76, rowContent.implicitWidth + 26)
-    implicitHeight: isLink ? 24 : 34
+    implicitWidth: isLink ? (rowContent.implicitWidth + 8) : Math.max(78, rowContent.implicitWidth + 28)
+    implicitHeight: isLink ? 26 : 36
 
     readonly property bool isPressed: mouseArea.pressed && root.enabledButton
     readonly property bool isHovered: mouseArea.containsMouse && root.enabledButton
 
-    readonly property color faceColor: {
-        if (variant === "primary") return isHovered ? "#7857FF" : "#6642FA"
-        if (variant === "emerald") return isHovered ? "#35D973" : "#25C05F"
-        if (variant === "amber")   return isHovered ? "#F79B39" : "#E38222"
-        if (variant === "danger")  return isHovered ? "#E84B58" : "#CF3542"
+    readonly property color topGrad: {
+        if (variant === "primary") return isHovered ? "#FFA042" : "#FF8A24"
+        if (variant === "emerald") return isHovered ? "#2AE86E" : "#1CD760"
+        if (variant === "amber")   return isHovered ? "#FFB84D" : "#F59E22"
+        if (variant === "danger")  return isHovered ? "#F25764" : "#DC3E4B"
         if (variant === "link")    return "transparent"
-        return isHovered ? "#1E1E2E" : "#151521"
+        return isHovered ? "#242833" : "#1A1D25"
     }
 
-    readonly property color lipColor: {
-        if (variant === "primary") return "#3A1FA8"
-        if (variant === "emerald") return "#116631"
-        if (variant === "amber")   return "#874308"
-        if (variant === "danger")  return "#731720"
-        return "#0A0A10"
+    readonly property color botGrad: {
+        if (variant === "primary") return isHovered ? "#F56E18" : "#E55A10"
+        if (variant === "emerald") return isHovered ? "#19C455" : "#14B24B"
+        if (variant === "amber")   return isHovered ? "#E08016" : "#CC6E0E"
+        if (variant === "danger")  return isHovered ? "#CC2E3B" : "#B82430"
+        if (variant === "link")    return "transparent"
+        return isHovered ? "#20242E" : "#171920"
     }
 
-    readonly property color topHighlight: {
-        if (variant === "primary") return "#9F87FF"
-        if (variant === "emerald") return "#7CF0A6"
-        if (variant === "amber")   return "#FFC98B"
-        if (variant === "danger")  return "#FF919A"
-        return "#2A2A40"
+    readonly property color borderCol: {
+        if (variant === "primary") return isHovered ? "#FFC182" : "#FF9F4A"
+        if (variant === "emerald") return isHovered ? "#78F7A4" : "#44E87E"
+        if (variant === "amber")   return "#FFC875"
+        if (variant === "danger")  return "#FF858F"
+        if (variant === "link")    return "transparent"
+        return isHovered ? "#383E4F" : "#272B36"
     }
 
     opacity: enabledButton ? 1.0 : 0.45
+    scale: isPressed ? 0.975 : 1.0
+    Behavior on scale { NumberAnimation { duration: 90; easing.type: Easing.OutQuad } }
 
-    // 3D Minecraft / OreUI bottom shadow lip
-    Rectangle {
-        visible: root.isBeveled
-        anchors.fill: parent
-        radius: root.cornerRadius
-        color: root.lipColor
-    }
-
-    // Main blocky button face
+    // Main button surface
     Rectangle {
         id: face
         visible: !root.isLink
-        anchors.left: parent.left
-        anchors.right: parent.right
-        y: (root.isBeveled && root.isPressed) ? 2 : 0
-        height: root.isBeveled ? (parent.height - (root.isPressed ? 2 : 3)) : parent.height
+        anchors.fill: parent
         radius: root.cornerRadius
-        color: root.faceColor
         border.width: 1
-        border.color: root.isBeveled
-                      ? "#26000000"
-                      : (root.isHovered ? "#3E3E5C" : "#27273A")
+        border.color: root.isSolid ? Qt.rgba(1, 1, 1, 0.18) : root.borderCol
 
-        Behavior on y { NumberAnimation { duration: 45 } }
-
-        // Crisp 1px top inner specular edge
-        Rectangle {
-            visible: root.isBeveled
-            anchors.top: parent.top
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.margins: 1
-            height: 1
-            color: root.topHighlight
-            opacity: 0.65
+        gradient: Gradient {
+            GradientStop { position: 0.0; color: root.topGrad }
+            GradientStop { position: 1.0; color: root.botGrad }
         }
     }
 
     RowLayout {
         id: rowContent
         anchors.centerIn: parent
-        anchors.verticalCenterOffset: (root.isBeveled && !root.isPressed) ? -1 : 0
         spacing: 8
 
         Canvas {
             visible: root.showPlayTriangle
-            Layout.preferredWidth: 11
-            Layout.preferredHeight: 12
+            Layout.preferredWidth: 12
+            Layout.preferredHeight: 13
+            property color triCol: root.variant === "emerald" ? "#081C0E" : "#FFFFFF"
+            onTriColChanged: requestPaint()
             onPaint: {
                 var ctx = getContext("2d")
                 ctx.clearRect(0, 0, width, height)
-                ctx.strokeStyle = "#FFFFFF"
-                ctx.lineWidth = 1.8
-                ctx.lineJoin = "miter"
+                ctx.fillStyle = triCol
                 ctx.beginPath()
                 ctx.moveTo(2, 1.5)
-                ctx.lineTo(9.5, 6)
-                ctx.lineTo(2, 10.5)
+                ctx.lineTo(10.5, 6.5)
+                ctx.lineTo(2, 11.5)
                 ctx.closePath()
-                ctx.stroke()
+                ctx.fill()
             }
         }
 
-        Column {
-            spacing: 1
-            Text {
-                id: labelText
-                text: root.text
-                color: {
-                    if (root.isLink) return root.isHovered ? "#FFFFFF" : "#C5C5DC"
-                    if (root.variant === "ghost") return root.isHovered ? "#FFFFFF" : "#D6D6EA"
-                    return "#FFFFFF"
-                }
-                font.family: root.pixelFont ? blaze.pixelFontFamily : "Segoe UI"
-                font.pixelSize: root.fontSize
-                font.weight: root.pixelFont ? Font.Normal : Font.DemiBold
+        Text {
+            id: labelText
+            text: root.text
+            color: {
+                if (root.isLink) return root.isHovered ? "#FF9B42" : "#A6AEBF"
+                if (root.variant === "emerald") return "#07180D"
+                if (root.variant === "ghost") return root.isHovered ? "#FFFFFF" : "#DCDEE6"
+                return "#FFFFFF"
             }
-
-            // Crisp Horizon-style dotted/solid subtle underline on action links
-            Rectangle {
-                visible: root.isLink
-                width: labelText.implicitWidth
-                height: 1
-                color: root.isHovered ? "#8F75FF" : "#40405C"
-            }
+            font.family: "Segoe UI"
+            font.pixelSize: root.fontSize
+            font.weight: root.isSolid ? Font.Bold : Font.DemiBold
         }
     }
 

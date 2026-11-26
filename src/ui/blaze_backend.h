@@ -49,6 +49,7 @@ class BlazeBackend : public QObject {
     Q_PROPERTY(bool activeSkinSlim READ activeSkinSlim NOTIFY stateChanged)
     Q_PROPERTY(int skinRevision READ skinRevision NOTIFY stateChanged)
     Q_PROPERTY(QVariantList skinWardrobe READ skinWardrobe NOTIFY skinsChanged)
+    Q_PROPERTY(QVariantList defaultSkins READ defaultSkins CONSTANT)
     Q_PROPERTY(QVariantList ownedCapes READ ownedCapes NOTIFY skinsChanged)
     Q_PROPERTY(bool skinsBusy READ skinsBusy NOTIFY skinsChanged)
 
@@ -122,6 +123,7 @@ public:
     bool activeSkinSlim() const;
     int skinRevision() const { return skin_revision_; }
     QVariantList skinWardrobe() const;
+    QVariantList defaultSkins() const;
     QVariantList ownedCapes() const;
     bool skinsBusy() const { return skins_busy_; }
 
@@ -221,6 +223,7 @@ public:
     Q_INVOKABLE void uploadAndEquipSkin(const QString& fileUrlOrPath, bool slim);
     Q_INVOKABLE void importSkinFromUsername(const QString& mcUsername);
     Q_INVOKABLE void equipWardrobeSkin(const QString& pngPath, bool slim);
+    Q_INVOKABLE void equipPresetSkin(const QString& presetId);
     Q_INVOKABLE void removeWardrobeSkin(const QString& skinId);
     Q_INVOKABLE void equipCape(const QString& capeId);
     Q_INVOKABLE void refreshOwnedCapes();

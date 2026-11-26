@@ -2,18 +2,21 @@
 #include "ui/hero_scene_3d.h"
 
 #include <QCoreApplication>
+#include <QDir>
 #include <QFontDatabase>
 #include <QGuiApplication>
+#include <QImage>
+#include <QMetaObject>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QStringList>
 #include <QSurfaceFormat>
+#include <QTimer>
 #include <QUrl>
 
 int main(int argc, char* argv[]) {
-    // Use native OpenGL 3.3 Core so our live 4x MSAA 3D voxel viewport embeds directly in Qt Quick
     QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
 
     QSurfaceFormat fmt;
@@ -35,7 +38,6 @@ int main(int argc, char* argv[]) {
     auto* head_provider = new blaze::ui::PlayerHeadProvider();
     blaze::ui::BlazeBackend backend(head_provider);
 
-    // Load bundled Blaze Pixel display font from Qt resources
     int font_id = QFontDatabase::addApplicationFont(
         QStringLiteral(":/qt/qml/BlazeLauncher/assets/fonts/BlazePixel.ttf"));
     if (font_id >= 0) {
@@ -51,12 +53,13 @@ int main(int argc, char* argv[]) {
 
     backend.Initialize();
 
-    // Support Desktop Shortcut CLI flag: BlazeLauncher.exe --launch <instance_id>
+    QString capture_dir;
     const QStringList args = QCoreApplication::arguments();
     for (int i = 1; i < args.size(); ++i) {
         if (args[i] == QStringLiteral("--launch") && i + 1 < args.size()) {
             backend.launchFromCli(args[i + 1]);
-            break;
+        } else if (args[i] == QStringLiteral("--capture-ui") && i + 1 < args.size()) {
+            capture_dir = args[i + 1];
         }
     }
 
@@ -69,5 +72,33 @@ int main(int argc, char* argv[]) {
         Qt::QueuedConnection);
 
     engine.load(main_url);
+
+    // Optional automated UI visual verification mode (--capture-ui <dir>)
+    if (!capture_dir.isEmpty() && !engine.rootObjects().isEmpty()) {
+        auto* root_win = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
+        if (root_win) {
+            QDir().mkpath(capture_dir);
+            static const QStringList kTabs = {
+                QStringLiteral("home"),
+                QStringLiteral("skins"),
+                QStringLiteral("mods"),
+                QStringLiteral("worlds"),
+                QStringLiteral("servers"),
+                QStringLiteral("settings")
+            };
+            for (int idx = 0; idx < kTabs.size(); ++idx) {
+                QString tab = kTabs[idx];
+                QTimer::singleShot(900 + idx * 450, root_win, [root_win, tab]() {
+                    root_win->setProperty("activeTab", tab);
+                });
+                QTimer::singleShot(1250 + idx * 450, root_win, [root_win, capture_dir, tab]() {
+                    QImage shot = root_win->grabWindow();
+                    shot.save(capture_dir + QStringLiteral("/") + tab + QStringLiteral(".png"), "PNG");
+                });
+            }
+            QTimer::singleShot(1400 + kTabs.size() * 450, &app, &QCoreApplication::quit);
+        }
+    }
+
     return app.exec();
 }

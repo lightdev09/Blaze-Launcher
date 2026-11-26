@@ -1,5 +1,6 @@
 #include "ui/hero_scene_3d.h"
 
+#include <QByteArray>
 #include <QOpenGLFramebufferObject>
 #include <QOpenGLFramebufferObjectFormat>
 #include <QOpenGLFunctions_3_3_Core>
@@ -10,6 +11,7 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <vector>
 
 namespace blaze::ui {
@@ -115,7 +117,6 @@ const char* kSkyVs = R"(#version 330 core
 layout(location = 0) in vec2 aPos;
 out vec2 vUv;
 void main() {
-    // OpenGL standard: y = +1 is top of screen (vUv.y = 0), y = -1 is bottom (vUv.y = 1)
     vUv = vec2(aPos.x * 0.5 + 0.5, 0.5 - aPos.y * 0.5);
     gl_Position = vec4(aPos, 0.999, 1.0);
 }
@@ -125,36 +126,44 @@ const char* kSkyFs = R"(#version 330 core
 in vec2 vUv;
 uniform float uTime;
 uniform float uAspect;
+uniform int uStudioMode;
 out vec4 FragColor;
 void main() {
-    float t = clamp(vUv.y, 0.0, 1.0);
-    // Creamy Minecraft golden-hour sunset sky
-    vec3 cTop  = vec3(0.15, 0.21, 0.37);
-    vec3 cMid  = vec3(0.51, 0.37, 0.55);
-    vec3 cWarm = vec3(0.97, 0.58, 0.38);
-    vec3 cLow  = vec3(1.00, 0.83, 0.57);
+    if (uStudioMode == 1) {
+        // Seamless #121317 (rgb 18,19,23) studio backdrop — zero visible border seam!
+        vec3 baseBg = vec3(18.0 / 255.0, 19.0 / 255.0, 23.0 / 255.0);
+        vec2 centered = (vUv - vec2(0.5, 0.44)) * vec2(uAspect * 1.35, 1.0);
+        float glow = exp(-dot(centered, centered) * 7.5);
+        vec3 bg = baseBg + vec3(0.032, 0.026, 0.022) * glow;
 
-    vec3 col = mix(cTop, cMid, smoothstep(0.0, 0.40, t));
-    col = mix(col, cWarm, smoothstep(0.32, 0.70, t));
-    col = mix(col, cLow, smoothstep(0.66, 1.0, t));
-
-    // Square blocky Minecraft sun + soft warm sunset halo
-    vec2 sunPos = vec2(0.22, 0.42);
-    vec2 d = (vUv - sunPos) * vec2(max(uAspect, 1.0), 1.0);
-    float dist = length(d);
-    col += vec3(1.0, 0.84, 0.52) * exp(-dist * 3.8) * 0.68;
-    if (abs(d.x) < 0.11 && abs(d.y) < 0.11) {
-        col = mix(col, vec3(1.0, 0.97, 0.88), 0.94);
+        // Soft elliptical floor contact shadow beneath boots
+        vec2 footDelta = (vUv - vec2(0.5, 0.835)) / vec2(0.22, 0.028);
+        float shadow = exp(-dot(footDelta, footDelta) * 1.8);
+        bg *= (1.0 - shadow * 0.55);
+        FragColor = vec4(bg, 1.0);
+        return;
     }
 
-    // Soft drifting voxel clouds
-    float cloudBand = smoothstep(0.09, 0.14, t) * (1.0 - smoothstep(0.29, 0.35, t));
-    float cx = fract(vUv.x * 2.1 + uTime * 0.007);
-    float cloudMask = step(0.10, cx) * step(cx, 0.34) + step(0.58, cx) * step(cx, 0.80);
-    col = mix(col, vec3(1.0, 0.94, 0.85), clamp(cloudMask, 0.0, 1.0) * cloudBand * 0.28);
+    float t = clamp(vUv.y, 0.0, 1.0);
+    // Warm Volcanic Blaze Sunset Sky
+    vec3 cTop  = vec3(0.09, 0.10, 0.14);
+    vec3 cMid  = vec3(0.24, 0.15, 0.14);
+    vec3 cWarm = vec3(0.85, 0.42, 0.16);
+    vec3 cLow  = vec3(1.00, 0.72, 0.34);
 
-    // Gentle bottom vignette behind the floating glass footer
-    col *= mix(1.0, 0.58, smoothstep(0.75, 1.0, t));
+    vec3 col = mix(cTop, cMid, smoothstep(0.0, 0.42, t));
+    col = mix(col, cWarm, smoothstep(0.35, 0.74, t));
+    col = mix(col, cLow, smoothstep(0.70, 1.0, t));
+
+    vec2 sunPos = vec2(0.24, 0.44);
+    vec2 d = (vUv - sunPos) * vec2(max(uAspect, 1.0), 1.0);
+    float dist = length(d);
+    col += vec3(1.0, 0.76, 0.38) * exp(-dist * 4.0) * 0.62;
+    if (abs(d.x) < 0.10 && abs(d.y) < 0.10) {
+        col = mix(col, vec3(1.0, 0.95, 0.82), 0.94);
+    }
+
+    col *= mix(1.0, 0.55, smoothstep(0.76, 1.0, t));
     FragColor = vec4(col, 1.0);
 }
 )";
@@ -180,8 +189,8 @@ out vec4 FragColor;
 void main() {
     vec3 sunDir = normalize(vec3(-0.65, 0.72, 0.45));
     float ndl = max(dot(normalize(vNormal), sunDir), 0.0);
-    vec3 ambient = mix(vec3(0.35, 0.31, 0.43), vec3(0.63, 0.57, 0.52), vNormal.y * 0.5 + 0.5);
-    vec3 lit = vColor * (ambient + vec3(0.96, 0.83, 0.65) * ndl * 0.68);
+    vec3 ambient = mix(vec3(0.32, 0.30, 0.36), vec3(0.62, 0.56, 0.50), vNormal.y * 0.5 + 0.5);
+    vec3 lit = vColor * (ambient + vec3(0.98, 0.82, 0.60) * ndl * 0.68);
     FragColor = vec4(lit, 1.0);
 }
 )";
@@ -208,25 +217,33 @@ uniform sampler2D uSkin;
 uniform int uUseCapeColor;
 out vec4 FragColor;
 void main() {
+    vec4 tex = vec4(1.0);
     vec3 baseColor;
     if (uUseCapeColor == 1) {
         vec2 capeUv = fract(vUv);
-        vec3 topC = vec3(0.45, 0.30, 0.95);
-        vec3 botC = vec3(0.22, 0.14, 0.56);
+        vec3 topC = vec3(0.98, 0.54, 0.16);
+        vec3 botC = vec3(0.72, 0.20, 0.10);
         baseColor = mix(topC, botC, capeUv.y);
         float border = step(capeUv.x, 0.11) + step(0.89, capeUv.x) + step(capeUv.y, 0.07) + step(0.93, capeUv.y);
-        if (border > 0.5) baseColor = vec3(0.12, 0.09, 0.24);
+        if (border > 0.5) baseColor = vec3(0.18, 0.10, 0.08);
         vec2 p = abs(capeUv - vec2(0.5, 0.48)) * vec2(1.0, 1.5);
-        if (p.x + p.y < 0.24) baseColor = vec3(1.0, 0.84, 0.42);
+        if (p.x + p.y < 0.24) baseColor = vec3(1.0, 0.88, 0.45);
     } else {
-        vec4 tex = texture(uSkin, vUv);
-        if (tex.a < 0.1) discard;
+        tex = texture(uSkin, vUv);
+        if (tex.a < 0.08) discard;
         baseColor = tex.rgb;
     }
-    vec3 sunDir = normalize(vec3(-0.55, 0.70, 0.58));
-    float ndl = max(dot(normalize(vNormal), sunDir), 0.0);
-    vec3 lit = baseColor * (0.60 + 0.48 * ndl);
-    FragColor = vec4(lit, 1.0);
+    vec3 n = normalize(vNormal);
+    // Crisp Minecraft directional face contrast so front, side, and top voxel planes pop cleanly
+    float axial = 0.84
+                + max(n.y, 0.0) * 0.18
+                - max(-n.y, 0.0) * 0.28
+                + max(n.z, 0.0) * 0.14
+                - abs(n.x) * 0.12;
+    vec3 keyLight = normalize(vec3(0.22, 0.65, 0.72));
+    float ndl = max(dot(n, keyLight), 0.0);
+    vec3 lit = baseColor * clamp(axial * 0.82 + 0.24 * ndl, 0.45, 1.08);
+    FragColor = vec4(lit, tex.a);
 }
 )";
 
@@ -302,31 +319,37 @@ std::vector<SkinVertex> BuildMinecraftPartBox(float x0, float y0, float z0,
     float h = static_cast<float>(ph);
     float d = static_cast<float>(pd);
 
+    // Front (+Z)
     face(x0, y1, z1, u + d, v + d,
          x1, y1, z1, u + d + w, v + d,
          x1, y0, z1, u + d + w, v + d + h,
          x0, y0, z1, u + d, v + d + h, 0, 0, 1);
 
+    // Back (-Z)
     face(x1, y1, z0, u + d + w + d, v + d,
          x0, y1, z0, u + d + w + d + w, v + d,
          x0, y0, z0, u + d + w + d + w, v + d + h,
          x1, y0, z0, u + d + w + d, v + d + h, 0, 0, -1);
 
+    // Left (-X)
     face(x0, y1, z0, u, v + d,
          x0, y1, z1, u + d, v + d,
          x0, y0, z1, u + d, v + d + h,
          x0, y0, z0, u, v + d + h, -1, 0, 0);
 
+    // Right (+X)
     face(x1, y1, z1, u + d + w, v + d,
          x1, y1, z0, u + d + w + d, v + d,
          x1, y0, z0, u + d + w + d, v + d + h,
          x1, y0, z1, u + d + w, v + d + h, 1, 0, 0);
 
+    // Top (+Y)
     face(x0, y1, z0, u + d, v,
          x1, y1, z0, u + d + w, v,
          x1, y1, z1, u + d + w, v + d,
          x0, y1, z1, u + d, v + d, 0, 1, 0);
 
+    // Bottom (-Y)
     face(x0, y0, z1, u + d + w, v,
          x1, y0, z1, u + d + w + w, v,
          x1, y0, z0, u + d + w + w, v + d,
@@ -334,6 +357,19 @@ std::vector<SkinVertex> BuildMinecraftPartBox(float x0, float y0, float z0,
 
     return out;
 }
+
+// Part indices (Base + Full 2nd Overlay Layer + Slim Arms + Capes = 18 parts):
+//  0: Head Base (0,0)         10: Hat Overlay (32,0)
+//  1: Body Base (16,16)       11: Jacket Overlay (16,32)
+//  2: RArm 4px (40,16)        12: RSleeve 4px (40,32)
+//  3: LArm 4px (32,48)        13: LSleeve 4px (48,48)
+//  4: RLeg (0,16)             14: RPants (0,32)
+//  5: LLeg (16,48)            15: LPants (0,48)
+//  6: Procedural Cape
+//  7: RArm 3px (40,16)        16: RSleeve 3px (40,32)
+//  8: LArm 3px (32,48)        17: LSleeve 3px (48,48)
+//  9: Textured 64x32 Cape
+constexpr int kNumParts = 18;
 
 class HeroRenderer : public QQuickFramebufferObject::Renderer, protected QOpenGLFunctions_3_3_Core {
 public:
@@ -355,7 +391,7 @@ public:
         if (sky_vbo_) glDeleteBuffers(1, &sky_vbo_);
         if (world_vao_) glDeleteVertexArrays(1, &world_vao_);
         if (world_vbo_) glDeleteBuffers(1, &world_vbo_);
-        for (int i = 0; i < 10; ++i) {
+        for (int i = 0; i < kNumParts; ++i) {
             if (part_vao_[i]) glDeleteVertexArrays(1, &part_vao_[i]);
             if (part_vbo_[i]) glDeleteBuffers(1, &part_vbo_[i]);
         }
@@ -374,6 +410,7 @@ public:
         time_sec_ = hero->ElapsedSeconds();
         slim_arms_ = hero->slimArms();
         show_cape_ = hero->showCape();
+        studio_mode_ = hero->studioMode();
         yaw_rad_ = hero->yawOffset() * kPi / 180.0f;
         window_ = hero->window();
 
@@ -417,34 +454,42 @@ public:
         glDisable(GL_BLEND);
         glDisable(GL_CULL_FACE);
 
-        glClearColor(0.10f, 0.12f, 0.18f, 1.0f);
+        glClearColor(0.071f, 0.075f, 0.090f, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
-        // 1. Creamy sunset sky backdrop
+        // 1. Backdrop (Studio spotlight+shadow OR Sunset sky)
         glDisable(GL_DEPTH_TEST);
         glUseProgram(sky_prog_);
         glUniform1f(glGetUniformLocation(sky_prog_, "uTime"), time_sec_);
         glUniform1f(glGetUniformLocation(sky_prog_, "uAspect"), aspect);
+        glUniform1i(glGetUniformLocation(sky_prog_, "uStudioMode"), studio_mode_ ? 1 : 0);
         glBindVertexArray(sky_vao_);
         glDrawArrays(GL_TRIANGLES, 0, 6);
 
-        // 2. Camera (true 1:1 square voxel proportions at any window width!)
         glEnable(GL_DEPTH_TEST);
         glDepthFunc(GL_LESS);
 
-        Mat4 proj = Mat4::Perspective(35.0f * kPi / 180.0f, aspect, 0.1f, 60.0f);
-        float cam_x = std::sin(time_sec_ * 0.35f) * 0.24f;
-        float cam_y = 2.25f + std::sin(time_sec_ * 0.6f) * 0.03f;
-        Mat4 view = Mat4::LookAt(cam_x, cam_y, 6.2f, 0.0f, 1.48f, 0.0f);
+        Mat4 proj = Mat4::Perspective((studio_mode_ ? 26.0f : 35.0f) * kPi / 180.0f, aspect, 0.1f, 60.0f);
+        Mat4 view;
+        if (studio_mode_) {
+            // Sleek Modrinth-proportioned head-to-toe studio framing
+            view = Mat4::LookAt(0.0f, 1.12f, 6.25f, 0.0f, 0.98f, 0.0f);
+        } else {
+            float cam_x = std::sin(time_sec_ * 0.35f) * 0.22f;
+            float cam_y = 2.25f + std::sin(time_sec_ * 0.6f) * 0.03f;
+            view = Mat4::LookAt(cam_x, cam_y, 6.2f, 0.0f, 1.48f, 0.0f);
+        }
         Mat4 vp = Mat4::Multiply(proj, view);
 
-        // 3. Sunlit voxel meadow & trees
-        glUseProgram(block_prog_);
-        glUniformMatrix4fv(glGetUniformLocation(block_prog_, "uMVP"), 1, GL_FALSE, vp.m);
-        glBindVertexArray(world_vao_);
-        glDrawArrays(GL_TRIANGLES, 0, world_vertex_count_);
+        // 2. Voxel meadow only when NOT in studio mode
+        if (!studio_mode_) {
+            glUseProgram(block_prog_);
+            glUniformMatrix4fv(glGetUniformLocation(block_prog_, "uMVP"), 1, GL_FALSE, vp.m);
+            glBindVertexArray(world_vao_);
+            glDrawArrays(GL_TRIANGLES, 0, world_vertex_count_);
+        }
 
-        // 4. Animated 3D Minecraft character + billowing Blaze Cape
+        // 3. Full 2-Layer 3D Minecraft Character + Cape
         glUseProgram(skin_prog_);
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, skin_tex_);
@@ -455,9 +500,12 @@ public:
         GLint loc_cape = glGetUniformLocation(skin_prog_, "uUseCapeColor");
 
         constexpr float p = 0.0625f;
-        float body_yaw = yaw_rad_ + std::sin(time_sec_ * 0.7f) * 0.16f;
-        float bob = std::sin(time_sec_ * 2.2f) * 0.015f;
-        Mat4 root = Mat4::Multiply(Mat4::Translate(0.0f, 1.0f + bob, 0.0f), Mat4::RotateY(body_yaw));
+        float idle_sway = studio_mode_ ? (std::sin(time_sec_ * 0.9f) * 0.05f - 0.26f)
+                                       : (std::sin(time_sec_ * 0.7f) * 0.16f);
+        float body_yaw = yaw_rad_ + idle_sway;
+        float base_y = studio_mode_ ? 0.0f : 1.0f;
+        float bob = std::sin(time_sec_ * 2.0f) * (studio_mode_ ? 0.008f : 0.015f);
+        Mat4 root = Mat4::Multiply(Mat4::Translate(0.0f, base_y + bob, 0.0f), Mat4::RotateY(body_yaw));
 
         auto draw_part = [&](int idx, const Mat4& local, bool use_procedural_cape = false) {
             Mat4 model = Mat4::Multiply(root, local);
@@ -469,29 +517,47 @@ public:
             glDrawArrays(GL_TRIANGLES, 0, 36);
         };
 
-        float leg_sway = std::sin(time_sec_ * 1.4f) * 0.04f;
-        draw_part(4, Mat4::Multiply(Mat4::Translate(-2 * p, 12 * p, 0), Mat4::RotateX(leg_sway)));
-        draw_part(5, Mat4::Multiply(Mat4::Translate(2 * p, 12 * p, 0), Mat4::RotateX(-leg_sway)));
-        draw_part(1, Mat4::Translate(0, 12 * p, 0));
+        float leg_sway = std::sin(time_sec_ * 1.4f) * (studio_mode_ ? 0.025f : 0.04f);
+        Mat4 r_leg_xf = Mat4::Multiply(Mat4::Translate(-2 * p, 12 * p, 0), Mat4::RotateX(leg_sway));
+        Mat4 l_leg_xf = Mat4::Multiply(Mat4::Translate(2 * p, 12 * p, 0), Mat4::RotateX(-leg_sway));
+        Mat4 body_xf  = Mat4::Translate(0, 12 * p, 0);
 
-        float head_yaw = std::sin(time_sec_ * 1.05f) * 0.18f;
-        float head_pitch = std::sin(time_sec_ * 0.8f) * 0.05f;
-        draw_part(0, Mat4::Multiply(Mat4::Translate(0, 24 * p, 0),
-                                    Mat4::Multiply(Mat4::RotateY(head_yaw), Mat4::RotateX(head_pitch))));
+        float head_yaw = std::sin(time_sec_ * 1.0f) * (studio_mode_ ? 0.10f : 0.18f);
+        float head_pitch = std::sin(time_sec_ * 0.8f) * 0.04f;
+        Mat4 head_xf = Mat4::Multiply(Mat4::Translate(0, 24 * p, 0),
+                                      Mat4::Multiply(Mat4::RotateY(head_yaw), Mat4::RotateX(head_pitch)));
 
-        float r_arm = std::sin(time_sec_ * 1.8f) * 0.08f;
-        int r_arm_idx = slim_arms_ ? 7 : 2;
-        int l_arm_idx = slim_arms_ ? 8 : 3;
-        draw_part(r_arm_idx, Mat4::Multiply(Mat4::Translate(-4 * p, 22 * p, 0),
-                                            Mat4::Multiply(Mat4::RotateZ(-0.08f), Mat4::RotateX(r_arm))));
+        float arm_breath = std::sin(time_sec_ * 1.8f) * 0.045f;
+        Mat4 r_arm_xf = Mat4::Multiply(Mat4::Translate(-4 * p, 22 * p, 0),
+                                       Mat4::Multiply(Mat4::RotateZ(-0.06f - arm_breath * 0.4f), Mat4::RotateX(arm_breath)));
+        Mat4 l_arm_xf;
+        if (studio_mode_) {
+            // Relaxed natural studio stance (both arms resting naturally at sides)
+            l_arm_xf = Mat4::Multiply(Mat4::Translate(4 * p, 22 * p, 0),
+                                      Mat4::Multiply(Mat4::RotateZ(0.06f + arm_breath * 0.4f), Mat4::RotateX(-arm_breath)));
+        } else {
+            float wave_z = 2.45f + std::sin(time_sec_ * 4.2f) * 0.28f;
+            l_arm_xf = Mat4::Multiply(Mat4::Translate(4 * p, 22 * p, 0),
+                                      Mat4::Multiply(Mat4::RotateZ(wave_z), Mat4::RotateX(0.18f)));
+        }
 
-        float wave_z = 2.45f + std::sin(time_sec_ * 4.2f) * 0.28f;
-        draw_part(l_arm_idx, Mat4::Multiply(Mat4::Translate(4 * p, 22 * p, 0),
-                                            Mat4::Multiply(Mat4::RotateZ(wave_z), Mat4::RotateX(0.18f))));
+        const int r_arm_base = slim_arms_ ? 7 : 2;
+        const int l_arm_base = slim_arms_ ? 8 : 3;
+        const int r_arm_ovl  = slim_arms_ ? 16 : 12;
+        const int l_arm_ovl  = slim_arms_ ? 17 : 13;
 
+        // Pass A: Opaque inner base boxes
+        draw_part(4, r_leg_xf);
+        draw_part(5, l_leg_xf);
+        draw_part(1, body_xf);
+        draw_part(0, head_xf);
+        draw_part(r_arm_base, r_arm_xf);
+        draw_part(l_arm_base, l_arm_xf);
+
+        // Cape
         if (show_cape_) {
-            float cape_pitch = 0.22f + std::sin(time_sec_ * 2.8f) * 0.10f;
-            Mat4 cape_xform = Mat4::Multiply(Mat4::Translate(0, 24 * p, -2.1f * p), Mat4::RotateX(cape_pitch));
+            float cape_pitch = 0.18f + std::sin(time_sec_ * 2.4f) * 0.07f;
+            Mat4 cape_xform = Mat4::Multiply(Mat4::Translate(0, 24 * p, -2.2f * p), Mat4::RotateX(cape_pitch));
             if (has_real_cape_tex_ && cape_tex_) {
                 glBindTexture(GL_TEXTURE_2D, cape_tex_);
                 draw_part(9, cape_xform, false);
@@ -500,6 +566,17 @@ public:
                 draw_part(6, cape_xform, true);
             }
         }
+
+        // Pass B: Alpha-tested / Blended 2nd Skin Layer (Hat/Crown, Jacket, Sleeves, Pants!)
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        draw_part(14, r_leg_xf);
+        draw_part(15, l_leg_xf);
+        draw_part(11, body_xf);
+        draw_part(r_arm_ovl, r_arm_xf);
+        draw_part(l_arm_ovl, l_arm_xf);
+        draw_part(10, head_xf);
+        glDisable(GL_BLEND);
 
         glBindVertexArray(0);
         glUseProgram(0);
@@ -604,14 +681,11 @@ private:
                 if (gy >= 1) add_grass_block(gx, gy - 1, gz);
             }
         }
-
-        // Raised grass pedestal so boots sit cleanly above the hero footer bar
         add_grass_block(0, 1, 0);
         add_grass_block(-1, 1, 0);
         add_grass_block(1, 1, 0);
         add_grass_block(0, 1, -1);
 
-        // Voxel oak trees
         for (int ty = 1; ty <= 2; ++ty) {
             PushColoredBox(world, -4.4f, static_cast<float>(ty) + 0.5f, -2.5f, 0.72f, 0.95f, 0.72f, wood_c, wood_c, wood_c);
         }
@@ -623,12 +697,6 @@ private:
         }
         PushColoredBox(world, 4.6f, 2.95f, -2.6f, 2.0f, 0.82f, 2.0f, leaf_top, leaf_side, leaf_side);
         PushColoredBox(world, 4.6f, 3.70f, -2.6f, 1.15f, 0.70f, 1.15f, leaf_top, leaf_side, leaf_side);
-
-        // Poppy & dandelion flowers
-        PushColoredBox(world, -2.1f, 0.16f, 0.4f, 0.11f, 0.32f, 0.11f, {0.22f, 0.55f, 0.20f}, {0.22f, 0.55f, 0.20f}, {0.22f, 0.55f, 0.20f});
-        PushColoredBox(world, -2.1f, 0.36f, 0.4f, 0.22f, 0.15f, 0.22f, {0.95f, 0.25f, 0.22f}, {0.85f, 0.18f, 0.18f}, {0.85f, 0.18f, 0.18f});
-        PushColoredBox(world, 2.2f, 0.14f, 0.3f, 0.11f, 0.28f, 0.11f, {0.22f, 0.55f, 0.20f}, {0.22f, 0.55f, 0.20f}, {0.22f, 0.55f, 0.20f});
-        PushColoredBox(world, 2.2f, 0.32f, 0.3f, 0.20f, 0.15f, 0.20f, {1.0f, 0.84f, 0.22f}, {0.92f, 0.72f, 0.16f}, {0.92f, 0.72f, 0.16f});
 
         world_vertex_count_ = static_cast<int>(world.size());
         glGenVertexArrays(1, &world_vao_);
@@ -644,7 +712,11 @@ private:
         glVertexAttribPointer(2, 3, GL_FLOAT, GL_FALSE, sizeof(ColorVertex), reinterpret_cast<void*>(6 * sizeof(float)));
 
         constexpr float p = 0.0625f;
-        std::array<std::vector<SkinVertex>, 10> parts;
+        constexpr float h_inf = 0.50f * p; // Vanilla Minecraft Hat inflation (0.5 px)
+        constexpr float b_inf = 0.25f * p; // Vanilla Body/Limb overlay inflation (0.25 px)
+
+        std::array<std::vector<SkinVertex>, kNumParts> parts;
+        // Base layer
         parts[0] = BuildMinecraftPartBox(-4 * p, 0, -4 * p, 4 * p, 8 * p, 4 * p, 0, 0, 8, 8, 8);
         parts[1] = BuildMinecraftPartBox(-4 * p, 0, -2 * p, 4 * p, 12 * p, 2 * p, 16, 16, 8, 12, 4);
         parts[2] = BuildMinecraftPartBox(-4 * p, -10 * p, -2 * p, 0, 2 * p, 2 * p, 40, 16, 4, 12, 4);
@@ -652,16 +724,23 @@ private:
         parts[4] = BuildMinecraftPartBox(-2 * p, -12 * p, -2 * p, 2 * p, 0, 2 * p, 0, 16, 4, 12, 4);
         parts[5] = BuildMinecraftPartBox(-2 * p, -12 * p, -2 * p, 2 * p, 0, 2 * p, 16, 48, 4, 12, 4);
         parts[6] = BuildMinecraftPartBox(-5 * p, -16 * p, -1 * p, 5 * p, 0, 0, 0, 0, 1, 1, 0, 1.0f, 1.0f);
-        // Slim 3px Alex arms (indices 7 & 8)
         parts[7] = BuildMinecraftPartBox(-3 * p, -10 * p, -2 * p, 0, 2 * p, 2 * p, 40, 16, 3, 12, 4);
         parts[8] = BuildMinecraftPartBox(0, -10 * p, -2 * p, 3 * p, 2 * p, 2 * p, 32, 48, 3, 12, 4);
-        // Authentic Mojang 64x32 Cape UV box (index 9: 10x16x1 at u=0, v=0; outer cape face is -Z back!)
-        // Flip X/Z UV orientation so outer cape design faces -Z cleanly when viewing character's back
         parts[9] = BuildMinecraftPartBox(-5 * p, -16 * p, -1 * p, 5 * p, 0, 0, 0, 0, 10, 16, 1, 64.0f, 32.0f);
 
-        glGenVertexArrays(10, part_vao_);
-        glGenBuffers(10, part_vbo_);
-        for (int i = 0; i < 10; ++i) {
+        // Outer 2nd Layer (Hat/Crown, Jacket, Sleeves, Pants)
+        parts[10] = BuildMinecraftPartBox(-4 * p - h_inf, -h_inf, -4 * p - h_inf, 4 * p + h_inf, 8 * p + h_inf, 4 * p + h_inf, 32, 0, 8, 8, 8);
+        parts[11] = BuildMinecraftPartBox(-4 * p - b_inf, -b_inf, -2 * p - b_inf, 4 * p + b_inf, 12 * p + b_inf, 2 * p + b_inf, 16, 32, 8, 12, 4);
+        parts[12] = BuildMinecraftPartBox(-4 * p - b_inf, -10 * p - b_inf, -2 * p - b_inf, b_inf, 2 * p + b_inf, 2 * p + b_inf, 40, 32, 4, 12, 4);
+        parts[13] = BuildMinecraftPartBox(-b_inf, -10 * p - b_inf, -2 * p - b_inf, 4 * p + b_inf, 2 * p + b_inf, 2 * p + b_inf, 48, 48, 4, 12, 4);
+        parts[14] = BuildMinecraftPartBox(-2 * p - b_inf, -12 * p - b_inf, -2 * p - b_inf, 2 * p + b_inf, b_inf, 2 * p + b_inf, 0, 32, 4, 12, 4);
+        parts[15] = BuildMinecraftPartBox(-2 * p - b_inf, -12 * p - b_inf, -2 * p - b_inf, 2 * p + b_inf, b_inf, 2 * p + b_inf, 0, 48, 4, 12, 4);
+        parts[16] = BuildMinecraftPartBox(-3 * p - b_inf, -10 * p - b_inf, -2 * p - b_inf, b_inf, 2 * p + b_inf, 2 * p + b_inf, 40, 32, 3, 12, 4);
+        parts[17] = BuildMinecraftPartBox(-b_inf, -10 * p - b_inf, -2 * p - b_inf, 3 * p + b_inf, 2 * p + b_inf, 2 * p + b_inf, 48, 48, 3, 12, 4);
+
+        glGenVertexArrays(kNumParts, part_vao_);
+        glGenBuffers(kNumParts, part_vbo_);
+        for (int i = 0; i < kNumParts; ++i) {
             glBindVertexArray(part_vao_[i]);
             glBindBuffer(GL_ARRAY_BUFFER, part_vbo_[i]);
             glBufferData(GL_ARRAY_BUFFER,
@@ -686,6 +765,7 @@ private:
     float time_sec_ = 0.0f;
     bool slim_arms_ = false;
     bool show_cape_ = true;
+    bool studio_mode_ = false;
     float yaw_rad_ = 0.0f;
     QImage pending_skin_;
     QImage pending_cape_;
@@ -703,18 +783,24 @@ private:
     GLuint world_vao_ = 0;
     GLuint world_vbo_ = 0;
     int world_vertex_count_ = 0;
-    GLuint part_vao_[10]{};
-    GLuint part_vbo_[10]{};
+    GLuint part_vao_[kNumParts]{};
+    GLuint part_vbo_[kNumParts]{};
 };
 
-} // namespace
-
-QImage BuildDefaultSkinImage() {
+// Helper to synthesize rich, authentic 64x64 Minecraft Default Character Skins
+QImage SynthesizeCharacterSkin(QColor skin_tone,
+                               QColor hair_color,
+                               QColor eye_color,
+                               QColor shirt_color,
+                               QColor shirt_accent,
+                               QColor pants_color,
+                               QColor shoes_color,
+                               bool long_hair,
+                               bool crown_hat) {
     QImage img(64, 64, QImage::Format_RGBA8888);
     img.fill(Qt::transparent);
 
-    auto fill = [&](int x0, int y0, int w, int h, int r, int g, int b, int a = 255) {
-        QColor c(r, g, b, a);
+    auto fill = [&](int x0, int y0, int w, int h, QColor c) {
         for (int y = y0; y < y0 + h; ++y) {
             for (int x = x0; x < x0 + w; ++x) {
                 if (x >= 0 && x < 64 && y >= 0 && y < 64) {
@@ -724,41 +810,138 @@ QImage BuildDefaultSkinImage() {
         }
     };
 
-    fill(0, 0, 32, 16, 206, 162, 128);
-    fill(8, 0, 8, 8, 68, 45, 29);
-    fill(24, 8, 8, 8, 60, 39, 25);
-    fill(0, 8, 8, 4, 64, 42, 27);
-    fill(16, 8, 8, 4, 64, 42, 27);
-    fill(8, 8, 8, 2, 68, 45, 29);
-    fill(8, 10, 1, 1, 68, 45, 29);
-    fill(15, 10, 1, 1, 68, 45, 29);
+    QColor skin_shade = skin_tone.darker(114);
+    QColor hair_shade = hair_color.darker(118);
+    QColor shirt_shade = shirt_color.darker(118);
+    QColor pants_shade = pants_color.darker(118);
 
-    fill(9, 12, 1, 1, 245, 245, 245);
-    fill(10, 12, 1, 1, 56, 72, 138);
-    fill(13, 12, 1, 1, 56, 72, 138);
-    fill(14, 12, 1, 1, 245, 245, 245);
-    fill(11, 13, 2, 1, 174, 128, 96);
-    fill(10, 14, 4, 1, 122, 74, 52);
+    // Head base (0,0)
+    fill(0, 0, 32, 16, skin_tone);
+    fill(8, 0, 8, 8, hair_color);      // Top of head
+    fill(24, 8, 8, 8, hair_shade);     // Back of head
+    fill(0, 8, 8, 5, hair_color);      // Right side hair
+    fill(16, 8, 8, 5, hair_color);     // Left side hair
+    fill(8, 8, 8, 2, hair_color);      // Forehead fringe
+    fill(8, 10, 2, 1, hair_shade);
+    fill(14, 10, 2, 1, hair_shade);
 
-    fill(16, 16, 24, 16, 32, 148, 146);
-    fill(20, 20, 8, 12, 36, 162, 158);
-    fill(22, 20, 4, 2, 238, 138, 52);
-    fill(20, 30, 8, 2, 26, 114, 118);
+    if (long_hair) {
+        // Outer Hat layer (32,0) flowing hair strands
+        fill(32, 8, 8, 8, hair_color);
+        fill(48, 8, 8, 8, hair_color);
+        fill(56, 8, 8, 8, hair_shade);
+        fill(40, 8, 2, 6, hair_color);
+    }
 
-    fill(40, 16, 16, 16, 204, 158, 124);
-    fill(40, 16, 16, 8, 32, 148, 146);
-    fill(32, 48, 16, 16, 204, 158, 124);
-    fill(32, 48, 16, 8, 32, 148, 146);
+    if (crown_hat) {
+        // Golden Blaze Crown on outer Hat layer (32,0)
+        QColor gold_hi(255, 214, 74);
+        QColor gold_lo(219, 152, 32);
+        QColor gem_c(255, 98, 42);
+        // Front crown band (40..47, y=9..10) + spikes (y=8)
+        fill(32, 9, 32, 2, gold_lo);
+        fill(40, 9, 8, 2, gold_hi);
+        for (int cx = 32; cx < 64; cx += 2) {
+            fill(cx, 8, 1, 1, gold_hi);
+        }
+        fill(43, 9, 2, 1, gem_c);
+    }
 
-    fill(0, 16, 16, 16, 54, 62, 118);
-    fill(0, 28, 16, 4, 56, 56, 62);
-    fill(16, 48, 16, 16, 54, 62, 118);
-    fill(16, 60, 16, 4, 56, 56, 62);
+    // Eyes & Nose/Mouth
+    fill(9, 12, 1, 1, QColor(246, 246, 250));
+    fill(10, 12, 1, 1, eye_color);
+    fill(13, 12, 1, 1, eye_color);
+    fill(14, 12, 1, 1, QColor(246, 246, 250));
+    fill(11, 13, 2, 1, skin_shade);
+    fill(11, 14, 2, 1, skin_tone.darker(132));
+
+    // Torso (16,16) + Jacket overlay trim (16,32)
+    fill(16, 16, 24, 16, shirt_color);
+    fill(16, 20, 4, 12, shirt_shade);
+    fill(28, 20, 4, 12, shirt_shade);
+    fill(22, 20, 4, 2, skin_tone);     // Collar V-neck
+    fill(20, 29, 8, 3, shirt_shade);
+    // Subtle 3D belt/trim on Jacket layer (16,32)
+    fill(20, 46, 8, 2, shirt_accent);
+
+    // Right Arm (40,16) & Left Arm (32,48)
+    fill(40, 16, 16, 16, skin_tone);
+    fill(40, 16, 16, 9, shirt_color);
+    fill(44, 24, 4, 1, shirt_accent);
+    fill(32, 48, 16, 16, skin_tone);
+    fill(32, 48, 16, 9, shirt_color);
+    fill(36, 56, 4, 1, shirt_accent);
+
+    // Right Leg (0,16) & Left Leg (16,48)
+    fill(0, 16, 16, 16, pants_color);
+    fill(0, 20, 4, 12, pants_shade);
+    fill(0, 29, 16, 3, shoes_color);
+    fill(16, 48, 16, 16, pants_color);
+    fill(16, 52, 4, 12, pants_shade);
+    fill(16, 61, 16, 3, shoes_color);
+
     return img;
+}
+
+} // namespace
+
+QImage BuildPresetSkinImage(const QString& preset_id) {
+    QString id = preset_id.trimmed().toLower();
+    if (id == "alex") {
+        return SynthesizeCharacterSkin(
+            QColor(238, 198, 172), QColor(216, 128, 58), QColor(68, 128, 62),
+            QColor(132, 174, 96), QColor(86, 118, 58), QColor(116, 84, 58), QColor(78, 72, 68), true, false);
+    }
+    if (id == "ari") {
+        return SynthesizeCharacterSkin(
+            QColor(212, 152, 118), QColor(148, 68, 42), QColor(82, 54, 38),
+            QColor(226, 152, 68), QColor(48, 128, 132), QColor(44, 98, 112), QColor(68, 52, 46), true, false);
+    }
+    if (id == "zuri") {
+        return SynthesizeCharacterSkin(
+            QColor(112, 72, 52), QColor(36, 28, 28), QColor(58, 38, 28),
+            QColor(196, 56, 52), QColor(238, 184, 68), QColor(48, 56, 78), QColor(224, 224, 228), false, false);
+    }
+    if (id == "sunny") {
+        return SynthesizeCharacterSkin(
+            QColor(178, 124, 92), QColor(44, 38, 42), QColor(54, 78, 52),
+            QColor(92, 164, 82), QColor(238, 202, 78), QColor(64, 108, 168), QColor(58, 58, 66), false, false);
+    }
+    if (id == "kai") {
+        return SynthesizeCharacterSkin(
+            QColor(232, 186, 152), QColor(236, 206, 118), QColor(78, 98, 148),
+            QColor(88, 56, 116), QColor(228, 176, 68), QColor(42, 40, 52), QColor(54, 48, 62), true, false);
+    }
+    if (id == "noor") {
+        return SynthesizeCharacterSkin(
+            QColor(156, 104, 78), QColor(58, 32, 28), QColor(62, 42, 32),
+            QColor(178, 54, 58), QColor(218, 168, 112), QColor(52, 72, 92), QColor(62, 48, 44), true, false);
+    }
+    if (id == "efe") {
+        return SynthesizeCharacterSkin(
+            QColor(168, 118, 92), QColor(146, 98, 196), QColor(98, 64, 142),
+            QColor(196, 206, 218), QColor(232, 184, 72), QColor(68, 46, 72), QColor(52, 38, 56), false, false);
+    }
+    if (id == "blaze") {
+        return SynthesizeCharacterSkin(
+            QColor(218, 174, 144), QColor(42, 36, 44), QColor(255, 138, 42),
+            QColor(34, 36, 44), QColor(255, 142, 44), QColor(24, 26, 32), QColor(232, 234, 240), false, true);
+    }
+    // Default "steve"
+    return SynthesizeCharacterSkin(
+        QColor(198, 148, 114), QColor(68, 45, 29), QColor(64, 78, 148),
+        QColor(32, 156, 156), QColor(26, 122, 126), QColor(56, 64, 132), QColor(72, 72, 78), false, false);
+}
+
+QImage BuildDefaultSkinImage() {
+    return BuildPresetSkinImage(QStringLiteral("steve"));
 }
 
 QImage LoadNormalizedSkinImage(const QString& png_path) {
     if (png_path.isEmpty()) return BuildDefaultSkinImage();
+    if (png_path.startsWith(QStringLiteral("preset:"))) {
+        return BuildPresetSkinImage(png_path.mid(7));
+    }
     QImage loaded(png_path);
     if (loaded.isNull() || loaded.width() < 64 || loaded.height() < 32) {
         return BuildDefaultSkinImage();
@@ -799,6 +982,196 @@ QImage ExtractHeadAvatar(const QImage& skin) {
     return head;
 }
 
+// =============================================================================
+// Fast Analytical Ray-Box 3D Upper-Body Portrait Renderer (for Modrinth-style cards!)
+// =============================================================================
+QImage RenderSkinPortrait3D(const QImage& raw_skin, bool slim_arms) {
+    QImage skin = raw_skin.width() >= 64 ? raw_skin : BuildDefaultSkinImage();
+    const int scale = std::max(1, skin.width() / 64);
+
+    constexpr int out_w = 180;
+    constexpr int out_h = 220;
+    QImage out(out_w, out_h, QImage::Format_RGBA8888);
+    out.fill(Qt::transparent);
+
+    struct BoxPart {
+        float x0, y0, z0, x1, y1, z1;
+        int u, v, pw, ph, pd;
+        bool overlay;
+    };
+
+    const float aw = slim_arms ? 3.0f : 4.0f;
+    const std::array<BoxPart, 8> boxes = {{
+        // Inner opaque parts (in Minecraft pixel units: head is y=24..32, torso y=12..24)
+        {-4.0f, 24.0f, -4.0f,  4.0f, 32.0f, 4.0f,   0,  0, 8,  8, 8, false}, // Head
+        {-4.0f, 12.0f, -2.0f,  4.0f, 24.0f, 2.0f,  16, 16, 8, 12, 4, false}, // Body
+        {-4.0f - aw, 12.0f, -2.0f, -4.0f, 24.0f, 2.0f, 40, 16, static_cast<int>(aw), 12, 4, false}, // Right Arm
+        { 4.0f, 12.0f, -2.0f,  4.0f + aw, 24.0f, 2.0f, 32, 48, static_cast<int>(aw), 12, 4, false}, // Left Arm
+        // Outer 2nd layer parts (Hat/Crown, Jacket, Sleeves)
+        {-4.5f, 23.5f, -4.5f,  4.5f, 32.5f, 4.5f,  32,  0, 8,  8, 8, true},  // Hat / Crown
+        {-4.25f, 11.75f, -2.25f, 4.25f, 24.25f, 2.25f, 16, 32, 8, 12, 4, true}, // Jacket
+        {-4.25f - aw, 11.75f, -2.25f, -3.75f, 24.25f, 2.25f, 40, 32, static_cast<int>(aw), 12, 4, true},
+        { 3.75f, 11.75f, -2.25f, 4.25f + aw, 24.25f, 2.25f, 48, 48, static_cast<int>(aw), 12, 4, true},
+    }};
+
+    // Camera looking at upper body center (0, 23.2, 0), rotated slightly (-18 deg yaw, +9 deg pitch)
+    const float yaw = -18.0f * kPi / 180.0f;
+    const float pitch = 9.0f * kPi / 180.0f;
+    const float cy = std::cos(yaw), sy = std::sin(yaw);
+    const float cp = std::cos(pitch), sp = std::sin(pitch);
+
+    auto rot_cam_to_model = [&](float x, float y, float z, float& ox, float& oy, float& oz) {
+        // Pitch around X, then Yaw around Y
+        float y1 = y * cp - z * sp;
+        float z1 = y * sp + z * cp;
+        ox = x * cy + z1 * sy;
+        oy = y1;
+        oz = -x * sy + z1 * cy;
+    };
+
+    float cam_ox, cam_oy, cam_oz;
+    rot_cam_to_model(0.0f, 0.0f, 38.0f, cam_ox, cam_oy, cam_oz);
+    cam_oy += 23.1f;
+
+    const float fov_scale = std::tan(20.5f * kPi / 180.0f);
+    const float aspect = static_cast<float>(out_w) / static_cast<float>(out_h);
+
+    struct Hit {
+        float t;
+        QColor color;
+        float shade;
+    };
+
+    auto sample_box = [&](const BoxPart& b, float rox, float roy, float roz, float rdx, float rdy, float rdz, std::vector<Hit>& hits) {
+        float inv_x = (std::abs(rdx) > 1e-6f) ? (1.0f / rdx) : 1e6f;
+        float inv_y = (std::abs(rdy) > 1e-6f) ? (1.0f / rdy) : 1e6f;
+        float inv_z = (std::abs(rdz) > 1e-6f) ? (1.0f / rdz) : 1e6f;
+
+        float tx1 = (b.x0 - rox) * inv_x, tx2 = (b.x1 - rox) * inv_x;
+        float ty1 = (b.y0 - roy) * inv_y, ty2 = (b.y1 - roy) * inv_y;
+        float tz1 = (b.z0 - roz) * inv_z, tz2 = (b.z1 - roz) * inv_z;
+
+        float tmin = std::max({std::min(tx1, tx2), std::min(ty1, ty2), std::min(tz1, tz2)});
+        float tmax = std::min({std::max(tx1, tx2), std::max(ty1, ty2), std::max(tz1, tz2)});
+        if (tmax < 0.0f || tmin > tmax) return;
+
+        // Test both entry (tmin) and exit (tmax, for back of crown/hair visible through transparent front!)
+        float candidates[2] = {tmin, tmax};
+        int count = b.overlay ? 2 : 1;
+        for (int ci = 0; ci < count; ++ci) {
+            float t = candidates[ci];
+            if (t <= 0.0f) continue;
+            float hx = rox + rdx * t;
+            float hy = roy + rdy * t;
+            float hz = roz + rdz * t;
+
+            float fx = (hx - b.x0) / (b.x1 - b.x0);
+            float fy = (b.y1 - hy) / (b.y1 - b.y0); // 0 at top, 1 at bottom
+            float fz = (hz - b.z0) / (b.z1 - b.z0);
+            fx = std::clamp(fx, 0.0f, 0.9999f);
+            fy = std::clamp(fy, 0.0f, 0.9999f);
+            fz = std::clamp(fz, 0.0f, 0.9999f);
+
+            float dx_min = std::min(std::abs(hx - b.x0), std::abs(hx - b.x1));
+            float dy_min = std::min(std::abs(hy - b.y0), std::abs(hy - b.y1));
+            float dz_min = std::min(std::abs(hz - b.z0), std::abs(hz - b.z1));
+
+            int tx = 0, ty = 0;
+            float shade = 1.0f;
+            if (dz_min <= dx_min && dz_min <= dy_min) {
+                if (std::abs(hz - b.z1) < std::abs(hz - b.z0)) {
+                    // Front (+Z)
+                    tx = b.u + b.pd + static_cast<int>(fx * b.pw);
+                    ty = b.v + b.pd + static_cast<int>(fy * b.ph);
+                    shade = 1.00f;
+                } else {
+                    // Back (-Z)
+                    tx = b.u + b.pd + b.pw + b.pd + static_cast<int>((1.0f - fx) * b.pw);
+                    ty = b.v + b.pd + static_cast<int>(fy * b.ph);
+                    shade = 0.72f;
+                }
+            } else if (dx_min <= dy_min) {
+                if (std::abs(hx - b.x0) < std::abs(hx - b.x1)) {
+                    // Left (-X)
+                    tx = b.u + static_cast<int>(fz * b.pd);
+                    ty = b.v + b.pd + static_cast<int>(fy * b.ph);
+                    shade = 0.84f;
+                } else {
+                    // Right (+X)
+                    tx = b.u + b.pd + b.pw + static_cast<int>((1.0f - fz) * b.pd);
+                    ty = b.v + b.pd + static_cast<int>(fy * b.ph);
+                    shade = 0.78f;
+                }
+            } else {
+                if (std::abs(hy - b.y1) < std::abs(hy - b.y0)) {
+                    // Top (+Y)
+                    tx = b.u + b.pd + static_cast<int>(fx * b.pw);
+                    ty = b.v + static_cast<int>(fz * b.pd);
+                    shade = 1.06f;
+                } else {
+                    // Bottom (-Y)
+                    tx = b.u + b.pd + b.pw + static_cast<int>(fx * b.pw);
+                    ty = b.v + static_cast<int>((1.0f - fz) * b.pd);
+                    shade = 0.65f;
+                }
+            }
+
+            int sx = std::clamp(tx * scale, 0, skin.width() - 1);
+            int sy_px = std::clamp(ty * scale, 0, skin.height() - 1);
+            QColor c = skin.pixelColor(sx, sy_px);
+            if (b.overlay && c.alpha() < 20) continue;
+            if (!b.overlay) c.setAlpha(255);
+            hits.push_back({t, c, shade});
+        }
+    };
+
+    std::vector<Hit> hits;
+    hits.reserve(12);
+
+    for (int py = 0; py < out_h; ++py) {
+        float ndc_y = 1.0f - 2.0f * (static_cast<float>(py) + 0.5f) / static_cast<float>(out_h);
+        auto* scan = reinterpret_cast<uint8_t*>(out.scanLine(py));
+        for (int px = 0; px < out_w; ++px) {
+            float ndc_x = (2.0f * (static_cast<float>(px) + 0.5f) / static_cast<float>(out_w) - 1.0f) * aspect;
+            float rdx, rdy, rdz;
+            rot_cam_to_model(ndc_x * fov_scale, ndc_y * fov_scale, -1.0f, rdx, rdy, rdz);
+            float rl = std::sqrt(rdx * rdx + rdy * rdy + rdz * rdz);
+            rdx /= rl; rdy /= rl; rdz /= rl;
+
+            hits.clear();
+            for (const auto& b : boxes) {
+                sample_box(b, cam_ox, cam_oy, cam_oz, rdx, rdy, rdz, hits);
+            }
+            if (hits.empty()) continue;
+
+            std::sort(hits.begin(), hits.end(), [](const Hit& a, const Hit& b) { return a.t < b.t; });
+
+            float acc_r = 0.0f, acc_g = 0.0f, acc_b = 0.0f, acc_a = 0.0f;
+            for (const auto& h : hits) {
+                float a = h.color.alphaF();
+                float sr = std::clamp(h.color.redF() * h.shade, 0.0f, 1.0f);
+                float sg = std::clamp(h.color.greenF() * h.shade, 0.0f, 1.0f);
+                float sb = std::clamp(h.color.blueF() * h.shade, 0.0f, 1.0f);
+                float rem = 1.0f - acc_a;
+                acc_r += sr * a * rem;
+                acc_g += sg * a * rem;
+                acc_b += sb * a * rem;
+                acc_a += a * rem;
+                if (acc_a >= 0.995f) break;
+            }
+
+            if (acc_a > 0.01f) {
+                scan[px * 4 + 0] = static_cast<uint8_t>(std::clamp(acc_r / acc_a, 0.0f, 1.0f) * 255.0f);
+                scan[px * 4 + 1] = static_cast<uint8_t>(std::clamp(acc_g / acc_a, 0.0f, 1.0f) * 255.0f);
+                scan[px * 4 + 2] = static_cast<uint8_t>(std::clamp(acc_b / acc_a, 0.0f, 1.0f) * 255.0f);
+                scan[px * 4 + 3] = static_cast<uint8_t>(std::clamp(acc_a, 0.0f, 1.0f) * 255.0f);
+            }
+        }
+    }
+
+    return out;
+}
+
 // -----------------------------------------------------------------------------
 // PlayerHeadProvider
 // -----------------------------------------------------------------------------
@@ -814,7 +1187,55 @@ void PlayerHeadProvider::SetSkinPath(const QString& png_path) {
     head_image_ = std::move(next);
 }
 
-QImage PlayerHeadProvider::requestImage(const QString&, QSize* size, const QSize&) {
+void PlayerHeadProvider::ClearPortraitCache() {
+    QMutexLocker lk(&mutex_);
+    portrait_cache_.clear();
+}
+
+QImage PlayerHeadProvider::requestImage(const QString& id, QSize* size, const QSize&) {
+    if (id.startsWith(QStringLiteral("portrait/"))) {
+        QString spec = id.mid(9);
+        {
+            QMutexLocker lk(&mutex_);
+            auto it = portrait_cache_.find(spec);
+            if (it != portrait_cache_.end()) {
+                if (size) *size = it->size();
+                return *it;
+            }
+        }
+
+        QImage skin_img;
+        bool slim = false;
+        if (spec.startsWith(QStringLiteral("preset:"))) {
+            QString pid = spec.mid(7);
+            slim = (pid == "alex" || pid == "ari" || pid == "noor" || pid == "efe");
+            skin_img = BuildPresetSkinImage(pid);
+        } else if (spec.startsWith(QStringLiteral("file:"))) {
+            // Format: file:<0|1>:<hex_or_b64_path>
+            QString rest = spec.mid(5);
+            int colon = rest.indexOf(':');
+            if (colon > 0) {
+                slim = (rest.left(colon) == QStringLiteral("1"));
+                QByteArray decoded = QByteArray::fromBase64(rest.mid(colon + 1).toUtf8(), QByteArray::Base64UrlEncoding);
+                QString file_path = QString::fromUtf8(decoded);
+                skin_img = LoadNormalizedSkinImage(file_path);
+            } else {
+                skin_img = BuildDefaultSkinImage();
+            }
+        } else {
+            skin_img = BuildDefaultSkinImage();
+        }
+
+        QImage rendered = RenderSkinPortrait3D(skin_img, slim);
+        {
+            QMutexLocker lk(&mutex_);
+            if (portrait_cache_.size() > 64) portrait_cache_.clear();
+            portrait_cache_.insert(spec, rendered);
+        }
+        if (size) *size = rendered.size();
+        return rendered;
+    }
+
     QMutexLocker lk(&mutex_);
     if (size) *size = head_image_.size();
     return head_image_;
@@ -881,6 +1302,13 @@ void HeroViewportItem::setShowCape(bool show) {
     if (show_cape_ == show) return;
     show_cape_ = show;
     emit showCapeChanged();
+    update();
+}
+
+void HeroViewportItem::setStudioMode(bool studio) {
+    if (studio_mode_ == studio) return;
+    studio_mode_ = studio;
+    emit studioModeChanged();
     update();
 }
 

@@ -4,14 +4,14 @@ import QtQuick.Layouts
 
 Rectangle {
     id: root
-    color: "#0C0C12"
+    color: "#121317"
 
     property string filterQuery: ""
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: 20
-        spacing: 12
+        anchors.margins: 24
+        spacing: 14
 
         RowLayout {
             Layout.fillWidth: true
@@ -19,36 +19,35 @@ Rectangle {
 
             ColumnLayout {
                 Layout.fillWidth: true
-                spacing: 3
+                spacing: 2
                 Text {
                     text: "Game & Launcher Console"
-                    color: "#F4F4FA"
-                    font.family: blaze.pixelFontFamily
-                    font.pixelSize: 16
+                    color: "#F4F5F8"
+                    font.pixelSize: 22
+                    font.weight: Font.Bold
                 }
                 Text {
-                    text: "Live stdout/stderr stream from Blaze Launcher and running Minecraft JVM instances."
-                    color: "#8A8AA6"
-                    font.family: "Segoe UI"
-                    font.pixelSize: 12
+                    text: "Live stdout/stderr diagnostics from Blaze Launcher and active Minecraft JVM sessions."
+                    color: "#939AAC"
+                    font.pixelSize: 13
                 }
             }
 
             TextField {
                 id: logFilter
-                Layout.preferredWidth: 220
-                implicitHeight: 34
+                Layout.preferredWidth: 230
+                implicitHeight: 36
                 placeholderText: "Filter log lines..."
-                placeholderTextColor: "#65657E"
-                color: "#F2F2FA"
+                placeholderTextColor: "#666D80"
+                color: "#F4F5F8"
                 font.family: "Consolas"
                 font.pixelSize: 12
-                leftPadding: 10
+                leftPadding: 12
                 onTextChanged: root.filterQuery = text
                 background: Rectangle {
-                    radius: 2
-                    color: "#12121C"
-                    border.color: logFilter.activeFocus ? "#7857FF" : "#28283C"
+                    radius: 8
+                    color: "#161820"
+                    border.color: logFilter.activeFocus ? "#FF8A24" : "#272B38"
                     border.width: 1
                 }
             }
@@ -56,14 +55,14 @@ Rectangle {
             TactileButton {
                 text: "Copy All"
                 variant: "ghost"
-                implicitHeight: 34
+                implicitHeight: 36
                 onClicked: blaze.copyToClipboard(blaze.logs.join("\n"))
             }
 
             TactileButton {
                 text: "Clear"
                 variant: "ghost"
-                implicitHeight: 34
+                implicitHeight: 36
                 onClicked: blaze.clearLogs()
             }
 
@@ -71,7 +70,7 @@ Rectangle {
                 visible: blaze.isRunning
                 text: "Kill Process"
                 variant: "danger"
-                implicitHeight: 34
+                implicitHeight: 36
                 onClicked: blaze.stopOrCancel()
             }
         }
@@ -79,17 +78,17 @@ Rectangle {
         Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            radius: 2
-            color: "#08080D"
-            border.color: "#232336"
+            radius: 12
+            color: "#0B0C10"
+            border.color: "#232734"
             border.width: 1
 
             ListView {
                 id: logList
                 anchors.fill: parent
-                anchors.margins: 10
+                anchors.margins: 12
                 clip: true
-                spacing: 2
+                spacing: 3
                 model: {
                     var q = root.filterQuery.trim().toLowerCase()
                     if (q.length === 0) return blaze.logs
@@ -99,10 +98,7 @@ Rectangle {
                     }
                     return out
                 }
-
-                onCountChanged: {
-                    if (count > 0) positionViewAtEnd()
-                }
+                onCountChanged: if (count > 0) positionViewAtEnd()
 
                 delegate: Text {
                     width: logList.width
@@ -116,14 +112,12 @@ Rectangle {
                         if (modelData.indexOf("[WARN]") >= 0 || modelData.indexOf("WARN") >= 0)
                             return "#FFCA63"
                         if (modelData.indexOf("[BLAZE]") >= 0)
-                            return "#A591FF"
-                        return "#C6C6DC"
+                            return "#FFA652"
+                        return "#C8CEDE"
                     }
                 }
 
-                ScrollBar.vertical: ScrollBar {
-                    policy: ScrollBar.AsNeeded
-                }
+                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
             }
         }
     }

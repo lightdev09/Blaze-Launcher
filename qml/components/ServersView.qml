@@ -6,10 +6,11 @@ RowLayout {
     id: root
     spacing: 0
 
-    property string activePane: "console" // "console" or "properties"
+    property string activePane: "console"
     property bool confirmingDelete: false
+    property string srvGamemode: "survival"
+    property string srvDifficulty: "normal"
 
-    // Sync properties editor whenever selected server changes
     function syncServerProps() {
         var c = blaze.selectedServerConfig
         srvPortField.text = String(c.port || 25565)
@@ -22,66 +23,41 @@ RowLayout {
         srvDifficulty = c.difficulty || "normal"
     }
 
-    property string srvGamemode: "survival"
-    property string srvDifficulty: "normal"
-
     Connections {
         target: blaze
-        function onServersChanged() {
-            root.syncServerProps()
-        }
+        function onServersChanged() { root.syncServerProps() }
     }
-
     Component.onCompleted: syncServerProps()
 
-    // =========================================================================
-    // 1. LEFT SERVERS SIDEBAR (244px wide)
-    // =========================================================================
+    // Left Server List Sidebar
     Rectangle {
-        Layout.preferredWidth: 244
+        Layout.preferredWidth: 250
         Layout.fillHeight: true
-        color: "#0A0A10"
+        color: "#0F1014"
 
-        Rectangle {
-            anchors.right: parent.right
-            anchors.top: parent.top
-            anchors.bottom: parent.bottom
-            width: 1
-            color: "#1F1F30"
-        }
+        Rectangle { anchors.right: parent.right; height: parent.height; width: 1; color: "#1F222C" }
 
         ColumnLayout {
             anchors.fill: parent
-            anchors.rightMargin: 1
-            spacing: 0
+            anchors.margins: 12
+            spacing: 10
 
-            // Header: SERVERS + [+ New]
-            Item {
+            RowLayout {
                 Layout.fillWidth: true
-                Layout.preferredHeight: 44
-
-                RowLayout {
-                    anchors.fill: parent
-                    anchors.leftMargin: 14
-                    anchors.rightMargin: 12
-
-                    Text {
-                        text: "LOCAL SERVERS"
-                        color: "#8D8DA8"
-                        font.pixelSize: 10
-                        font.weight: Font.Bold
-                        font.letterSpacing: 1.1
-                        Layout.fillWidth: true
-                    }
-
-                    TactileButton {
-                        text: "+ Create"
-                        variant: "primary"
-                        pixelFont: true
-                        fontSize: 10
-                        implicitHeight: 26
-                        onClicked: createSrvModal.open()
-                    }
+                Text {
+                    text: "LOCAL SERVERS"
+                    color: "#8E95A6"
+                    font.pixelSize: 11
+                    font.weight: Font.Bold
+                    font.letterSpacing: 0.8
+                    Layout.fillWidth: true
+                }
+                TactileButton {
+                    text: "+ New"
+                    variant: "primary"
+                    fontSize: 11
+                    implicitHeight: 28
+                    onClicked: createSrvModal.open()
                 }
             }
 
@@ -89,44 +65,37 @@ RowLayout {
                 id: srvList
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                Layout.leftMargin: 10
-                Layout.rightMargin: 10
-                spacing: 4
+                spacing: 6
                 clip: true
                 model: blaze.servers
 
                 delegate: Rectangle {
                     width: srvList.width
-                    height: 56
-                    radius: 2
+                    height: 58
+                    radius: 10
                     readonly property bool isSel: Boolean(modelData.selected)
                     readonly property bool isRun: Boolean(modelData.running)
 
-                    color: isSel ? "#1C1836" : (srvMouse.containsMouse ? "#151522" : "#0F0F18")
+                    color: isSel ? "#221912" : (srvMouse.containsMouse ? "#191C25" : "#14161D")
                     border.width: 1
-                    border.color: isRun ? "#35D673" : (isSel ? "#5E43DB" : "#1D1D2C")
+                    border.color: isRun ? "#2AE86E" : (isSel ? "#FF8A24" : "#232733")
 
                     RowLayout {
                         anchors.fill: parent
-                        anchors.leftMargin: 10
-                        anchors.rightMargin: 10
+                        anchors.margins: 10
                         spacing: 10
 
-                        // Server Rack Badge
                         Rectangle {
-                            Layout.preferredWidth: 32
-                            Layout.preferredHeight: 32
-                            radius: 2
-                            color: isRun ? "#122E1E" : "#1A1830"
-                            border.color: isRun ? "#35D673" : "#3A3366"
-                            border.width: 1
-
+                            Layout.preferredWidth: 34
+                            Layout.preferredHeight: 34
+                            radius: 8
+                            color: isRun ? "#132E1E" : "#261B12"
                             Text {
                                 anchors.centerIn: parent
                                 text: (modelData.platform || "SV").substring(0, 2).toUpperCase()
-                                color: isRun ? "#6AF29D" : "#B8A6FF"
-                                font.family: blaze.pixelFontFamily
-                                font.pixelSize: 10
+                                color: isRun ? "#6AF29D" : "#FFA652"
+                                font.pixelSize: 11
+                                font.weight: Font.Bold
                             }
                         }
 
@@ -135,17 +104,17 @@ RowLayout {
                             spacing: 1
                             Text {
                                 text: modelData.name
-                                color: "#F4F4FC"
-                                font.pixelSize: 12
+                                color: "#F4F5F8"
+                                font.pixelSize: 13
                                 font.weight: Font.Bold
                                 elide: Text.ElideRight
                                 Layout.fillWidth: true
                             }
                             Text {
                                 text: isRun
-                                      ? ("ONLINE  ·  :" + modelData.port)
+                                      ? ("Online  ·  :" + modelData.port)
                                       : (modelData.platform + " " + modelData.mcVersion + "  ·  :" + modelData.port)
-                                color: isRun ? "#45E382" : "#8E8EAA"
+                                color: isRun ? "#2AE86E" : "#8A91A4"
                                 font.pixelSize: 11
                                 elide: Text.ElideRight
                                 Layout.fillWidth: true
@@ -168,15 +137,12 @@ RowLayout {
         }
     }
 
-    // =========================================================================
-    // 2. MAIN SERVER WORKSPACE (Empty State OR Active Server Control + Console)
-    // =========================================================================
+    // Right Server Workspace
     Rectangle {
         Layout.fillWidth: true
         Layout.fillHeight: true
-        color: "#0C0C12"
+        color: "#121317"
 
-        // Empty State when 0 servers exist yet
         ColumnLayout {
             visible: blaze.servers.length === 0
             anchors.centerIn: parent
@@ -185,52 +151,48 @@ RowLayout {
 
             Text {
                 Layout.alignment: Qt.AlignHCenter
-                text: "Host a Minecraft Server in One Click"
-                color: "#F4F4FC"
-                font.family: blaze.pixelFontFamily
-                font.pixelSize: 18
+                text: "Create & Host a Server in Seconds"
+                color: "#F4F5F8"
+                font.pixelSize: 20
+                font.weight: Font.Bold
             }
-
             Text {
                 Layout.fillWidth: true
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.WordWrap
-                text: "Choose Vanilla, Fabric, Paper, or Purpur, pick a Minecraft version, and launch right inside Blaze Launcher alongside your game client."
-                color: "#8E8EAA"
-                font.pixelSize: 12
+                text: "Pick Vanilla, Fabric, Paper, or Purpur. Blaze downloads the server JAR, configures eula.txt & server.properties, and gives you a live interactive console."
+                color: "#939AAC"
+                font.pixelSize: 13
             }
-
             TactileButton {
                 Layout.alignment: Qt.AlignHCenter
                 text: "+ Create New Server"
                 variant: "emerald"
-                pixelFont: true
-                implicitWidth: 210
-                implicitHeight: 40
+                implicitWidth: 200
+                implicitHeight: 42
                 onClicked: createSrvModal.open()
             }
         }
 
-        // Active Server Manager & Live Console
         ColumnLayout {
             visible: blaze.servers.length > 0
             anchors.fill: parent
-            anchors.margins: 18
-            spacing: 12
+            anchors.margins: 22
+            spacing: 14
 
-            // Top Server Control Banner Card
+            // Top Server Header Card
             Rectangle {
                 Layout.fillWidth: true
-                implicitHeight: 82
-                radius: 2
-                color: "#12121D"
-                border.color: blaze.serverRunning ? "#2CC968" : "#26263C"
+                implicitHeight: 86
+                radius: 12
+                color: "#161820"
+                border.color: blaze.serverRunning ? "#2AE86E" : "#262A36"
                 border.width: 1
 
                 RowLayout {
                     anchors.fill: parent
-                    anchors.leftMargin: 16
-                    anchors.rightMargin: 16
+                    anchors.leftMargin: 18
+                    anchors.rightMargin: 18
                     spacing: 12
 
                     ColumnLayout {
@@ -241,27 +203,22 @@ RowLayout {
                             spacing: 10
                             Text {
                                 text: blaze.selectedServerConfig.name || "Server"
-                                color: "#F4F4FC"
-                                font.family: blaze.pixelFontFamily
-                                font.pixelSize: 16
+                                color: "#F4F5F8"
+                                font.pixelSize: 18
+                                font.weight: Font.Bold
                             }
-
                             Rectangle {
-                                radius: 2
-                                color: blaze.serverRunning ? "#112E1D" : "#1B1932"
-                                border.color: blaze.serverRunning ? "#2ED671" : "#3E3570"
-                                border.width: 1
-                                implicitWidth: stLbl.implicitWidth + 12
-                                implicitHeight: 20
+                                radius: 6
+                                color: blaze.serverRunning ? "#132E1E" : "#222633"
+                                implicitWidth: stLbl.implicitWidth + 14
+                                implicitHeight: 22
                                 Text {
                                     id: stLbl
                                     anchors.centerIn: parent
-                                    text: blaze.serverRunning
-                                          ? "ONLINE"
-                                          : (blaze.serverBusy ? "PREPARING" : "OFFLINE")
-                                    color: blaze.serverRunning ? "#6BF2A0" : "#C4B5FF"
-                                    font.family: blaze.pixelFontFamily
-                                    font.pixelSize: 9
+                                    text: blaze.serverRunning ? "ONLINE" : (blaze.serverBusy ? "PREPARING" : "OFFLINE")
+                                    color: blaze.serverRunning ? "#6BF2A0" : "#AEB5C6"
+                                    font.pixelSize: 10
+                                    font.weight: Font.Bold
                                 }
                             }
                         }
@@ -271,41 +228,31 @@ RowLayout {
                             Text {
                                 text: (blaze.selectedServerConfig.platform || "Vanilla") + " " +
                                       (blaze.selectedServerConfig.mcVersion || "") + "  ·  " +
-                                      (blaze.selectedServerConfig.ramMb || 4096) + " MB RAM  ·  Connect at:"
-                                color: "#8E8EAA"
+                                      (blaze.selectedServerConfig.ramMb || 4096) + " MB  ·  Address:"
+                                color: "#939AAC"
                                 font.pixelSize: 12
                             }
-
                             Rectangle {
-                                radius: 2
-                                color: "#090910"
-                                border.color: "#2C2C44"
+                                radius: 6
+                                color: "#101217"
+                                border.color: "#2B3040"
                                 border.width: 1
-                                implicitWidth: ipTxt.implicitWidth + 12
+                                implicitWidth: ipTxt.implicitWidth + 14
                                 implicitHeight: 22
-
                                 Text {
                                     id: ipTxt
                                     anchors.centerIn: parent
                                     text: "localhost:" + (blaze.selectedServerConfig.port || 25565)
-                                    color: "#E4DEFF"
+                                    color: "#FFA857"
                                     font.family: "Consolas"
                                     font.pixelSize: 12
                                     font.weight: Font.Bold
                                 }
-
                                 MouseArea {
                                     anchors.fill: parent
                                     cursorShape: Qt.PointingHandCursor
                                     onClicked: blaze.copyToClipboard("localhost:" + (blaze.selectedServerConfig.port || 25565))
                                 }
-                            }
-
-                            Text {
-                                visible: blaze.serverStatus.length > 0
-                                text: "·  " + blaze.serverStatus
-                                color: "#B8A8FF"
-                                font.pixelSize: 11
                             }
                         }
                     }
@@ -314,19 +261,17 @@ RowLayout {
                         visible: !blaze.serverRunning && !blaze.serverBusy
                         text: "Start Server"
                         variant: "emerald"
-                        pixelFont: true
                         showPlayTriangle: true
-                        implicitWidth: 156
+                        implicitWidth: 150
                         implicitHeight: 42
                         onClicked: blaze.startSelectedServer()
                     }
 
                     TactileButton {
                         visible: blaze.serverRunning
-                        text: "Stop (Save)"
+                        text: "Stop & Save"
                         variant: "amber"
-                        pixelFont: true
-                        implicitWidth: 132
+                        implicitWidth: 126
                         implicitHeight: 42
                         onClicked: blaze.stopServerGracefully()
                     }
@@ -342,30 +287,21 @@ RowLayout {
                 }
             }
 
-            // Sub-Navigation Bar: [Server Console] | [server.properties] + Folder / Delete actions
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 8
 
                 TactileButton {
-                    text: "Server Console"
+                    text: "Live Console"
                     variant: root.activePane === "console" ? "primary" : "ghost"
-                    pixelFont: true
-                    fontSize: 11
-                    implicitHeight: 32
+                    implicitHeight: 34
                     onClicked: root.activePane = "console"
                 }
-
                 TactileButton {
                     text: "server.properties"
                     variant: root.activePane === "properties" ? "primary" : "ghost"
-                    pixelFont: true
-                    fontSize: 11
-                    implicitHeight: 32
-                    onClicked: {
-                        root.syncServerProps()
-                        root.activePane = "properties"
-                    }
+                    implicitHeight: 34
+                    onClicked: { root.syncServerProps(); root.activePane = "properties" }
                 }
 
                 Item { Layout.fillWidth: true }
@@ -374,71 +310,61 @@ RowLayout {
                     visible: blaze.selectedServerConfig.platform === "Fabric"
                     text: "Mods Folder"
                     variant: "ghost"
-                    implicitHeight: 30
+                    implicitHeight: 32
                     onClicked: blaze.openServerSubfolder("mods")
                 }
-
                 TactileButton {
                     visible: blaze.selectedServerConfig.platform === "Paper" || blaze.selectedServerConfig.platform === "Purpur"
                     text: "Plugins Folder"
                     variant: "ghost"
-                    implicitHeight: 30
+                    implicitHeight: 32
                     onClicked: blaze.openServerSubfolder("plugins")
                 }
-
                 TactileButton {
                     text: "Server Folder"
                     variant: "ghost"
-                    implicitHeight: 30
+                    implicitHeight: 32
                     onClicked: blaze.openServerSubfolder("")
                 }
-
                 TactileButton {
                     visible: !root.confirmingDelete && !blaze.serverRunning
                     text: "Delete"
                     variant: "danger"
-                    implicitHeight: 30
+                    implicitHeight: 32
                     onClicked: root.confirmingDelete = true
                 }
-
                 TactileButton {
                     visible: root.confirmingDelete && !blaze.serverRunning
-                    text: "Confirm Delete?"
+                    text: "Confirm?"
                     variant: "danger"
-                    implicitHeight: 30
-                    onClicked: {
-                        root.confirmingDelete = false
-                        blaze.deleteSelectedServer()
-                    }
+                    implicitHeight: 32
+                    onClicked: { root.confirmingDelete = false; blaze.deleteSelectedServer() }
                 }
             }
 
-            // =================================================================
-            // PANE 1: INTERACTIVE LIVE SERVER CONSOLE + STDIN COMMAND BAR
-            // =================================================================
+            // Console Pane
             ColumnLayout {
                 visible: root.activePane === "console"
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                spacing: 8
+                spacing: 10
 
                 Rectangle {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    radius: 2
-                    color: "#07070C"
-                    border.color: "#222234"
+                    radius: 12
+                    color: "#0B0C10"
+                    border.color: "#232734"
                     border.width: 1
 
                     ListView {
                         id: srvLogList
                         anchors.fill: parent
-                        anchors.margins: 10
+                        anchors.margins: 12
                         clip: true
                         spacing: 2
                         model: blaze.serverLogs
                         onCountChanged: if (count > 0) positionViewAtEnd()
-
                         delegate: Text {
                             width: srvLogList.width
                             text: modelData
@@ -446,19 +372,17 @@ RowLayout {
                             font.pixelSize: 12
                             wrapMode: Text.WrapAnywhere
                             color: {
-                                if (modelData.indexOf("> ") === 0) return "#9BE8B8"
-                                if (modelData.indexOf("ERROR") >= 0 || modelData.indexOf("Exception") >= 0) return "#FF6E7A"
+                                if (modelData.indexOf("> ") === 0) return "#FFAE63"
+                                if (modelData.indexOf("ERROR") >= 0) return "#FF6E7A"
                                 if (modelData.indexOf("WARN") >= 0) return "#FFCA63"
                                 if (modelData.indexOf("Done (") >= 0) return "#5AF094"
-                                return "#C8C8E0"
+                                return "#C8CEDE"
                             }
                         }
-
                         ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
                     }
                 }
 
-                // Live stdin Command Input Row
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 8
@@ -466,16 +390,16 @@ RowLayout {
                     TextField {
                         id: cmdInput
                         Layout.fillWidth: true
-                        implicitHeight: 38
+                        implicitHeight: 40
                         enabled: blaze.serverRunning
                         placeholderText: blaze.serverRunning
-                                         ? "Enter server command (e.g. op " + blaze.accountName + ", gamemode creative, list, say Hello, stop)..."
-                                         : "Start the server to send live console commands..."
-                        placeholderTextColor: "#5E5E78"
-                        color: "#F4F4FC"
+                                         ? "Send command (op " + blaze.accountName + ", gamemode creative, whitelist, stop)..."
+                                         : "Start the server to type console commands..."
+                        placeholderTextColor: "#62687A"
+                        color: "#F4F5F8"
                         font.family: "Consolas"
                         font.pixelSize: 12
-                        leftPadding: 12
+                        leftPadding: 14
                         onAccepted: {
                             if (text.trim().length > 0) {
                                 blaze.sendServerCommand(text)
@@ -483,9 +407,9 @@ RowLayout {
                             }
                         }
                         background: Rectangle {
-                            radius: 2
-                            color: "#10101A"
-                            border.color: cmdInput.activeFocus ? "#35D673" : "#27273C"
+                            radius: 10
+                            color: "#161820"
+                            border.color: cmdInput.activeFocus ? "#FF8A24" : "#272B38"
                             border.width: 1
                         }
                     }
@@ -493,10 +417,9 @@ RowLayout {
                     TactileButton {
                         text: "Send"
                         variant: "primary"
-                        pixelFont: true
                         enabledButton: blaze.serverRunning && cmdInput.text.trim().length > 0
                         implicitWidth: 96
-                        implicitHeight: 38
+                        implicitHeight: 40
                         onClicked: {
                             blaze.sendServerCommand(cmdInput.text)
                             cmdInput.text = ""
@@ -506,15 +429,13 @@ RowLayout {
                     TactileButton {
                         text: "Clear"
                         variant: "ghost"
-                        implicitHeight: 38
+                        implicitHeight: 40
                         onClicked: blaze.clearServerLogs()
                     }
                 }
             }
 
-            // =================================================================
-            // PANE 2: SERVER.PROPERTIES & MEMORY VISUAL EDITOR
-            // =================================================================
+            // Properties Pane
             ScrollView {
                 visible: root.activePane === "properties"
                 Layout.fillWidth: true
@@ -524,73 +445,50 @@ RowLayout {
 
                 Rectangle {
                     width: Math.min(780, parent.width)
-                    implicitHeight: propsCol.implicitHeight + 32
-                    radius: 2
-                    color: "#11111B"
-                    border.color: "#232336"
+                    implicitHeight: propsCol.implicitHeight + 36
+                    radius: 12
+                    color: "#161820"
+                    border.color: "#242834"
                     border.width: 1
 
                     ColumnLayout {
                         id: propsCol
                         anchors.fill: parent
-                        anchors.margins: 16
-                        spacing: 10
-
-                        Text {
-                            text: "Server Configuration (server.properties & JVM)"
-                            color: "#F4F4FC"
-                            font.family: blaze.pixelFontFamily
-                            font.pixelSize: 14
-                        }
+                        anchors.margins: 18
+                        spacing: 12
 
                         RowLayout {
                             Layout.fillWidth: true
                             spacing: 12
 
                             ColumnLayout {
-                                Layout.preferredWidth: 150
+                                Layout.preferredWidth: 140
                                 spacing: 4
-                                Text { text: "SERVER PORT"; color: "#9A9AB8"; font.pixelSize: 10; font.weight: Font.Bold }
+                                Text { text: "Port"; color: "#AEB5C6"; font.pixelSize: 12; font.weight: Font.DemiBold }
                                 TextField {
                                     id: srvPortField
-                                    Layout.fillWidth: true
-                                    implicitHeight: 34
-                                    color: "#F4F4FC"
-                                    font.family: "Consolas"
-                                    font.pixelSize: 12
-                                    leftPadding: 10
-                                    background: Rectangle { radius: 2; color: "#090910"; border.color: "#28283E"; border.width: 1 }
+                                    Layout.fillWidth: true; implicitHeight: 36; color: "#F4F5F8"; font.family: "Consolas"; leftPadding: 10
+                                    background: Rectangle { radius: 8; color: "#101217"; border.color: "#282C3A"; border.width: 1 }
                                 }
                             }
-
                             ColumnLayout {
-                                Layout.preferredWidth: 150
+                                Layout.preferredWidth: 140
                                 spacing: 4
-                                Text { text: "MAX PLAYERS"; color: "#9A9AB8"; font.pixelSize: 10; font.weight: Font.Bold }
+                                Text { text: "Max Players"; color: "#AEB5C6"; font.pixelSize: 12; font.weight: Font.DemiBold }
                                 TextField {
                                     id: srvMaxPlayersField
-                                    Layout.fillWidth: true
-                                    implicitHeight: 34
-                                    color: "#F4F4FC"
-                                    font.family: "Consolas"
-                                    font.pixelSize: 12
-                                    leftPadding: 10
-                                    background: Rectangle { radius: 2; color: "#090910"; border.color: "#28283E"; border.width: 1 }
+                                    Layout.fillWidth: true; implicitHeight: 36; color: "#F4F5F8"; font.family: "Consolas"; leftPadding: 10
+                                    background: Rectangle { radius: 8; color: "#101217"; border.color: "#282C3A"; border.width: 1 }
                                 }
                             }
-
                             ColumnLayout {
                                 Layout.fillWidth: true
                                 spacing: 4
-                                Text { text: "MOTD (SERVER LIST DESCRIPTION)"; color: "#9A9AB8"; font.pixelSize: 10; font.weight: Font.Bold }
+                                Text { text: "MOTD"; color: "#AEB5C6"; font.pixelSize: 12; font.weight: Font.DemiBold }
                                 TextField {
                                     id: srvMotdField
-                                    Layout.fillWidth: true
-                                    implicitHeight: 34
-                                    color: "#F4F4FC"
-                                    font.pixelSize: 12
-                                    leftPadding: 10
-                                    background: Rectangle { radius: 2; color: "#090910"; border.color: "#28283E"; border.width: 1 }
+                                    Layout.fillWidth: true; implicitHeight: 36; color: "#F4F5F8"; leftPadding: 10
+                                    background: Rectangle { radius: 8; color: "#101217"; border.color: "#282C3A"; border.width: 1 }
                                 }
                             }
                         }
@@ -598,10 +496,9 @@ RowLayout {
                         RowLayout {
                             Layout.fillWidth: true
                             spacing: 18
-
                             ColumnLayout {
                                 spacing: 4
-                                Text { text: "DEFAULT GAMEMODE"; color: "#9A9AB8"; font.pixelSize: 10; font.weight: Font.Bold }
+                                Text { text: "Gamemode"; color: "#AEB5C6"; font.pixelSize: 12; font.weight: Font.DemiBold }
                                 RowLayout {
                                     spacing: 6
                                     Repeater {
@@ -609,16 +506,15 @@ RowLayout {
                                         delegate: TactileButton {
                                             text: modelData
                                             variant: root.srvGamemode === modelData ? "primary" : "ghost"
-                                            implicitHeight: 28
+                                            implicitHeight: 30
                                             onClicked: root.srvGamemode = modelData
                                         }
                                     }
                                 }
                             }
-
                             ColumnLayout {
                                 spacing: 4
-                                Text { text: "DIFFICULTY"; color: "#9A9AB8"; font.pixelSize: 10; font.weight: Font.Bold }
+                                Text { text: "Difficulty"; color: "#AEB5C6"; font.pixelSize: 12; font.weight: Font.DemiBold }
                                 RowLayout {
                                     spacing: 6
                                     Repeater {
@@ -626,7 +522,7 @@ RowLayout {
                                         delegate: TactileButton {
                                             text: modelData
                                             variant: root.srvDifficulty === modelData ? "primary" : "ghost"
-                                            implicitHeight: 28
+                                            implicitHeight: 30
                                             onClicked: root.srvDifficulty = modelData
                                         }
                                     }
@@ -636,48 +532,30 @@ RowLayout {
 
                         RowLayout {
                             Layout.fillWidth: true
-                            Text { text: "Allocated Server RAM"; color: "#C4C4DC"; font.pixelSize: 12; Layout.fillWidth: true }
-                            Text { text: Math.round(srvRamSlider.value) + " MB"; color: "#B4A3FF"; font.family: "Consolas"; font.pixelSize: 12; font.weight: Font.Bold }
+                            Text { text: "Server Memory"; color: "#AEB5C6"; font.pixelSize: 12; font.weight: Font.DemiBold; Layout.fillWidth: true }
+                            Text { text: Math.round(srvRamSlider.value) + " MB"; color: "#FFA652"; font.family: "Consolas"; font.weight: Font.Bold }
                         }
-                        Slider {
-                            id: srvRamSlider
-                            Layout.fillWidth: true
-                            from: 1024; to: 16384; stepSize: 512
-                        }
+                        Slider { id: srvRamSlider; Layout.fillWidth: true; from: 1024; to: 16384; stepSize: 512 }
 
                         CheckBox {
                             id: srvOnlineCheck
-                            text: "online-mode=true (Uncheck to allow local Offline Test Profiles to join!)"
-                            contentItem: Text {
-                                text: srvOnlineCheck.text
-                                color: "#D8D8EC"
-                                font.pixelSize: 12
-                                leftPadding: srvOnlineCheck.indicator.width + 8
-                                verticalAlignment: Text.AlignVCenter
-                            }
+                            text: "online-mode=true (Uncheck so Offline Profiles can join locally)"
+                            contentItem: Text { text: srvOnlineCheck.text; color: "#D6DCE8"; font.pixelSize: 12; leftPadding: srvOnlineCheck.indicator.width + 8; verticalAlignment: Text.AlignVCenter }
                         }
-
                         CheckBox {
                             id: srvEulaCheck
-                            text: "Accept Minecraft EULA (eula=true — required by Mojang to boot server)"
-                            contentItem: Text {
-                                text: srvEulaCheck.text
-                                color: "#D8D8EC"
-                                font.pixelSize: 12
-                                leftPadding: srvEulaCheck.indicator.width + 8
-                                verticalAlignment: Text.AlignVCenter
-                            }
+                            text: "Accept Minecraft EULA (eula=true)"
+                            contentItem: Text { text: srvEulaCheck.text; color: "#D6DCE8"; font.pixelSize: 12; leftPadding: srvEulaCheck.indicator.width + 8; verticalAlignment: Text.AlignVCenter }
                         }
 
                         RowLayout {
                             Layout.fillWidth: true
                             Item { Layout.fillWidth: true }
                             TactileButton {
-                                text: "Save Server Properties"
-                                variant: "emerald"
-                                pixelFont: true
-                                implicitWidth: 200
-                                implicitHeight: 36
+                                text: "Save Properties"
+                                variant: "primary"
+                                implicitWidth: 164
+                                implicitHeight: 38
                                 onClicked: blaze.saveSelectedServerConfig({
                                     port: parseInt(srvPortField.text) || 25565,
                                     maxPlayers: parseInt(srvMaxPlayersField.text) || 20,
@@ -696,13 +574,11 @@ RowLayout {
         }
     }
 
-    // =========================================================================
-    // QUICK CREATE SERVER MODAL
-    // =========================================================================
+    // Create Server Modal
     Popup {
         id: createSrvModal
         anchors.centerIn: Overlay.overlay
-        width: 490
+        width: 480
         modal: true
         focus: true
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
@@ -710,70 +586,39 @@ RowLayout {
         property string chosenPlat: "Paper"
 
         onOpened: {
-            newSrvName.text = "My Minecraft Server"
+            newSrvName.text = "Survival Server"
             newSrvPort.text = "25565"
             newSrvRam.value = 4096
             newSrvEula.checked = true
             chosenPlat = "Paper"
-            // Default to 1.21.4 if present (broadest Paper/Purpur/Fabric support), else index 0
             var idx = blaze.versionOptions.indexOf("1.21.4")
             newSrvVer.currentIndex = idx >= 0 ? idx : 0
         }
 
-        Overlay.modal: Rectangle { color: "#C0050509" }
-
-        background: Rectangle {
-            color: "#12121C"
-            radius: 2
-            border.color: "#32324E"
-            border.width: 1
-        }
+        Overlay.modal: Rectangle { color: "#B807080B" }
+        background: Rectangle { color: "#181A22"; radius: 14; border.color: "#2E3344"; border.width: 1 }
 
         contentItem: ColumnLayout {
-            anchors.margins: 20
-            spacing: 10
+            anchors.margins: 22
+            spacing: 12
 
-            Text {
-                text: "Create Local Minecraft Server"
-                color: "#F4F4FC"
-                font.family: blaze.pixelFontFamily
-                font.pixelSize: 16
-            }
+            Text { text: "Create Local Server"; color: "#F4F5F8"; font.pixelSize: 18; font.weight: Font.Bold }
 
-            Text {
-                text: "SERVER NAME"
-                color: "#9A9AB8"
-                font.pixelSize: 10
-                font.weight: Font.Bold
-            }
+            Text { text: "Server Name"; color: "#AEB5C6"; font.pixelSize: 12; font.weight: Font.DemiBold }
             TextField {
-                id: newSrvName
-                Layout.fillWidth: true
-                implicitHeight: 36
-                text: "My Minecraft Server"
-                color: "#F4F4FC"
-                font.pixelSize: 13
-                leftPadding: 10
-                background: Rectangle { radius: 2; color: "#090910"; border.color: "#27273C"; border.width: 1 }
+                id: newSrvName; Layout.fillWidth: true; implicitHeight: 36; color: "#F4F5F8"; leftPadding: 12
+                background: Rectangle { radius: 8; color: "#101217"; border.color: "#2A2E3D"; border.width: 1 }
             }
 
-            Text {
-                text: "SERVER PLATFORM"
-                color: "#9A9AB8"
-                font.pixelSize: 10
-                font.weight: Font.Bold
-            }
+            Text { text: "Platform"; color: "#AEB5C6"; font.pixelSize: 12; font.weight: Font.DemiBold }
             RowLayout {
-                Layout.fillWidth: true
-                spacing: 6
+                Layout.fillWidth: true; spacing: 6
                 Repeater {
                     model: ["Vanilla", "Fabric", "Paper", "Purpur"]
                     delegate: TactileButton {
                         Layout.fillWidth: true
                         text: modelData
                         variant: createSrvModal.chosenPlat === modelData ? "primary" : "ghost"
-                        pixelFont: true
-                        fontSize: 11
                         implicitHeight: 34
                         onClicked: createSrvModal.chosenPlat = modelData
                     }
@@ -781,100 +626,45 @@ RowLayout {
             }
 
             RowLayout {
-                Layout.fillWidth: true
-                spacing: 10
-
+                Layout.fillWidth: true; spacing: 10
                 ColumnLayout {
-                    Layout.fillWidth: true
-                    spacing: 4
-                    Text { text: "MINECRAFT VERSION"; color: "#9A9AB8"; font.pixelSize: 10; font.weight: Font.Bold }
+                    Layout.fillWidth: true; spacing: 4
+                    Text { text: "Minecraft Version"; color: "#AEB5C6"; font.pixelSize: 12; font.weight: Font.DemiBold }
                     ComboBox {
-                        id: newSrvVer
-                        Layout.fillWidth: true
-                        implicitHeight: 36
-                        model: blaze.versionOptions
-                        contentItem: Text {
-                            leftPadding: 10
-                            text: newSrvVer.displayText
-                            color: "#F4F4FC"
-                            font.family: "Consolas"
-                            font.pixelSize: 12
-                            verticalAlignment: Text.AlignVCenter
-                        }
-                        background: Rectangle { radius: 2; color: "#090910"; border.color: "#27273C"; border.width: 1 }
+                        id: newSrvVer; Layout.fillWidth: true; implicitHeight: 36; model: blaze.versionOptions
+                        contentItem: Text { leftPadding: 12; text: newSrvVer.displayText; color: "#F4F5F8"; verticalAlignment: Text.AlignVCenter }
+                        background: Rectangle { radius: 8; color: "#101217"; border.color: "#2A2E3D"; border.width: 1 }
                     }
                 }
-
                 ColumnLayout {
-                    Layout.preferredWidth: 120
-                    spacing: 4
-                    Text { text: "PORT"; color: "#9A9AB8"; font.pixelSize: 10; font.weight: Font.Bold }
+                    Layout.preferredWidth: 120; spacing: 4
+                    Text { text: "Port"; color: "#AEB5C6"; font.pixelSize: 12; font.weight: Font.DemiBold }
                     TextField {
-                        id: newSrvPort
-                        Layout.fillWidth: true
-                        implicitHeight: 36
-                        text: "25565"
-                        color: "#F4F4FC"
-                        font.family: "Consolas"
-                        font.pixelSize: 12
-                        leftPadding: 10
-                        background: Rectangle { radius: 2; color: "#090910"; border.color: "#27273C"; border.width: 1 }
+                        id: newSrvPort; Layout.fillWidth: true; implicitHeight: 36; text: "25565"; color: "#F4F5F8"; font.family: "Consolas"; leftPadding: 10
+                        background: Rectangle { radius: 8; color: "#101217"; border.color: "#2A2E3D"; border.width: 1 }
                     }
                 }
             }
 
             RowLayout {
                 Layout.fillWidth: true
-                Text { text: "SERVER MEMORY"; color: "#9A9AB8"; font.pixelSize: 10; font.weight: Font.Bold; Layout.fillWidth: true }
-                Text { text: Math.round(newSrvRam.value) + " MB"; color: "#B4A3FF"; font.family: "Consolas"; font.pixelSize: 12; font.weight: Font.Bold }
+                Text { text: "Server RAM"; color: "#AEB5C6"; font.pixelSize: 12; font.weight: Font.DemiBold; Layout.fillWidth: true }
+                Text { text: Math.round(newSrvRam.value) + " MB"; color: "#FFA652"; font.family: "Consolas"; font.weight: Font.Bold }
             }
-            Slider {
-                id: newSrvRam
-                Layout.fillWidth: true
-                from: 1024; to: 16384; stepSize: 512; value: 4096
-            }
+            Slider { id: newSrvRam; Layout.fillWidth: true; from: 1024; to: 16384; stepSize: 512; value: 4096 }
 
             CheckBox {
-                id: newSrvEula
-                checked: true
-                text: "I agree to the Minecraft EULA (https://aka.ms/MinecraftEULA)"
-                contentItem: Text {
-                    text: newSrvEula.text
-                    color: "#D8D8EC"
-                    font.pixelSize: 12
-                    leftPadding: newSrvEula.indicator.width + 8
-                    verticalAlignment: Text.AlignVCenter
-                }
+                id: newSrvEula; checked: true; text: "I agree to the Minecraft EULA"
+                contentItem: Text { text: newSrvEula.text; color: "#D6DCE8"; font.pixelSize: 12; leftPadding: newSrvEula.indicator.width + 8; verticalAlignment: Text.AlignVCenter }
             }
 
             RowLayout {
-                Layout.fillWidth: true
-                Layout.topMargin: 6
-                Item { Layout.fillWidth: true }
-
+                Layout.fillWidth: true; Item { Layout.fillWidth: true }
+                TactileButton { text: "Cancel"; variant: "ghost"; onClicked: createSrvModal.close() }
                 TactileButton {
-                    text: "Cancel"
-                    variant: "ghost"
-                    implicitHeight: 36
-                    onClicked: createSrvModal.close()
-                }
-
-                TactileButton {
-                    text: "Create Server"
-                    variant: "emerald"
-                    pixelFont: true
-                    enabledButton: newSrvEula.checked
-                    implicitWidth: 156
-                    implicitHeight: 36
+                    text: "Create Server"; variant: "emerald"; enabledButton: newSrvEula.checked; implicitWidth: 148
                     onClicked: {
-                        blaze.createServer(
-                            newSrvName.text,
-                            createSrvModal.chosenPlat,
-                            newSrvVer.currentText,
-                            Math.round(newSrvRam.value),
-                            parseInt(newSrvPort.text) || 25565,
-                            newSrvEula.checked
-                        )
+                        blaze.createServer(newSrvName.text, createSrvModal.chosenPlat, newSrvVer.currentText, Math.round(newSrvRam.value), parseInt(newSrvPort.text) || 25565, newSrvEula.checked)
                         createSrvModal.close()
                     }
                 }

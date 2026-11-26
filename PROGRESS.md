@@ -21,6 +21,17 @@ cmake --build build -j 8
 C:\Qt\6.8.3\mingw_64\bin\qmllint.exe -I build qml/Main.qml
 ```
 
+### [DONE] Phase F — Blaze Identity UI/UX Overhaul & Modrinth-Grade 3D Skin Selector
+- **Signature Blaze Visual Identity (`qml/Main.qml`, `qml/components/TactileButton.qml`):**
+  - Replaced Horizon purple clone and clipped pixel-font UI labels with Blaze's own **Volcanic Graphite (`#0D0E12` / `#121317` / `#161820`) & Molten Blaze Ember (`#FF8A24`)** design system + emerald launch accents (`#1CD760`) and native `Segoe UI` typography (zero text clipping/overflow).
+  - Sleek **Left Icon Navigation Rail + Pinned Quick-Instance Dock** (`SV`, `NA`, `+`) for instant 1-click instance switching from any page, unified top status/account bar, and smooth cubic fade/slide transitions.
+- **Inline Instance Workspace (`qml/components/HomeView.qml`):**
+  - Volcanic Ember Hero Banner + inline sub-tabs (`All Instances`, `Mods`, `Resource Packs`, `Shaders`, `Java & Settings`) with drag-and-drop `.jar`/`.zip` support so daily instance customization happens in 1 click without modal clutter.
+- **2-Layer Studio 3D Skin Renderer & 3D Portrait Cards (`src/ui/hero_scene_3d.*`, `qml/components/SkinsView.qml`):**
+  - Full 18-part 2-layer OpenGL 3.3 character mesh (rendering outer **Hat/Crown**, **Jacket**, **Sleeves**, and **Pants** layers with alpha blending), seamless dark studio stage (`studioMode: true`) with elliptical floor shadow, and floating Minecraft nametag plate.
+  - Pure C++ analytical ray-box **3D Upper-Body Portrait Renderer** (`image://blaze/portrait/...`) generating shaded 3D portraits for `Saved skins` and 8 built-in `Default skins` (`Blaze Royal`, `Steve`, `Alex`, `Ari`, `Kai`, `Noor`, `Sunny`, `Zuri`), plus drag-and-drop `+ Add skin` card.
+  - Added `--capture-ui <dir>` automated screenshot verification flag in `src/main.cpp`.
+
 ---
 
 ## Multi-Phase Roadmap & Status
@@ -70,6 +81,17 @@ C:\Qt\6.8.3\mingw_64\bin\qmllint.exe -I build qml/Main.qml
 - **Multi-Platform Server Manager (`src/servers/server_manager.*`, `qml/components/ServersView.qml`):**
   - One-click server creation & automated JAR resolution for **Vanilla** (Mojang Piston Meta), **Fabric** (`meta.fabricmc.net` executable server JAR), **Paper** (`api.papermc.io/v2`), and **Purpur** (`api.purpurmc.org/v2`).
   - Automatic Java runtime matching / Mojang JRE download, `eula.txt` + `server.properties` visual editor (`port`, `motd`, `max-players`, `gamemode`, `difficulty`, `online-mode`), concurrent client + server execution (`game_process_` + `server_process_`), graceful `stop`, and live interactive Server Console.
+
+### [DONE] Phase F — Blaze Identity UI/UX Overhaul & Modrinth-Grade 3D Skin Selector
+- **Signature Blaze Visual Identity (`qml/Main.qml`, `qml/components/TactileButton.qml`):**
+  - Replaced Horizon purple clone and clipped pixel-font UI labels with Blaze's own **Volcanic Graphite (`#0D0E12` / `#121317` / `#161820`) & Molten Blaze Ember (`#FF8A24`)** design system + emerald launch accents (`#1CD760`) and native `Segoe UI` typography (zero text clipping/overflow).
+  - Sleek **Left Icon Navigation Rail + Pinned Quick-Instance Dock** (`SV`, `NA`, `+`) for instant 1-click instance switching from any page, unified top status/account bar, and smooth cubic fade/slide transitions.
+- **Inline Instance Workspace (`qml/components/HomeView.qml`):**
+  - Volcanic Ember Hero Banner + inline sub-tabs (`All Instances`, `Mods`, `Resource Packs`, `Shaders`, `Java & Settings`) with drag-and-drop `.jar`/`.zip` support so daily instance customization happens in 1 click without modal clutter.
+- **2-Layer Studio 3D Skin Renderer & 3D Portrait Cards (`src/ui/hero_scene_3d.*`, `qml/components/SkinsView.qml`):**
+  - Full 18-part 2-layer OpenGL 3.3 character mesh (rendering outer **Hat/Crown**, **Jacket**, **Sleeves**, and **Pants** layers with alpha blending), seamless dark studio stage (`studioMode: true`) with elliptical floor shadow, and floating Minecraft nametag plate.
+  - Pure C++ analytical ray-box **3D Upper-Body Portrait Renderer** (`image://blaze/portrait/...`) generating shaded 3D portraits for `Saved skins` and 8 built-in `Default skins` (`Blaze Royal`, `Steve`, `Alex`, `Ari`, `Kai`, `Noor`, `Sunny`, `Zuri`), plus drag-and-drop `+ Add skin` card.
+  - Added `--capture-ui <dir>` automated screenshot verification flag in `src/main.cpp`.
 
 ---
 
