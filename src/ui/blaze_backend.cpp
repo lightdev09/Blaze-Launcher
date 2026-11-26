@@ -37,6 +37,7 @@ void BlazeBackend::Initialize() {
     AppendLog("[BLAZE] Data directory: " + paths::DataDir().string());
 
     RefreshSkinPreview();
+    refreshWorlds();
     emit stateChanged();
     emit settingsChanged();
 
@@ -97,6 +98,45 @@ QVariantList BlazeBackend::instances() const {
         list.append(m);
     }
     return list;
+}
+
+QVariantList BlazeBackend::worldGroups() const {
+    QVariantList out;
+    for (const auto& g : world_groups_) {
+        QVariantMap gm;
+        gm["instanceId"] = QString::fromStdString(g.instance_id);
+        gm["instanceName"] = QString::fromStdString(g.instance_name);
+        gm["mcVersion"] = QString::fromStdString(g.mc_version);
+        gm["loader"] = QString::fromStdString(g.loader);
+        gm["badge"] = QString::fromStdString(g.badge);
+        gm["running"] = (is_running_ && running_instance_id_ == QString::fromStdString(g.instance_id));
+
+        QVariantList wlist;
+        for (const auto& w : g.worlds) {
+            QVariantMap wm;
+            wm["instanceId"] = QString::fromStdString(w.instance_id);
+            wm["folderName"] = QString::fromStdString(w.folder_name);
+            wm["displayName"] = QString::fromStdString(w.display_name);
+            wm["gameMode"] = QString::fromStdString(w.game_mode);
+            wm["mcVersion"] = QString::fromStdString(w.mc_version);
+            wm["lastPlayed"] = QString::fromStdString(w.last_played_label);
+            wm["hasIcon"] = w.has_icon;
+            wm["iconUrl"] = QString::fromStdString(w.icon_file_url);
+            wlist.append(wm);
+        }
+        gm["worlds"] = wlist;
+        gm["worldCount"] = static_cast<int>(g.worlds.size());
+        out.append(gm);
+    }
+    return out;
+}
+
+int BlazeBackend::totalWorldCount() const {
+    int total = 0;
+    for (const auto& g : world_groups_) {
+        total += static_cast<int>(g.worlds.size());
+    }
+    return total;
 }
 
 QVariantList BlazeBackend::accounts() const {
@@ -184,6 +224,7 @@ void BlazeBackend::RefreshManifestAsync(bool force_online) {
                 instances_.EnsureDefaultInstance("1.21.4");
                 AppendLog("[WARN] " + err);
             }
+            refreshWorlds();
             emit stateChanged();
         }, Qt::QueuedConnection);
     });
@@ -233,6 +274,45 @@ void BlazeBackend::playInstance(const QString& id) {
     StartLaunchWorkflow(id.toStdString());
 }
 
+void BlazeBackend::playWorld(const QString& instanceId, const QString& worldFolder) {
+    if (is_busy_ || is_running_) return;
+    instances_.SetSelectedInstanceId(instanceId.toStdString());
+    emit stateChanged();
+    StartLaunchWorkflow(instanceId.toStdString(), worldFolder.toStdString());
+}
+
+void BlazeBackend::refreshWorlds() {
+    world_groups_ = mojang::WorldScanner::ScanAllGrouped(instances_);
+    emit worldsChanged();
+}
+
+void BlazeBackend::openWorldFolder(const QString& instanceId, const QString& worldFolder) {
+    if (auto* inst = instances_.FindById(instanceId.toStdString())) {
+        auto dir = instances_.InstanceGameDir(*inst) / "saves";
+        if (!worldFolder.isEmpty()) dir /= worldFolder.toStdString();
+        proc::OpenFolderInExplorer(dir);
+    }
+}
+
+void BlazeBackend::deleteWorld(const QString& instanceId, const QString& worldFolder) {
+    if (is_running_ && running_instance_id_ == instanceId) {
+        error_banner_ = QStringLiteral("Stop the running instance before deleting one of its worlds.");
+        emit stateChanged();
+        return;
+    }
+    if (auto* inst = instances_.FindById(instanceId.toStdString())) {
+        auto dir = instances_.InstanceGameDir(*inst) / "saves" / worldFolder.toStdString();
+        std::string err;
+        if (mojang::WorldScanner::DeleteWorld(dir, err)) {
+            AppendLog("[BLAZE] Deleted world '" + worldFolder.toStdString() + "' from " + inst->name);
+            refreshWorlds();
+        } else {
+            error_banner_ = QString::fromStdString(err);
+            emit stateChanged();
+        }
+    }
+}
+
 void BlazeBackend::stopOrCancel() {
     if (is_running_) {
         AppendLog("[BLAZE] Stopping running Minecraft instance...");
@@ -247,12 +327,14 @@ void BlazeBackend::createInstance(const QString& name, const QString& mcVersion,
     if (ver.empty()) ver = manifest_.latest_release.empty() ? "1.21.4" : manifest_.latest_release;
     instances_.CreateInstance(name.toStdString(), ver, ramMb);
     AppendLog("[BLAZE] Created instance '" + name.toStdString() + "' (" + ver + ")");
+    refreshWorlds();
     emit stateChanged();
 }
 
 void BlazeBackend::deleteInstance(const QString& id) {
     if (is_running_ && running_instance_id_ == id) return;
     instances_.DeleteInstance(id.toStdString());
+    refreshWorlds();
     emit stateChanged();
 }
 
@@ -263,7 +345,7 @@ void BlazeBackend::openInstanceFolder(const QString& id) {
     }
 }
 
-void BlazeBackend::StartLaunchWorkflow(const std::string& instance_id) {
+void BlazeBackend::StartLaunchWorkflow(const std::string& instance_id, const std::string& quick_play_world) {
     if (is_busy_ || is_running_) return;
 
     auto* inst_ptr = instances_.FindById(instance_id);
@@ -295,9 +377,10 @@ void BlazeBackend::StartLaunchWorkflow(const std::string& instance_id) {
     cancel_download_.store(false);
     emit stateChanged();
 
-    AppendLog("[BLAZE] Preparing launch for '" + inst_copy.name + "' (Minecraft " + inst_copy.mc_version + ")...");
+    AppendLog("[BLAZE] Preparing launch for '" + inst_copy.name + "' (Minecraft " + inst_copy.mc_version + ")" +
+              (quick_play_world.empty() ? "..." : (" -> World: " + quick_play_world + "...")));
 
-    launch_thread_ = std::thread([this, inst_copy, acc_copy, client_id, custom_java, runtimes_copy, manifest_copy]() mutable {
+    launch_thread_ = std::thread([this, inst_copy, acc_copy, client_id, custom_java, runtimes_copy, manifest_copy, quick_play_world]() mutable {
         auto set_status = [this](const std::string& msg, int pct) {
             QString qmsg = QString::fromStdString(msg);
             int clamped = std::clamp(pct, 0, 100);
@@ -400,7 +483,7 @@ void BlazeBackend::StartLaunchWorkflow(const std::string& instance_id) {
         // 5. Build JVM command and start Minecraft
         set_status("Starting Minecraft " + details.id + "...", 98);
         instances::LaunchCommand cmd;
-        if (!instances_.BuildLaunchCommand(inst_copy, details, acc_copy, runtimes_copy, cmd, err)) {
+        if (!instances_.BuildLaunchCommand(inst_copy, details, acc_copy, runtimes_copy, cmd, err, quick_play_world)) {
             fail(err);
             return;
         }
@@ -444,6 +527,7 @@ void BlazeBackend::StartLaunchWorkflow(const std::string& instance_id) {
                                             : QString("Minecraft exited (%1): %2").arg(exit_code).arg(QString::fromStdString(captured));
                     }
                     progress_pct_ = 0;
+                    refreshWorlds();
                     emit stateChanged();
                 }, Qt::QueuedConnection);
             },

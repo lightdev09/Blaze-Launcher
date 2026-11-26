@@ -14,8 +14,10 @@ ApplicationWindow {
     minimumHeight: 660
     title: "Blaze Launcher"
     color: "#111318"
+    flags: Qt.Window | Qt.FramelessWindowHint
 
     property string activeTab: "home"
+    readonly property bool isMaximized: win.visibility === Window.Maximized
 
     Connections {
         target: blaze
@@ -88,6 +90,18 @@ ApplicationWindow {
                             ctx.strokeRect(11, 3.5, 5.5, 5.5)
                             ctx.strokeRect(3.5, 11, 5.5, 5.5)
                             ctx.strokeRect(11, 11, 5.5, 5.5)
+                        } else if (navBtn.iconKind === "worlds") {
+                            ctx.beginPath()
+                            ctx.arc(10, 10, 6.8, 0, Math.PI * 2)
+                            ctx.stroke()
+                            ctx.beginPath()
+                            ctx.moveTo(3.5, 10)
+                            ctx.lineTo(16.5, 10)
+                            ctx.moveTo(10, 3.2)
+                            ctx.bezierCurveTo(6.5, 6.5, 6.5, 13.5, 10, 16.8)
+                            ctx.moveTo(10, 3.2)
+                            ctx.bezierCurveTo(13.5, 6.5, 13.5, 13.5, 10, 16.8)
+                            ctx.stroke()
                         } else if (navBtn.iconKind === "cosmetics") {
                             ctx.beginPath()
                             ctx.moveTo(6, 4)
@@ -158,7 +172,63 @@ ApplicationWindow {
             anchors.fill: parent
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
-            onClicked: win.activeTab = navBtn.tabId
+            onClicked: {
+                win.activeTab = navBtn.tabId
+                if (navBtn.tabId === "worlds") blaze.refreshWorlds()
+            }
+        }
+    }
+
+    // Frameless dark window control button
+    component WindowCtrlBtn: Rectangle {
+        id: ctrl
+        property string kind: "min" // "min", "max", "close"
+        signal triggered()
+
+        Layout.preferredWidth: 38
+        Layout.preferredHeight: 30
+        radius: 8
+        color: ctrlMouse.containsMouse
+               ? (kind === "close" ? "#D63A46" : "#252B38")
+               : "transparent"
+        Behavior on color { ColorAnimation { duration: 90 } }
+
+        Canvas {
+            anchors.centerIn: parent
+            width: 12
+            height: 12
+            property color fg: ctrlMouse.containsMouse && ctrl.kind === "close" ? "#FFFFFF" : "#AEB8CA"
+            onFgChanged: requestPaint()
+            onPaint: {
+                var ctx = getContext("2d")
+                ctx.clearRect(0, 0, width, height)
+                ctx.strokeStyle = fg
+                ctx.lineWidth = 1.5
+                ctx.lineCap = "round"
+                if (ctrl.kind === "min") {
+                    ctx.beginPath()
+                    ctx.moveTo(1.5, 6.5)
+                    ctx.lineTo(10.5, 6.5)
+                    ctx.stroke()
+                } else if (ctrl.kind === "max") {
+                    ctx.strokeRect(2, 2, 8, 8)
+                } else {
+                    ctx.beginPath()
+                    ctx.moveTo(2.2, 2.2)
+                    ctx.lineTo(9.8, 9.8)
+                    ctx.moveTo(9.8, 2.2)
+                    ctx.lineTo(2.2, 9.8)
+                    ctx.stroke()
+                }
+            }
+        }
+
+        MouseArea {
+            id: ctrlMouse
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: ctrl.triggered()
         }
     }
 
@@ -182,16 +252,16 @@ ApplicationWindow {
 
             ColumnLayout {
                 anchors.fill: parent
-                anchors.topMargin: 14
+                anchors.topMargin: 12
                 anchors.bottomMargin: 14
                 spacing: 6
 
-                // Blaze Brand Mark
+                // Blaze Brand Mark (also drags window when grabbed)
                 Rectangle {
                     Layout.preferredWidth: 46
                     Layout.preferredHeight: 46
                     Layout.alignment: Qt.AlignHCenter
-                    Layout.bottomMargin: 12
+                    Layout.bottomMargin: 10
                     radius: 13
                     border.width: 1
                     border.color: "#66FFC987"
@@ -204,14 +274,20 @@ ApplicationWindow {
                         anchors.centerIn: parent
                         text: "B"
                         color: "#FFFBF2"
-                        font.family: "Segoe UI"
-                        font.pixelSize: 22
-                        font.weight: Font.ExtraBold
+                        font.family: "Bahnschrift"
+                        font.pixelSize: 24
+                        font.weight: Font.Bold
+                    }
+
+                    MouseArea {
+                        anchors.fill: parent
+                        onPressed: win.startSystemMove()
                     }
                 }
 
                 NavRailButton { tabId: "home"; label: "Home"; iconKind: "home" }
                 NavRailButton { tabId: "instances"; label: "Play"; iconKind: "instances" }
+                NavRailButton { tabId: "worlds"; label: "Worlds"; iconKind: "worlds" }
 
                 Rectangle {
                     Layout.preferredWidth: 34
@@ -239,11 +315,21 @@ ApplicationWindow {
             Layout.fillHeight: true
             spacing: 0
 
-            // Top Header Bar
+            // Custom Frameless Dark Titlebar (Drag + Double-Click Maximize + Native Controls)
             Rectangle {
                 Layout.fillWidth: true
-                Layout.preferredHeight: 54
+                Layout.preferredHeight: 52
                 color: "#13161D"
+
+                // Drag area behind topbar items
+                MouseArea {
+                    anchors.fill: parent
+                    onPressed: win.startSystemMove()
+                    onDoubleClicked: {
+                        if (win.isMaximized) win.showNormal()
+                        else win.showMaximized()
+                    }
+                }
 
                 Rectangle {
                     anchors.bottom: parent.bottom
@@ -255,17 +341,17 @@ ApplicationWindow {
 
                 RowLayout {
                     anchors.fill: parent
-                    anchors.leftMargin: 24
-                    anchors.rightMargin: 24
+                    anchors.leftMargin: 22
+                    anchors.rightMargin: 12
                     spacing: 12
 
                     Text {
                         text: "BLAZE LAUNCHER"
                         color: "#FFF6E8"
-                        font.family: "Segoe UI"
-                        font.pixelSize: 16
-                        font.weight: Font.ExtraBold
-                        font.letterSpacing: 0.6
+                        font.family: "Bahnschrift"
+                        font.pixelSize: 18
+                        font.weight: Font.Bold
+                        font.letterSpacing: 1.2
                     }
 
                     Rectangle {
@@ -291,7 +377,7 @@ ApplicationWindow {
                         color: blaze.isRunning ? "#143523" : "#1B202A"
                         border.color: blaze.isRunning ? "#2BD66F" : "#2B3242"
                         border.width: 1
-                        implicitWidth: stLbl.implicitWidth + 24
+                        implicitWidth: stLbl.implicitWidth + 22
                         implicitHeight: 28
 
                         RowLayout {
@@ -312,6 +398,29 @@ ApplicationWindow {
                             }
                         }
                     }
+
+                    // Window control separator
+                    Rectangle {
+                        Layout.preferredWidth: 1
+                        Layout.preferredHeight: 20
+                        color: "#262C3A"
+                    }
+
+                    WindowCtrlBtn {
+                        kind: "min"
+                        onTriggered: win.showMinimized()
+                    }
+                    WindowCtrlBtn {
+                        kind: "max"
+                        onTriggered: {
+                            if (win.isMaximized) win.showNormal()
+                            else win.showMaximized()
+                        }
+                    }
+                    WindowCtrlBtn {
+                        kind: "close"
+                        onTriggered: win.close()
+                    }
                 }
             }
 
@@ -319,9 +428,9 @@ ApplicationWindow {
             Rectangle {
                 visible: blaze.errorBanner.length > 0
                 Layout.fillWidth: true
-                Layout.leftMargin: 24
-                Layout.rightMargin: 24
-                Layout.topMargin: 14
+                Layout.leftMargin: 22
+                Layout.rightMargin: 22
+                Layout.topMargin: 12
                 implicitHeight: errRow.implicitHeight + 18
                 radius: 11
                 color: "#36171C"
@@ -365,11 +474,12 @@ ApplicationWindow {
                 currentIndex: {
                     if (win.activeTab === "home") return 0
                     if (win.activeTab === "instances") return 1
-                    if (win.activeTab === "cosmetics") return 2
-                    if (win.activeTab === "emotes") return 3
-                    if (win.activeTab === "scripts") return 4
-                    if (win.activeTab === "console") return 5
-                    return 6
+                    if (win.activeTab === "worlds") return 2
+                    if (win.activeTab === "cosmetics") return 3
+                    if (win.activeTab === "emotes") return 4
+                    if (win.activeTab === "scripts") return 5
+                    if (win.activeTab === "console") return 6
+                    return 7
                 }
 
                 // ---------- TAB 0: HOME ----------
@@ -381,7 +491,7 @@ ApplicationWindow {
                         width: parent.width
                         spacing: 20
 
-                        // Left Main Column (Hero + Progress + Jump In)
+                        // Left Main Column (Hero + Progress + Instances)
                         ColumnLayout {
                             Layout.fillWidth: true
                             Layout.leftMargin: 22
@@ -392,7 +502,7 @@ ApplicationWindow {
                             // LIVE 4x MSAA 3D HERO CARD (Dawn Client + Official MC)
                             Item {
                                 Layout.fillWidth: true
-                                Layout.preferredHeight: 332
+                                Layout.preferredHeight: 336
 
                                 Rectangle {
                                     id: heroMask
@@ -435,10 +545,10 @@ ApplicationWindow {
                                             anchors.centerIn: parent
                                             text: "WELCOME BACK, " + blaze.accountName.toUpperCase()
                                             color: "#FFE0B3"
-                                            font.family: "Segoe UI"
-                                            font.pixelSize: 11
+                                            font.family: "Bahnschrift"
+                                            font.pixelSize: 12
                                             font.weight: Font.Bold
-                                            font.letterSpacing: 0.7
+                                            font.letterSpacing: 0.9
                                         }
                                     }
 
@@ -532,7 +642,6 @@ ApplicationWindow {
                                     }
                                 }
 
-                                // Outer crisp card border overlay
                                 Rectangle {
                                     anchors.fill: parent
                                     radius: 16
@@ -596,16 +705,27 @@ ApplicationWindow {
                                 }
                             }
 
-                            // Jump In Header
+                            // Your Profiles Header (Worlds live cleanly in their own Worlds tab!)
                             RowLayout {
                                 Layout.fillWidth: true
+                                spacing: 10
                                 Text {
-                                    text: "Jump In"
+                                    text: "Profiles"
                                     color: "#FFF6E8"
-                                    font.family: "Segoe UI"
-                                    font.pixelSize: 16
+                                    font.family: "Bahnschrift"
+                                    font.pixelSize: 18
                                     font.weight: Font.Bold
                                     Layout.fillWidth: true
+                                }
+                                TactileButton {
+                                    text: "Worlds (" + blaze.totalWorldCount + ")"
+                                    variant: "ghost"
+                                    implicitWidth: 112
+                                    implicitHeight: 36
+                                    onClicked: {
+                                        blaze.refreshWorlds()
+                                        win.activeTab = "worlds"
+                                    }
                                 }
                                 TactileButton {
                                     text: "+ New Instance"
@@ -827,7 +947,8 @@ ApplicationWindow {
                             Text {
                                 text: "All Instances"
                                 color: "#FFF6E8"
-                                font.pixelSize: 18
+                                font.family: "Bahnschrift"
+                                font.pixelSize: 22
                                 font.weight: Font.Bold
                                 Layout.fillWidth: true
                             }
@@ -862,7 +983,10 @@ ApplicationWindow {
                     }
                 }
 
-                // ---------- TABS 2-4: ROADMAP STUDIOS ----------
+                // ---------- TAB 2: WORLDS (GROUPED PER INSTANCE) ----------
+                WorldsView {}
+
+                // ---------- TABS 3-5: ROADMAP STUDIOS ----------
                 Item {
                     Rectangle {
                         anchors.top: parent.top
@@ -883,7 +1007,7 @@ ApplicationWindow {
                             anchors.margins: 26
                             spacing: 10
                             Text { text: "PHASE 2 ROADMAP  |  100% FREE"; color: "#FFC278"; font.pixelSize: 11; font.weight: Font.Bold }
-                            Text { text: "Cosmetic Studio (Skins, Capes & Animated Capes)"; color: "#FFF6E8"; font.pixelSize: 22; font.weight: Font.Bold }
+                            Text { text: "Cosmetic Studio (Skins, Capes & Animated Capes)"; color: "#FFF6E8"; font.family: "Bahnschrift"; font.pixelSize: 23; font.weight: Font.Bold }
                             Text {
                                 Layout.fillWidth: true
                                 text: "Paint skins and animated cape frames directly on the live 3D OpenGL player rig, paired with our open-source companion mod featuring per-player visibility filters and zero paywalls."
@@ -917,7 +1041,7 @@ ApplicationWindow {
                             anchors.margins: 26
                             spacing: 10
                             Text { text: "PHASE 3 ROADMAP  |  100% FREE"; color: "#FFC278"; font.pixelSize: 11; font.weight: Font.Bold }
-                            Text { text: "3D Emote Studio"; color: "#FFF6E8"; font.pixelSize: 22; font.weight: Font.Bold }
+                            Text { text: "3D Emote Studio"; color: "#FFF6E8"; font.family: "Bahnschrift"; font.pixelSize: 23; font.weight: Font.Bold }
                             Text {
                                 Layout.fillWidth: true
                                 text: "Keyframe custom Steve/Alex limb animations right inside Blaze Launcher's OpenGL viewport and play them in-game with friends for free."
@@ -951,7 +1075,7 @@ ApplicationWindow {
                             anchors.margins: 26
                             spacing: 10
                             Text { text: "PHASE 4 & 5 ROADMAP  |  OPEN FORMATS"; color: "#FFC278"; font.pixelSize: 11; font.weight: Font.Bold }
-                            Text { text: "Visual Script Maker & Bedrock Add-on Loader"; color: "#FFF6E8"; font.pixelSize: 22; font.weight: Font.Bold }
+                            Text { text: "Visual Script Maker & Bedrock Add-on Loader"; color: "#FFF6E8"; font.family: "Bahnschrift"; font.pixelSize: 23; font.weight: Font.Bold }
                             Text {
                                 Layout.fillWidth: true
                                 text: "Node-based visual scripting exporting standard vanilla Datapacks and lightweight Fabric/NeoForge mods, followed by our Bedrock Add-on compatibility module."
@@ -965,7 +1089,7 @@ ApplicationWindow {
                     }
                 }
 
-                // ---------- TAB 5: LIVE CONSOLE ----------
+                // ---------- TAB 6: LIVE CONSOLE ----------
                 ColumnLayout {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
@@ -980,7 +1104,8 @@ ApplicationWindow {
                         Text {
                             text: "Live Launcher & Game Console"
                             color: "#FFF6E8"
-                            font.pixelSize: 18
+                            font.family: "Bahnschrift"
+                            font.pixelSize: 22
                             font.weight: Font.Bold
                             Layout.fillWidth: true
                         }
@@ -1042,7 +1167,7 @@ ApplicationWindow {
                     }
                 }
 
-                // ---------- TAB 6: SETTINGS ----------
+                // ---------- TAB 7: SETTINGS ----------
                 ScrollView {
                     clip: true
                     contentWidth: availableWidth
@@ -1058,7 +1183,8 @@ ApplicationWindow {
                             Text {
                                 text: "Launcher Settings"
                                 color: "#FFF6E8"
-                                font.pixelSize: 18
+                                font.family: "Bahnschrift"
+                                font.pixelSize: 22
                                 font.weight: Font.Bold
                                 Layout.fillWidth: true
                             }
@@ -1205,6 +1331,25 @@ ApplicationWindow {
                                     Switch {
                                         id: snapSwitch
                                         checked: blaze.showSnapshots
+                                        indicator: Rectangle {
+                                            implicitWidth: 44
+                                            implicitHeight: 24
+                                            radius: 12
+                                            color: snapSwitch.checked ? "#26BF63" : "#242A38"
+                                            border.color: snapSwitch.checked ? "#46EC88" : "#374054"
+                                            border.width: 1
+                                            Behavior on color { ColorAnimation { duration: 120 } }
+
+                                            Rectangle {
+                                                x: snapSwitch.checked ? parent.width - width - 3 : 3
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                width: 18
+                                                height: 18
+                                                radius: 9
+                                                color: "#FFF7EB"
+                                                Behavior on x { NumberAnimation { duration: 120 } }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1291,6 +1436,54 @@ ApplicationWindow {
                 }
             }
         }
+    }
+
+    // Subtle crisp frameless window outer frame + native OS resize edges
+    Rectangle {
+        visible: !win.isMaximized
+        anchors.fill: parent
+        color: "transparent"
+        border.color: "#2E3546"
+        border.width: 1
+        z: 90
+    }
+
+    // Native OS edge resize zones (active when not maximized)
+    MouseArea {
+        visible: !win.isMaximized; z: 100
+        anchors.left: parent.left; anchors.top: parent.top; anchors.bottom: parent.bottom; width: 5
+        cursorShape: Qt.SizeHorCursor
+        onPressed: win.startSystemResize(Qt.LeftEdge)
+    }
+    MouseArea {
+        visible: !win.isMaximized; z: 100
+        anchors.right: parent.right; anchors.top: parent.top; anchors.bottom: parent.bottom; width: 5
+        cursorShape: Qt.SizeHorCursor
+        onPressed: win.startSystemResize(Qt.RightEdge)
+    }
+    MouseArea {
+        visible: !win.isMaximized; z: 100
+        anchors.top: parent.top; anchors.left: parent.left; anchors.right: parent.right; height: 5
+        cursorShape: Qt.SizeVerCursor
+        onPressed: win.startSystemResize(Qt.TopEdge)
+    }
+    MouseArea {
+        visible: !win.isMaximized; z: 100
+        anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right; height: 5
+        cursorShape: Qt.SizeVerCursor
+        onPressed: win.startSystemResize(Qt.BottomEdge)
+    }
+    MouseArea {
+        visible: !win.isMaximized; z: 101
+        anchors.right: parent.right; anchors.bottom: parent.bottom; width: 12; height: 12
+        cursorShape: Qt.SizeFDiagCursor
+        onPressed: win.startSystemResize(Qt.RightEdge | Qt.BottomEdge)
+    }
+    MouseArea {
+        visible: !win.isMaximized; z: 101
+        anchors.left: parent.left; anchors.bottom: parent.bottom; width: 12; height: 12
+        cursorShape: Qt.SizeBDiagCursor
+        onPressed: win.startSystemResize(Qt.LeftEdge | Qt.BottomEdge)
     }
 
     AuthModal { id: authModal }

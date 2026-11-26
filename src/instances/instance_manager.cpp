@@ -239,12 +239,29 @@ std::filesystem::path InstanceManager::InstanceGameDir(const Instance& inst) con
     return paths::InstancesDir() / inst.id / ".minecraft";
 }
 
+bool SupportsQuickPlay(const std::string& version_id) {
+    // Supported natively in Minecraft 1.20+ (and year-versioned 26.x+)
+    try {
+        size_t dot = version_id.find('.');
+        if (dot == std::string::npos) return false;
+        int first = std::stoi(version_id.substr(0, dot));
+        if (first >= 26) return true;
+        if (first == 1) {
+            std::string rest = version_id.substr(dot + 1);
+            int minor = std::stoi(rest);
+            return minor >= 20;
+        }
+    } catch (...) {}
+    return false;
+}
+
 bool InstanceManager::BuildLaunchCommand(const Instance& inst,
                                          const mojang::VersionDetails& details,
                                          const auth::Account& account,
                                          const std::vector<mojang::JavaRuntime>& runtimes,
                                          LaunchCommand& out_cmd,
-                                         std::string& out_error) const {
+                                         std::string& out_error,
+                                         const std::string& quick_play_world) const {
     auto selected_java = mojang::JavaFinder::SelectBest(runtimes, details.java_major_version, config_.custom_java_path);
     if (!selected_java) {
         out_error = "No Java installation found. Install Java " + std::to_string(details.java_major_version) + " or set a custom Java path in Settings.";
@@ -346,6 +363,12 @@ bool InstanceManager::BuildLaunchCommand(const Instance& inst,
     // Game args
     for (const auto& arg : details.game_args) {
         out_cmd.args.push_back(ReplaceVars(arg, vars));
+    }
+
+    // Optional Quick-Play directly into a saved singleplayer world (MC 1.20+ / 26.x+)
+    if (!quick_play_world.empty() && SupportsQuickPlay(details.id)) {
+        out_cmd.args.push_back("--quickPlaySingleplayer");
+        out_cmd.args.push_back(quick_play_world);
     }
 
     return true;

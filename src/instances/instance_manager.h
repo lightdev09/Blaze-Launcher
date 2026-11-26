@@ -66,7 +66,8 @@ public:
                             const auth::Account& account,
                             const std::vector<mojang::JavaRuntime>& runtimes,
                             LaunchCommand& out_cmd,
-                            std::string& out_error) const;
+                            std::string& out_error,
+                            const std::string& quick_play_world = "") const;
 
 private:
     LauncherConfig config_;

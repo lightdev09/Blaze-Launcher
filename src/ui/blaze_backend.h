@@ -5,6 +5,7 @@
 #include "instances/instance_manager.h"
 #include "mojang/java_finder.h"
 #include "mojang/version_manifest.h"
+#include "mojang/world_scanner.h"
 
 #include <QObject>
 #include <QString>
@@ -53,6 +54,8 @@ class BlazeBackend : public QObject {
     Q_PROPERTY(QString settingsNotice READ settingsNotice NOTIFY settingsChanged)
 
     Q_PROPERTY(QVariantList instances READ instances NOTIFY stateChanged)
+    Q_PROPERTY(QVariantList worldGroups READ worldGroups NOTIFY worldsChanged)
+    Q_PROPERTY(int totalWorldCount READ totalWorldCount NOTIFY worldsChanged)
     Q_PROPERTY(QVariantList accounts READ accounts NOTIFY stateChanged)
     Q_PROPERTY(QStringList versionOptions READ versionOptions NOTIFY stateChanged)
     Q_PROPERTY(QVariantList javaRuntimes READ javaRuntimes NOTIFY stateChanged)
@@ -95,6 +98,8 @@ public:
     QString settingsNotice() const { return settings_notice_; }
 
     QVariantList instances() const;
+    QVariantList worldGroups() const;
+    int totalWorldCount() const;
     QVariantList accounts() const;
     QStringList versionOptions() const;
     QVariantList javaRuntimes() const;
@@ -103,6 +108,10 @@ public:
     Q_INVOKABLE void selectInstance(const QString& id);
     Q_INVOKABLE void playSelected();
     Q_INVOKABLE void playInstance(const QString& id);
+    Q_INVOKABLE void playWorld(const QString& instanceId, const QString& worldFolder);
+    Q_INVOKABLE void refreshWorlds();
+    Q_INVOKABLE void openWorldFolder(const QString& instanceId, const QString& worldFolder);
+    Q_INVOKABLE void deleteWorld(const QString& instanceId, const QString& worldFolder);
     Q_INVOKABLE void stopOrCancel();
     Q_INVOKABLE void createInstance(const QString& name, const QString& mcVersion, int ramMb);
     Q_INVOKABLE void deleteInstance(const QString& id);
@@ -125,6 +134,7 @@ public:
 
 signals:
     void stateChanged();
+    void worldsChanged();
     void authChanged();
     void settingsChanged();
     void logsChanged();
@@ -135,7 +145,7 @@ private:
     void AppendLog(const std::string& line);
     void RefreshSkinPreview();
     void RefreshManifestAsync(bool force_online);
-    void StartLaunchWorkflow(const std::string& instance_id);
+    void StartLaunchWorkflow(const std::string& instance_id, const std::string& quick_play_world = "");
 
     PlayerHeadProvider* head_provider_ = nullptr;
 
@@ -143,6 +153,7 @@ private:
     instances::InstanceManager instances_;
     mojang::VersionManifest manifest_;
     std::vector<mojang::JavaRuntime> java_runtimes_;
+    std::vector<mojang::InstanceWorldsGroup> world_groups_;
     proc::ProcessRunner game_process_;
 
     std::atomic<bool> cancel_download_{false};
