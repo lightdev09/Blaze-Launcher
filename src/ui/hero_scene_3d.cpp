@@ -552,40 +552,42 @@ void HeroScene3D::BuildMeshes() {
     };
 
     // Foreground meadow & rolling hillsteps
-    for (int gz = -4; gz <= 2; ++gz) {
-        for (int gx = -6; gx <= 6; ++gx) {
+    for (int gz = -5; gz <= 2; ++gz) {
+        for (int gx = -7; gx <= 7; ++gx) {
             int gy = 0;
-            if (gx <= -3 && gz <= -1) gy = 1;
+            if (gx <= -4 && gz <= -1) gy = 1;
             if (gx >= 4 && gz <= -1) gy = 1;
-            if (gz == -4 && (gx < -2 || gx > 2)) gy = 2;
+            if (gz <= -4 && (gx <= -3 || gx >= 3)) gy = 2;
             add_grass_block(gx, gy, gz);
             if (gy >= 1) add_grass_block(gx, gy - 1, gz);
         }
     }
 
-    // Voxel oak tree on the left hill
-    for (int ty = 1; ty <= 4; ++ty) {
-        PushColoredBox(world, -3.5f, static_cast<float>(ty) + 0.5f, -2.2f, 0.9f, 1.0f, 0.9f, wood_c, wood_c, wood_c);
-    }
-    for (int lx = -1; lx <= 1; ++lx) {
-        for (int lz = -1; lz <= 1; ++lz) {
-            PushColoredBox(world, -3.5f + lx * 0.95f, 4.4f, -2.2f + lz * 0.95f, 0.96f, 0.96f, 0.96f, leaf_top, leaf_side, leaf_side);
-        }
-    }
-    PushColoredBox(world, -3.5f, 5.3f, -2.2f, 1.5f, 0.95f, 1.5f, leaf_top, leaf_side, leaf_side);
+    // Raised pedestal ledge for the player so boots sit cleanly above the hero glass footer
+    add_grass_block(0, 1, 0);
+    add_grass_block(-1, 1, 0);
+    add_grass_block(1, 1, 0);
+    add_grass_block(0, 1, -1);
 
-    // Second smaller voxel tree on the far right
-    for (int ty = 1; ty <= 3; ++ty) {
-        PushColoredBox(world, 4.4f, static_cast<float>(ty) + 0.5f, -2.4f, 0.85f, 1.0f, 0.85f, wood_c, wood_c, wood_c);
+    // Voxel oak tree on the left hill (scaled cleanly so the full canopy fits inside the hero frame)
+    for (int ty = 1; ty <= 2; ++ty) {
+        PushColoredBox(world, -4.4f, static_cast<float>(ty) + 0.5f, -2.5f, 0.72f, 0.95f, 0.72f, wood_c, wood_c, wood_c);
     }
-    PushColoredBox(world, 4.4f, 3.8f, -2.4f, 2.2f, 1.0f, 2.2f, leaf_top, leaf_side, leaf_side);
-    PushColoredBox(world, 4.4f, 4.7f, -2.4f, 1.2f, 0.85f, 1.2f, leaf_top, leaf_side, leaf_side);
+    PushColoredBox(world, -4.4f, 3.05f, -2.5f, 2.2f, 0.88f, 2.2f, leaf_top, leaf_side, leaf_side);
+    PushColoredBox(world, -4.4f, 3.85f, -2.5f, 1.35f, 0.75f, 1.35f, leaf_top, leaf_side, leaf_side);
 
-    // Tiny voxel poppy & dandelion flowers
-    PushColoredBox(world, -1.7f, 0.16f, 0.8f, 0.12f, 0.32f, 0.12f, {0.22f, 0.55f, 0.20f}, {0.22f, 0.55f, 0.20f}, {0.22f, 0.55f, 0.20f});
-    PushColoredBox(world, -1.7f, 0.36f, 0.8f, 0.24f, 0.16f, 0.24f, {0.95f, 0.25f, 0.22f}, {0.85f, 0.18f, 0.18f}, {0.85f, 0.18f, 0.18f});
-    PushColoredBox(world, 1.9f, 0.14f, 0.5f, 0.12f, 0.28f, 0.12f, {0.22f, 0.55f, 0.20f}, {0.22f, 0.55f, 0.20f}, {0.22f, 0.55f, 0.20f});
-    PushColoredBox(world, 1.9f, 0.32f, 0.5f, 0.22f, 0.16f, 0.22f, {1.0f, 0.84f, 0.22f}, {0.92f, 0.72f, 0.16f}, {0.92f, 0.72f, 0.16f});
+    // Second voxel tree on the far right hill
+    for (int ty = 1; ty <= 2; ++ty) {
+        PushColoredBox(world, 4.6f, static_cast<float>(ty) + 0.5f, -2.6f, 0.68f, 0.90f, 0.68f, wood_c, wood_c, wood_c);
+    }
+    PushColoredBox(world, 4.6f, 2.95f, -2.6f, 2.0f, 0.82f, 2.0f, leaf_top, leaf_side, leaf_side);
+    PushColoredBox(world, 4.6f, 3.70f, -2.6f, 1.15f, 0.70f, 1.15f, leaf_top, leaf_side, leaf_side);
+
+    // Tiny voxel poppy & dandelion flowers flanking the player pedestal
+    PushColoredBox(world, -2.1f, 0.16f, 0.4f, 0.11f, 0.32f, 0.11f, {0.22f, 0.55f, 0.20f}, {0.22f, 0.55f, 0.20f}, {0.22f, 0.55f, 0.20f});
+    PushColoredBox(world, -2.1f, 0.36f, 0.4f, 0.22f, 0.15f, 0.22f, {0.95f, 0.25f, 0.22f}, {0.85f, 0.18f, 0.18f}, {0.85f, 0.18f, 0.18f});
+    PushColoredBox(world, 2.2f, 0.14f, 0.3f, 0.11f, 0.28f, 0.11f, {0.22f, 0.55f, 0.20f}, {0.22f, 0.55f, 0.20f}, {0.22f, 0.55f, 0.20f});
+    PushColoredBox(world, 2.2f, 0.32f, 0.3f, 0.20f, 0.15f, 0.20f, {1.0f, 0.84f, 0.22f}, {0.92f, 0.72f, 0.16f}, {0.92f, 0.72f, 0.16f});
 
     world_vertex_count_ = static_cast<int>(world.size());
     glGenVertexArrays(1, &world_vao_);
@@ -723,7 +725,7 @@ void HeroScene3D::UploadSkinAndHead(const uint8_t* rgba, int w, int h, bool slim
     glBindTexture(GL_TEXTURE_2D, 0);
 }
 
-void HeroScene3D::Render(float time_seconds) {
+void HeroScene3D::Render(float time_seconds, float display_aspect) {
     if (!initialized_) return;
 
     GLint prev_fbo = 0;
@@ -752,11 +754,13 @@ void HeroScene3D::Render(float time_seconds) {
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LESS);
 
-    float aspect = static_cast<float>(width_) / static_cast<float>(height_);
+    float aspect = (display_aspect > 0.2f)
+                       ? display_aspect
+                       : (static_cast<float>(width_) / static_cast<float>(height_));
     Mat4 proj = Mat4::PerspectiveFlipY(36.0f * kPi / 180.0f, aspect, 0.1f, 60.0f);
-    float cam_x = std::sin(time_seconds * 0.35f) * 0.25f;
-    float cam_y = 1.65f + std::sin(time_seconds * 0.6f) * 0.03f;
-    Mat4 view = Mat4::LookAt(cam_x, cam_y, 5.2f, 0.0f, 1.15f, 0.0f);
+    float cam_x = std::sin(time_seconds * 0.35f) * 0.22f;
+    float cam_y = 2.30f + std::sin(time_seconds * 0.6f) * 0.03f;
+    Mat4 view = Mat4::LookAt(cam_x, cam_y, 6.4f, 0.0f, 1.55f, 0.0f);
     Mat4 vp = Mat4::Multiply(proj, view);
 
     // 3. Draw sunlit voxel world
@@ -765,7 +769,7 @@ void HeroScene3D::Render(float time_seconds) {
     glBindVertexArray(world_vao_);
     glDrawArrays(GL_TRIANGLES, 0, world_vertex_count_);
 
-    // 4. Draw animated 3D player + billowing Blaze Cape
+    // 4. Draw animated 3D player + billowing Blaze Cape (standing on raised grass pedestal y=1.0)
     glUseProgram(skin_prog_);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, skin_tex_);
@@ -778,7 +782,7 @@ void HeroScene3D::Render(float time_seconds) {
     constexpr float p = 0.0625f;
     float body_yaw = std::sin(time_seconds * 0.7f) * 0.24f - 0.12f;
     float bob = std::sin(time_seconds * 2.2f) * 0.015f;
-    Mat4 root = Mat4::Multiply(Mat4::Translate(0.0f, 0.0f + bob, 0.15f), Mat4::RotateY(body_yaw));
+    Mat4 root = Mat4::Multiply(Mat4::Translate(0.0f, 1.0f + bob, 0.0f), Mat4::RotateY(body_yaw));
 
     auto draw_part = [&](int idx, const Mat4& local, bool is_cape = false) {
         Mat4 model = Mat4::Multiply(root, local);

@@ -68,7 +68,7 @@
                 <div class="home-left">
                     <!-- Live OpenGL 3D Voxel Hero Banner -->
                     <div class="hero-card">
-                        <img class="hero-canvas-img" src="blaze://hero_viewport" />
+                        <img id="hero-img" class="hero-canvas-img" src="blaze://hero_viewport" />
                         <div class="hero-top-badge">WELCOME BACK, {{ account_name }}</div>
 
                         <div class="hero-footer">

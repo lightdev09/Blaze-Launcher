@@ -23,7 +23,7 @@ public:
     void LoadDefaultSkin();
 
     // Render one animated frame into the offscreen FBO (restores OpenGL state afterwards)
-    void Render(float time_seconds);
+    void Render(float time_seconds, float display_aspect = 0.0f);
 
     uint32_t HeroTextureId() const { return fbo_color_tex_; }
     int HeroWidth() const { return width_; }

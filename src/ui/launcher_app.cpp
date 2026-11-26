@@ -75,7 +75,7 @@ bool LauncherApp::InitWindowAndRml() {
     render_interface_ = std::make_unique<BlazeRenderInterface>();
     if (!(*render_interface_)) return false;
 
-    if (!hero_scene_.Initialize(960, 340)) {
+    if (!hero_scene_.Initialize(1120, 320)) {
         AppendLog("[WARN] 3D hero viewport failed to initialize; running UI-only mode.");
     }
     render_interface_->SetHeroScene(&hero_scene_);
@@ -905,8 +905,16 @@ int LauncherApp::Run() {
         glfwPollEvents();
         DrainUiQueue();
 
-        // Render live 3D voxel hero banner into offscreen FBO
-        hero_scene_.Render(static_cast<float>(glfwGetTime()));
+        // Render live 3D voxel hero banner matching the card's exact on-screen aspect ratio
+        float hero_aspect = 0.0f;
+        if (doc_) {
+            if (auto* hero_el = doc_->GetElementById("hero-img")) {
+                float hw = hero_el->GetClientWidth();
+                float hh = hero_el->GetClientHeight();
+                if (hw > 10.0f && hh > 10.0f) hero_aspect = hw / hh;
+            }
+        }
+        hero_scene_.Render(static_cast<float>(glfwGetTime()), hero_aspect);
 
         rml_context_->Update();
 
