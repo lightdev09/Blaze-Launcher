@@ -39,6 +39,7 @@ class BlazeBackend : public QObject {
     Q_PROPERTY(QVariantList instanceResourcePacks READ instanceResourcePacks NOTIFY contentChanged)
     Q_PROPERTY(QVariantList instanceShaderPacks READ instanceShaderPacks NOTIFY contentChanged)
     Q_PROPERTY(QString pixelFontFamily READ pixelFontFamily CONSTANT)
+    Q_PROPERTY(QString monoFontFamily READ monoFontFamily CONSTANT)
 
     Q_PROPERTY(QString accountName READ accountName NOTIFY stateChanged)
     Q_PROPERTY(QString accountType READ accountType NOTIFY stateChanged)
@@ -49,7 +50,7 @@ class BlazeBackend : public QObject {
     Q_PROPERTY(bool activeSkinSlim READ activeSkinSlim NOTIFY stateChanged)
     Q_PROPERTY(int skinRevision READ skinRevision NOTIFY stateChanged)
     Q_PROPERTY(QVariantList skinWardrobe READ skinWardrobe NOTIFY skinsChanged)
-    Q_PROPERTY(QVariantList defaultSkins READ defaultSkins CONSTANT)
+    Q_PROPERTY(QVariantList defaultSkins READ defaultSkins NOTIFY skinsChanged)
     Q_PROPERTY(QVariantList ownedCapes READ ownedCapes NOTIFY skinsChanged)
     Q_PROPERTY(bool skinsBusy READ skinsBusy NOTIFY skinsChanged)
 
@@ -100,6 +101,7 @@ public:
 
     void Initialize();
     void SetPixelFontFamily(const QString& family) { pixel_font_family_ = family; }
+    void SetMonoFontFamily(const QString& family) { mono_font_family_ = family; }
 
     QString selectedId() const;
     QString selectedName() const;
@@ -113,6 +115,7 @@ public:
     QVariantList instanceResourcePacks() const;
     QVariantList instanceShaderPacks() const;
     QString pixelFontFamily() const { return pixel_font_family_; }
+    QString monoFontFamily() const { return mono_font_family_; }
 
     QString accountName() const;
     QString accountType() const;
@@ -310,6 +313,7 @@ private:
     QStringList server_logs_;
     QString active_skin_path_;
     QString active_cape_path_;
+    QString active_preset_id_ = QStringLiteral("steve");
     bool skins_busy_ = false;
     int skin_revision_ = 1;
 
@@ -318,7 +322,8 @@ private:
     QString status_text_ = QStringLiteral("Ready to play");
     QString error_banner_;
     QString notice_banner_;
-    QString pixel_font_family_ = QStringLiteral("Blaze Pixel");
+    QString pixel_font_family_ = QStringLiteral("Minecraft Seven");
+    QString mono_font_family_ = QStringLiteral("Consolas");
     QString pending_cli_launch_id_;
     int progress_pct_ = 0;
     QString manifest_status_ = QStringLiteral("Loading Mojang versions...");

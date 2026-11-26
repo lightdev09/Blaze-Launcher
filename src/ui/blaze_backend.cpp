@@ -198,6 +198,7 @@ QVariantList BlazeBackend::skinWardrobe() const {
     QVariantList out;
     auto list = auth::SkinCapeService::LoadWardrobe();
     const auto* acc = accounts_.ActiveAccount();
+    const QImage active_img = active_skin_path_.isEmpty() ? QImage() : LoadNormalizedSkinImage(active_skin_path_);
 
     auto make_portrait_url = [](const QString& png_path, bool slim) {
         QByteArray b64 = png_path.toUtf8().toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals);
@@ -208,9 +209,11 @@ QVariantList BlazeBackend::skinWardrobe() const {
     bool active_in_list = false;
     for (const auto& s : list) {
         QString qpath = QString::fromStdString(s.png_path);
-        const bool is_active = (!active_skin_path_.isEmpty() &&
-                                QString::compare(qpath, active_skin_path_, Qt::CaseInsensitive) == 0);
-        if (is_active) active_in_list = true;
+        bool is_active = false;
+        if (!active_in_list && active_preset_id_.isEmpty() && !active_img.isNull()) {
+            is_active = (LoadNormalizedSkinImage(qpath) == active_img);
+            if (is_active) active_in_list = true;
+        }
 
         QVariantMap m;
         m["id"] = QString::fromStdString(s.id);
@@ -223,20 +226,26 @@ QVariantList BlazeBackend::skinWardrobe() const {
         out.append(m);
     }
 
-    // If active account already has a cached skin on disk not yet in wardrobe, surface it at slot 0!
-    if (!active_in_list && acc && !acc->cached_skin_path.empty()) {
+    // Surface an account's existing custom skin at slot 0 only if it is a valid Minecraft skin texture and not yet in wardrobe
+    if (!active_in_list && active_preset_id_.isEmpty() && acc && !acc->cached_skin_path.empty()) {
         std::error_code ec;
         if (std::filesystem::exists(acc->cached_skin_path, ec)) {
             QString qpath = QString::fromStdString(acc->cached_skin_path);
-            QVariantMap m;
-            m["id"] = QStringLiteral("__active_profile__");
-            m["name"] = QString::fromStdString(acc->username);
-            m["pngPath"] = qpath;
-            m["fileUrl"] = QUrl::fromLocalFile(qpath).toString();
-            m["portraitUrl"] = make_portrait_url(qpath, acc->skin_slim);
-            m["slim"] = acc->skin_slim;
-            m["active"] = true;
-            out.prepend(m);
+            QImage probe(qpath);
+            const int pw = probe.width();
+            const int ph = probe.height();
+            const bool valid_dims = (pw == 64 && (ph == 64 || ph == 32)) || (pw == 128 && (ph == 128 || ph == 64));
+            if (valid_dims) {
+                QVariantMap m;
+                m["id"] = QStringLiteral("__active_profile__");
+                m["name"] = QString::fromStdString(acc->username);
+                m["pngPath"] = qpath;
+                m["fileUrl"] = QUrl::fromLocalFile(qpath).toString();
+                m["portraitUrl"] = make_portrait_url(qpath, acc->skin_slim);
+                m["slim"] = acc->skin_slim;
+                m["active"] = true;
+                out.prepend(m);
+            }
         }
     }
     return out;
@@ -249,22 +258,25 @@ QVariantList BlazeBackend::defaultSkins() const {
         bool slim;
     };
     static constexpr PresetDef kPresets[] = {
-        {"blaze", "Blaze Royal", false},
-        {"steve", "Steve", false},
-        {"alex",  "Alex",  true},
-        {"ari",   "Ari",   true},
-        {"kai",   "Kai",   false},
-        {"noor",  "Noor",  true},
-        {"sunny", "Sunny", false},
-        {"zuri",  "Zuri",  false},
+        {"steve",  "Steve",  false},
+        {"alex",   "Alex",   true},
+        {"ari",    "Ari",    false},
+        {"efe",    "Efe",    true},
+        {"kai",    "Kai",    false},
+        {"makena", "Makena", true},
+        {"noor",   "Noor",   true},
+        {"sunny",  "Sunny",  false},
+        {"zuri",   "Zuri",   false},
     };
     QVariantList out;
     for (const auto& p : kPresets) {
+        QString qid = QString::fromLatin1(p.id);
         QVariantMap m;
-        m["id"] = QString::fromLatin1(p.id);
+        m["id"] = qid;
         m["name"] = QString::fromLatin1(p.name);
         m["slim"] = p.slim;
-        m["portraitUrl"] = QString("image://blaze/portrait/preset:%1").arg(QString::fromLatin1(p.id));
+        m["active"] = (active_preset_id_ == qid);
+        m["portraitUrl"] = QString("image://blaze/portrait/preset:%1").arg(qid);
         out.append(m);
     }
     return out;
@@ -454,8 +466,35 @@ void BlazeBackend::RefreshSkinPreview() {
     QString cpath = (acc && !acc->cached_cape_path.empty())
                         ? QString::fromStdString(acc->cached_cape_path)
                         : QString();
+    if (!path.isEmpty()) {
+        QImage probe(path);
+        const int pw = probe.width();
+        const int ph = probe.height();
+        const bool valid_dims = (pw == 64 && (ph == 64 || ph == 32)) || (pw == 128 && (ph == 128 || ph == 64));
+        if (!valid_dims) {
+            path.clear();
+        }
+    }
     active_skin_path_ = path;
     active_cape_path_ = cpath;
+
+    active_preset_id_.clear();
+    if (active_skin_path_.isEmpty()) {
+        active_preset_id_ = QStringLiteral("steve");
+    } else {
+        QImage active_img = LoadNormalizedSkinImage(active_skin_path_);
+        static const char* kIds[] = {
+            "steve", "alex", "ari", "efe", "kai", "makena", "noor", "sunny", "zuri"
+        };
+        for (const char* pid : kIds) {
+            QString qid = QString::fromLatin1(pid);
+            if (active_img == BuildPresetSkinImage(qid)) {
+                active_preset_id_ = qid;
+                break;
+            }
+        }
+    }
+
     ++skin_revision_;
     if (head_provider_) {
         head_provider_->SetSkinPath(path);
@@ -1343,12 +1382,13 @@ void BlazeBackend::equipWardrobeSkin(const QString& pngPath, bool slim) {
 void BlazeBackend::equipPresetSkin(const QString& presetId) {
     if (skins_busy_ || presetId.trimmed().isEmpty()) return;
     QString pid = presetId.trimmed().toLower();
-    bool slim = (pid == "alex" || pid == "ari" || pid == "noor" || pid == "efe");
+    bool slim = (pid == "alex" || pid == "efe" || pid == "makena" || pid == "noor");
 
     QImage img = BuildPresetSkinImage(pid);
     auto dst = paths::SkinsCacheDir() / ("preset_" + pid.toStdString() + ".png");
     std::error_code ec;
     std::filesystem::create_directories(dst.parent_path(), ec);
+    std::filesystem::remove(dst, ec);
     QString qdst = QString::fromStdString(dst.string());
     if (!img.save(qdst, "PNG")) {
         error_banner_ = QStringLiteral("Could not write preset skin PNG.");
@@ -1475,7 +1515,12 @@ void BlazeBackend::searchMods(const QString& platform,
             m["title"] = QString::fromStdString(h.title);
             m["author"] = QString::fromStdString(h.author);
             m["summary"] = QString::fromStdString(h.summary);
-            m["iconUrl"] = QString::fromStdString(h.icon_url);
+            QString icon_q = QString::fromStdString(h.icon_url);
+            m["iconUrl"] = icon_q;
+            m["iconKey"] = icon_q.isEmpty()
+                               ? QString()
+                               : QString::fromUtf8(QByteArray::fromStdString(h.icon_url).toBase64(
+                                     QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals));
             m["projectType"] = QString::fromStdString(h.project_type);
             QString dl;
             if (h.downloads >= 1000000) {

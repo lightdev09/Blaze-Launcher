@@ -89,6 +89,8 @@ qt_add_executable(BlazeLauncher
     src/servers/server_manager.cpp
     src/ui/hero_scene_3d.h
     src/ui/hero_scene_3d.cpp
+    src/ui/mod_icon_provider.h
+    src/ui/mod_icon_provider.cpp
     src/ui/blaze_backend.h
     src/ui/blaze_backend.cpp
 )
@@ -99,6 +101,7 @@ qt_add_qml_module(BlazeLauncher
     QML_FILES
         qml/Main.qml
         qml/components/TactileButton.qml
+        qml/components/OreComboBox.qml
         qml/components/HomeView.qml
         qml/components/ModsBrowserView.qml
         qml/components/SkinsView.qml
@@ -110,7 +113,18 @@ qt_add_qml_module(BlazeLauncher
         qml/components/NewInstanceModal.qml
         qml/components/InstanceDetailModal.qml
     RESOURCES
-        assets/fonts/BlazePixel.ttf
+        assets/fonts/MinecraftOfficial.ttf
+        assets/fonts/JetBrainsMono-Medium.ttf
+        assets/fonts/JetBrainsMono-Bold.ttf
+        assets/skins/steve.png
+        assets/skins/alex.png
+        assets/skins/ari.png
+        assets/skins/efe.png
+        assets/skins/kai.png
+        assets/skins/makena.png
+        assets/skins/noor.png
+        assets/skins/sunny.png
+        assets/skins/zuri.png
 )
 
 target_include_directories(BlazeLauncher PRIVATE
@@ -157,5 +171,6 @@ if(WIN32)
         ws2_32
         advapi32
         opengl32
+        windowscodecs
     )
 endif()

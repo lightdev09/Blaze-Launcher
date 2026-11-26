@@ -154,7 +154,11 @@ bool InstanceContent::ImportLocalFile(const std::filesystem::path& game_dir,
     auto folder = ResolveCategoryDir(game_dir, category);
     std::filesystem::create_directories(folder, ec);
     auto dst = folder / source_file.filename();
-    std::filesystem::copy_file(source_file, dst, std::filesystem::copy_options::overwrite_existing, ec);
+    if (!std::filesystem::exists(dst, ec) || !std::filesystem::equivalent(source_file, dst, ec)) {
+        std::filesystem::remove(dst, ec);
+        ec.clear();
+        std::filesystem::copy_file(source_file, dst, std::filesystem::copy_options::overwrite_existing, ec);
+    }
     if (ec) {
         out_error = "Failed to copy file into instance: " + ec.message();
         return false;

@@ -1,5 +1,6 @@
 #include "ui/blaze_backend.h"
 #include "ui/hero_scene_3d.h"
+#include "ui/mod_icon_provider.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -38,28 +39,43 @@ int main(int argc, char* argv[]) {
     auto* head_provider = new blaze::ui::PlayerHeadProvider();
     blaze::ui::BlazeBackend backend(head_provider);
 
-    int font_id = QFontDatabase::addApplicationFont(
-        QStringLiteral(":/qt/qml/BlazeLauncher/assets/fonts/BlazePixel.ttf"));
-    if (font_id >= 0) {
-        const QStringList families = QFontDatabase::applicationFontFamilies(font_id);
+    int pixel_font_id = QFontDatabase::addApplicationFont(
+        QStringLiteral(":/qt/qml/BlazeLauncher/assets/fonts/MinecraftOfficial.ttf"));
+    if (pixel_font_id >= 0) {
+        const QStringList families = QFontDatabase::applicationFontFamilies(pixel_font_id);
         if (!families.isEmpty()) {
             backend.SetPixelFontFamily(families.first());
         }
     }
 
+    int mono_med_id = QFontDatabase::addApplicationFont(
+        QStringLiteral(":/qt/qml/BlazeLauncher/assets/fonts/JetBrainsMono-Medium.ttf"));
+    QFontDatabase::addApplicationFont(
+        QStringLiteral(":/qt/qml/BlazeLauncher/assets/fonts/JetBrainsMono-Bold.ttf"));
+    if (mono_med_id >= 0) {
+        const QStringList mono_families = QFontDatabase::applicationFontFamilies(mono_med_id);
+        if (!mono_families.isEmpty()) {
+            backend.SetMonoFontFamily(mono_families.first());
+        }
+    }
+
     QQmlApplicationEngine engine;
     engine.addImageProvider(QStringLiteral("blaze"), head_provider);
+    engine.addImageProvider(QStringLiteral("modicon"), new blaze::ui::ModIconProvider());
     engine.rootContext()->setContextProperty(QStringLiteral("blaze"), &backend);
 
     backend.Initialize();
 
     QString capture_dir;
+    bool test_skin_switch = false;
     const QStringList args = QCoreApplication::arguments();
     for (int i = 1; i < args.size(); ++i) {
         if (args[i] == QStringLiteral("--launch") && i + 1 < args.size()) {
             backend.launchFromCli(args[i + 1]);
         } else if (args[i] == QStringLiteral("--capture-ui") && i + 1 < args.size()) {
             capture_dir = args[i + 1];
+        } else if (args[i] == QStringLiteral("--test-skin-switch")) {
+            test_skin_switch = true;
         }
     }
 
@@ -86,17 +102,35 @@ int main(int argc, char* argv[]) {
                 QStringLiteral("servers"),
                 QStringLiteral("settings")
             };
+            int cursor_ms = 900;
+            if (test_skin_switch) {
+                QTimer::singleShot(300, &backend, [&backend]() { backend.equipPresetSkin(QStringLiteral("alex")); });
+                QTimer::singleShot(520, &backend, [&backend]() { backend.equipPresetSkin(QStringLiteral("steve")); });
+                QTimer::singleShot(740, &backend, [&backend]() {
+                    const QVariantList w = backend.skinWardrobe();
+                    if (!w.isEmpty()) {
+                        const QVariantMap first = w.first().toMap();
+                        backend.equipWardrobeSkin(first.value(QStringLiteral("pngPath")).toString(),
+                                                  first.value(QStringLiteral("slim")).toBool());
+                    }
+                    backend.clearNotice();
+                });
+                cursor_ms = 1050;
+            }
             for (int idx = 0; idx < kTabs.size(); ++idx) {
                 QString tab = kTabs[idx];
-                QTimer::singleShot(900 + idx * 450, root_win, [root_win, tab]() {
+                const int settle_ms = (tab == QStringLiteral("mods")) ? 2500 : 450;
+                QTimer::singleShot(cursor_ms, root_win, [root_win, tab]() {
                     root_win->setProperty("activeTab", tab);
                 });
-                QTimer::singleShot(1250 + idx * 450, root_win, [root_win, capture_dir, tab]() {
+                cursor_ms += settle_ms;
+                QTimer::singleShot(cursor_ms, root_win, [root_win, capture_dir, tab]() {
                     QImage shot = root_win->grabWindow();
                     shot.save(capture_dir + QStringLiteral("/") + tab + QStringLiteral(".png"), "PNG");
                 });
+                cursor_ms += 120;
             }
-            QTimer::singleShot(1400 + kTabs.size() * 450, &app, &QCoreApplication::quit);
+            QTimer::singleShot(cursor_ms + 250, &app, &QCoreApplication::quit);
         }
     }
 

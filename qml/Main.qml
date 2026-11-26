@@ -12,21 +12,21 @@ ApplicationWindow {
     minimumWidth: 1060
     minimumHeight: 680
     title: "Blaze Launcher"
-    color: "#0D0E12"
+    color: "#0B0D12"
     flags: Qt.Window | Qt.FramelessWindowHint
 
     property string activeTab: "home"
     readonly property bool isMaximized: win.visibility === Window.Maximized
 
     readonly property string pageTitle: {
-        if (activeTab === "home")     return "Library & Instances"
-        if (activeTab === "mods")     return "Discover Content"
-        if (activeTab === "skins")    return "Skin & Cape Selector"
-        if (activeTab === "worlds")   return "Worlds"
-        if (activeTab === "servers")  return "Local Servers"
-        if (activeTab === "console")  return "Live Console"
-        if (activeTab === "settings") return "Settings"
-        return "Blaze Launcher"
+        if (activeTab === "home")     return "LIBRARY & INSTANCES"
+        if (activeTab === "mods")     return "DISCOVER CONTENT"
+        if (activeTab === "skins")    return "SKIN & CAPE SELECTOR"
+        if (activeTab === "worlds")   return "SINGLEPLAYER WORLDS"
+        if (activeTab === "servers")  return "LOCAL SERVERS"
+        if (activeTab === "console")  return "LIVE CONSOLE"
+        if (activeTab === "settings") return "LAUNCHER SETTINGS"
+        return "BLAZE LAUNCHER"
     }
 
     Connections {
@@ -37,7 +37,7 @@ ApplicationWindow {
     }
 
     // =========================================================================
-    // Sleek Left Navigation Icon Rail Button (with Hover Tooltip & Smooth Pill)
+    // Beveled Left Navigation Icon Rail Button
     // =========================================================================
     component RailNavButton: Item {
         id: rbtn
@@ -46,38 +46,41 @@ ApplicationWindow {
         property string iconKind: "home"
         readonly property bool selected: win.activeTab === tabId
 
-        Layout.preferredWidth: 42
+        Layout.preferredWidth: 44
         Layout.preferredHeight: 42
         Layout.alignment: Qt.AlignHCenter
 
-        // Active Molten Blaze pill indicator on left edge
+        // Active Molten Blaze bar on left rail edge
         Rectangle {
             visible: rbtn.selected
             x: -11
             anchors.verticalCenter: parent.verticalCenter
-            width: 4
-            height: 22
-            radius: 2
+            width: 3
+            height: 26
             color: "#FF8A24"
         }
 
         Rectangle {
             anchors.fill: parent
-            radius: 11
-            color: rbtn.selected
-                   ? "#2A1B10"
-                   : (rMouse.containsMouse ? "#1B1E26" : "transparent")
-            border.width: rbtn.selected ? 1 : 0
-            border.color: "#66FF8A24"
-            Behavior on color { ColorAnimation { duration: 130 } }
+            color: (rbtn.selected || rMouse.containsMouse) ? "#050608" : "transparent"
+
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: 2
+                color: rbtn.selected
+                       ? "#271A10"
+                       : (rMouse.containsMouse ? "#1B202C" : "transparent")
+                border.width: (rbtn.selected || rMouse.containsMouse) ? 1 : 0
+                border.color: rbtn.selected ? "#FF8A24" : "#343C50"
+            }
 
             Canvas {
                 anchors.centerIn: parent
                 width: 20
                 height: 20
                 property color fg: rbtn.selected
-                                   ? "#FF9838"
-                                   : (rMouse.containsMouse ? "#F4F5F8" : "#8A91A2")
+                                   ? "#FFA44F"
+                                   : (rMouse.containsMouse ? "#F4F5F8" : "#8A92A6")
                 onFgChanged: requestPaint()
                 onPaint: {
                     var ctx = getContext("2d")
@@ -85,31 +88,26 @@ ApplicationWindow {
                     ctx.strokeStyle = fg
                     ctx.fillStyle = fg
                     ctx.lineWidth = 1.8
-                    ctx.lineCap = "round"
-                    ctx.lineJoin = "round"
+                    ctx.lineCap = "square"
+                    ctx.lineJoin = "miter"
 
                     if (rbtn.iconKind === "home") {
-                        // Sleek Play/Library triangle
                         ctx.beginPath()
-                        ctx.moveTo(5.5, 3.5)
+                        ctx.moveTo(5, 3.5)
                         ctx.lineTo(16.5, 10)
-                        ctx.lineTo(5.5, 16.5)
+                        ctx.lineTo(5, 16.5)
                         ctx.closePath()
                         ctx.stroke()
                     } else if (rbtn.iconKind === "mods") {
-                        // Discover Compass
+                        ctx.strokeRect(3, 3, 14, 14)
                         ctx.beginPath()
-                        ctx.arc(10, 10, 7.5, 0, Math.PI * 2)
-                        ctx.stroke()
-                        ctx.beginPath()
-                        ctx.moveTo(13.2, 6.8)
-                        ctx.lineTo(11.2, 11.2)
-                        ctx.lineTo(6.8, 13.2)
-                        ctx.lineTo(8.8, 8.8)
+                        ctx.moveTo(13, 7)
+                        ctx.lineTo(11, 11)
+                        ctx.lineTo(7, 13)
+                        ctx.lineTo(9, 9)
                         ctx.closePath()
                         ctx.stroke()
                     } else if (rbtn.iconKind === "skins") {
-                        // T-shirt / Skin icon (matches Modrinth's crisp tee icon)
                         ctx.beginPath()
                         ctx.moveTo(6.5, 3.5)
                         ctx.lineTo(8.2, 5.2)
@@ -126,19 +124,10 @@ ApplicationWindow {
                         ctx.closePath()
                         ctx.stroke()
                     } else if (rbtn.iconKind === "worlds") {
-                        // Globe / Worlds icon
-                        ctx.beginPath()
-                        ctx.arc(10, 10, 7.2, 0, Math.PI * 2)
-                        ctx.stroke()
-                        ctx.beginPath()
-                        ctx.moveTo(3, 10); ctx.lineTo(17, 10)
-                        ctx.moveTo(10, 2.8)
-                        ctx.bezierCurveTo(6.5, 6.5, 6.5, 13.5, 10, 17.2)
-                        ctx.moveTo(10, 2.8)
-                        ctx.bezierCurveTo(13.5, 6.5, 13.5, 13.5, 10, 17.2)
-                        ctx.stroke()
+                        ctx.strokeRect(3, 3, 14, 14)
+                        ctx.fillRect(3, 3, 14, 5)
+                        ctx.fillRect(6, 11, 4, 3)
                     } else if (rbtn.iconKind === "servers") {
-                        // Stacked server rack
                         ctx.strokeRect(3, 3.5, 14, 5.2)
                         ctx.strokeRect(3, 11.3, 14, 5.2)
                         ctx.fillRect(5.5, 5.4, 2, 1.5)
@@ -153,13 +142,12 @@ ApplicationWindow {
                         ctx.lineTo(14, 12.5)
                         ctx.stroke()
                     } else if (rbtn.iconKind === "settings") {
-                        // Clean horizontal sliders icon
                         ctx.beginPath()
                         ctx.moveTo(3, 6);  ctx.lineTo(17, 6)
                         ctx.moveTo(3, 10); ctx.lineTo(17, 10)
                         ctx.moveTo(3, 14); ctx.lineTo(17, 14)
                         ctx.stroke()
-                        ctx.fillStyle = "#0D0E12"
+                        ctx.fillStyle = "#0B0D12"
                         ctx.fillRect(10, 4, 4, 4)
                         ctx.fillRect(5, 8, 4, 4)
                         ctx.fillRect(11, 12, 4, 4)
@@ -183,22 +171,20 @@ ApplicationWindow {
         }
 
         ToolTip.visible: rMouse.containsMouse
-        ToolTip.delay: 250
+        ToolTip.delay: 220
         ToolTip.text: rbtn.tipText
     }
 
-    // Window Control Button
+    // Sharp Window Control Button
     component WinBtn: Rectangle {
         id: wbtn
         property string kind: "min"
         signal triggered()
         Layout.preferredWidth: 42
         Layout.preferredHeight: 34
-        radius: 6
         color: wMouse.containsMouse
-               ? (kind === "close" ? "#E03B47" : "#1E212B")
+               ? (kind === "close" ? "#C62D39" : "#1E222E")
                : "transparent"
-        Behavior on color { ColorAnimation { duration: 100 } }
 
         Canvas {
             anchors.centerIn: parent
@@ -210,7 +196,7 @@ ApplicationWindow {
                 var ctx = getContext("2d")
                 ctx.clearRect(0, 0, width, height)
                 ctx.strokeStyle = fg
-                ctx.lineWidth = 1.4
+                ctx.lineWidth = 1.5
                 if (wbtn.kind === "min") {
                     ctx.beginPath()
                     ctx.moveTo(1.5, 6)
@@ -240,92 +226,99 @@ ApplicationWindow {
         spacing: 0
 
         // =====================================================================
-        // 1. UNIFIED SLEEK TOP HEADER BAR (50px height, Volcanic Graphite)
+        // 1. UNIFIED OREUI TOP HEADER BAR (52px height, Volcanic Graphite)
         // =====================================================================
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: 50
-            color: "#0D0E12"
+            Layout.preferredHeight: 52
+            color: "#0B0D12"
 
             Rectangle {
                 anchors.bottom: parent.bottom
                 width: parent.width
+                height: 2
+                color: "#050608"
+            }
+            Rectangle {
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: 2
+                width: parent.width
                 height: 1
-                color: "#1D2029"
+                color: "#1F2432"
             }
 
             RowLayout {
                 anchors.fill: parent
-                anchors.leftMargin: 15
+                anchors.leftMargin: 13
                 anchors.rightMargin: 10
                 spacing: 12
 
-                // Signature Blaze Flame Vector Emblem + Wordmark
+                // Beveled Blaze Voxel Emblem + Pixel Wordmark
                 RowLayout {
-                    spacing: 9
+                    spacing: 10
 
                     Rectangle {
-                        Layout.preferredWidth: 32
-                        Layout.preferredHeight: 32
-                        radius: 9
-                        gradient: Gradient {
-                            GradientStop { position: 0.0; color: "#FF9D3B" }
-                            GradientStop { position: 1.0; color: "#E65112" }
-                        }
+                        Layout.preferredWidth: 34
+                        Layout.preferredHeight: 34
+                        color: "#050608"
 
-                        Canvas {
-                            anchors.centerIn: parent
-                            width: 18
-                            height: 18
-                            onPaint: {
-                                var ctx = getContext("2d")
-                                ctx.clearRect(0, 0, width, height)
-                                ctx.fillStyle = "#FFF7EB"
-                                // Geometric Nether Blaze flame crown
-                                ctx.beginPath()
-                                ctx.moveTo(9, 1.5)
-                                ctx.lineTo(13.5, 7.5)
-                                ctx.lineTo(16, 5.5)
-                                ctx.lineTo(14.5, 13.5)
-                                ctx.lineTo(9, 16.5)
-                                ctx.lineTo(3.5, 13.5)
-                                ctx.lineTo(2, 5.5)
-                                ctx.lineTo(4.5, 7.5)
-                                ctx.closePath()
-                                ctx.fill()
+                        Rectangle {
+                            anchors.fill: parent
+                            anchors.margins: 2
+                            color: "#DF6214"
 
-                                ctx.fillStyle = "#E85614"
-                                ctx.beginPath()
-                                ctx.moveTo(9, 7.5)
-                                ctx.lineTo(11.5, 11.8)
-                                ctx.lineTo(9, 14)
-                                ctx.lineTo(6.5, 11.8)
-                                ctx.closePath()
-                                ctx.fill()
+                            Rectangle {
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.top: parent.top
+                                height: 2
+                                color: "#FFA860"
+                            }
+                            Rectangle {
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.bottom: parent.bottom
+                                height: 3
+                                color: "#7D3005"
+                            }
+
+                            Canvas {
+                                anchors.centerIn: parent
+                                width: 16
+                                height: 16
+                                onPaint: {
+                                    var ctx = getContext("2d")
+                                    ctx.clearRect(0, 0, width, height)
+                                    // Crisp pixelated Blaze flame crown
+                                    ctx.fillStyle = "#FFF7EB"
+                                    ctx.fillRect(6, 1, 4, 3)
+                                    ctx.fillRect(4, 4, 8, 4)
+                                    ctx.fillRect(2, 6, 12, 6)
+                                    ctx.fillRect(4, 12, 8, 3)
+                                    ctx.fillStyle = "#DF6214"
+                                    ctx.fillRect(6, 8, 4, 4)
+                                }
                             }
                         }
                     }
 
                     Text {
-                        text: "blaze"
+                        text: "BLAZE"
                         color: "#F6F7FA"
-                        font.family: "Segoe UI"
-                        font.pixelSize: 18
-                        font.weight: Font.Black
-                        font.letterSpacing: 0.4
+                        font.family: blaze.pixelFontFamily
+                        font.pixelSize: 16
+                        font.hintingPreference: Font.PreferFullHinting
                     }
                 }
 
-                // Vertical subtle divider
-                Rectangle { width: 1; height: 18; color: "#232733"; Layout.leftMargin: 4; Layout.rightMargin: 2 }
+                Rectangle { Layout.preferredWidth: 2; Layout.preferredHeight: 18; color: "#232836"; Layout.leftMargin: 2; Layout.rightMargin: 2 }
 
-                // Breadcrumb / Active View Title
                 Text {
                     text: win.pageTitle
-                    color: "#9DA4B5"
-                    font.family: "Segoe UI"
-                    font.pixelSize: 13
-                    font.weight: Font.DemiBold
+                    color: "#969EB2"
+                    font.family: blaze.pixelFontFamily
+                    font.pixelSize: 10
+                    font.hintingPreference: Font.PreferFullHinting
                 }
 
                 // Draggable Window Space
@@ -343,18 +336,23 @@ ApplicationWindow {
                     }
                 }
 
-                // Live Process / Download Activity Pill (Modrinth-style status pill)
+                // Live Process / Download Activity Box
                 Rectangle {
-                    Layout.preferredHeight: 32
-                    implicitWidth: Math.min(260, statusPillRow.implicitWidth + 24)
-                    radius: 16
-                    color: (blaze.isRunning || blaze.serverRunning)
-                           ? "#12291B"
-                           : (blaze.isBusy ? "#291C10" : "#15171E")
-                    border.width: 1
-                    border.color: (blaze.isRunning || blaze.serverRunning)
-                                  ? "#25B85B"
-                                  : (blaze.isBusy ? "#FF8A24" : "#232733")
+                    Layout.preferredHeight: 36
+                    implicitWidth: Math.min(270, statusPillRow.implicitWidth + 28)
+                    color: "#050608"
+
+                    Rectangle {
+                        anchors.fill: parent
+                        anchors.margins: 2
+                        color: (blaze.isRunning || blaze.serverRunning)
+                               ? "#11281A"
+                               : (blaze.isBusy ? "#261A10" : "#141720")
+                        border.width: 1
+                        border.color: (blaze.isRunning || blaze.serverRunning)
+                                      ? "#25B85B"
+                                      : (blaze.isBusy ? "#FF8A24" : "#262B3A")
+                    }
 
                     RowLayout {
                         id: statusPillRow
@@ -364,9 +362,8 @@ ApplicationWindow {
                         spacing: 8
 
                         Rectangle {
-                            Layout.preferredWidth: 7
-                            Layout.preferredHeight: 7
-                            radius: 4
+                            Layout.preferredWidth: 8
+                            Layout.preferredHeight: 8
                             color: (blaze.isRunning || blaze.serverRunning)
                                    ? "#2AE86E"
                                    : (blaze.isBusy ? "#FF9636" : "#5A6072")
@@ -382,42 +379,46 @@ ApplicationWindow {
                             }
                             color: (blaze.isRunning || blaze.serverRunning)
                                    ? "#8BF5B1"
-                                   : (blaze.isBusy ? "#FFCA99" : "#8E95A6")
-                            font.family: "Segoe UI"
-                            font.pixelSize: 12
-                            font.weight: Font.DemiBold
+                                   : (blaze.isBusy ? "#FFCA99" : "#969EB2")
+                            font.family: blaze.monoFontFamily
+                            font.pixelSize: 11
+                            font.weight: Font.Medium
                             elide: Text.ElideRight
                             Layout.fillWidth: true
                         }
                     }
                 }
 
-                // Playing As Account Selector Pill (Generous width + zero overflow!)
+                // Playing As Account Selector Box (OreUI Beveled)
                 Rectangle {
-                    Layout.preferredHeight: 36
-                    Layout.preferredWidth: Math.min(230, Math.max(158, accContentRow.implicitWidth + 24))
-                    radius: 9
-                    color: accHover.containsMouse ? "#1D2029" : "#15171E"
-                    border.color: accHover.containsMouse ? "#383E4F" : "#252935"
-                    border.width: 1
-                    Behavior on color { ColorAnimation { duration: 100 } }
+                    Layout.preferredHeight: 38
+                    Layout.preferredWidth: Math.min(244, Math.max(168, accContentRow.implicitWidth + 28))
+                    color: "#050608"
+
+                    Rectangle {
+                        anchors.fill: parent
+                        anchors.margins: 2
+                        color: accHover.containsMouse ? "#1D212E" : "#141720"
+                        border.color: accHover.containsMouse ? "#3D455C" : "#292E3E"
+                        border.width: 1
+                    }
 
                     RowLayout {
                         id: accContentRow
                         anchors.fill: parent
-                        anchors.leftMargin: 9
-                        anchors.rightMargin: 10
+                        anchors.leftMargin: 10
+                        anchors.rightMargin: 12
                         spacing: 9
 
                         Rectangle {
                             Layout.preferredWidth: 24
                             Layout.preferredHeight: 24
-                            radius: 5
-                            color: "#222632"
+                            color: "#050608"
                             clip: true
 
                             Image {
                                 anchors.fill: parent
+                                anchors.margins: 1
                                 source: "image://blaze/head/" + blaze.skinRevision
                                 smooth: false
                                 cache: false
@@ -426,21 +427,21 @@ ApplicationWindow {
 
                         ColumnLayout {
                             Layout.fillWidth: true
-                            spacing: 0
+                            spacing: 1
 
                             Text {
                                 text: blaze.accountName
                                 color: "#F4F5F8"
-                                font.family: "Segoe UI"
-                                font.pixelSize: 12
-                                font.weight: Font.Bold
+                                font.family: blaze.pixelFontFamily
+                                font.pixelSize: 11
+                                font.hintingPreference: Font.PreferFullHinting
                                 elide: Text.ElideRight
                                 Layout.fillWidth: true
                             }
                             Text {
                                 text: blaze.accountType
-                                color: "#7F8698"
-                                font.family: "Segoe UI"
+                                color: "#858D9F"
+                                font.family: blaze.monoFontFamily
                                 font.pixelSize: 10
                                 elide: Text.ElideRight
                                 Layout.fillWidth: true
@@ -448,18 +449,17 @@ ApplicationWindow {
                         }
 
                         Canvas {
-                            Layout.preferredWidth: 10
-                            Layout.preferredHeight: 6
+                            Layout.preferredWidth: 12
+                            Layout.preferredHeight: 8
                             onPaint: {
                                 var ctx = getContext("2d")
                                 ctx.clearRect(0, 0, width, height)
-                                ctx.strokeStyle = "#8C93A4"
-                                ctx.lineWidth = 1.5
-                                ctx.beginPath()
-                                ctx.moveTo(1, 1)
-                                ctx.lineTo(5, 5)
-                                ctx.lineTo(9, 1)
-                                ctx.stroke()
+                                ctx.fillStyle = "#969EB2"
+                                ctx.fillRect(1, 1, 2, 2)
+                                ctx.fillRect(3, 3, 2, 2)
+                                ctx.fillRect(5, 5, 2, 2)
+                                ctx.fillRect(7, 3, 2, 2)
+                                ctx.fillRect(9, 1, 2, 2)
                             }
                         }
                     }
@@ -473,7 +473,7 @@ ApplicationWindow {
                     }
                 }
 
-                // Native-style Frameless Window Buttons
+                // Frameless Window Controls
                 RowLayout {
                     spacing: 2
                     WinBtn { kind: "min"; onTriggered: win.showMinimized() }
@@ -490,24 +490,30 @@ ApplicationWindow {
         }
 
         // =====================================================================
-        // 2. MAIN BODY: LEFT NAVIGATION + QUICK-INSTANCE RAIL | CONTENT STAGE
+        // 2. MAIN BODY: LEFT NAVIGATION + PINNED INSTANCES RAIL | STAGE
         // =====================================================================
         RowLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
             spacing: 0
 
-            // Left Icon + Pinned Instances Rail (64px wide, Modrinth-inspired accessibility!)
             Rectangle {
-                Layout.preferredWidth: 64
+                Layout.preferredWidth: 66
                 Layout.fillHeight: true
-                color: "#0D0E12"
+                color: "#0B0D12"
 
                 Rectangle {
                     anchors.right: parent.right
                     height: parent.height
+                    width: 2
+                    color: "#050608"
+                }
+                Rectangle {
+                    anchors.right: parent.right
+                    anchors.rightMargin: 2
+                    height: parent.height
                     width: 1
-                    color: "#1D2029"
+                    color: "#1E2330"
                 }
 
                 ColumnLayout {
@@ -516,74 +522,74 @@ ApplicationWindow {
                     anchors.bottomMargin: 12
                     spacing: 6
 
-                    RailNavButton { tabId: "home";    tipText: "Library & Instances"; iconKind: "home" }
+                    RailNavButton { tabId: "home";    tipText: "Library & Instances";   iconKind: "home" }
                     RailNavButton { tabId: "mods";    tipText: "Discover Mods & Packs"; iconKind: "mods" }
-                    RailNavButton { tabId: "skins";   tipText: "Skin & Cape Selector"; iconKind: "skins" }
-                    RailNavButton { tabId: "worlds";  tipText: "Singleplayer Worlds"; iconKind: "worlds" }
-                    RailNavButton { tabId: "servers"; tipText: "Local Servers";       iconKind: "servers" }
-                    RailNavButton { tabId: "console"; tipText: "Game Console";        iconKind: "console" }
+                    RailNavButton { tabId: "skins";   tipText: "Skin & Cape Selector";  iconKind: "skins" }
+                    RailNavButton { tabId: "worlds";  tipText: "Singleplayer Worlds";   iconKind: "worlds" }
+                    RailNavButton { tabId: "servers"; tipText: "Local Servers";         iconKind: "servers" }
+                    RailNavButton { tabId: "console"; tipText: "Game Console";          iconKind: "console" }
 
-                    // Subtle Rail Divider
                     Rectangle {
                         Layout.alignment: Qt.AlignHCenter
                         Layout.topMargin: 4
                         Layout.bottomMargin: 4
-                        width: 28
-                        height: 1
-                        color: "#222530"
+                        Layout.preferredWidth: 32
+                        Layout.preferredHeight: 2
+                        color: "#1E2330"
                     }
 
-                    // Pinned Quick-Instance Dock (1-click jump to any instance from anywhere!)
+                    // Pinned Quick-Instance Beveled Badges
                     ListView {
                         id: railInstances
-                        Layout.preferredWidth: 64
+                        Layout.preferredWidth: 66
                         Layout.fillHeight: true
                         spacing: 8
                         clip: true
                         model: blaze.instances
 
                         delegate: Item {
-                            width: 64
-                            height: 40
+                            id: railDel
+                            width: 66
+                            height: 42
 
                             readonly property bool isSel: Boolean(modelData.selected) && win.activeTab === "home"
                             readonly property bool isRun: Boolean(modelData.running)
 
                             Rectangle {
                                 anchors.centerIn: parent
-                                width: 38
-                                height: 38
-                                radius: isSel ? 10 : 12
-                                color: isSel
-                                       ? "#2D1D11"
-                                       : (instRailMouse.containsMouse ? "#1E222C" : "#161820")
-                                border.width: 1.5
-                                border.color: isRun
-                                              ? "#2AE86E"
-                                              : (isSel ? "#FF8A24" : "#272B38")
-                                Behavior on radius { NumberAnimation { duration: 120 } }
-                                Behavior on color { ColorAnimation { duration: 120 } }
+                                width: 40
+                                height: 40
+                                color: "#050608"
+
+                                Rectangle {
+                                    anchors.fill: parent
+                                    anchors.margins: 2
+                                    color: railDel.isSel
+                                           ? "#2A1B10"
+                                           : (instRailMouse.containsMouse ? "#1E2330" : "#151821")
+                                    border.width: railDel.isSel ? 2 : 1
+                                    border.color: railDel.isRun
+                                                  ? "#2AE86E"
+                                                  : (railDel.isSel ? "#FF8A24" : "#292F40")
+                                }
 
                                 Text {
                                     anchors.centerIn: parent
                                     text: modelData.badge || "MC"
-                                    color: isSel ? "#FFAE63" : "#D5DAE6"
-                                    font.family: "Segoe UI"
-                                    font.pixelSize: 12
-                                    font.weight: Font.Bold
+                                    color: railDel.isSel ? "#FFB36B" : "#D5DAE6"
+                                    font.family: blaze.pixelFontFamily
+                                    font.pixelSize: 11
+                                    font.hintingPreference: Font.PreferFullHinting
                                 }
 
-                                // Running emerald dot
                                 Rectangle {
-                                    visible: parent.parent.isRun
+                                    visible: railDel.isRun
                                     anchors.right: parent.right
                                     anchors.bottom: parent.bottom
-                                    anchors.margins: -2
                                     width: 10
                                     height: 10
-                                    radius: 5
                                     color: "#2AE86E"
-                                    border.color: "#0D0E12"
+                                    border.color: "#050608"
                                     border.width: 2
                                 }
                             }
@@ -606,27 +612,30 @@ ApplicationWindow {
                         }
                     }
 
-                    // Quick [+] Create Instance Button right in Rail
+                    // Quick [+] Create Instance Beveled Button
                     Item {
-                        Layout.preferredWidth: 42
+                        Layout.preferredWidth: 44
                         Layout.preferredHeight: 42
                         Layout.alignment: Qt.AlignHCenter
 
                         Rectangle {
                             anchors.fill: parent
-                            radius: 11
-                            color: plusMouse.containsMouse ? "#252936" : "#161820"
-                            border.color: plusMouse.containsMouse ? "#FF8A24" : "#262A36"
-                            border.width: 1
-                            Behavior on color { ColorAnimation { duration: 120 } }
+                            color: "#050608"
 
-                            Text {
-                                anchors.centerIn: parent
-                                text: "+"
-                                color: plusMouse.containsMouse ? "#FF9A3D" : "#9CA3B5"
-                                font.family: "Segoe UI"
-                                font.pixelSize: 20
-                                font.weight: Font.DemiBold
+                            Rectangle {
+                                anchors.fill: parent
+                                anchors.margins: 2
+                                color: plusMouse.containsMouse ? "#242A3A" : "#151821"
+                                border.color: plusMouse.containsMouse ? "#FF8A24" : "#292F40"
+                                border.width: 1
+
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "+"
+                                    color: plusMouse.containsMouse ? "#FFA44F" : "#A6AEBF"
+                                    font.family: blaze.pixelFontFamily
+                                    font.pixelSize: 15
+                                }
                             }
                         }
 
@@ -657,10 +666,10 @@ ApplicationWindow {
                 Rectangle {
                     visible: blaze.errorBanner.length > 0
                     Layout.fillWidth: true
-                    implicitHeight: 40
-                    color: "#2C1217"
+                    implicitHeight: 42
+                    color: "#2C1116"
 
-                    Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: "#E04452" }
+                    Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 2; color: "#C62D39" }
 
                     RowLayout {
                         anchors.fill: parent
@@ -671,25 +680,25 @@ ApplicationWindow {
                         Text {
                             text: blaze.errorBanner
                             color: "#FFD6DA"
+                            font.family: blaze.monoFontFamily
                             font.pixelSize: 12
-                            font.weight: Font.DemiBold
                             elide: Text.ElideRight
                             Layout.fillWidth: true
                         }
 
                         TactileButton {
-                            text: "View Console"
+                            text: "Console"
                             variant: "ghost"
-                            fontSize: 11
-                            implicitHeight: 26
+                            fontSize: 10
+                            implicitHeight: 28
                             onClicked: win.activeTab = "console"
                         }
 
                         TactileButton {
                             text: "Dismiss"
                             variant: "ghost"
-                            fontSize: 11
-                            implicitHeight: 26
+                            fontSize: 10
+                            implicitHeight: 28
                             onClicked: blaze.clearError()
                         }
                     }
@@ -699,10 +708,10 @@ ApplicationWindow {
                 Rectangle {
                     visible: blaze.noticeBanner.length > 0 && blaze.errorBanner.length === 0
                     Layout.fillWidth: true
-                    implicitHeight: 38
-                    color: "#241910"
+                    implicitHeight: 40
+                    color: "#24180F"
 
-                    Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: "#FF8A24" }
+                    Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 2; color: "#FF8A24" }
 
                     RowLayout {
                         anchors.fill: parent
@@ -713,8 +722,8 @@ ApplicationWindow {
                         Text {
                             text: blaze.noticeBanner
                             color: "#FFDAB8"
+                            font.family: blaze.monoFontFamily
                             font.pixelSize: 12
-                            font.weight: Font.DemiBold
                             elide: Text.ElideRight
                             Layout.fillWidth: true
                         }
@@ -722,8 +731,8 @@ ApplicationWindow {
                         TactileButton {
                             text: "OK"
                             variant: "ghost"
-                            fontSize: 11
-                            implicitHeight: 24
+                            fontSize: 10
+                            implicitHeight: 28
                             onClicked: blaze.clearNotice()
                         }
                     }
@@ -736,7 +745,6 @@ ApplicationWindow {
                     Layout.fillHeight: true
                     clip: true
 
-                    onChildrenChanged: {}
                     Connections {
                         target: win
                         function onActiveTabChanged() {
@@ -749,17 +757,17 @@ ApplicationWindow {
                         NumberAnimation {
                             target: stageInner
                             property: "opacity"
-                            from: 0.35
+                            from: 0.45
                             to: 1.0
-                            duration: 150
+                            duration: 130
                             easing.type: Easing.OutCubic
                         }
                         NumberAnimation {
                             target: stageInner
                             property: "y"
-                            from: 6
+                            from: 4
                             to: 0
-                            duration: 160
+                            duration: 140
                             easing.type: Easing.OutCubic
                         }
                     }

@@ -1,0 +1,187 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+ComboBox {
+    id: control
+
+    // Optional stacked micro-header (e.g. "VERSION", "TARGET", "MINECRAFT VERSION")
+    property string label: ""
+    // Optional explicit display override (defaults to control.displayText)
+    property string displayValue: ""
+
+    implicitWidth: 210
+    implicitHeight: label.length > 0 ? 48 : 38
+
+    readonly property bool isHovered: control.hovered && control.enabled
+    readonly property bool isOpen: control.popup.visible
+
+    indicator: Canvas {
+        id: chevronCanvas
+        x: control.width - width - 14
+        y: (control.height - height) / 2
+        width: 12
+        height: 8
+        property bool openState: control.isOpen
+        property color fg: control.isOpen ? "#FF9838" : (control.isHovered ? "#F4F5F8" : "#969EB2")
+        onOpenStateChanged: requestPaint()
+        onFgChanged: requestPaint()
+        onPaint: {
+            var ctx = getContext("2d")
+            ctx.clearRect(0, 0, width, height)
+            ctx.fillStyle = fg
+            // Pixel-block 2x2 chevron matching Horizon / OreUI aesthetic
+            if (openState) {
+                ctx.fillRect(1, 5, 2, 2)
+                ctx.fillRect(3, 3, 2, 2)
+                ctx.fillRect(5, 1, 2, 2)
+                ctx.fillRect(7, 3, 2, 2)
+                ctx.fillRect(9, 5, 2, 2)
+            } else {
+                ctx.fillRect(1, 1, 2, 2)
+                ctx.fillRect(3, 3, 2, 2)
+                ctx.fillRect(5, 5, 2, 2)
+                ctx.fillRect(7, 3, 2, 2)
+                ctx.fillRect(9, 1, 2, 2)
+            }
+        }
+    }
+
+    contentItem: Item {
+        implicitWidth: 140
+        implicitHeight: control.implicitHeight
+
+        ColumnLayout {
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.leftMargin: 14
+            anchors.rightMargin: 34
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 2
+
+            Text {
+                visible: control.label.length > 0
+                text: control.label
+                color: control.isOpen ? "#FFA44F" : "#8A92A6"
+                font.family: blaze.pixelFontFamily
+                font.pixelSize: 10
+                font.weight: Font.Normal
+                font.hintingPreference: Font.PreferFullHinting
+                elide: Text.ElideRight
+                Layout.fillWidth: true
+            }
+
+            Text {
+                text: control.displayValue.length > 0 ? control.displayValue : control.displayText
+                color: control.enabled ? "#F4F5F8" : "#7A8194"
+                font.family: blaze.monoFontFamily
+                font.pixelSize: 13
+                font.weight: Font.Medium
+                elide: Text.ElideRight
+                Layout.fillWidth: true
+            }
+        }
+    }
+
+    background: Rectangle {
+        color: "#050608"
+
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: 2
+            color: control.isOpen ? "#1D212E" : (control.isHovered ? "#181C27" : "#13161F")
+            border.width: 1
+            border.color: control.isOpen ? "#FF8A24" : (control.isHovered ? "#3D455C" : "#292E3E")
+
+            // Subtle dark recessed bottom shadow inside dropdown box
+            Rectangle {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                anchors.margins: 1
+                height: 2
+                color: "#0A0C10"
+            }
+        }
+    }
+
+    delegate: ItemDelegate {
+        id: itemDel
+        width: control.popup.width - 8
+        height: 34
+        highlighted: control.highlightedIndex === index
+
+        readonly property string rowText: {
+            if (typeof modelData === "string") return modelData
+            if (control.textRole.length > 0 && modelData && modelData[control.textRole] !== undefined)
+                return String(modelData[control.textRole])
+            return String(modelData)
+        }
+        readonly property bool isCurrentRow: control.currentIndex === index
+
+        contentItem: RowLayout {
+            spacing: 8
+            Item { width: 6 }
+            Text {
+                text: itemDel.rowText
+                color: itemDel.isCurrentRow ? "#FFB36B" : (itemDel.highlighted ? "#FFFFFF" : "#D6DCEB")
+                font.family: blaze.monoFontFamily
+                font.pixelSize: 12
+                font.weight: itemDel.isCurrentRow ? Font.Bold : Font.Medium
+                verticalAlignment: Text.AlignVCenter
+                elide: Text.ElideRight
+                Layout.fillWidth: true
+            }
+        }
+
+        background: Rectangle {
+            color: itemDel.highlighted
+                   ? "#281C13"
+                   : (itemDel.isCurrentRow ? "#1E1916" : "#141720")
+            border.width: itemDel.highlighted ? 1 : 0
+            border.color: "#77FF8A24"
+
+            Rectangle {
+                visible: itemDel.isCurrentRow || itemDel.highlighted
+                anchors.left: parent.left
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                width: 3
+                color: itemDel.isCurrentRow ? "#FF8A24" : "#6E7791"
+            }
+        }
+    }
+
+    popup: Popup {
+        y: control.height + 2
+        width: Math.max(control.width, 200)
+        implicitHeight: Math.min(280, contentItem.implicitHeight + 8)
+        padding: 4
+
+        contentItem: ListView {
+            clip: true
+            implicitHeight: contentHeight
+            spacing: 2
+            model: control.popup.visible ? control.delegateModel : null
+            currentIndex: control.highlightedIndex
+            ScrollBar.vertical: ScrollBar {
+                policy: ScrollBar.AsNeeded
+                contentItem: Rectangle {
+                    implicitWidth: 6
+                    color: "#3A4156"
+                }
+            }
+        }
+
+        background: Rectangle {
+            color: "#050608"
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: 2
+                color: "#141720"
+                border.width: 1
+                border.color: "#343B50"
+            }
+        }
+    }
+}

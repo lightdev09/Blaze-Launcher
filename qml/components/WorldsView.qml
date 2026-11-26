@@ -4,7 +4,7 @@ import QtQuick.Layouts
 
 Rectangle {
     id: rootWrap
-    color: "#121317"
+    color: "#111318"
 
     property string searchQuery: ""
     property string pendingDeleteKey: ""
@@ -42,42 +42,49 @@ Rectangle {
 
                 ColumnLayout {
                     Layout.fillWidth: true
-                    spacing: 2
+                    spacing: 3
                     Text {
                         text: "Singleplayer Worlds"
                         color: "#F4F5F8"
-                        font.pixelSize: 22
-                        font.weight: Font.Bold
+                        font.family: blaze.pixelFontFamily
+                        font.pixelSize: 18
+                        font.hintingPreference: Font.PreferFullHinting
                     }
                     Text {
-                        text: blaze.totalWorldCount + " saved worlds across " + blaze.worldGroups.length + " instances — click Play World to jump straight in."
+                        text: blaze.totalWorldCount + " saved worlds across " + blaze.worldGroups.length + " instances  |  Launch directly into any world."
                         color: "#939AAC"
+                        font.family: "Segoe UI"
                         font.pixelSize: 13
                     }
                 }
 
                 TextField {
                     id: searchBox
-                    Layout.preferredWidth: 240
-                    implicitHeight: 36
+                    Layout.preferredWidth: 250
+                    implicitHeight: 38
                     placeholderText: "Filter worlds or instances..."
                     placeholderTextColor: "#666D80"
                     color: "#F4F5F8"
-                    font.pixelSize: 13
+                    font.family: blaze.monoFontFamily
+                    font.pixelSize: 12
                     leftPadding: 12
                     onTextChanged: rootWrap.searchQuery = text
                     background: Rectangle {
-                        radius: 8
-                        color: "#161820"
-                        border.color: searchBox.activeFocus ? "#FF8A24" : "#272B38"
-                        border.width: 1
+                        color: "#050608"
+                        Rectangle {
+                            anchors.fill: parent; anchors.margins: 2
+                            color: "#0E1016"
+                            border.color: searchBox.activeFocus ? "#FF8A24" : "#292F40"
+                            border.width: 1
+                        }
                     }
                 }
 
                 TactileButton {
                     text: "Refresh"
                     variant: "ghost"
-                    implicitHeight: 36
+                    fontSize: 11
+                    implicitHeight: 38
                     onClicked: blaze.refreshWorlds()
                 }
             }
@@ -99,16 +106,21 @@ Rectangle {
                     }
 
                     Layout.fillWidth: true
-                    implicitHeight: groupCol.implicitHeight + 28
-                    radius: 12
-                    color: "#161820"
-                    border.width: 1
-                    border.color: grp.running ? "#2AE86E" : "#242834"
+                    implicitHeight: groupCol.implicitHeight + 32
+                    color: "#050608"
+
+                    Rectangle {
+                        anchors.fill: parent
+                        anchors.margins: 2
+                        color: "#161922"
+                        border.width: 1
+                        border.color: grp.running ? "#2AE86E" : "#282E3E"
+                    }
 
                     ColumnLayout {
                         id: groupCol
                         anchors.fill: parent
-                        anchors.margins: 14
+                        anchors.margins: 16
                         spacing: 10
 
                         RowLayout {
@@ -118,47 +130,53 @@ Rectangle {
                             Rectangle {
                                 Layout.preferredWidth: 38
                                 Layout.preferredHeight: 38
-                                radius: 9
-                                color: "#261B12"
-                                border.color: "#66FF8A24"
-                                border.width: 1
-                                Text {
-                                    anchors.centerIn: parent
-                                    text: grp.badge || "MC"
-                                    color: "#FFA857"
-                                    font.pixelSize: 12
-                                    font.weight: Font.Bold
+                                color: "#050608"
+                                Rectangle {
+                                    anchors.fill: parent; anchors.margins: 2
+                                    color: "#261A10"
+                                    border.color: "#88FF8A24"
+                                    border.width: 1
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: grp.badge || "MC"
+                                        color: "#FFB067"
+                                        font.family: blaze.pixelFontFamily
+                                        font.pixelSize: 11
+                                    }
                                 }
                             }
 
                             ColumnLayout {
                                 Layout.fillWidth: true
-                                spacing: 1
+                                spacing: 2
                                 Text {
                                     text: grp.instanceName || "Instance"
                                     color: "#F4F5F8"
-                                    font.pixelSize: 15
-                                    font.weight: Font.Bold
+                                    font.family: blaze.pixelFontFamily
+                                    font.pixelSize: 13
                                 }
                                 Text {
-                                    text: (grp.loader || "Vanilla") + " " + (grp.mcVersion || "") + "  ·  " +
+                                    text: (grp.loader || "Vanilla") + " " + (grp.mcVersion || "") + "  |  " +
                                           grp.worldCount + (grp.worldCount === 1 ? " world" : " worlds")
                                     color: "#8E95A8"
-                                    font.pixelSize: 12
+                                    font.family: blaze.monoFontFamily
+                                    font.pixelSize: 11
                                 }
                             }
 
                             TactileButton {
                                 text: "Saves Folder"
                                 variant: "ghost"
-                                implicitHeight: 32
+                                fontSize: 11
+                                implicitHeight: 34
                                 onClicked: blaze.openWorldFolder(grp.instanceId, "")
                             }
 
                             TactileButton {
                                 text: groupCard.expanded ? "Collapse" : "Expand"
                                 variant: "ghost"
-                                implicitHeight: 32
+                                fontSize: 11
+                                implicitHeight: 34
                                 onClicked: groupCard.expanded = !groupCard.expanded
                             }
                         }
@@ -170,13 +188,15 @@ Rectangle {
                                 Layout.fillWidth: true
                                 text: "No saved worlds in this instance yet."
                                 color: "#788094"
+                                font.family: "Segoe UI"
                                 font.pixelSize: 12
                             }
                             TactileButton {
                                 visible: !blaze.isBusy && !blaze.isRunning
                                 text: "Launch Instance"
                                 variant: "ghost"
-                                implicitHeight: 30
+                                fontSize: 11
+                                implicitHeight: 32
                                 onClicked: blaze.playInstance(grp.instanceId)
                             }
                         }
@@ -195,28 +215,33 @@ Rectangle {
                                     readonly property bool confirmingDelete: rootWrap.pendingDeleteKey === delKey
 
                                     Layout.fillWidth: true
-                                    implicitHeight: 62
-                                    radius: 10
-                                    color: "#1B1E28"
-                                    border.color: "#282D3C"
-                                    border.width: 1
+                                    implicitHeight: 64
+                                    color: "#050608"
+
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        anchors.margins: 2
+                                        color: "#1B1F2B"
+                                        border.color: "#2E3547"
+                                        border.width: 1
+                                    }
 
                                     RowLayout {
                                         anchors.fill: parent
-                                        anchors.leftMargin: 12
-                                        anchors.rightMargin: 12
+                                        anchors.leftMargin: 14
+                                        anchors.rightMargin: 14
                                         spacing: 12
 
                                         Rectangle {
                                             Layout.preferredWidth: 44
                                             Layout.preferredHeight: 44
-                                            radius: 8
-                                            color: "#18221A"
+                                            color: "#050608"
                                             clip: true
 
                                             Image {
                                                 visible: Boolean(w.hasIcon)
                                                 anchors.fill: parent
+                                                anchors.margins: 2
                                                 source: w.hasIcon ? w.iconUrl : ""
                                                 smooth: false
                                                 fillMode: Image.PreserveAspectCrop
@@ -225,51 +250,57 @@ Rectangle {
                                             Column {
                                                 visible: !Boolean(w.hasIcon)
                                                 anchors.fill: parent
-                                                Rectangle { width: parent.width; height: 14; color: "#52BA47" }
-                                                Rectangle { width: parent.width; height: 30; color: "#6E4C32" }
+                                                anchors.margins: 2
+                                                Rectangle { width: parent.width; height: 13; color: "#52BA47" }
+                                                Rectangle { width: parent.width; height: 27; color: "#6E4C32" }
                                             }
                                         }
 
                                         ColumnLayout {
                                             Layout.fillWidth: true
-                                            spacing: 2
+                                            spacing: 3
                                             RowLayout {
                                                 spacing: 8
                                                 Text {
                                                     text: w.displayName || w.folderName
                                                     color: "#F4F5F8"
-                                                    font.pixelSize: 14
-                                                    font.weight: Font.Bold
+                                                    font.family: blaze.pixelFontFamily
+                                                    font.pixelSize: 12
                                                     elide: Text.ElideRight
                                                 }
                                                 Text {
-                                                    text: w.gameMode || "Survival"
+                                                    text: (w.gameMode || "Survival").toUpperCase()
                                                     color: rootWrap.modeColor(w.gameMode)
-                                                    font.pixelSize: 11
+                                                    font.family: blaze.monoFontFamily
+                                                    font.pixelSize: 10
                                                     font.weight: Font.Bold
                                                 }
                                             }
                                             Text {
-                                                text: "MC " + (w.mcVersion || grp.mcVersion) + "  ·  Last played: " + (w.lastPlayed || "Unknown")
-                                                color: "#8A91A4"
-                                                font.pixelSize: 12
+                                                text: "MC " + (w.mcVersion || grp.mcVersion) + "  |  Last played: " + (w.lastPlayed || "Unknown")
+                                                color: "#8E96AA"
+                                                font.family: blaze.monoFontFamily
+                                                font.pixelSize: 11
                                                 elide: Text.ElideRight
                                                 Layout.fillWidth: true
                                             }
                                         }
 
                                         TactileButton {
-                                            text: "Play World"
+                                            text: "Play"
                                             variant: "emerald"
+                                            fontSize: 11
+                                            showPlayTriangle: true
                                             enabledButton: !blaze.isBusy && !blaze.isRunning
-                                            implicitHeight: 34
+                                            implicitHeight: 36
                                             onClicked: blaze.playWorld(w.instanceId, w.folderName)
                                         }
 
                                         TactileButton {
                                             text: "Folder"
                                             variant: "ghost"
-                                            implicitHeight: 34
+                                            fontSize: 11
+                                            implicitHeight: 36
                                             onClicked: blaze.openWorldFolder(w.instanceId, w.folderName)
                                         }
 
@@ -277,7 +308,8 @@ Rectangle {
                                             visible: !worldRow.confirmingDelete
                                             text: "Delete"
                                             variant: "danger"
-                                            implicitHeight: 34
+                                            fontSize: 11
+                                            implicitHeight: 36
                                             onClicked: rootWrap.pendingDeleteKey = worldRow.delKey
                                         }
 
@@ -285,7 +317,8 @@ Rectangle {
                                             visible: worldRow.confirmingDelete
                                             text: "Confirm?"
                                             variant: "danger"
-                                            implicitHeight: 34
+                                            fontSize: 11
+                                            implicitHeight: 36
                                             onClicked: {
                                                 rootWrap.pendingDeleteKey = ""
                                                 blaze.deleteWorld(w.instanceId, w.folderName)

@@ -8,9 +8,9 @@ Item {
     property string text: "Play"
     // Variants: "primary" (Blaze Molten Ember), "emerald" (Launch/Online), "amber", "danger", "ghost", "link"
     property string variant: "primary"
-    property int fontSize: 13
-    property int cornerRadius: 8
-    property bool pixelFont: false
+    property int fontSize: 12
+    property int cornerRadius: 0
+    property bool pixelFont: true
     property bool showPlayTriangle: false
     property bool enabledButton: true
     signal clicked()
@@ -18,79 +18,152 @@ Item {
     readonly property bool isLink: variant === "link"
     readonly property bool isSolid: variant === "primary" || variant === "emerald" || variant === "amber" || variant === "danger"
 
-    implicitWidth: isLink ? (rowContent.implicitWidth + 8) : Math.max(78, rowContent.implicitWidth + 28)
-    implicitHeight: isLink ? 26 : 36
+    implicitWidth: isLink ? (rowContent.implicitWidth + 10) : Math.max(82, rowContent.implicitWidth + 32)
+    implicitHeight: isLink ? 26 : 38
 
     readonly property bool isPressed: mouseArea.pressed && root.enabledButton
     readonly property bool isHovered: mouseArea.containsMouse && root.enabledButton
+    readonly property int lipDepth: root.implicitHeight >= 42 ? 4 : 3
+    readonly property int activePressOffset: isPressed ? 2 : 0
 
-    readonly property color topGrad: {
-        if (variant === "primary") return isHovered ? "#FFA042" : "#FF8A24"
-        if (variant === "emerald") return isHovered ? "#2AE86E" : "#1CD760"
-        if (variant === "amber")   return isHovered ? "#FFB84D" : "#F59E22"
-        if (variant === "danger")  return isHovered ? "#F25764" : "#DC3E4B"
+    readonly property color faceColor: {
+        if (variant === "primary") return isHovered ? "#F27322" : "#DF6214"
+        if (variant === "emerald") return isHovered ? "#28BE56" : "#1FA347"
+        if (variant === "amber")   return isHovered ? "#EB9621" : "#D68213"
+        if (variant === "danger")  return isHovered ? "#DF3E4B" : "#C62D39"
         if (variant === "link")    return "transparent"
-        return isHovered ? "#242833" : "#1A1D25"
+        return isHovered ? "#242937" : "#1A1E28"
     }
 
-    readonly property color botGrad: {
-        if (variant === "primary") return isHovered ? "#F56E18" : "#E55A10"
-        if (variant === "emerald") return isHovered ? "#19C455" : "#14B24B"
-        if (variant === "amber")   return isHovered ? "#E08016" : "#CC6E0E"
-        if (variant === "danger")  return isHovered ? "#CC2E3B" : "#B82430"
-        if (variant === "link")    return "transparent"
-        return isHovered ? "#20242E" : "#171920"
+    readonly property color topBevelColor: {
+        if (variant === "primary") return isHovered ? "#FFB87D" : "#FFA057"
+        if (variant === "emerald") return isHovered ? "#7EF2A0" : "#5CE083"
+        if (variant === "amber")   return "#FFCA70"
+        if (variant === "danger")  return "#FF828C"
+        return isHovered ? "#3D455C" : "#2D3345"
     }
 
-    readonly property color borderCol: {
-        if (variant === "primary") return isHovered ? "#FFC182" : "#FF9F4A"
-        if (variant === "emerald") return isHovered ? "#78F7A4" : "#44E87E"
-        if (variant === "amber")   return "#FFC875"
-        if (variant === "danger")  return "#FF858F"
-        if (variant === "link")    return "transparent"
-        return isHovered ? "#383E4F" : "#272B36"
+    readonly property color sideHighlightColor: {
+        if (variant === "primary") return "#44FFFFFF"
+        if (variant === "emerald") return "#3AFFFFFF"
+        if (variant === "amber")   return "#38FFFFFF"
+        if (variant === "danger")  return "#38FFFFFF"
+        return isHovered ? "#32394D" : "#252A3A"
+    }
+
+    readonly property color lipColor: {
+        if (variant === "primary") return "#7D3005"
+        if (variant === "emerald") return "#0E5C26"
+        if (variant === "amber")   return "#784405"
+        if (variant === "danger")  return "#6E131B"
+        return "#0B0D12"
     }
 
     opacity: enabledButton ? 1.0 : 0.45
-    scale: isPressed ? 0.975 : 1.0
-    Behavior on scale { NumberAnimation { duration: 90; easing.type: Easing.OutQuad } }
 
-    // Main button surface
+    // Outer 2px solid black OreUI / Horizon voxel frame
     Rectangle {
-        id: face
+        id: outerFrame
         visible: !root.isLink
-        anchors.fill: parent
-        radius: root.cornerRadius
-        border.width: 1
-        border.color: root.isSolid ? Qt.rgba(1, 1, 1, 0.18) : root.borderCol
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.topMargin: root.activePressOffset
+        anchors.bottom: parent.bottom
+        color: "#050608"
 
-        gradient: Gradient {
-            GradientStop { position: 0.0; color: root.topGrad }
-            GradientStop { position: 1.0; color: root.botGrad }
+        // Bottom 3D bevel lip (depresses when clicked)
+        Rectangle {
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            anchors.margins: 2
+            height: Math.max(1, root.lipDepth - root.activePressOffset)
+            color: root.lipColor
         }
+
+        // Main flat in-game button face
+        Rectangle {
+            id: mainFace
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            anchors.leftMargin: 2
+            anchors.rightMargin: 2
+            anchors.topMargin: 2
+            anchors.bottomMargin: 2 + Math.max(1, root.lipDepth - root.activePressOffset)
+            color: root.faceColor
+            Behavior on color { ColorAnimation { duration: 90 } }
+
+            // Crisp 2px top inner specular highlight strip
+            Rectangle {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                height: 2
+                color: root.topBevelColor
+            }
+
+            // Crisp 2px left inner bevel strip
+            Rectangle {
+                anchors.left: parent.left
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                anchors.topMargin: 2
+                width: 2
+                color: root.sideHighlightColor
+            }
+
+            // Crisp 2px right inner shade strip
+            Rectangle {
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                anchors.topMargin: 2
+                width: 2
+                color: "#26000000"
+            }
+        }
+    }
+
+    // Link underline on hover
+    Rectangle {
+        visible: root.isLink
+        anchors.left: rowContent.left
+        anchors.right: rowContent.right
+        anchors.bottom: rowContent.bottom
+        anchors.bottomMargin: -2
+        height: 1
+        color: root.isHovered ? "#FF9838" : "#50576B"
     }
 
     RowLayout {
         id: rowContent
         anchors.centerIn: parent
-        spacing: 8
+        anchors.verticalCenterOffset: root.isLink ? 0 : (root.activePressOffset - 1)
+        spacing: 10
 
+        // Authentic pixelated hollow |> Play triangle (exact 2x2 pixel-block craft!)
         Canvas {
             visible: root.showPlayTriangle
-            Layout.preferredWidth: 12
-            Layout.preferredHeight: 13
-            property color triCol: root.variant === "emerald" ? "#081C0E" : "#FFFFFF"
+            Layout.preferredWidth: 10
+            Layout.preferredHeight: 14
+            property color triCol: "#FFFFFF"
             onTriColChanged: requestPaint()
             onPaint: {
                 var ctx = getContext("2d")
                 ctx.clearRect(0, 0, width, height)
                 ctx.fillStyle = triCol
-                ctx.beginPath()
-                ctx.moveTo(2, 1.5)
-                ctx.lineTo(10.5, 6.5)
-                ctx.lineTo(2, 11.5)
-                ctx.closePath()
-                ctx.fill()
+                // Left vertical spine (7 blocks * 2px = 14px)
+                ctx.fillRect(0, 0, 2, 14)
+                // Upper & lower diagonal pixel steps
+                ctx.fillRect(2, 2, 2, 2)
+                ctx.fillRect(2, 10, 2, 2)
+                ctx.fillRect(4, 4, 2, 2)
+                ctx.fillRect(4, 8, 2, 2)
+                // Right center tip
+                ctx.fillRect(6, 6, 2, 2)
             }
         }
 
@@ -98,14 +171,14 @@ Item {
             id: labelText
             text: root.text
             color: {
-                if (root.isLink) return root.isHovered ? "#FF9B42" : "#A6AEBF"
-                if (root.variant === "emerald") return "#07180D"
-                if (root.variant === "ghost") return root.isHovered ? "#FFFFFF" : "#DCDEE6"
+                if (root.isLink) return root.isHovered ? "#FF9B42" : "#B8BFCE"
+                if (root.variant === "ghost") return root.isHovered ? "#FFFFFF" : "#E4E7F0"
                 return "#FFFFFF"
             }
-            font.family: "Segoe UI"
+            font.family: root.pixelFont ? blaze.pixelFontFamily : "Segoe UI"
             font.pixelSize: root.fontSize
-            font.weight: root.isSolid ? Font.Bold : Font.DemiBold
+            font.weight: root.pixelFont ? Font.Normal : Font.DemiBold
+            font.hintingPreference: Font.PreferFullHinting
         }
     }
 

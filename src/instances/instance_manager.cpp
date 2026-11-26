@@ -280,6 +280,7 @@ Instance* InstanceManager::DuplicateInstance(const std::string& id) {
         }
     }
     if (std::filesystem::exists(src_dir / "options.txt", ec)) {
+        std::filesystem::remove(dst_dir / "options.txt", ec);
         std::filesystem::copy_file(
             src_dir / "options.txt", dst_dir / "options.txt", std::filesystem::copy_options::overwrite_existing, ec);
     }

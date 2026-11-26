@@ -6,16 +6,15 @@ import BlazeLauncher
 
 Rectangle {
     id: homeRoot
-    color: "#121317"
+    color: "#111318"
 
     signal requestNewInstance()
     signal requestOpenTab(string tabId)
     signal requestBrowseHub(string projectType)
     signal requestAdvancedModal(string section)
 
-    property string activeSubTab: "instances" // "instances", "mods", "resourcepacks", "shaderpacks", "settings"
+    property string activeSubTab: "instances"
     property bool confirmingDelete: false
-    property string modSearchFilter: ""
 
     onVisibleChanged: {
         if (visible) blaze.refreshInstanceContent()
@@ -91,7 +90,7 @@ Rectangle {
         }
     }
 
-    // Inline Sub-Tab Button
+    // Beveled OreUI Sub-Tab Button
     component SubTabPill: Rectangle {
         id: stp
         property string tabId: ""
@@ -99,39 +98,54 @@ Rectangle {
         property int badgeCount: -1
         readonly property bool activePill: homeRoot.activeSubTab === tabId
 
-        implicitWidth: stpRow.implicitWidth + 24
-        implicitHeight: 34
-        radius: 8
-        color: activePill ? "#261A12" : (stpMouse.containsMouse ? "#1B1E26" : "transparent")
-        border.width: activePill ? 1 : 0
-        border.color: "#77FF8A24"
-        Behavior on color { ColorAnimation { duration: 110 } }
+        implicitWidth: stpRow.implicitWidth + 28
+        implicitHeight: 36
+        color: "#050608"
+
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: 2
+            color: stp.activePill ? "#261910" : (stpMouse.containsMouse ? "#1D2230" : "#151822")
+            border.width: 1
+            border.color: stp.activePill ? "#FF8A24" : (stpMouse.containsMouse ? "#384056" : "#262B3B")
+
+            Rectangle {
+                visible: stp.activePill
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                height: 2
+                color: "#FF8A24"
+            }
+        }
 
         RowLayout {
             id: stpRow
             anchors.centerIn: parent
-            spacing: 7
+            spacing: 8
 
             Text {
                 text: stp.label
-                color: stp.activePill ? "#FFA44F" : (stpMouse.containsMouse ? "#F4F5F8" : "#9AA1B2")
-                font.family: "Segoe UI"
-                font.pixelSize: 13
-                font.weight: stp.activePill ? Font.Bold : Font.DemiBold
+                color: stp.activePill ? "#FFB067" : (stpMouse.containsMouse ? "#FFFFFF" : "#A6AEBF")
+                font.family: blaze.pixelFontFamily
+                font.pixelSize: 11
+                font.weight: Font.Normal
+                font.hintingPreference: Font.PreferFullHinting
             }
 
             Rectangle {
                 visible: stp.badgeCount >= 0
-                radius: 9
-                color: stp.activePill ? "#FF8A24" : "#232734"
+                color: stp.activePill ? "#DF6214" : "#232836"
+                border.width: 1
+                border.color: stp.activePill ? "#FFA45C" : "#32384A"
                 implicitWidth: Math.max(20, bTxt.implicitWidth + 10)
                 implicitHeight: 18
                 Text {
                     id: bTxt
                     anchors.centerIn: parent
                     text: String(stp.badgeCount)
-                    color: stp.activePill ? "#120A04" : "#AEB5C6"
-                    font.family: "Segoe UI"
+                    color: "#FFFFFF"
+                    font.family: blaze.monoFontFamily
                     font.pixelSize: 10
                     font.weight: Font.Bold
                 }
@@ -150,7 +164,20 @@ Rectangle {
         }
     }
 
-    // Reusable Inline Content Manager (Mods / Resource Packs / Shader Packs with Drag & Drop!)
+    // Reusable Beveled Text Input Background
+    component OreFieldBg: Rectangle {
+        property bool focused: false
+        color: "#050608"
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: 2
+            color: "#0E1016"
+            border.width: 1
+            border.color: parent.focused ? "#FF8A24" : "#282E3E"
+        }
+    }
+
+    // Reusable Inline Content Manager (Mods / Resource Packs / Shader Packs)
     component InlinePackManager: ColumnLayout {
         id: ipm
         property string category: "mods"
@@ -166,31 +193,27 @@ Rectangle {
             TextField {
                 id: localFilter
                 Layout.fillWidth: true
-                implicitHeight: 36
+                implicitHeight: 38
                 placeholderText: "Filter installed " + ipm.category + "..."
                 placeholderTextColor: "#666D7E"
                 color: "#F4F5F8"
-                font.pixelSize: 13
-                leftPadding: 12
-                background: Rectangle {
-                    radius: 8
-                    color: "#161820"
-                    border.color: localFilter.activeFocus ? "#FF8A24" : "#262A36"
-                    border.width: 1
-                }
+                font.family: blaze.monoFontFamily
+                font.pixelSize: 12
+                leftPadding: 14
+                background: OreFieldBg { focused: localFilter.activeFocus }
             }
 
             TactileButton {
-                text: "+ Browse Modrinth & CurseForge"
+                text: "+ Browse Hub"
                 variant: "primary"
-                implicitHeight: 36
+                implicitHeight: 38
                 onClicked: homeRoot.requestBrowseHub(ipm.hubType)
             }
 
             TactileButton {
                 text: ipm.category === "mods" ? "Add .jar" : "Add .zip"
                 variant: "ghost"
-                implicitHeight: 36
+                implicitHeight: 38
                 onClicked: {
                     localDropFileDlg.targetCategory = ipm.category
                     localDropFileDlg.open()
@@ -200,19 +223,24 @@ Rectangle {
             TactileButton {
                 text: "Open Folder"
                 variant: "ghost"
-                implicitHeight: 36
+                implicitHeight: 38
                 onClicked: blaze.openInstanceSubfolder(ipm.category)
             }
         }
 
-        // Drop zone + items list
+        // Sharp OreUI Drop Zone + Items List
         Rectangle {
             Layout.fillWidth: true
-            implicitHeight: Math.max(200, packRepeaterCol.implicitHeight + 24)
-            radius: 12
-            color: dropArea.containsDrag ? "#221912" : "#161820"
-            border.width: 1
-            border.color: dropArea.containsDrag ? "#FF8A24" : "#242834"
+            implicitHeight: Math.max(200, packRepeaterCol.implicitHeight + 28)
+            color: "#050608"
+
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: 2
+                color: dropArea.containsDrag ? "#221811" : "#151821"
+                border.width: 1
+                border.color: dropArea.containsDrag ? "#FF8A24" : "#262B3A"
+            }
 
             DropArea {
                 id: dropArea
@@ -231,7 +259,7 @@ Rectangle {
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.top: parent.top
-                anchors.margins: 12
+                anchors.margins: 14
                 spacing: 6
 
                 Repeater {
@@ -248,35 +276,47 @@ Rectangle {
 
                     delegate: Rectangle {
                         Layout.fillWidth: true
-                        implicitHeight: 50
-                        radius: 9
-                        color: "#1B1E28"
-                        border.color: modelData.enabled ? "#2B3040" : "#20232E"
-                        border.width: 1
-                        opacity: modelData.enabled ? 1.0 : 0.6
+                        implicitHeight: 52
+                        color: "#050608"
+                        opacity: modelData.enabled ? 1.0 : 0.62
+
+                        Rectangle {
+                            anchors.fill: parent
+                            anchors.margins: 2
+                            color: "#1B1F2B"
+                            border.width: 1
+                            border.color: modelData.enabled ? "#2F3649" : "#222634"
+                        }
 
                         RowLayout {
                             anchors.fill: parent
                             anchors.leftMargin: 14
-                            anchors.rightMargin: 12
+                            anchors.rightMargin: 14
                             spacing: 12
 
-                            // Smooth Pill Switch
+                            // Crisp OreUI Voxel Toggle Switch
                             Rectangle {
-                                Layout.preferredWidth: 40
-                                Layout.preferredHeight: 22
-                                radius: 11
-                                color: modelData.enabled ? "#1CD760" : "#2B3040"
-                                Behavior on color { ColorAnimation { duration: 120 } }
+                                Layout.preferredWidth: 44
+                                Layout.preferredHeight: 24
+                                color: "#050608"
 
                                 Rectangle {
-                                    x: modelData.enabled ? parent.width - width - 3 : 3
-                                    y: 3
+                                    anchors.fill: parent
+                                    anchors.margins: 2
+                                    color: modelData.enabled ? "#1FA347" : "#232836"
+                                    border.width: 1
+                                    border.color: modelData.enabled ? "#5CE083" : "#343B4E"
+                                }
+
+                                Rectangle {
+                                    x: modelData.enabled ? parent.width - width - 4 : 4
+                                    y: 4
                                     width: 16
                                     height: 16
-                                    radius: 8
                                     color: "#FFFFFF"
-                                    Behavior on x { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
+                                    border.color: "#050608"
+                                    border.width: 1
+                                    Behavior on x { NumberAnimation { duration: 100; easing.type: Easing.OutQuad } }
                                 }
 
                                 MouseArea {
@@ -288,18 +328,20 @@ Rectangle {
 
                             ColumnLayout {
                                 Layout.fillWidth: true
-                                spacing: 1
+                                spacing: 2
                                 Text {
                                     text: modelData.displayName
                                     color: "#F4F5F8"
-                                    font.pixelSize: 13
-                                    font.weight: Font.Bold
+                                    font.family: blaze.pixelFontFamily
+                                    font.pixelSize: 12
+                                    font.hintingPreference: Font.PreferFullHinting
                                     elide: Text.ElideRight
                                     Layout.fillWidth: true
                                 }
                                 Text {
-                                    text: (modelData.enabled ? "Enabled" : "Disabled") + "  ·  " + modelData.sizeLabel
+                                    text: (modelData.enabled ? "ENABLED" : "DISABLED") + "  |  " + modelData.sizeLabel
                                     color: modelData.enabled ? "#68E394" : "#8A91A4"
+                                    font.family: blaze.monoFontFamily
                                     font.pixelSize: 11
                                 }
                             }
@@ -308,7 +350,7 @@ Rectangle {
                                 text: "Remove"
                                 variant: "danger"
                                 fontSize: 11
-                                implicitHeight: 30
+                                implicitHeight: 32
                                 onClicked: blaze.deleteContentItem(ipm.category, modelData.fileName)
                             }
                         }
@@ -324,14 +366,15 @@ Rectangle {
                 Text {
                     Layout.alignment: Qt.AlignHCenter
                     text: ipm.emptyHint
-                    color: "#9AA1B4"
-                    font.pixelSize: 13
-                    font.weight: Font.DemiBold
+                    color: "#D0D6E4"
+                    font.family: blaze.pixelFontFamily
+                    font.pixelSize: 12
                 }
                 Text {
                     Layout.alignment: Qt.AlignHCenter
-                    text: "Drag and drop files here, or browse Modrinth & CurseForge in one click."
-                    color: "#6E7588"
+                    text: "Drag and drop files here, or browse Modrinth and CurseForge in one click."
+                    color: "#7E869A"
+                    font.family: "Segoe UI"
                     font.pixelSize: 12
                 }
             }
@@ -348,322 +391,326 @@ Rectangle {
             width: pageScroll.availableWidth - 48
             x: 24
             y: 20
-            spacing: 18
+            spacing: 16
 
             // =================================================================
-            // 1. SIGNATURE BLAZE HERO CARD (Volcanic Basalt + Molten Ember Art)
+            // 1. SIGNATURE BLAZE OREUI HERO BANNER (Volcanic Basalt + Horizon Controls)
             // =================================================================
             Rectangle {
                 Layout.fillWidth: true
-                implicitHeight: 206
-                radius: 14
-                color: "#161820"
-                border.color: "#282C3A"
-                border.width: 1
+                implicitHeight: 218
+                color: "#050608"
                 clip: true
 
-                // Crisp Volcanic Ember Horizon Artwork on right half
-                Canvas {
+                Rectangle {
                     anchors.fill: parent
-                    onWidthChanged: requestPaint()
-                    onHeightChanged: requestPaint()
-                    onPaint: {
-                        var ctx = getContext("2d")
-                        var w = width
-                        var h = height
-                        ctx.clearRect(0, 0, w, h)
+                    anchors.margins: 2
+                    color: "#151821"
+                    border.width: 1
+                    border.color: "#2C3244"
 
-                        // Warm radial Blaze ember glow on right side
-                        var grad = ctx.createRadialGradient(w * 0.80, h * 0.45, 10, w * 0.80, h * 0.45, w * 0.48)
-                        grad.addColorStop(0.0, "rgba(255, 138, 36, 0.28)")
-                        grad.addColorStop(0.45, "rgba(230, 82, 20, 0.12)")
-                        grad.addColorStop(1.0, "rgba(22, 24, 32, 0.0)")
-                        ctx.fillStyle = grad
-                        ctx.fillRect(0, 0, w, h)
+                    // Top inner specular highlight edge
+                    Rectangle {
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        height: 2
+                        color: "#363E54"
+                    }
 
-                        // Crisp stepped voxel basalt silhouettes along right-bottom horizon
-                        var px = 10
-                        ctx.fillStyle = "rgba(255, 152, 56, 0.14)"
-                        ctx.fillRect(w - 230, 36, 56, 56)
-                        ctx.fillStyle = "rgba(255, 184, 92, 0.22)"
-                        ctx.fillRect(w - 218, 48, 32, 32)
+                    // Crisp Pixel-Grid Volcanic Horizon Artwork on Right Half
+                    Canvas {
+                        anchors.fill: parent
+                        onWidthChanged: requestPaint()
+                        onHeightChanged: requestPaint()
+                        onPaint: {
+                            var ctx = getContext("2d")
+                            var w = width
+                            var h = height
+                            ctx.clearRect(0, 0, w, h)
 
-                        ctx.fillStyle = "#1D202B"
-                        for (var x = Math.floor(w * 0.42); x < w; x += px) {
-                            var idx = Math.floor(x / px)
-                            var bh = Math.floor(2 + 2.2 * Math.sin(idx * 0.22) + 1.4 * Math.cos(idx * 0.45))
-                            ctx.fillRect(x, h - bh * px, px, bh * px)
-                        }
+                            // Stepped horizontal volcanic sky bands on right side
+                            var grad = ctx.createRadialGradient(w * 0.78, h * 0.48, 12, w * 0.78, h * 0.48, w * 0.50)
+                            grad.addColorStop(0.0, "rgba(255, 138, 36, 0.30)")
+                            grad.addColorStop(0.48, "rgba(223, 98, 20, 0.13)")
+                            grad.addColorStop(1.0, "rgba(21, 24, 33, 0.0)")
+                            ctx.fillStyle = grad
+                            ctx.fillRect(0, 0, w, h)
 
-                        // Rising Blaze ember particles
-                        ctx.fillStyle = "rgba(255, 166, 76, 0.45)"
-                        var sparks = [[0.66, 0.30], [0.72, 0.58], [0.85, 0.24], [0.91, 0.52], [0.77, 0.18]]
-                        for (var s = 0; s < sparks.length; ++s) {
-                            ctx.fillRect(Math.floor(w * sparks[s][0]), Math.floor(h * sparks[s][1]), 5, 5)
+                            // Pixelated square Minecraft sunset sun
+                            ctx.fillStyle = "rgba(255, 152, 56, 0.18)"
+                            ctx.fillRect(w - 246, 30, 68, 68)
+                            ctx.fillStyle = "rgba(255, 196, 102, 0.34)"
+                            ctx.fillRect(w - 234, 42, 44, 44)
+
+                            // Pixel cloud strips
+                            ctx.fillStyle = "rgba(255, 168, 88, 0.12)"
+                            ctx.fillRect(w - 360, 38, 64, 10)
+                            ctx.fillRect(w - 344, 28, 32, 10)
+                            ctx.fillRect(w - 138, 52, 56, 10)
+
+                            // Far stepped basalt ridge
+                            var px = 12
+                            ctx.fillStyle = "#1D212E"
+                            for (var x1 = Math.floor(w * 0.38); x1 < w; x1 += px) {
+                                var i1 = Math.floor(x1 / px)
+                                var bh1 = Math.floor(3 + 2.4 * Math.sin(i1 * 0.24) + 1.5 * Math.cos(i1 * 0.41))
+                                ctx.fillRect(x1, h - bh1 * px, px, bh1 * px)
+                            }
+
+                            // Foreground dark obsidian ridge
+                            ctx.fillStyle = "#10131B"
+                            for (var x2 = Math.floor(w * 0.48); x2 < w; x2 += px) {
+                                var i2 = Math.floor(x2 / px)
+                                var bh2 = Math.floor(1.8 + 1.5 * Math.cos(i2 * 0.33))
+                                ctx.fillRect(x2, h - bh2 * px, px, bh2 * px)
+                            }
+
+                            // Floating pixel Blaze sparks
+                            ctx.fillStyle = "rgba(255, 174, 84, 0.55)"
+                            var sparks = [[0.64, 0.30], [0.71, 0.56], [0.85, 0.24], [0.91, 0.48], [0.76, 0.18]]
+                            for (var s = 0; s < sparks.length; ++s) {
+                                ctx.fillRect(Math.floor(w * sparks[s][0]), Math.floor(h * sparks[s][1]), 6, 6)
+                            }
                         }
                     }
-                }
 
-                ColumnLayout {
-                    anchors.fill: parent
-                    anchors.leftMargin: 26
-                    anchors.rightMargin: 26
-                    anchors.topMargin: 22
-                    anchors.bottomMargin: 22
-                    spacing: 10
+                    ColumnLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 24
+                        anchors.rightMargin: 24
+                        anchors.topMargin: 20
+                        anchors.bottomMargin: 20
+                        spacing: 10
 
-                    // Top Well-Padded Status Pills (Zero overflow!)
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: 8
+                        // Top Voxel Status Badges + Quick Instance Utilities
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
 
-                        Rectangle {
-                            radius: 6
-                            color: blaze.isRunning ? "#132E1E" : "#1F2330"
-                            border.color: blaze.isRunning ? "#29D66B" : "#303647"
-                            border.width: 1
-                            implicitWidth: rdyRow.implicitWidth + 20
-                            implicitHeight: 26
-
-                            RowLayout {
-                                id: rdyRow
-                                anchors.centerIn: parent
-                                spacing: 7
+                            Rectangle {
+                                color: "#050608"
+                                implicitWidth: rdyRow.implicitWidth + 22
+                                implicitHeight: 28
                                 Rectangle {
-                                    width: 7; height: 7; radius: 4
-                                    color: blaze.isRunning ? "#2AE86E" : (blaze.isBusy ? "#FF9838" : "#2AE86E")
+                                    anchors.fill: parent
+                                    anchors.margins: 2
+                                    color: blaze.isRunning ? "#11291A" : "#1B1F2B"
+                                    border.width: 1
+                                    border.color: blaze.isRunning ? "#29D66B" : "#30374B"
+                                }
+                                RowLayout {
+                                    id: rdyRow
+                                    anchors.centerIn: parent
+                                    spacing: 8
+                                    Rectangle {
+                                        width: 8; height: 8
+                                        color: blaze.isRunning ? "#2AE86E" : (blaze.isBusy ? "#FF9838" : "#2AE86E")
+                                    }
+                                    Text {
+                                        text: blaze.isRunning ? "PLAYING NOW" : (blaze.isBusy ? "PREPARING" : "READY TO PLAY")
+                                        color: "#F0F2F7"
+                                        font.family: blaze.pixelFontFamily
+                                        font.pixelSize: 10
+                                        font.hintingPreference: Font.PreferFullHinting
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                color: "#050608"
+                                implicitWidth: ldrLbl.implicitWidth + 22
+                                implicitHeight: 28
+                                Rectangle {
+                                    anchors.fill: parent
+                                    anchors.margins: 2
+                                    color: "#261910"
+                                    border.width: 1
+                                    border.color: "#88FF8A24"
                                 }
                                 Text {
-                                    text: blaze.isRunning ? "PLAYING NOW" : (blaze.isBusy ? "PREPARING" : "READY TO PLAY")
-                                    color: "#EAECEF"
-                                    font.family: "Segoe UI"
+                                    id: ldrLbl
+                                    anchors.centerIn: parent
+                                    text: (blaze.selectedLoader + " " + blaze.selectedVersion).toUpperCase()
+                                    color: "#FFB36B"
+                                    font.family: blaze.pixelFontFamily
+                                    font.pixelSize: 10
+                                    font.hintingPreference: Font.PreferFullHinting
+                                }
+                            }
+
+                            Rectangle {
+                                color: "#050608"
+                                implicitWidth: ramLbl.implicitWidth + 22
+                                implicitHeight: 28
+                                Rectangle {
+                                    anchors.fill: parent
+                                    anchors.margins: 2
+                                    color: "#191D28"
+                                    border.width: 1
+                                    border.color: "#2E3547"
+                                }
+                                Text {
+                                    id: ramLbl
+                                    anchors.centerIn: parent
+                                    text: (blaze.selectedRamMb / 1024).toFixed(1) + " GB RAM"
+                                    color: "#C4CCDE"
+                                    font.family: blaze.monoFontFamily
                                     font.pixelSize: 11
                                     font.weight: Font.Bold
                                 }
                             }
-                        }
 
-                        Rectangle {
-                            radius: 6
-                            color: "#261A12"
-                            border.color: "#66FF8A24"
-                            border.width: 1
-                            implicitWidth: ldrLbl.implicitWidth + 20
-                            implicitHeight: 26
-                            Text {
-                                id: ldrLbl
-                                anchors.centerIn: parent
-                                text: blaze.selectedLoader + " " + blaze.selectedVersion
-                                color: "#FFB36B"
-                                font.family: "Segoe UI"
-                                font.pixelSize: 11
-                                font.weight: Font.Bold
+                            Item { Layout.fillWidth: true }
+
+                            TactileButton {
+                                text: "Shortcut"
+                                variant: "ghost"
+                                fontSize: 11
+                                implicitHeight: 32
+                                onClicked: blaze.createDesktopShortcut(blaze.selectedId)
+                            }
+
+                            TactileButton {
+                                text: "Export .zip"
+                                variant: "ghost"
+                                fontSize: 11
+                                implicitHeight: 32
+                                onClicked: homeRoot.requestAdvancedModal("export")
+                            }
+
+                            TactileButton {
+                                text: "Folder"
+                                variant: "ghost"
+                                fontSize: 11
+                                implicitHeight: 32
+                                onClicked: blaze.openInstanceFolder(blaze.selectedId)
                             }
                         }
 
-                        Rectangle {
-                            radius: 6
-                            color: "#1C1F2A"
-                            border.color: "#2C3142"
-                            border.width: 1
-                            implicitWidth: ramLbl.implicitWidth + 20
-                            implicitHeight: 26
-                            Text {
-                                id: ramLbl
-                                anchors.centerIn: parent
-                                text: (blaze.selectedRamMb / 1024).toFixed(1) + " GB RAM"
-                                color: "#B5BCCF"
-                                font.family: "Segoe UI"
-                                font.pixelSize: 11
-                                font.weight: Font.DemiBold
-                            }
-                        }
-
-                        Item { Layout.fillWidth: true }
-
-                        // Quick Utilities in Top-Right of Hero Card
-                        TactileButton {
-                            text: "Desktop Shortcut"
-                            variant: "ghost"
-                            fontSize: 12
-                            implicitHeight: 30
-                            onClicked: blaze.createDesktopShortcut(blaze.selectedId)
-                        }
-
-                        TactileButton {
-                            text: "Export .zip"
-                            variant: "ghost"
-                            fontSize: 12
-                            implicitHeight: 30
-                            onClicked: homeRoot.requestAdvancedModal("export")
-                        }
-
-                        TactileButton {
-                            text: "Folder"
-                            variant: "ghost"
-                            fontSize: 12
-                            implicitHeight: 30
-                            onClicked: blaze.openInstanceFolder(blaze.selectedId)
-                        }
-                    }
-
-                    // Instance Title & Subtitle
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        spacing: 3
-
-                        Text {
-                            text: blaze.selectedName
-                            color: "#FFFFFF"
-                            font.family: "Segoe UI"
-                            font.pixelSize: 28
-                            font.weight: Font.Black
-                            elide: Text.ElideRight
+                        // Hero Instance Title (Authentic Mojang Pixel Font at 24px = 3x3 exact pixel scale!)
+                        ColumnLayout {
                             Layout.fillWidth: true
-                        }
+                            spacing: 4
 
-                        Text {
-                            text: blaze.instanceMods.length + (blaze.instanceMods.length === 1 ? " mod" : " mods") +
-                                  "  ·  " + blaze.instanceResourcePacks.length + " resource packs" +
-                                  "  ·  Last played: " + blaze.selectedLastPlayed
-                            color: "#9AA1B4"
-                            font.family: "Segoe UI"
-                            font.pixelSize: 13
-                            elide: Text.ElideRight
-                            Layout.fillWidth: true
-                        }
-                    }
-
-                    Item { Layout.fillHeight: true }
-
-                    // Smooth Download Progress Bar when Preparing
-                    Rectangle {
-                        visible: blaze.isBusy
-                        Layout.fillWidth: true
-                        height: 6
-                        radius: 3
-                        color: "#0F1117"
-                        Rectangle {
-                            width: parent.width * (blaze.progressPercent / 100.0)
-                            height: parent.height
-                            radius: 3
-                            color: "#FF8A24"
-                            Behavior on width { NumberAnimation { duration: 120 } }
-                        }
-                    }
-
-                    // Bottom Action Bar inside Hero Card
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: 10
-
-                        TactileButton {
-                            text: "+ Add Mods"
-                            variant: "ghost"
-                            implicitHeight: 42
-                            onClicked: homeRoot.requestBrowseHub("mod")
-                        }
-
-                        TactileButton {
-                            text: "Duplicate"
-                            variant: "ghost"
-                            implicitHeight: 42
-                            onClicked: blaze.duplicateInstance(blaze.selectedId)
-                        }
-
-                        TactileButton {
-                            text: "Advanced & Debug"
-                            variant: "ghost"
-                            implicitHeight: 42
-                            onClicked: homeRoot.requestAdvancedModal("commands")
-                        }
-
-                        Item { Layout.fillWidth: true }
-
-                        // Quick Inline Version Selector
-                        ComboBox {
-                            id: heroVerCombo
-                            Layout.preferredWidth: 164
-                            implicitHeight: 44
-                            enabled: !blaze.isBusy && !blaze.isRunning
-                            model: blaze.versionOptions
-                            currentIndex: {
-                                var idx = blaze.versionOptions.indexOf(blaze.selectedVersion)
-                                return idx >= 0 ? idx : 0
-                            }
-                            onActivated: function(index) {
-                                if (index >= 0 && index < blaze.versionOptions.length)
-                                    blaze.changeSelectedVersion(blaze.versionOptions[index])
-                            }
-
-                            contentItem: Text {
-                                leftPadding: 14
-                                rightPadding: 26
-                                text: "MC " + blaze.selectedVersion
-                                color: "#F4F5F8"
-                                font.family: "Segoe UI"
-                                font.pixelSize: 13
-                                font.weight: Font.Bold
-                                verticalAlignment: Text.AlignVCenter
+                            Text {
+                                text: blaze.selectedName
+                                color: "#FFFFFF"
+                                font.family: blaze.pixelFontFamily
+                                font.pixelSize: 24
+                                font.weight: Font.Normal
+                                font.hintingPreference: Font.PreferFullHinting
                                 elide: Text.ElideRight
+                                Layout.fillWidth: true
                             }
 
-                            background: Rectangle {
-                                radius: 10
-                                color: "#111319"
-                                border.color: heroVerCombo.popup.visible ? "#FF8A24" : "#2B3040"
-                                border.width: 1
+                            Text {
+                                text: blaze.instanceMods.length + (blaze.instanceMods.length === 1 ? " mod" : " mods") +
+                                      "  |  " + blaze.instanceResourcePacks.length + " resource packs" +
+                                      "  |  Last played: " + blaze.selectedLastPlayed
+                                color: "#9DA5B8"
+                                font.family: blaze.monoFontFamily
+                                font.pixelSize: 12
+                                elide: Text.ElideRight
+                                Layout.fillWidth: true
                             }
+                        }
 
-                            delegate: ItemDelegate {
-                                width: heroVerCombo.width
-                                height: 32
-                                contentItem: Text {
-                                    text: modelData
-                                    color: "#F4F5F8"
-                                    font.pixelSize: 12
-                                    verticalAlignment: Text.AlignVCenter
-                                }
-                                background: Rectangle { color: highlighted ? "#291E14" : "#161820" }
-                            }
+                        Item { Layout.fillHeight: true }
 
-                            popup: Popup {
-                                y: heroVerCombo.height + 4
-                                width: heroVerCombo.width
-                                implicitHeight: Math.min(260, contentItem.implicitHeight + 8)
-                                padding: 4
-                                contentItem: ListView {
-                                    clip: true
-                                    implicitHeight: contentHeight
-                                    model: heroVerCombo.popup.visible ? heroVerCombo.delegateModel : null
-                                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
-                                }
-                                background: Rectangle {
-                                    radius: 10
-                                    color: "#161820"
-                                    border.color: "#363C4F"
-                                    border.width: 1
+                        // Sharp Voxel Progress Bar when Preparing
+                        Rectangle {
+                            visible: blaze.isBusy
+                            Layout.fillWidth: true
+                            height: 10
+                            color: "#050608"
+                            Rectangle {
+                                anchors.fill: parent
+                                anchors.margins: 2
+                                color: "#0F1219"
+                                Rectangle {
+                                    width: parent.width * (blaze.progressPercent / 100.0)
+                                    height: parent.height
+                                    color: "#FF8A24"
+                                    Behavior on width { NumberAnimation { duration: 120 } }
                                 }
                             }
                         }
 
-                        // Primary Launch Button
-                        TactileButton {
-                            Layout.preferredWidth: 168
-                            implicitHeight: 44
-                            cornerRadius: 10
-                            text: blaze.isRunning ? "Stop Game" : (blaze.isBusy ? "Cancel" : "Play")
-                            variant: (blaze.isRunning || blaze.isBusy) ? "danger" : "emerald"
-                            fontSize: 15
-                            showPlayTriangle: !blaze.isRunning && !blaze.isBusy
-                            onClicked: blaze.playSelected()
+                        // Bottom Action Bar: Secondary Actions Left | Stacked VERSION OreComboBox + Chunky Play Right!
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 10
+
+                            TactileButton {
+                                text: "+ Add Mods"
+                                variant: "ghost"
+                                fontSize: 11
+                                implicitHeight: 42
+                                onClicked: homeRoot.requestBrowseHub("mod")
+                            }
+
+                            TactileButton {
+                                text: "Duplicate"
+                                variant: "ghost"
+                                fontSize: 11
+                                implicitHeight: 42
+                                onClicked: blaze.duplicateInstance(blaze.selectedId)
+                            }
+
+                            TactileButton {
+                                text: "Hooks & Debug"
+                                variant: "ghost"
+                                fontSize: 11
+                                implicitHeight: 42
+                                onClicked: homeRoot.requestAdvancedModal("commands")
+                            }
+
+                            TactileButton {
+                                text: "Host a server"
+                                variant: "link"
+                                fontSize: 11
+                                onClicked: homeRoot.requestOpenTab("servers")
+                            }
+
+                            Item { Layout.fillWidth: true }
+
+                            // Exact Horizon / OreUI Stacked Two-Line VERSION Dropdown
+                            OreComboBox {
+                                id: heroVerCombo
+                                Layout.preferredWidth: 224
+                                implicitHeight: 48
+                                enabled: !blaze.isBusy && !blaze.isRunning
+                                label: "VERSION"
+                                displayValue: blaze.selectedLoader.toLowerCase() + "-" + blaze.selectedVersion
+                                model: blaze.versionOptions
+                                currentIndex: {
+                                    var idx = blaze.versionOptions.indexOf(blaze.selectedVersion)
+                                    return idx >= 0 ? idx : 0
+                                }
+                                onActivated: function(index) {
+                                    if (index >= 0 && index < blaze.versionOptions.length)
+                                        blaze.changeSelectedVersion(blaze.versionOptions[index])
+                                }
+                            }
+
+                            // Chunky Beveled In-Game Play Button
+                            TactileButton {
+                                Layout.preferredWidth: 176
+                                implicitHeight: 48
+                                text: blaze.isRunning ? "Stop" : (blaze.isBusy ? "Cancel" : "Play")
+                                variant: (blaze.isRunning || blaze.isBusy) ? "danger" : "emerald"
+                                fontSize: 16
+                                showPlayTriangle: !blaze.isRunning && !blaze.isBusy
+                                onClicked: blaze.playSelected()
+                            }
                         }
                     }
                 }
             }
 
             // =================================================================
-            // 2. INLINE WORKSPACE NAVIGATION TABS (Everything 1 click away!)
+            // 2. INLINE WORKSPACE NAVIGATION TABS
             // =================================================================
             RowLayout {
                 Layout.fillWidth: true
@@ -681,18 +728,19 @@ Rectangle {
                     visible: homeRoot.activeSubTab === "instances"
                     text: "+ New Instance"
                     variant: "primary"
-                    implicitHeight: 34
+                    fontSize: 11
+                    implicitHeight: 36
                     onClicked: homeRoot.requestNewInstance()
                 }
             }
 
             // =================================================================
-            // SUB-TAB A: ALL INSTANCES INTERACTIVE GRID
+            // SUB-TAB A: ALL INSTANCES BEVELED VOXEL GRID
             // =================================================================
             GridLayout {
                 visible: homeRoot.activeSubTab === "instances"
                 Layout.fillWidth: true
-                columns: Math.max(2, Math.floor((pageScroll.availableWidth - 48) / 310))
+                columns: Math.max(2, Math.floor((pageScroll.availableWidth - 48) / 320))
                 columnSpacing: 14
                 rowSpacing: 14
 
@@ -701,19 +749,23 @@ Rectangle {
                     delegate: Rectangle {
                         id: icard
                         Layout.fillWidth: true
-                        implicitHeight: 112
-                        radius: 12
+                        implicitHeight: 118
+                        color: "#050608"
                         readonly property bool isSel: Boolean(modelData.selected)
                         readonly property bool isRun: Boolean(modelData.running)
 
-                        color: isSel
-                               ? "#1E1A17"
-                               : (icardHover.containsMouse ? "#1C1F29" : "#161820")
-                        border.width: isSel ? 1.5 : 1
-                        border.color: isRun
-                                      ? "#2AE86E"
-                                      : (isSel ? "#FF8A24" : (icardHover.containsMouse ? "#343A4C" : "#242834"))
-                        Behavior on color { ColorAnimation { duration: 110 } }
+                        Rectangle {
+                            anchors.fill: parent
+                            anchors.margins: 2
+                            color: icard.isSel
+                                   ? "#211913"
+                                   : (icardHover.containsMouse ? "#1C202C" : "#161922")
+                            border.width: icard.isSel ? 2 : 1
+                            border.color: icard.isRun
+                                          ? "#2AE86E"
+                                          : (icard.isSel ? "#FF8A24" : (icardHover.containsMouse ? "#3A4258" : "#272C3C"))
+                            Behavior on color { ColorAnimation { duration: 100 } }
+                        }
 
                         MouseArea {
                             id: icardHover
@@ -726,7 +778,7 @@ Rectangle {
 
                         ColumnLayout {
                             anchors.fill: parent
-                            anchors.margins: 14
+                            anchors.margins: 16
                             spacing: 10
 
                             RowLayout {
@@ -737,22 +789,24 @@ Rectangle {
 
                                 ColumnLayout {
                                     Layout.fillWidth: true
-                                    spacing: 2
+                                    spacing: 3
 
                                     Text {
                                         text: modelData.name
                                         color: "#F4F5F8"
-                                        font.pixelSize: 15
-                                        font.weight: Font.Bold
+                                        font.family: blaze.pixelFontFamily
+                                        font.pixelSize: 13
+                                        font.hintingPreference: Font.PreferFullHinting
                                         elide: Text.ElideRight
                                         Layout.fillWidth: true
                                     }
 
                                     Text {
                                         text: (modelData.loader || "Vanilla") + " " + modelData.mcVersion +
-                                              "  ·  " + (modelData.ramMb / 1024).toFixed(1) + " GB"
-                                        color: "#939AAC"
-                                        font.pixelSize: 12
+                                              "  |  " + (modelData.ramMb / 1024).toFixed(1) + " GB"
+                                        color: "#9AA2B5"
+                                        font.family: blaze.monoFontFamily
+                                        font.pixelSize: 11
                                         elide: Text.ElideRight
                                         Layout.fillWidth: true
                                     }
@@ -761,29 +815,30 @@ Rectangle {
                                 TactileButton {
                                     text: icard.isRun ? "Stop" : "Play"
                                     variant: icard.isRun ? "danger" : (icard.isSel ? "emerald" : "ghost")
-                                    fontSize: 12
-                                    implicitWidth: 74
-                                    implicitHeight: 34
+                                    fontSize: 11
+                                    implicitWidth: 82
+                                    implicitHeight: 36
                                     onClicked: blaze.playInstance(modelData.id)
                                 }
                             }
 
                             RowLayout {
                                 Layout.fillWidth: true
-                                spacing: 12
+                                spacing: 14
 
                                 Text {
                                     text: modelData.lastPlayed || "Ready"
-                                    color: "#6C7385"
+                                    color: "#72798C"
+                                    font.family: blaze.monoFontFamily
                                     font.pixelSize: 11
                                     elide: Text.ElideRight
                                     Layout.fillWidth: true
                                 }
 
                                 TactileButton {
-                                    text: "Mods"
+                                    text: "Mods..."
                                     variant: "link"
-                                    fontSize: 11
+                                    fontSize: 10
                                     onClicked: {
                                         blaze.selectInstance(modelData.id)
                                         blaze.refreshInstanceContent()
@@ -794,14 +849,14 @@ Rectangle {
                                 TactileButton {
                                     text: "Shortcut"
                                     variant: "link"
-                                    fontSize: 11
+                                    fontSize: 10
                                     onClicked: blaze.createDesktopShortcut(modelData.id)
                                 }
 
                                 TactileButton {
-                                    text: "Folder"
+                                    text: "Open folder"
                                     variant: "link"
-                                    fontSize: 11
+                                    fontSize: 10
                                     onClicked: blaze.openInstanceFolder(modelData.id)
                                 }
                             }
@@ -846,16 +901,21 @@ Rectangle {
             Rectangle {
                 visible: homeRoot.activeSubTab === "settings"
                 Layout.fillWidth: true
-                implicitHeight: inlineSetCol.implicitHeight + 36
-                radius: 12
-                color: "#161820"
-                border.color: "#242834"
-                border.width: 1
+                implicitHeight: inlineSetCol.implicitHeight + 40
+                color: "#050608"
+
+                Rectangle {
+                    anchors.fill: parent
+                    anchors.margins: 2
+                    color: "#161922"
+                    border.width: 1
+                    border.color: "#282E3E"
+                }
 
                 ColumnLayout {
                     id: inlineSetCol
                     anchors.fill: parent
-                    anchors.margins: 18
+                    anchors.margins: 20
                     spacing: 12
 
                     RowLayout {
@@ -864,22 +924,23 @@ Rectangle {
 
                         ColumnLayout {
                             Layout.fillWidth: true
-                            spacing: 4
-                            Text { text: "Instance Name"; color: "#AEB5C6"; font.pixelSize: 12; font.weight: Font.DemiBold }
+                            spacing: 5
+                            Text { text: "INSTANCE NAME"; color: "#9BA3B6"; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
                             TextField {
                                 id: instNameEdit
                                 Layout.fillWidth: true
-                                implicitHeight: 36
+                                implicitHeight: 38
                                 color: "#F4F5F8"
+                                font.family: blaze.monoFontFamily
                                 font.pixelSize: 13
                                 leftPadding: 12
-                                background: Rectangle { radius: 8; color: "#101217"; border.color: "#282C3A"; border.width: 1 }
+                                background: OreFieldBg { focused: instNameEdit.activeFocus }
                             }
                         }
 
                         ColumnLayout {
-                            spacing: 4
-                            Text { text: "Mod Loader"; color: "#AEB5C6"; font.pixelSize: 12; font.weight: Font.DemiBold }
+                            spacing: 5
+                            Text { text: "MOD LOADER"; color: "#9BA3B6"; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
                             RowLayout {
                                 spacing: 6
                                 Repeater {
@@ -887,7 +948,8 @@ Rectangle {
                                     delegate: TactileButton {
                                         text: modelData
                                         variant: homeRoot.inlineLoader === modelData ? "primary" : "ghost"
-                                        implicitHeight: 36
+                                        fontSize: 11
+                                        implicitHeight: 38
                                         onClicked: homeRoot.inlineLoader = modelData
                                     }
                                 }
@@ -897,27 +959,54 @@ Rectangle {
 
                     RowLayout {
                         Layout.fillWidth: true
-                        Text { text: "Allocated Memory (RAM)"; color: "#AEB5C6"; font.pixelSize: 12; font.weight: Font.DemiBold; Layout.fillWidth: true }
-                        Text { text: Math.round(ramInlineSlider.value) + " MB"; color: "#FFA44F"; font.family: "Consolas"; font.pixelSize: 13; font.weight: Font.Bold }
+                        Text { text: "ALLOCATED MEMORY (RAM)"; color: "#9BA3B6"; font.family: blaze.pixelFontFamily; font.pixelSize: 10; Layout.fillWidth: true }
+                        Text { text: Math.round(ramInlineSlider.value) + " MB"; color: "#FFA44F"; font.family: blaze.monoFontFamily; font.pixelSize: 13; font.weight: Font.Bold }
                     }
                     Slider {
                         id: ramInlineSlider
                         Layout.fillWidth: true
                         from: 1024; to: 16384; stepSize: 512
+                        background: Rectangle {
+                            x: ramInlineSlider.leftPadding
+                            y: ramInlineSlider.topPadding + ramInlineSlider.availableHeight / 2 - 5
+                            width: ramInlineSlider.availableWidth
+                            height: 10
+                            color: "#050608"
+                            Rectangle {
+                                anchors.fill: parent
+                                anchors.margins: 2
+                                color: "#0E1016"
+                                Rectangle {
+                                    width: ramInlineSlider.visualPosition * parent.width
+                                    height: parent.height
+                                    color: "#DF6214"
+                                }
+                            }
+                        }
+                        handle: Rectangle {
+                            x: ramInlineSlider.leftPadding + ramInlineSlider.visualPosition * (ramInlineSlider.availableWidth - width)
+                            y: ramInlineSlider.topPadding + ramInlineSlider.availableHeight / 2 - height / 2
+                            implicitWidth: 14; implicitHeight: 22
+                            color: "#050608"
+                            Rectangle {
+                                anchors.fill: parent; anchors.margins: 2
+                                color: "#F4F5F8"; border.color: "#FF8A24"; border.width: 1
+                            }
+                        }
                     }
 
-                    Text { text: "Java Runtime Override (blank = automatic per-MC-version matching)"; color: "#AEB5C6"; font.pixelSize: 12; font.weight: Font.DemiBold }
+                    Text { text: "JAVA RUNTIME OVERRIDE (BLANK = AUTOMATIC MATCHING)"; color: "#9BA3B6"; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
                     TextField {
                         id: javaInlineEdit
                         Layout.fillWidth: true
-                        implicitHeight: 36
-                        placeholderText: "Auto-select compatible Java runtime (or click a detected JDK below)"
+                        implicitHeight: 38
+                        placeholderText: "Auto-select compatible Java runtime (or pick a detected JDK below)"
                         placeholderTextColor: "#62687A"
                         color: "#F4F5F8"
-                        font.family: "Consolas"
+                        font.family: blaze.monoFontFamily
                         font.pixelSize: 12
                         leftPadding: 12
-                        background: Rectangle { radius: 8; color: "#101217"; border.color: "#282C3A"; border.width: 1 }
+                        background: OreFieldBg { focused: javaInlineEdit.activeFocus }
                     }
 
                     Flow {
@@ -928,25 +1017,26 @@ Rectangle {
                             delegate: TactileButton {
                                 text: modelData.label
                                 variant: javaInlineEdit.text === modelData.path ? "primary" : "ghost"
+                                pixelFont: false
                                 fontSize: 11
-                                implicitHeight: 28
+                                implicitHeight: 30
                                 onClicked: javaInlineEdit.text = modelData.path
                             }
                         }
                     }
 
-                    Text { text: "Custom JVM Arguments"; color: "#AEB5C6"; font.pixelSize: 12; font.weight: Font.DemiBold }
+                    Text { text: "CUSTOM JVM ARGUMENTS"; color: "#9BA3B6"; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
                     TextField {
                         id: jvmInlineEdit
                         Layout.fillWidth: true
-                        implicitHeight: 36
+                        implicitHeight: 38
                         placeholderText: "-XX:+UnlockExperimentalVMOptions"
                         placeholderTextColor: "#62687A"
                         color: "#F4F5F8"
-                        font.family: "Consolas"
+                        font.family: blaze.monoFontFamily
                         font.pixelSize: 12
                         leftPadding: 12
-                        background: Rectangle { radius: 8; color: "#101217"; border.color: "#282C3A"; border.width: 1 }
+                        background: OreFieldBg { focused: jvmInlineEdit.activeFocus }
                     }
 
                     RowLayout {
@@ -955,25 +1045,28 @@ Rectangle {
                         spacing: 10
 
                         TactileButton {
-                            text: "Pre/Post Hooks & JDWP Debug..."
+                            text: "Hooks & JDWP..."
                             variant: "ghost"
-                            implicitHeight: 36
+                            fontSize: 11
+                            implicitHeight: 38
                             onClicked: homeRoot.requestAdvancedModal("commands")
                         }
 
                         TactileButton {
-                            text: "Verify & Repair Game Files"
+                            text: "Prepare again"
                             variant: "ghost"
+                            fontSize: 11
                             enabledButton: !blaze.isBusy && !blaze.isRunning
-                            implicitHeight: 36
+                            implicitHeight: 38
                             onClicked: blaze.prepareSelectedAgain()
                         }
 
                         TactileButton {
                             visible: !homeRoot.confirmingDelete && blaze.instances.length > 1
-                            text: "Delete Instance"
+                            text: "Delete"
                             variant: "danger"
-                            implicitHeight: 36
+                            fontSize: 11
+                            implicitHeight: 38
                             onClicked: homeRoot.confirmingDelete = true
                         }
 
@@ -981,7 +1074,8 @@ Rectangle {
                             visible: homeRoot.confirmingDelete
                             text: "Confirm Delete?"
                             variant: "danger"
-                            implicitHeight: 36
+                            fontSize: 11
+                            implicitHeight: 38
                             onClicked: {
                                 homeRoot.confirmingDelete = false
                                 blaze.deleteInstance(blaze.selectedId)
@@ -992,10 +1086,11 @@ Rectangle {
                         Item { Layout.fillWidth: true }
 
                         TactileButton {
-                            text: "Save Instance Settings"
+                            text: "Save Settings"
                             variant: "primary"
-                            implicitWidth: 184
-                            implicitHeight: 38
+                            fontSize: 12
+                            implicitWidth: 176
+                            implicitHeight: 40
                             onClicked: {
                                 var cur = blaze.selectedInstanceConfig
                                 cur.name = instNameEdit.text

@@ -7,6 +7,8 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
+#include <cstring>
 #include <fstream>
 
 namespace blaze::auth {
@@ -38,6 +40,31 @@ bool ReadFileBytes(const std::filesystem::path& p, std::vector<uint8_t>& out_byt
     if (!ifs) return false;
     out_bytes.assign(std::istreambuf_iterator<char>(ifs), std::istreambuf_iterator<char>());
     return !out_bytes.empty();
+}
+
+bool ValidateMinecraftSkinPng(const std::filesystem::path& p, std::string& out_error) {
+    std::ifstream ifs(p, std::ios::binary);
+    uint8_t hdr[24]{};
+    if (!ifs || !ifs.read(reinterpret_cast<char*>(hdr), 24)) {
+        out_error = "Selected file could not be read as a PNG image.";
+        return false;
+    }
+    static constexpr uint8_t kPngSig[8] = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
+    if (std::memcmp(hdr, kPngSig, 8) != 0) {
+        out_error = "Selected file is not a valid PNG image.";
+        return false;
+    }
+    uint32_t w = (static_cast<uint32_t>(hdr[16]) << 24) | (static_cast<uint32_t>(hdr[17]) << 16) |
+                 (static_cast<uint32_t>(hdr[18]) << 8)  | static_cast<uint32_t>(hdr[19]);
+    uint32_t h = (static_cast<uint32_t>(hdr[20]) << 24) | (static_cast<uint32_t>(hdr[21]) << 16) |
+                 (static_cast<uint32_t>(hdr[22]) << 8)  | static_cast<uint32_t>(hdr[23]);
+    const bool ok = (w == 64 && (h == 64 || h == 32)) || (w == 128 && (h == 128 || h == 64));
+    if (!ok) {
+        out_error = "Invalid skin dimensions (" + std::to_string(w) + "x" + std::to_string(h) +
+                    "). Minecraft skins must be 64x64, 64x32, or 128x128 PNG textures.";
+        return false;
+    }
+    return true;
 }
 
 } // namespace
@@ -90,9 +117,13 @@ bool SkinCapeService::AddLocalSkinToWardrobe(const std::filesystem::path& source
         out_error = "Selected PNG file does not exist.";
         return false;
     }
+    if (!ValidateMinecraftSkinPng(source_png, out_error)) {
+        return false;
+    }
 
     std::string id = MakeTimeId();
     auto dst = WardrobeDir() / (id + ".png");
+    std::filesystem::remove(dst, ec);
     std::filesystem::copy_file(source_png, dst, std::filesystem::copy_options::overwrite_existing, ec);
     if (ec) {
         out_error = "Failed to copy skin PNG into wardrobe: " + ec.message();
@@ -213,15 +244,27 @@ bool SkinCapeService::EquipSkinFromFile(const std::filesystem::path& png_path,
         out_error = "Skin PNG file not found: " + png_path.string();
         return false;
     }
+    if (!ValidateMinecraftSkinPng(png_path, out_error)) {
+        return false;
+    }
 
     if (!in_out_account.is_microsoft) {
-        // Local/Offline profile: cache directly & apply immediately
-        auto dst = paths::SkinsCacheDir() / (in_out_account.id + ".png");
-        std::filesystem::create_directories(dst.parent_path(), ec);
+        // Local/Offline profile: write to a fresh unique cache filename so MinGW copy_file never
+        // fails with "File exists" AND QML's activeSkinPath binding refreshes immediately every time!
+        std::filesystem::create_directories(paths::SkinsCacheDir(), ec);
+        auto dst = paths::SkinsCacheDir() / (in_out_account.id + "_" + MakeTimeId() + ".png");
+        std::filesystem::remove(dst, ec);
         std::filesystem::copy_file(png_path, dst, std::filesystem::copy_options::overwrite_existing, ec);
         if (ec) {
             out_error = "Could not copy skin PNG to cache: " + ec.message();
             return false;
+        }
+        // Clean up previous cached skin file if it was inside SkinsCacheDir
+        if (!in_out_account.cached_skin_path.empty()) {
+            std::filesystem::path prev(in_out_account.cached_skin_path);
+            if (prev.parent_path() == paths::SkinsCacheDir() && prev != dst) {
+                std::filesystem::remove(prev, ec);
+            }
         }
         in_out_account.cached_skin_path = dst.string();
         in_out_account.skin_slim = slim;

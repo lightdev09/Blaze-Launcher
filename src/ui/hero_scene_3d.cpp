@@ -130,8 +130,8 @@ uniform int uStudioMode;
 out vec4 FragColor;
 void main() {
     if (uStudioMode == 1) {
-        // Seamless #121317 (rgb 18,19,23) studio backdrop — zero visible border seam!
-        vec3 baseBg = vec3(18.0 / 255.0, 19.0 / 255.0, 23.0 / 255.0);
+        // Seamless #111318 (rgb 17,19,24) studio backdrop — zero visible border seam!
+        vec3 baseBg = vec3(17.0 / 255.0, 19.0 / 255.0, 24.0 / 255.0);
         vec2 centered = (vUv - vec2(0.5, 0.44)) * vec2(uAspect * 1.35, 1.0);
         float glow = exp(-dot(centered, centered) * 7.5);
         vec3 bg = baseBg + vec3(0.032, 0.026, 0.022) * glow;
@@ -787,150 +787,25 @@ private:
     GLuint part_vbo_[kNumParts]{};
 };
 
-// Helper to synthesize rich, authentic 64x64 Minecraft Default Character Skins
-QImage SynthesizeCharacterSkin(QColor skin_tone,
-                               QColor hair_color,
-                               QColor eye_color,
-                               QColor shirt_color,
-                               QColor shirt_accent,
-                               QColor pants_color,
-                               QColor shoes_color,
-                               bool long_hair,
-                               bool crown_hat) {
-    QImage img(64, 64, QImage::Format_RGBA8888);
-    img.fill(Qt::transparent);
-
-    auto fill = [&](int x0, int y0, int w, int h, QColor c) {
-        for (int y = y0; y < y0 + h; ++y) {
-            for (int x = x0; x < x0 + w; ++x) {
-                if (x >= 0 && x < 64 && y >= 0 && y < 64) {
-                    img.setPixelColor(x, y, c);
-                }
-            }
-        }
-    };
-
-    QColor skin_shade = skin_tone.darker(114);
-    QColor hair_shade = hair_color.darker(118);
-    QColor shirt_shade = shirt_color.darker(118);
-    QColor pants_shade = pants_color.darker(118);
-
-    // Head base (0,0)
-    fill(0, 0, 32, 16, skin_tone);
-    fill(8, 0, 8, 8, hair_color);      // Top of head
-    fill(24, 8, 8, 8, hair_shade);     // Back of head
-    fill(0, 8, 8, 5, hair_color);      // Right side hair
-    fill(16, 8, 8, 5, hair_color);     // Left side hair
-    fill(8, 8, 8, 2, hair_color);      // Forehead fringe
-    fill(8, 10, 2, 1, hair_shade);
-    fill(14, 10, 2, 1, hair_shade);
-
-    if (long_hair) {
-        // Outer Hat layer (32,0) flowing hair strands
-        fill(32, 8, 8, 8, hair_color);
-        fill(48, 8, 8, 8, hair_color);
-        fill(56, 8, 8, 8, hair_shade);
-        fill(40, 8, 2, 6, hair_color);
-    }
-
-    if (crown_hat) {
-        // Golden Blaze Crown on outer Hat layer (32,0)
-        QColor gold_hi(255, 214, 74);
-        QColor gold_lo(219, 152, 32);
-        QColor gem_c(255, 98, 42);
-        // Front crown band (40..47, y=9..10) + spikes (y=8)
-        fill(32, 9, 32, 2, gold_lo);
-        fill(40, 9, 8, 2, gold_hi);
-        for (int cx = 32; cx < 64; cx += 2) {
-            fill(cx, 8, 1, 1, gold_hi);
-        }
-        fill(43, 9, 2, 1, gem_c);
-    }
-
-    // Eyes & Nose/Mouth
-    fill(9, 12, 1, 1, QColor(246, 246, 250));
-    fill(10, 12, 1, 1, eye_color);
-    fill(13, 12, 1, 1, eye_color);
-    fill(14, 12, 1, 1, QColor(246, 246, 250));
-    fill(11, 13, 2, 1, skin_shade);
-    fill(11, 14, 2, 1, skin_tone.darker(132));
-
-    // Torso (16,16) + Jacket overlay trim (16,32)
-    fill(16, 16, 24, 16, shirt_color);
-    fill(16, 20, 4, 12, shirt_shade);
-    fill(28, 20, 4, 12, shirt_shade);
-    fill(22, 20, 4, 2, skin_tone);     // Collar V-neck
-    fill(20, 29, 8, 3, shirt_shade);
-    // Subtle 3D belt/trim on Jacket layer (16,32)
-    fill(20, 46, 8, 2, shirt_accent);
-
-    // Right Arm (40,16) & Left Arm (32,48)
-    fill(40, 16, 16, 16, skin_tone);
-    fill(40, 16, 16, 9, shirt_color);
-    fill(44, 24, 4, 1, shirt_accent);
-    fill(32, 48, 16, 16, skin_tone);
-    fill(32, 48, 16, 9, shirt_color);
-    fill(36, 56, 4, 1, shirt_accent);
-
-    // Right Leg (0,16) & Left Leg (16,48)
-    fill(0, 16, 16, 16, pants_color);
-    fill(0, 20, 4, 12, pants_shade);
-    fill(0, 29, 16, 3, shoes_color);
-    fill(16, 48, 16, 16, pants_color);
-    fill(16, 52, 4, 12, pants_shade);
-    fill(16, 61, 16, 3, shoes_color);
-
-    return img;
-}
-
 } // namespace
 
 QImage BuildPresetSkinImage(const QString& preset_id) {
     QString id = preset_id.trimmed().toLower();
-    if (id == "alex") {
-        return SynthesizeCharacterSkin(
-            QColor(238, 198, 172), QColor(216, 128, 58), QColor(68, 128, 62),
-            QColor(132, 174, 96), QColor(86, 118, 58), QColor(116, 84, 58), QColor(78, 72, 68), true, false);
+    static const QStringList kOfficialIds = {
+        QStringLiteral("steve"),  QStringLiteral("alex"), QStringLiteral("ari"),
+        QStringLiteral("efe"),    QStringLiteral("kai"),  QStringLiteral("makena"),
+        QStringLiteral("noor"),   QStringLiteral("sunny"), QStringLiteral("zuri")
+    };
+    if (!kOfficialIds.contains(id)) {
+        id = QStringLiteral("steve");
     }
-    if (id == "ari") {
-        return SynthesizeCharacterSkin(
-            QColor(212, 152, 118), QColor(148, 68, 42), QColor(82, 54, 38),
-            QColor(226, 152, 68), QColor(48, 128, 132), QColor(44, 98, 112), QColor(68, 52, 46), true, false);
+    QImage official(QStringLiteral(":/qt/qml/BlazeLauncher/assets/skins/%1.png").arg(id));
+    if (!official.isNull()) {
+        return official.convertToFormat(QImage::Format_RGBA8888);
     }
-    if (id == "zuri") {
-        return SynthesizeCharacterSkin(
-            QColor(112, 72, 52), QColor(36, 28, 28), QColor(58, 38, 28),
-            QColor(196, 56, 52), QColor(238, 184, 68), QColor(48, 56, 78), QColor(224, 224, 228), false, false);
-    }
-    if (id == "sunny") {
-        return SynthesizeCharacterSkin(
-            QColor(178, 124, 92), QColor(44, 38, 42), QColor(54, 78, 52),
-            QColor(92, 164, 82), QColor(238, 202, 78), QColor(64, 108, 168), QColor(58, 58, 66), false, false);
-    }
-    if (id == "kai") {
-        return SynthesizeCharacterSkin(
-            QColor(232, 186, 152), QColor(236, 206, 118), QColor(78, 98, 148),
-            QColor(88, 56, 116), QColor(228, 176, 68), QColor(42, 40, 52), QColor(54, 48, 62), true, false);
-    }
-    if (id == "noor") {
-        return SynthesizeCharacterSkin(
-            QColor(156, 104, 78), QColor(58, 32, 28), QColor(62, 42, 32),
-            QColor(178, 54, 58), QColor(218, 168, 112), QColor(52, 72, 92), QColor(62, 48, 44), true, false);
-    }
-    if (id == "efe") {
-        return SynthesizeCharacterSkin(
-            QColor(168, 118, 92), QColor(146, 98, 196), QColor(98, 64, 142),
-            QColor(196, 206, 218), QColor(232, 184, 72), QColor(68, 46, 72), QColor(52, 38, 56), false, false);
-    }
-    if (id == "blaze") {
-        return SynthesizeCharacterSkin(
-            QColor(218, 174, 144), QColor(42, 36, 44), QColor(255, 138, 42),
-            QColor(34, 36, 44), QColor(255, 142, 44), QColor(24, 26, 32), QColor(232, 234, 240), false, true);
-    }
-    // Default "steve"
-    return SynthesizeCharacterSkin(
-        QColor(198, 148, 114), QColor(68, 45, 29), QColor(64, 78, 148),
-        QColor(32, 156, 156), QColor(26, 122, 126), QColor(56, 64, 132), QColor(72, 72, 78), false, false);
+    QImage fallback(64, 64, QImage::Format_RGBA8888);
+    fallback.fill(QColor(180, 140, 110, 255));
+    return fallback;
 }
 
 QImage BuildDefaultSkinImage() {
@@ -943,7 +818,13 @@ QImage LoadNormalizedSkinImage(const QString& png_path) {
         return BuildPresetSkinImage(png_path.mid(7));
     }
     QImage loaded(png_path);
-    if (loaded.isNull() || loaded.width() < 64 || loaded.height() < 32) {
+    if (loaded.isNull()) {
+        return BuildDefaultSkinImage();
+    }
+    const int w = loaded.width();
+    const int h = loaded.height();
+    const bool valid_dims = (w == 64 && (h == 64 || h == 32)) || (w == 128 && (h == 128 || h == 64));
+    if (!valid_dims) {
         return BuildDefaultSkinImage();
     }
     QImage rgba = loaded.convertToFormat(QImage::Format_RGBA8888);
@@ -1208,7 +1089,7 @@ QImage PlayerHeadProvider::requestImage(const QString& id, QSize* size, const QS
         bool slim = false;
         if (spec.startsWith(QStringLiteral("preset:"))) {
             QString pid = spec.mid(7);
-            slim = (pid == "alex" || pid == "ari" || pid == "noor" || pid == "efe");
+            slim = (pid == "alex" || pid == "efe" || pid == "makena" || pid == "noor");
             skin_img = BuildPresetSkinImage(pid);
         } else if (spec.startsWith(QStringLiteral("file:"))) {
             // Format: file:<0|1>:<hex_or_b64_path>

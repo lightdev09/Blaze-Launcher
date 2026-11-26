@@ -6,7 +6,7 @@ import BlazeLauncher
 
 Rectangle {
     id: root
-    color: "#121317"
+    color: "#111318"
 
     property bool uploadAsSlim: blaze.activeSkinSlim
     property real previewYaw: 0
@@ -23,7 +23,7 @@ Rectangle {
         onAccepted: blaze.uploadAndEquipSkin(selectedFile.toString(), root.uploadAsSlim)
     }
 
-    // Collapsible Section Header (matches Modrinth's `^ Saved skins` / `^ Default skins`)
+    // Collapsible OreUI Pixel Section Header
     component SectionHeader: Item {
         id: sh
         property string title: ""
@@ -35,36 +35,34 @@ Rectangle {
 
         RowLayout {
             anchors.verticalCenter: parent.verticalCenter
-            spacing: 8
+            spacing: 9
 
             Canvas {
                 width: 12
-                height: 12
+                height: 8
                 property bool exp: sh.expanded
                 onExpChanged: requestPaint()
                 onPaint: {
                     var ctx = getContext("2d")
                     ctx.clearRect(0, 0, width, height)
-                    ctx.strokeStyle = "#AEB5C6"
-                    ctx.lineWidth = 1.8
-                    ctx.lineCap = "round"
-                    ctx.lineJoin = "round"
-                    ctx.beginPath()
+                    ctx.fillStyle = "#B8C0D4"
                     if (exp) {
-                        ctx.moveTo(2, 8); ctx.lineTo(6, 4); ctx.lineTo(10, 8)
+                        ctx.fillRect(1, 5, 2, 2); ctx.fillRect(3, 3, 2, 2); ctx.fillRect(5, 1, 2, 2)
+                        ctx.fillRect(7, 3, 2, 2); ctx.fillRect(9, 5, 2, 2)
                     } else {
-                        ctx.moveTo(2, 4); ctx.lineTo(6, 8); ctx.lineTo(10, 4)
+                        ctx.fillRect(1, 1, 2, 2); ctx.fillRect(3, 3, 2, 2); ctx.fillRect(5, 5, 2, 2)
+                        ctx.fillRect(7, 3, 2, 2); ctx.fillRect(9, 1, 2, 2)
                     }
-                    ctx.stroke()
                 }
             }
 
             Text {
                 text: sh.title
-                color: "#EAECEF"
-                font.family: "Segoe UI"
-                font.pixelSize: 15
-                font.weight: Font.Bold
+                color: "#F0F2F7"
+                font.family: blaze.pixelFontFamily
+                font.pixelSize: 14
+                font.weight: Font.Normal
+                font.hintingPreference: Font.PreferFullHinting
             }
         }
 
@@ -75,7 +73,7 @@ Rectangle {
         }
     }
 
-    // Modrinth-Caliber 3D Portrait Skin Card
+    // Beveled OreUI 3D Portrait Skin Card
     component SkinPortraitCard: Rectangle {
         id: scard
         property string skinName: "Steve"
@@ -85,59 +83,82 @@ Rectangle {
         signal selectSkin()
         signal deleteSkin()
 
-        width: 154
+        width: 152
         height: 204
-        radius: 14
-        color: cardHover.containsMouse ? "#20232E" : "#181A22"
-        border.width: isActive ? 2 : 1
-        border.color: isActive
-                      ? "#E8EAEE"
-                      : (cardHover.containsMouse ? "#383E50" : "#252936")
+        color: "#050608"
         clip: true
-        Behavior on color { ColorAnimation { duration: 120 } }
 
-        // Soft top spotlight inside portrait card
         Rectangle {
             anchors.fill: parent
-            radius: 14
-            gradient: Gradient {
-                GradientStop { position: 0.0; color: scard.isActive ? "#18FFFFFF" : "#0AFFFFFF" }
-                GradientStop { position: 0.65; color: "#00000000" }
-                GradientStop { position: 1.0; color: "#28000000" }
+            anchors.margins: 2
+            color: cardHover.containsMouse ? "#1F2432" : "#171A24"
+            border.width: scard.isActive ? 2 : 1
+            border.color: scard.isActive
+                          ? "#FF8A24"
+                          : (cardHover.containsMouse ? "#3E465E" : "#272C3D")
+            Behavior on color { ColorAnimation { duration: 100 } }
+
+            // Top bevel highlight strip
+            Rectangle {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                height: 2
+                color: scard.isActive ? "#FFB87A" : "#242A3A"
             }
-        }
 
-        // 3D Shaded Upper-Body Portrait Image (with 3D Crown/Hat & Jacket!)
-        Image {
-            anchors.horizontalCenter: parent.horizontalCenter
-            anchors.bottom: parent.bottom
-            anchors.bottomMargin: -4
-            width: 150
-            height: 184
-            source: scard.portraitSource
-            fillMode: Image.PreserveAspectFit
-            smooth: true
-            cache: false
-        }
+            // Soft spotlight gradient behind 3D upper-body character
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: 2
+                gradient: Gradient {
+                    GradientStop { position: 0.0; color: scard.isActive ? "#1EFF8A24" : "#0AFFFFFF" }
+                    GradientStop { position: 0.65; color: "#00000000" }
+                    GradientStop { position: 1.0; color: "#33000000" }
+                }
+            }
 
-        // Subtle name label on hover at bottom
-        Rectangle {
-            visible: cardHover.containsMouse
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.bottom: parent.bottom
-            height: 30
-            color: "#CC101217"
+            // 3D Shaded Upper-Body Official Skin Portrait
+            Image {
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: 22
+                width: 142
+                height: 174
+                source: scard.portraitSource
+                fillMode: Image.PreserveAspectFit
+                smooth: true
+                cache: false
+            }
 
-            Text {
-                anchors.centerIn: parent
-                text: scard.skinName
-                color: "#F4F5F8"
-                font.pixelSize: 12
-                font.weight: Font.DemiBold
-                elide: Text.ElideRight
-                width: parent.width - 16
-                horizontalAlignment: Text.AlignHCenter
+            // Crisp Bottom Name Plate inside every card
+            Rectangle {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                anchors.margins: scard.isActive ? 2 : 1
+                height: 26
+                color: scard.isActive ? "#291A10" : "#11131A"
+
+                Rectangle {
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    height: 1
+                    color: scard.isActive ? "#66FF8A24" : "#232838"
+                }
+
+                Text {
+                    anchors.centerIn: parent
+                    text: scard.skinName
+                    color: scard.isActive ? "#FFB875" : "#D6DCEB"
+                    font.family: blaze.pixelFontFamily
+                    font.pixelSize: 10
+                    font.hintingPreference: Font.PreferFullHinting
+                    elide: Text.ElideRight
+                    width: parent.width - 14
+                    horizontalAlignment: Text.AlignHCenter
+                }
             }
         }
 
@@ -149,38 +170,42 @@ Rectangle {
             onClicked: scard.selectSkin()
         }
 
-        // Crisp White Active Checkmark Circle in Top-Right (exact Modrinth polish!)
+        // Sharp Voxel Equipped Checkmark Badge in Top-Right
         Rectangle {
             visible: scard.isActive
             anchors.top: parent.top
             anchors.right: parent.right
-            anchors.margins: 10
+            anchors.margins: 8
             width: 24
             height: 24
-            radius: 12
-            color: "#F4F5F8"
+            color: "#050608"
 
-            Canvas {
-                anchors.centerIn: parent
-                width: 12
-                height: 12
-                onPaint: {
-                    var ctx = getContext("2d")
-                    ctx.clearRect(0, 0, width, height)
-                    ctx.strokeStyle = "#111318"
-                    ctx.lineWidth = 2.2
-                    ctx.lineCap = "round"
-                    ctx.lineJoin = "round"
-                    ctx.beginPath()
-                    ctx.moveTo(2, 6.5)
-                    ctx.lineTo(5, 9.5)
-                    ctx.lineTo(10, 3)
-                    ctx.stroke()
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: 2
+                color: "#FF8A24"
+                border.color: "#FFD0A3"
+                border.width: 1
+
+                Canvas {
+                    anchors.centerIn: parent
+                    width: 12
+                    height: 10
+                    onPaint: {
+                        var ctx = getContext("2d")
+                        ctx.clearRect(0, 0, width, height)
+                        ctx.fillStyle = "#080604"
+                        ctx.fillRect(1, 5, 2, 2)
+                        ctx.fillRect(3, 7, 2, 2)
+                        ctx.fillRect(5, 5, 2, 2)
+                        ctx.fillRect(7, 3, 2, 2)
+                        ctx.fillRect(9, 1, 2, 2)
+                    }
                 }
             }
         }
 
-        // Subtle Remove Button on Hover for Saved Wardrobe Skins
+        // Remove Button on Hover for Saved Wardrobe Skins
         Rectangle {
             visible: scard.isRemovable && cardHover.containsMouse && !scard.isActive
             anchors.top: parent.top
@@ -188,17 +213,21 @@ Rectangle {
             anchors.margins: 8
             width: 24
             height: 24
-            radius: 7
-            color: delHover.containsMouse ? "#DC3E4B" : "#CC14161D"
-            border.color: "#363B4B"
-            border.width: 1
+            color: "#050608"
 
-            Text {
-                anchors.centerIn: parent
-                text: "x"
-                color: "#FFFFFF"
-                font.pixelSize: 12
-                font.weight: Font.Bold
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: 2
+                color: delHover.containsMouse ? "#C62D39" : "#181B25"
+                border.color: "#3A4156"
+                border.width: 1
+                Text {
+                    anchors.centerIn: parent
+                    text: "X"
+                    color: "#FFFFFF"
+                    font.family: blaze.pixelFontFamily
+                    font.pixelSize: 10
+                }
             }
 
             MouseArea {
@@ -215,50 +244,53 @@ Rectangle {
         anchors.fill: parent
         anchors.leftMargin: 28
         anchors.rightMargin: 24
-        anchors.topMargin: 22
+        anchors.topMargin: 20
         anchors.bottomMargin: 20
         spacing: 28
 
         // =====================================================================
-        // 1. LEFT BORDERLESS STUDIO STAGE (Nametag + 3D Character + Edit Skin)
+        // 1. LEFT STUDIO STAGE (In-Game Nametag + 3D Character + Quick Controls)
         // =====================================================================
         ColumnLayout {
-            Layout.preferredWidth: 290
+            Layout.preferredWidth: 292
             Layout.fillHeight: true
             spacing: 10
 
             Text {
                 text: "Skin selector"
                 color: "#F4F5F8"
-                font.family: "Segoe UI"
-                font.pixelSize: 22
-                font.weight: Font.Bold
+                font.family: blaze.pixelFontFamily
+                font.pixelSize: 18
+                font.weight: Font.Normal
+                font.hintingPreference: Font.PreferFullHinting
             }
 
-            Item { Layout.preferredHeight: 6 }
+            Item { Layout.preferredHeight: 4 }
 
-            // Authentic In-Game Minecraft Translucent Nametag Plate above character!
+            // Authentic In-Game Minecraft Nametag Plate above 3D Player
             Rectangle {
                 Layout.alignment: Qt.AlignHCenter
-                implicitWidth: Math.min(260, nametagTxt.implicitWidth + 24)
+                implicitWidth: Math.min(264, nametagTxt.implicitWidth + 24)
                 implicitHeight: 30
-                radius: 5
-                color: "#7A000000"
-                border.color: "#22FFFFFF"
+                color: "#8A000000"
+                border.color: "#26FFFFFF"
                 border.width: 1
 
                 Text {
                     id: nametagTxt
                     anchors.centerIn: parent
                     text: blaze.accountName
-                    color: "#EAECEF"
-                    font.family: "Consolas"
-                    font.pixelSize: 15
-                    font.weight: Font.Bold
+                    color: "#F4F5F8"
+                    font.family: blaze.pixelFontFamily
+                    font.pixelSize: 13
+                    font.hintingPreference: Font.PreferFullHinting
+                    elide: Text.ElideRight
+                    width: Math.min(238, implicitWidth)
+                    horizontalAlignment: Text.AlignHCenter
                 }
             }
 
-            // Clean Studio 3D Character Stage (no grass blocks, soft shadow, 2nd layer crown/jacket!)
+            // Seamless OpenGL 3D Character Stage
             Item {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
@@ -269,7 +301,7 @@ Rectangle {
                     studioMode: true
                     skinPath: blaze.activeSkinPath
                     capePath: blaze.activeCapePath
-                    slimArms: root.uploadAsSlim
+                    slimArms: blaze.activeSkinSlim
                     showCape: blaze.activeCapePath.length > 0
                     yawOffset: root.previewYaw
                 }
@@ -289,32 +321,31 @@ Rectangle {
                 }
             }
 
-            // Drag to rotate hint
             Text {
                 Layout.alignment: Qt.AlignHCenter
                 text: "Drag horizontally to rotate 360°"
-                color: "#7D8496"
-                font.pixelSize: 12
+                color: "#828A9E"
+                font.family: blaze.monoFontFamily
+                font.pixelSize: 11
             }
 
-            // Bottom Studio Controls Row
             RowLayout {
                 Layout.alignment: Qt.AlignHCenter
                 spacing: 8
 
                 TactileButton {
-                    text: "Add / Import Skin"
-                    variant: "ghost"
-                    cornerRadius: 9
-                    implicitHeight: 36
+                    text: "Add / Import"
+                    variant: "primary"
+                    fontSize: 11
+                    implicitHeight: 38
                     onClicked: addSkinModal.open()
                 }
 
                 TactileButton {
                     text: Math.abs(root.previewYaw % 360) > 90 ? "View Front" : "View Back"
                     variant: "ghost"
-                    cornerRadius: 9
-                    implicitHeight: 36
+                    fontSize: 11
+                    implicitHeight: 38
                     onClicked: {
                         root.previewYaw = (Math.abs(root.previewYaw % 360) > 90) ? 0 : 180
                     }
@@ -323,7 +354,7 @@ Rectangle {
         }
 
         // =====================================================================
-        // 2. RIGHT SCROLLABLE GALLERY: SAVED SKINS, DEFAULT SKINS, OWNED CAPES
+        // 2. RIGHT SCROLLABLE GALLERY: SAVED SKINS, OFFICIAL DEFAULT SKINS, CAPES
         // =====================================================================
         ScrollView {
             id: galleryScroll
@@ -336,9 +367,7 @@ Rectangle {
                 width: galleryScroll.availableWidth - 16
                 spacing: 20
 
-                // -------------------------------------------------------------
-                // SECTION 1: SAVED SKINS (+ Drag & Drop Add Skin Card!)
-                // -------------------------------------------------------------
+                // SECTION 1: SAVED SKINS
                 ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 12
@@ -352,19 +381,23 @@ Rectangle {
                     Flow {
                         visible: root.savedExpanded
                         Layout.fillWidth: true
-                        spacing: 14
+                        spacing: 12
 
-                        // Card 0: [+ Add skin / Drag and drop] (Exact Modrinth UX!)
+                        // [+ Add skin / Drag and drop] Beveled Card
                         Rectangle {
-                            width: 154
+                            width: 152
                             height: 204
-                            radius: 14
-                            color: (addCardHover.containsMouse || pngDrop.containsDrag) ? "#212531" : "#181A22"
-                            border.width: pngDrop.containsDrag ? 2 : 1
-                            border.color: pngDrop.containsDrag
-                                          ? "#FF8A24"
-                                          : (addCardHover.containsMouse ? "#3A4052" : "#252936")
-                            Behavior on color { ColorAnimation { duration: 120 } }
+                            color: "#050608"
+
+                            Rectangle {
+                                anchors.fill: parent
+                                anchors.margins: 2
+                                color: (addCardHover.containsMouse || pngDrop.containsDrag) ? "#212636" : "#161922"
+                                border.width: pngDrop.containsDrag ? 2 : 1
+                                border.color: pngDrop.containsDrag
+                                              ? "#FF8A24"
+                                              : (addCardHover.containsMouse ? "#404963" : "#282E3F")
+                            }
 
                             DropArea {
                                 id: pngDrop
@@ -383,25 +416,25 @@ Rectangle {
                                 Text {
                                     Layout.alignment: Qt.AlignHCenter
                                     text: "+"
-                                    color: "#EAECEF"
-                                    font.family: "Segoe UI"
-                                    font.pixelSize: 28
-                                    font.weight: Font.Light
+                                    color: "#FF9838"
+                                    font.family: blaze.pixelFontFamily
+                                    font.pixelSize: 22
                                 }
 
                                 Text {
                                     Layout.alignment: Qt.AlignHCenter
                                     text: "Add skin"
                                     color: "#F4F5F8"
-                                    font.pixelSize: 13
-                                    font.weight: Font.Bold
+                                    font.family: blaze.pixelFontFamily
+                                    font.pixelSize: 12
                                 }
 
                                 Text {
                                     Layout.alignment: Qt.AlignHCenter
-                                    text: "Drag and drop"
-                                    color: "#7F8698"
-                                    font.pixelSize: 11
+                                    text: "PNG or Username"
+                                    color: "#828A9E"
+                                    font.family: blaze.monoFontFamily
+                                    font.pixelSize: 10
                                 }
                             }
 
@@ -414,7 +447,6 @@ Rectangle {
                             }
                         }
 
-                        // User's Saved Wardrobe Skins (3D Shaded Upper-Body Portraits!)
                         Repeater {
                             model: blaze.skinWardrobe
                             delegate: SkinPortraitCard {
@@ -432,15 +464,13 @@ Rectangle {
                     }
                 }
 
-                // -------------------------------------------------------------
-                // SECTION 2: DEFAULT SKINS (8 Rich Built-In 3D Portraits!)
-                // -------------------------------------------------------------
+                // SECTION 2: OFFICIAL MINECRAFT DEFAULT SKINS (All 9 Canonical Characters!)
                 ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 12
 
                     SectionHeader {
-                        title: "Default skins"
+                        title: "Default skins (Official Minecraft)"
                         expanded: root.defaultsExpanded
                         onToggled: root.defaultsExpanded = !root.defaultsExpanded
                     }
@@ -448,15 +478,14 @@ Rectangle {
                     Flow {
                         visible: root.defaultsExpanded
                         Layout.fillWidth: true
-                        spacing: 14
+                        spacing: 12
 
                         Repeater {
                             model: blaze.defaultSkins
                             delegate: SkinPortraitCard {
-                                skinName: modelData.name
+                                skinName: modelData.name + (modelData.slim ? " (Slim)" : "")
                                 portraitSource: modelData.portraitUrl
-                                isActive: blaze.activeSkinPath.endsWith("preset_" + modelData.id + ".png") ||
-                                          (blaze.activeSkinPath.length === 0 && modelData.id === "steve")
+                                isActive: Boolean(modelData.active)
                                 isRemovable: false
                                 onSelectSkin: {
                                     root.uploadAsSlim = Boolean(modelData.slim)
@@ -467,9 +496,7 @@ Rectangle {
                     }
                 }
 
-                // -------------------------------------------------------------
-                // SECTION 3: OWNED CAPES (Quick Equip / Unequip)
-                // -------------------------------------------------------------
+                // SECTION 3: OWNED CAPES
                 ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 12
@@ -485,9 +512,9 @@ Rectangle {
                         TactileButton {
                             text: "Sync Mojang Capes"
                             variant: "ghost"
-                            fontSize: 12
+                            fontSize: 11
                             enabledButton: !blaze.skinsBusy
-                            implicitHeight: 32
+                            implicitHeight: 34
                             onClicked: blaze.refreshOwnedCapes()
                         }
                     }
@@ -497,31 +524,36 @@ Rectangle {
                         Layout.fillWidth: true
                         spacing: 12
 
-                        // "No Cape" Card
                         Rectangle {
-                            width: 154
-                            height: 112
-                            radius: 12
+                            width: 152
+                            height: 108
+                            color: "#050608"
                             readonly property bool noneActive: blaze.activeCapeId.length === 0
-                            color: "#181A22"
-                            border.width: noneActive ? 2 : 1
-                            border.color: noneActive ? "#E8EAEE" : "#252936"
+
+                            Rectangle {
+                                anchors.fill: parent
+                                anchors.margins: 2
+                                color: "#171A24"
+                                border.width: parent.noneActive ? 2 : 1
+                                border.color: parent.noneActive ? "#FF8A24" : "#272C3D"
+                            }
 
                             ColumnLayout {
                                 anchors.centerIn: parent
-                                spacing: 4
+                                spacing: 5
                                 Text {
                                     Layout.alignment: Qt.AlignHCenter
                                     text: "No cape"
                                     color: "#F4F5F8"
-                                    font.pixelSize: 13
-                                    font.weight: Font.Bold
+                                    font.family: blaze.pixelFontFamily
+                                    font.pixelSize: 12
                                 }
                                 Text {
                                     Layout.alignment: Qt.AlignHCenter
-                                    text: parent.parent.noneActive ? "Equipped" : "Click to unequip"
-                                    color: "#7F8698"
-                                    font.pixelSize: 11
+                                    text: parent.parent.noneActive ? "EQUIPPED" : "Click to unequip"
+                                    color: parent.parent.noneActive ? "#FFB36B" : "#828A9E"
+                                    font.family: blaze.monoFontFamily
+                                    font.pixelSize: 10
                                 }
                             }
 
@@ -535,12 +567,17 @@ Rectangle {
                         Repeater {
                             model: blaze.ownedCapes
                             delegate: Rectangle {
-                                width: 154
-                                height: 112
-                                radius: 12
-                                color: "#181A22"
-                                border.width: modelData.active ? 2 : 1
-                                border.color: modelData.active ? "#E8EAEE" : "#252936"
+                                width: 152
+                                height: 108
+                                color: "#050608"
+
+                                Rectangle {
+                                    anchors.fill: parent
+                                    anchors.margins: 2
+                                    color: "#171A24"
+                                    border.width: modelData.active ? 2 : 1
+                                    border.color: modelData.active ? "#FF8A24" : "#272C3D"
+                                }
 
                                 RowLayout {
                                     anchors.fill: parent
@@ -550,8 +587,9 @@ Rectangle {
                                     Rectangle {
                                         Layout.preferredWidth: 36
                                         Layout.preferredHeight: 58
-                                        radius: 4
-                                        color: "#111319"
+                                        color: "#0D0F15"
+                                        border.color: "#272C3D"
+                                        border.width: 1
                                         clip: true
                                         Image {
                                             visible: (modelData.fileUrl || "").length > 0
@@ -569,16 +607,17 @@ Rectangle {
                                         Text {
                                             text: modelData.alias
                                             color: "#F4F5F8"
-                                            font.pixelSize: 12
-                                            font.weight: Font.Bold
+                                            font.family: blaze.pixelFontFamily
+                                            font.pixelSize: 11
                                             elide: Text.ElideRight
                                             Layout.fillWidth: true
                                         }
                                         Text {
-                                            text: modelData.active ? "Active" : "Equip"
+                                            text: modelData.active ? "ACTIVE" : "EQUIP"
                                             color: modelData.active ? "#2AE86E" : "#FF9A3D"
-                                            font.pixelSize: 11
-                                            font.weight: Font.DemiBold
+                                            font.family: blaze.monoFontFamily
+                                            font.pixelSize: 10
+                                            font.weight: Font.Bold
                                         }
                                     }
                                 }
@@ -602,23 +641,27 @@ Rectangle {
     }
 
     // =========================================================================
-    // SLEEK ADD / IMPORT SKIN MODAL (Upload PNG, Import by Username, Arm Model)
+    // BEVELED OREUI ADD / IMPORT SKIN MODAL
     // =========================================================================
     Popup {
         id: addSkinModal
         anchors.centerIn: Overlay.overlay
-        width: 440
+        width: 456
         modal: true
         focus: true
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
-        Overlay.modal: Rectangle { color: "#B807080B" }
+        Overlay.modal: Rectangle { color: "#C0050608" }
 
         background: Rectangle {
-            color: "#181A22"
-            radius: 14
-            border.color: "#2E3344"
-            border.width: 1
+            color: "#050608"
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: 2
+                color: "#161922"
+                border.color: "#343B50"
+                border.width: 1
+            }
         }
 
         contentItem: ColumnLayout {
@@ -630,23 +673,24 @@ Rectangle {
                 Text {
                     text: "Add or Import Skin"
                     color: "#F4F5F8"
-                    font.pixelSize: 18
-                    font.weight: Font.Bold
+                    font.family: blaze.pixelFontFamily
+                    font.pixelSize: 15
                     Layout.fillWidth: true
                 }
                 TactileButton {
                     text: "Close"
                     variant: "ghost"
-                    implicitHeight: 30
+                    fontSize: 11
+                    implicitHeight: 32
                     onClicked: addSkinModal.close()
                 }
             }
 
             Text {
-                text: "Arm Model"
-                color: "#AEB5C6"
-                font.pixelSize: 12
-                font.weight: Font.DemiBold
+                text: "ARM MODEL"
+                color: "#9AA2B5"
+                font.family: blaze.pixelFontFamily
+                font.pixelSize: 10
             }
 
             RowLayout {
@@ -654,16 +698,18 @@ Rectangle {
                 spacing: 8
                 TactileButton {
                     Layout.fillWidth: true
-                    text: "Classic (4px Wide)"
+                    text: "Classic (4px)"
                     variant: !root.uploadAsSlim ? "primary" : "ghost"
-                    implicitHeight: 36
+                    fontSize: 11
+                    implicitHeight: 38
                     onClicked: root.uploadAsSlim = false
                 }
                 TactileButton {
                     Layout.fillWidth: true
-                    text: "Slim (3px Thin)"
+                    text: "Slim (3px)"
                     variant: root.uploadAsSlim ? "primary" : "ghost"
-                    implicitHeight: 36
+                    fontSize: 11
+                    implicitHeight: 38
                     onClicked: root.uploadAsSlim = true
                 }
             }
@@ -672,20 +718,21 @@ Rectangle {
                 Layout.fillWidth: true
                 text: "Browse Skin File (.png)..."
                 variant: "emerald"
-                implicitHeight: 40
+                fontSize: 12
+                implicitHeight: 42
                 onClicked: {
                     addSkinModal.close()
                     skinPngDlg.open()
                 }
             }
 
-            Rectangle { Layout.fillWidth: true; height: 1; color: "#262A38" }
+            Rectangle { Layout.fillWidth: true; height: 1; color: "#272C3D" }
 
             Text {
-                text: "Or Import by Minecraft Java Username"
-                color: "#AEB5C6"
-                font.pixelSize: 12
-                font.weight: Font.DemiBold
+                text: "IMPORT BY MINECRAFT USERNAME"
+                color: "#9AA2B5"
+                font.family: blaze.pixelFontFamily
+                font.pixelSize: 10
             }
 
             RowLayout {
@@ -695,11 +742,12 @@ Rectangle {
                 TextField {
                     id: mcNameInput
                     Layout.fillWidth: true
-                    implicitHeight: 38
-                    placeholderText: "Enter player username (e.g. Technoblade)..."
+                    implicitHeight: 40
+                    placeholderText: "Enter player username..."
                     placeholderTextColor: "#656C7E"
                     color: "#F4F5F8"
-                    font.pixelSize: 13
+                    font.family: blaze.monoFontFamily
+                    font.pixelSize: 12
                     leftPadding: 12
                     onAccepted: {
                         if (text.trim().length > 0) {
@@ -709,18 +757,22 @@ Rectangle {
                         }
                     }
                     background: Rectangle {
-                        radius: 8
-                        color: "#101217"
-                        border.color: mcNameInput.activeFocus ? "#FF8A24" : "#2A2E3D"
-                        border.width: 1
+                        color: "#050608"
+                        Rectangle {
+                            anchors.fill: parent; anchors.margins: 2
+                            color: "#0E1016"
+                            border.color: mcNameInput.activeFocus ? "#FF8A24" : "#2A3042"
+                            border.width: 1
+                        }
                     }
                 }
 
                 TactileButton {
-                    text: "Fetch Skin"
+                    text: "Fetch"
                     variant: "primary"
+                    fontSize: 11
                     enabledButton: mcNameInput.text.trim().length > 0
-                    implicitHeight: 38
+                    implicitHeight: 40
                     onClicked: {
                         blaze.importSkinFromUsername(mcNameInput.text)
                         mcNameInput.text = ""
