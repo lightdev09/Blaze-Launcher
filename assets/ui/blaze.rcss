@@ -1,0 +1,816 @@
+/* Blaze Launcher - Creamy Minecraft Matte Dark Theme (RmlUi 6 RCSS) */
+
+body {
+    font-family: "Segoe UI", Arial;
+    font-size: 14px;
+    color: #f3ede4;
+    background-color: #121418;
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+}
+
+* {
+    box-sizing: border-box;
+}
+
+/* Main 3-Column App Shell */
+.app-shell {
+    display: flex;
+    flex-direction: row;
+    width: 100%;
+    height: 100%;
+    background-color: #121418;
+}
+
+/* Slim Left Navigation Rail (Modrinth + Dawn hybrid) */
+.sidebar {
+    width: 76px;
+    height: 100%;
+    background-color: #161920;
+    border-right: 1px #252a35;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding-top: 14px;
+    padding-bottom: 14px;
+    flex-shrink: 0;
+}
+
+.brand-mark {
+    width: 46px;
+    height: 46px;
+    border-radius: 13px;
+    decorator: linear-gradient(135deg, #ff9d3b 0%, #f05528 100%) border-box;
+    border-bottom: 3px #a83314;
+    border-top: 1px #ffc980;
+    box-shadow: 0px 6px 16px 0px #f0552855;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 20px;
+    font-weight: bold;
+    color: #fffaf2;
+    margin-bottom: 18px;
+}
+
+.nav-group {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    width: 100%;
+    flex: 1;
+}
+
+.nav-bottom {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    width: 100%;
+}
+
+.nav-btn {
+    width: 52px;
+    height: 46px;
+    border-radius: 12px;
+    background-color: #00000000;
+    color: #8f98a8;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    margin-bottom: 8px;
+    cursor: pointer;
+    border: 1px #00000000;
+    transition: background-color 0.14s, color 0.14s;
+}
+
+.nav-btn:hover {
+    background-color: #212631;
+    color: #f6efe4;
+}
+
+.nav-btn.active {
+    background-color: #242b38;
+    color: #ffad4f;
+    border: 1px #ff8c3266;
+    box-shadow: 0px 4px 12px 0px #ff7b2926;
+}
+
+.nav-code {
+    font-size: 13px;
+    font-weight: bold;
+    letter-spacing: 0.5px;
+}
+
+.nav-label {
+    font-size: 9px;
+    margin-top: 2px;
+    color: #798396;
+}
+
+.nav-btn.active .nav-label {
+    color: #ffd5a0;
+}
+
+.nav-divider {
+    width: 34px;
+    height: 1px;
+    background-color: #272d3a;
+    margin-top: 4px;
+    margin-bottom: 12px;
+}
+
+/* Main Workspace */
+.main-area {
+    flex: 1;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+/* Slim Top Header */
+.topbar {
+    height: 54px;
+    padding-left: 24px;
+    padding-right: 24px;
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    border-bottom: 1px #20242e;
+    background-color: #14171d;
+    flex-shrink: 0;
+}
+
+.topbar-left {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+}
+
+.app-title {
+    font-size: 17px;
+    font-weight: bold;
+    color: #fff6e8;
+    letter-spacing: 0.4px;
+}
+
+.version-pill {
+    margin-left: 12px;
+    padding: 3px 10px;
+    border-radius: 99px;
+    background-color: #202530;
+    border: 1px #2e3545;
+    font-size: 11px;
+    color: #b5bece;
+}
+
+.topbar-right {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+}
+
+.status-chip {
+    padding: 5px 12px;
+    border-radius: 99px;
+    background-color: #1d212b;
+    border: 1px #2b3242;
+    font-size: 12px;
+    color: #c2cad8;
+}
+
+.status-chip.running {
+    background-color: #143322;
+    border: 1px #26c96899;
+    color: #7ff5ac;
+}
+
+/* Scrollable Page Content */
+.content-scroll {
+    flex: 1;
+    padding: 20px 24px;
+    overflow-y: auto;
+}
+
+/* Error Banner */
+.error-banner {
+    background-color: #36181c;
+    border: 1px #e04f5f88;
+    border-radius: 12px;
+    padding: 10px 16px;
+    margin-bottom: 16px;
+    color: #ffd0d5;
+    font-size: 13px;
+}
+
+/* Two-column Home Layout (Main Hero + Instance List | Right Account & Studio Rail) */
+.home-grid {
+    display: flex;
+    flex-direction: row;
+    width: 100%;
+}
+
+.home-left {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    margin-right: 20px;
+}
+
+.home-right {
+    width: 288px;
+    flex-shrink: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+/* Live 3D Hero Banner Card (Dawn Client + Official MC inspired) */
+.hero-card {
+    position: relative;
+    width: 100%;
+    height: 292px;
+    border-radius: 16px;
+    overflow: hidden;
+    border: 1px #313847;
+    box-shadow: 0px 14px 32px 0px #00000080;
+    margin-bottom: 18px;
+    background-color: #1a1f29;
+}
+
+.hero-canvas-img {
+    width: 100%;
+    height: 100%;
+    display: block;
+}
+
+.hero-top-badge {
+    position: absolute;
+    top: 14px;
+    left: 16px;
+    padding: 5px 12px;
+    border-radius: 99px;
+    background-color: #13161ccc;
+    border: 1px #ffffff26;
+    font-size: 12px;
+    font-weight: bold;
+    color: #ffdfb0;
+}
+
+.hero-footer {
+    position: absolute;
+    left: 14px;
+    right: 14px;
+    bottom: 14px;
+    padding: 11px 14px;
+    border-radius: 13px;
+    background-color: #12151be6;
+    border: 1px #ffffff1f;
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+}
+
+.hero-selection {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+}
+
+.hero-head-frame {
+    width: 40px;
+    height: 40px;
+    border-radius: 9px;
+    overflow: hidden;
+    border: 2px #ff9a3c99;
+    margin-right: 12px;
+    background-color: #202530;
+}
+
+.hero-head-img {
+    width: 100%;
+    height: 100%;
+    display: block;
+}
+
+.hero-meta-title {
+    font-size: 15px;
+    font-weight: bold;
+    color: #fff7eb;
+}
+
+.hero-meta-sub {
+    font-size: 12px;
+    color: #a9b3c4;
+    margin-top: 2px;
+}
+
+/* Iconic Tactile Creamy Minecraft Emerald PLAY Button */
+.btn-play-hero {
+    min-width: 164px;
+    height: 44px;
+    padding-left: 22px;
+    padding-right: 22px;
+    border-radius: 11px;
+    decorator: linear-gradient(180deg, #32d972 0%, #1da852 100%) border-box;
+    border-top: 2px #78f5a8;
+    border-bottom: 4px #126b34;
+    border-left: 1px #24ba5d;
+    border-right: 1px #24ba5d;
+    box-shadow: 0px 6px 18px 0px #1db95455;
+    color: #ffffff;
+    font-size: 15px;
+    font-weight: bold;
+    letter-spacing: 1px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: transform 0.08s;
+}
+
+.btn-play-hero:hover {
+    decorator: linear-gradient(180deg, #42e680 0%, #24ba5d 100%) border-box;
+}
+
+.btn-play-hero:active {
+    border-bottom: 2px #126b34;
+    padding-top: 2px;
+}
+
+.btn-stop-hero {
+    min-width: 164px;
+    height: 44px;
+    padding-left: 22px;
+    padding-right: 22px;
+    border-radius: 11px;
+    decorator: linear-gradient(180deg, #eb5252 0%, #b82929 100%) border-box;
+    border-top: 2px #ff8f8f;
+    border-bottom: 4px #751616;
+    color: #ffffff;
+    font-size: 15px;
+    font-weight: bold;
+    letter-spacing: 1px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+}
+
+/* Progress Strip */
+.progress-card {
+    background-color: #191d25;
+    border: 1px #2a3140;
+    border-radius: 12px;
+    padding: 12px 16px;
+    margin-bottom: 16px;
+}
+
+.progress-header {
+    display: flex;
+    flex-direction: row;
+    justify-content: space-between;
+    font-size: 12px;
+    color: #d4dce8;
+    margin-bottom: 8px;
+}
+
+.progress-track {
+    width: 100%;
+    height: 9px;
+    border-radius: 99px;
+    background-color: #0e1015;
+    overflow: hidden;
+}
+
+.progress-fill {
+    height: 100%;
+    border-radius: 99px;
+    decorator: linear-gradient(90deg, #ff9636 0%, #30d971 100%) border-box;
+}
+
+/* Section Headers */
+.section-row {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 12px;
+}
+
+.section-title {
+    font-size: 15px;
+    font-weight: bold;
+    color: #fff6e8;
+}
+
+/* Instance Cards (Modrinth + Dawn style) */
+.instance-card {
+    background-color: #191d25;
+    border: 1px #272d3a;
+    border-radius: 13px;
+    padding: 12px 15px;
+    margin-bottom: 10px;
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    cursor: pointer;
+    transition: background-color 0.12s, border-color 0.12s;
+}
+
+.instance-card:hover {
+    background-color: #1f242f;
+    border: 1px #394254;
+}
+
+.instance-card.selected {
+    background-color: #1e242e;
+    border: 1px #ff913899;
+}
+
+.instance-card.running {
+    background-color: #15251d;
+    border: 1px #2bd46d;
+    box-shadow: 0px 0px 14px 0px #2bd46d33;
+}
+
+.inst-left {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+}
+
+.inst-icon {
+    width: 42px;
+    height: 42px;
+    border-radius: 10px;
+    decorator: linear-gradient(135deg, #2b3344 0%, #1d222e 100%) border-box;
+    border: 1px #3b4559;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 14px;
+    font-weight: bold;
+    color: #ffbf75;
+    margin-right: 13px;
+}
+
+.inst-name {
+    font-size: 14px;
+    font-weight: bold;
+    color: #f7f1e7;
+}
+
+.inst-sub {
+    font-size: 12px;
+    color: #8f99ac;
+    margin-top: 2px;
+}
+
+.inst-actions {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+}
+
+/* Standard Buttons */
+.btn-green {
+    height: 34px;
+    padding-left: 16px;
+    padding-right: 16px;
+    border-radius: 9px;
+    decorator: linear-gradient(180deg, #2ed16c 0%, #1d9e4e 100%) border-box;
+    border-top: 1px #7bf0a6;
+    border-bottom: 3px #116330;
+    color: #ffffff;
+    font-size: 13px;
+    font-weight: bold;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+}
+
+.btn-green:hover {
+    decorator: linear-gradient(180deg, #3de07a 0%, #24b35a 100%) border-box;
+}
+
+.btn-amber {
+    height: 34px;
+    padding-left: 15px;
+    padding-right: 15px;
+    border-radius: 9px;
+    decorator: linear-gradient(180deg, #ff9938 0%, #e06122 100%) border-box;
+    border-top: 1px #ffd099;
+    border-bottom: 3px #94360f;
+    color: #ffffff;
+    font-size: 13px;
+    font-weight: bold;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+}
+
+.btn-ghost {
+    height: 34px;
+    padding-left: 12px;
+    padding-right: 12px;
+    border-radius: 9px;
+    background-color: #232834;
+    border: 1px #333a4a;
+    color: #d6dde9;
+    font-size: 12px;
+    font-weight: bold;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    margin-left: 8px;
+}
+
+.btn-ghost:hover {
+    background-color: #2c3342;
+    color: #ffffff;
+}
+
+.btn-danger {
+    height: 34px;
+    padding-left: 12px;
+    padding-right: 12px;
+    border-radius: 9px;
+    background-color: #361b20;
+    border: 1px #a63442;
+    color: #ffadb6;
+    font-size: 12px;
+    font-weight: bold;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    margin-left: 8px;
+}
+
+/* Side Cards */
+.panel-card {
+    background-color: #191d25;
+    border: 1px #272d3a;
+    border-radius: 14px;
+    padding: 15px;
+    margin-bottom: 14px;
+}
+
+.panel-label {
+    font-size: 11px;
+    font-weight: bold;
+    color: #8b95a8;
+    letter-spacing: 0.7px;
+    margin-bottom: 10px;
+}
+
+.account-box {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    background-color: #13161d;
+    border: 1px #272d3a;
+    border-radius: 11px;
+    padding: 10px;
+    margin-bottom: 10px;
+}
+
+.account-head {
+    width: 36px;
+    height: 36px;
+    border-radius: 8px;
+    margin-right: 10px;
+    border: 1px #ff9d4280;
+}
+
+.studio-promo {
+    border-radius: 12px;
+    padding: 12px 13px;
+    margin-bottom: 10px;
+    border: 1px #2d3444;
+    background-color: #161a22;
+    cursor: pointer;
+}
+
+.studio-promo:hover {
+    border: 1px #ff913880;
+}
+
+.promo-tag {
+    display: inline-block;
+    padding: 2px 7px;
+    border-radius: 6px;
+    background-color: #ff8c3229;
+    color: #ffbe75;
+    font-size: 10px;
+    font-weight: bold;
+    margin-bottom: 5px;
+}
+
+.promo-title {
+    font-size: 13px;
+    font-weight: bold;
+    color: #fff6e8;
+}
+
+.promo-desc {
+    font-size: 12px;
+    color: #95a0b3;
+    margin-top: 3px;
+}
+
+/* Forms & Inputs */
+.field-label {
+    font-size: 12px;
+    color: #b7c0d0;
+    margin-bottom: 6px;
+    margin-top: 10px;
+    display: block;
+}
+
+.text-input {
+    display: inline-block;
+    width: 100%;
+    height: 36px;
+    padding: 7px 11px;
+    border-radius: 9px;
+    background-color: #101318;
+    border: 1px #2e3646;
+    color: #f4eee4;
+    font-size: 13px;
+}
+
+.text-input:focus {
+    border: 1px #ff9338;
+}
+
+select {
+    width: 100%;
+    height: 36px;
+    padding-left: 10px;
+    padding-right: 10px;
+    border-radius: 9px;
+    background-color: #101318;
+    border: 1px #2e3646;
+    color: #f4eee4;
+    font-size: 13px;
+}
+
+select selectbox {
+    background-color: #191d25;
+    border: 1px #394254;
+    border-radius: 8px;
+    max-height: 220px;
+    overflow-y: auto;
+}
+
+select selectbox option {
+    padding: 6px 10px;
+    color: #e6ecf5;
+}
+
+select selectbox option:hover {
+    background-color: #283040;
+}
+
+/* Console Output */
+.console-box {
+    background-color: #0d0f14;
+    border: 1px #242a36;
+    border-radius: 12px;
+    padding: 12px 14px;
+    height: 540px;
+    overflow-y: auto;
+    font-family: "Cascadia Mono", Consolas, monospace;
+    font-size: 12px;
+    color: #c5d0e0;
+}
+
+.log-line {
+    margin-bottom: 3px;
+}
+
+/* Modal Backdrop & Card */
+.modal-backdrop {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background-color: #090b0ecc;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 50;
+}
+
+.modal-card {
+    width: 470px;
+    background-color: #191d25;
+    border: 1px #333b4d;
+    border-radius: 16px;
+    padding: 20px 22px;
+    box-shadow: 0px 18px 42px 0px #000000b0;
+}
+
+.modal-title {
+    font-size: 17px;
+    font-weight: bold;
+    color: #fff6e8;
+    margin-bottom: 6px;
+}
+
+.modal-sub {
+    font-size: 12px;
+    color: #9aa4b8;
+    margin-bottom: 14px;
+}
+
+.device-code-box {
+    background-color: #101318;
+    border: 1px #ff963888;
+    border-radius: 11px;
+    padding: 14px;
+    text-align: center;
+    margin-top: 10px;
+    margin-bottom: 10px;
+}
+
+.device-code-text {
+    font-family: "Cascadia Mono", Consolas, monospace;
+    font-size: 24px;
+    font-weight: bold;
+    letter-spacing: 4px;
+    color: #ffd38c;
+}
+
+.row-between {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+}
+
+.row-end {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: flex-end;
+    margin-top: 16px;
+}
+
+.ram-row {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    margin-top: 6px;
+}
+
+.ram-readout {
+    min-width: 96px;
+    text-align: center;
+    font-weight: bold;
+    color: #ffcf8c;
+    font-size: 14px;
+}
+
+.roadmap-hero {
+    border-radius: 16px;
+    padding: 28px;
+    decorator: linear-gradient(135deg, #212633 0%, #171a22 100%) border-box;
+    border: 1px #323a4d;
+}
+
+.roadmap-title {
+    font-size: 22px;
+    font-weight: bold;
+    color: #fff6e8;
+    margin-bottom: 8px;
+}
+
+.roadmap-body {
+    font-size: 14px;
+    color: #aeb8ca;
+    margin-bottom: 14px;
+}
+
+.notice-ok {
+    color: #72f0a0;
+    font-size: 12px;
+    margin-top: 8px;
+}
+
+.muted {
+    color: #8c96a9;
+    font-size: 12px;
+}

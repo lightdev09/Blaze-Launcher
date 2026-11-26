@@ -1,0 +1,404 @@
+#include "core/http_client.h"
+#include "core/paths.h"
+
+#include <array>
+#include <cstdio>
+#include <fstream>
+#include <iomanip>
+#include <sstream>
+#include <vector>
+
+#ifdef _WIN32
+#include <windows.h>
+#include <winhttp.h>
+#endif
+
+namespace blaze::http {
+
+namespace {
+
+#ifdef _WIN32
+struct WinHttpHandle {
+    HINTERNET h = nullptr;
+    WinHttpHandle() = default;
+    explicit WinHttpHandle(HINTERNET handle) : h(handle) {}
+    ~WinHttpHandle() {
+        if (h) WinHttpCloseHandle(h);
+    }
+    WinHttpHandle(const WinHttpHandle&) = delete;
+    WinHttpHandle& operator=(const WinHttpHandle&) = delete;
+    explicit operator bool() const { return h != nullptr; }
+};
+
+std::string LastWinError(const char* step) {
+    DWORD err = GetLastError();
+    std::ostringstream oss;
+    oss << step << " failed (WinHTTP error " << err << ")";
+    return oss.str();
+}
+
+struct ParsedUrl {
+    bool is_https = true;
+    std::wstring host;
+    INTERNET_PORT port = INTERNET_DEFAULT_HTTPS_PORT;
+    std::wstring path_and_query;
+};
+
+bool CrackUrl(const std::string& url, ParsedUrl& out, std::string& err) {
+    std::wstring wurl = paths::Utf8ToWide(url);
+    URL_COMPONENTS uc{};
+    uc.dwStructSize = sizeof(uc);
+
+    std::vector<wchar_t> host_buf(512, L'\0');
+    std::vector<wchar_t> path_buf(4096, L'\0');
+    std::vector<wchar_t> extra_buf(4096, L'\0');
+
+    uc.lpszHostName = host_buf.data();
+    uc.dwHostNameLength = static_cast<DWORD>(host_buf.size());
+    uc.lpszUrlPath = path_buf.data();
+    uc.dwUrlPathLength = static_cast<DWORD>(path_buf.size());
+    uc.lpszExtraInfo = extra_buf.data();
+    uc.dwExtraInfoLength = static_cast<DWORD>(extra_buf.size());
+
+    if (!WinHttpCrackUrl(wurl.c_str(), static_cast<DWORD>(wurl.size()), 0, &uc)) {
+        err = LastWinError("WinHttpCrackUrl");
+        return false;
+    }
+
+    out.is_https = (uc.nScheme == INTERNET_SCHEME_HTTPS);
+    out.host.assign(uc.lpszHostName, uc.dwHostNameLength);
+    out.port = uc.nPort;
+    out.path_and_query.assign(uc.lpszUrlPath, uc.dwUrlPathLength);
+    if (uc.dwExtraInfoLength > 0) {
+        out.path_and_query.append(uc.lpszExtraInfo, uc.dwExtraInfoLength);
+    }
+    if (out.path_and_query.empty()) {
+        out.path_and_query = L"/";
+    }
+    return true;
+}
+
+HINTERNET SharedSession() {
+    static WinHttpHandle session = []() {
+#ifdef WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY
+        DWORD access_type = WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY;
+#else
+        DWORD access_type = WINHTTP_ACCESS_TYPE_DEFAULT_PROXY;
+#endif
+        HINTERNET h = WinHttpOpen(L"BlazeLauncher/0.1 (Windows NT)",
+                                  access_type,
+                                  WINHTTP_NO_PROXY_NAME,
+                                  WINHTTP_NO_PROXY_BYPASS,
+                                  0);
+        if (h) {
+            WinHttpSetTimeouts(h, 15000, 15000, 30000, 60000);
+            DWORD redirect_policy = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
+            WinHttpSetOption(h, WINHTTP_OPTION_REDIRECT_POLICY, &redirect_policy, sizeof(redirect_policy));
+        }
+        return WinHttpHandle(h);
+    }();
+    return session.h;
+}
+
+Response PerformRequest(const std::wstring& method,
+                        const std::string& url,
+                        const std::string& body,
+                        const std::map<std::string, std::string>& headers) {
+    Response resp;
+    HINTERNET session = SharedSession();
+    if (!session) {
+        resp.error = "Failed to initialize WinHTTP session";
+        return resp;
+    }
+
+    ParsedUrl parsed;
+    if (!CrackUrl(url, parsed, resp.error)) {
+        return resp;
+    }
+
+    WinHttpHandle conn(WinHttpConnect(session, parsed.host.c_str(), parsed.port, 0));
+    if (!conn) {
+        resp.error = LastWinError("WinHttpConnect");
+        return resp;
+    }
+
+    DWORD flags = parsed.is_https ? WINHTTP_FLAG_SECURE : 0;
+    WinHttpHandle req(WinHttpOpenRequest(conn.h,
+                                         method.c_str(),
+                                         parsed.path_and_query.c_str(),
+                                         nullptr,
+                                         WINHTTP_NO_REFERER,
+                                         WINHTTP_DEFAULT_ACCEPT_TYPES,
+                                         flags));
+    if (!req) {
+        resp.error = LastWinError("WinHttpOpenRequest");
+        return resp;
+    }
+
+    std::wstring header_block;
+    for (const auto& [k, v] : headers) {
+        header_block += paths::Utf8ToWide(k + ": " + v + "\r\n");
+    }
+
+    BOOL sent = WinHttpSendRequest(
+        req.h,
+        header_block.empty() ? WINHTTP_NO_ADDITIONAL_HEADERS : header_block.c_str(),
+        header_block.empty() ? 0 : static_cast<DWORD>(header_block.size()),
+        body.empty() ? WINHTTP_NO_REQUEST_DATA : const_cast<char*>(body.data()),
+        static_cast<DWORD>(body.size()),
+        static_cast<DWORD>(body.size()),
+        0);
+
+    if (!sent) {
+        resp.error = LastWinError("WinHttpSendRequest");
+        return resp;
+    }
+
+    if (!WinHttpReceiveResponse(req.h, nullptr)) {
+        resp.error = LastWinError("WinHttpReceiveResponse");
+        return resp;
+    }
+
+    DWORD status_code = 0;
+    DWORD status_size = sizeof(status_code);
+    WinHttpQueryHeaders(req.h,
+                        WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                        WINHTTP_HEADER_NAME_BY_INDEX,
+                        &status_code,
+                        &status_size,
+                        WINHTTP_NO_HEADER_INDEX);
+    resp.status_code = static_cast<int>(status_code);
+
+    std::array<char, 16384> buf{};
+    for (;;) {
+        DWORD avail = 0;
+        if (!WinHttpQueryDataAvailable(req.h, &avail)) {
+            resp.error = LastWinError("WinHttpQueryDataAvailable");
+            return resp;
+        }
+        if (avail == 0) break;
+        while (avail > 0) {
+            DWORD to_read = (avail < buf.size()) ? avail : static_cast<DWORD>(buf.size());
+            DWORD read = 0;
+            if (!WinHttpReadData(req.h, buf.data(), to_read, &read)) {
+                resp.error = LastWinError("WinHttpReadData");
+                return resp;
+            }
+            if (read == 0) break;
+            resp.body.append(buf.data(), read);
+            avail -= read;
+        }
+    }
+
+    return resp;
+}
+#endif
+
+} // namespace
+
+std::string Client::UrlEncode(const std::string& value) {
+    std::ostringstream escaped;
+    escaped.fill('0');
+    escaped << std::hex << std::uppercase;
+    for (unsigned char c : value) {
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+            (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~') {
+            escaped << static_cast<char>(c);
+        } else {
+            escaped << '%' << std::setw(2) << static_cast<int>(c);
+        }
+    }
+    return escaped.str();
+}
+
+Response Client::Get(const std::string& url, const std::map<std::string, std::string>& headers) {
+#ifdef _WIN32
+    return PerformRequest(L"GET", url, {}, headers);
+#else
+    Response r;
+    r.error = "HTTP client not implemented on this platform yet";
+    return r;
+#endif
+}
+
+Response Client::PostJson(const std::string& url,
+                          const std::string& json_body,
+                          const std::map<std::string, std::string>& headers) {
+    auto all_headers = headers;
+    all_headers["Content-Type"] = "application/json";
+    all_headers["Accept"] = "application/json";
+#ifdef _WIN32
+    return PerformRequest(L"POST", url, json_body, all_headers);
+#else
+    Response r;
+    r.error = "HTTP client not implemented on this platform yet";
+    return r;
+#endif
+}
+
+Response Client::PostForm(const std::string& url,
+                          const std::map<std::string, std::string>& form_fields,
+                          const std::map<std::string, std::string>& headers) {
+    std::string body;
+    bool first = true;
+    for (const auto& [k, v] : form_fields) {
+        if (!first) body.push_back('&');
+        first = false;
+        body += UrlEncode(k) + "=" + UrlEncode(v);
+    }
+    auto all_headers = headers;
+    all_headers["Content-Type"] = "application/x-www-form-urlencoded";
+    all_headers["Accept"] = "application/json";
+#ifdef _WIN32
+    return PerformRequest(L"POST", url, body, all_headers);
+#else
+    Response r;
+    r.error = "HTTP client not implemented on this platform yet";
+    return r;
+#endif
+}
+
+bool Client::DownloadFile(const std::string& url,
+                          const std::filesystem::path& destination,
+                          std::string& out_error,
+                          ProgressCallback progress,
+                          const std::atomic<bool>* cancel_flag) {
+#ifdef _WIN32
+    HINTERNET session = SharedSession();
+    if (!session) {
+        out_error = "Failed to initialize WinHTTP session";
+        return false;
+    }
+
+    ParsedUrl parsed;
+    if (!CrackUrl(url, parsed, out_error)) {
+        return false;
+    }
+
+    WinHttpHandle conn(WinHttpConnect(session, parsed.host.c_str(), parsed.port, 0));
+    if (!conn) {
+        out_error = LastWinError("WinHttpConnect");
+        return false;
+    }
+
+    DWORD flags = parsed.is_https ? WINHTTP_FLAG_SECURE : 0;
+    WinHttpHandle req(WinHttpOpenRequest(conn.h,
+                                         L"GET",
+                                         parsed.path_and_query.c_str(),
+                                         nullptr,
+                                         WINHTTP_NO_REFERER,
+                                         WINHTTP_DEFAULT_ACCEPT_TYPES,
+                                         flags));
+    if (!req) {
+        out_error = LastWinError("WinHttpOpenRequest");
+        return false;
+    }
+
+    if (!WinHttpSendRequest(req.h, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0)) {
+        out_error = LastWinError("WinHttpSendRequest");
+        return false;
+    }
+
+    if (!WinHttpReceiveResponse(req.h, nullptr)) {
+        out_error = LastWinError("WinHttpReceiveResponse");
+        return false;
+    }
+
+    DWORD status_code = 0;
+    DWORD status_size = sizeof(status_code);
+    WinHttpQueryHeaders(req.h,
+                        WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                        WINHTTP_HEADER_NAME_BY_INDEX,
+                        &status_code,
+                        &status_size,
+                        WINHTTP_NO_HEADER_INDEX);
+    if (status_code < 200 || status_code >= 300) {
+        out_error = "HTTP " + std::to_string(status_code) + " downloading " + url;
+        return false;
+    }
+
+    uint64_t total_bytes = 0;
+    wchar_t cl_buf[64]{};
+    DWORD cl_size = sizeof(cl_buf);
+    if (WinHttpQueryHeaders(req.h, WINHTTP_QUERY_CONTENT_LENGTH, WINHTTP_HEADER_NAME_BY_INDEX, cl_buf, &cl_size, WINHTTP_NO_HEADER_INDEX)) {
+        try {
+            total_bytes = std::stoull(paths::WideToUtf8(cl_buf));
+        } catch (...) {
+            total_bytes = 0;
+        }
+    }
+
+    std::error_code ec;
+    std::filesystem::create_directories(destination.parent_path(), ec);
+    auto temp_path = destination;
+    temp_path += ".part";
+
+    {
+        std::ofstream ofs(temp_path, std::ios::binary | std::ios::trunc);
+        if (!ofs) {
+            out_error = "Cannot open file for writing: " + destination.string();
+            return false;
+        }
+
+        std::array<char, 32768> buf{};
+        uint64_t downloaded = 0;
+        for (;;) {
+            if (cancel_flag && cancel_flag->load()) {
+                out_error = "Download cancelled";
+                ofs.close();
+                std::filesystem::remove(temp_path, ec);
+                return false;
+            }
+            DWORD avail = 0;
+            if (!WinHttpQueryDataAvailable(req.h, &avail)) {
+                out_error = LastWinError("WinHttpQueryDataAvailable");
+                ofs.close();
+                std::filesystem::remove(temp_path, ec);
+                return false;
+            }
+            if (avail == 0) break;
+            while (avail > 0) {
+                if (cancel_flag && cancel_flag->load()) {
+                    out_error = "Download cancelled";
+                    ofs.close();
+                    std::filesystem::remove(temp_path, ec);
+                    return false;
+                }
+                DWORD to_read = (avail < buf.size()) ? avail : static_cast<DWORD>(buf.size());
+                DWORD read = 0;
+                if (!WinHttpReadData(req.h, buf.data(), to_read, &read)) {
+                    out_error = LastWinError("WinHttpReadData");
+                    ofs.close();
+                    std::filesystem::remove(temp_path, ec);
+                    return false;
+                }
+                if (read == 0) break;
+                ofs.write(buf.data(), static_cast<std::streamsize>(read));
+                if (!ofs) {
+                    out_error = "Disk write error: " + destination.string();
+                    ofs.close();
+                    std::filesystem::remove(temp_path, ec);
+                    return false;
+                }
+                downloaded += read;
+                avail -= read;
+                if (progress) progress(downloaded, total_bytes);
+            }
+        }
+    }
+
+    std::filesystem::remove(destination, ec);
+    std::filesystem::rename(temp_path, destination, ec);
+    if (ec) {
+        out_error = "Failed to finalize downloaded file: " + ec.message();
+        std::filesystem::remove(temp_path, ec);
+        return false;
+    }
+    return true;
+#else
+    out_error = "DownloadFile not implemented on this platform yet";
+    return false;
+#endif
+}
+
+} // namespace blaze::http

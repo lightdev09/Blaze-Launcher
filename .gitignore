@@ -1,0 +1,9 @@
+build/
+out/
+.cache/
+blaze_data/
+*.user
+*.suo
+.vscode/
+.idea/
+CMakeUserPresets.json

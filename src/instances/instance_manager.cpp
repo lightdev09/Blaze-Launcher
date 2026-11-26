@@ -1,0 +1,354 @@
+#include "instances/instance_manager.h"
+#include "core/paths.h"
+
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <cctype>
+#include <chrono>
+#include <ctime>
+#include <fstream>
+#include <iomanip>
+#include <map>
+#include <set>
+#include <sstream>
+
+namespace blaze::instances {
+
+namespace {
+
+using json = nlohmann::json;
+
+std::string MakeSlugId(const std::string& name) {
+    std::string slug;
+    for (unsigned char c : name) {
+        if (std::isalnum(c)) {
+            slug.push_back(static_cast<char>(std::tolower(c)));
+        } else if (c == ' ' || c == '-' || c == '_') {
+            if (!slug.empty() && slug.back() != '-') slug.push_back('-');
+        }
+    }
+    while (!slug.empty() && slug.back() == '-') slug.pop_back();
+    if (slug.empty()) slug = "instance";
+    return slug;
+}
+
+std::string FormatTodayLabel() {
+    auto now = std::chrono::system_clock::now();
+    std::time_t tt = std::chrono::system_clock::to_time_t(now);
+    std::tm tm_buf{};
+#ifdef _WIN32
+    localtime_s(&tm_buf, &tt);
+#else
+    localtime_r(&tt, &tm_buf);
+#endif
+    std::ostringstream oss;
+    oss << std::put_time(&tm_buf, "%Y-%m-%d %H:%M");
+    return oss.str();
+}
+
+std::string ReplaceVars(std::string input, const std::map<std::string, std::string>& vars) {
+    for (const auto& [key, value] : vars) {
+        std::string token = "${" + key + "}";
+        size_t pos = 0;
+        while ((pos = input.find(token, pos)) != std::string::npos) {
+            input.replace(pos, token.size(), value);
+            pos += value.size();
+        }
+    }
+    return input;
+}
+
+std::string MakeBadge(const std::string& name) {
+    std::string out;
+    bool take = true;
+    for (unsigned char c : name) {
+        if (std::isalnum(c) && take) {
+            out.push_back(static_cast<char>(std::toupper(c)));
+            take = false;
+            if (out.size() >= 2) break;
+        } else if (c == ' ' || c == '-' || c == '_') {
+            take = true;
+        }
+    }
+    if (out.empty()) out = "BL";
+    return out;
+}
+
+} // namespace
+
+void InstanceManager::Load() {
+    paths::EnsureBaseDirs();
+
+    // Load config.json
+    if (std::ifstream ifs(paths::ConfigFile()); ifs) {
+        try {
+            json cj;
+            ifs >> cj;
+            config_.ms_client_id = cj.value("ms_client_id", "");
+            config_.default_ram_mb = std::clamp(cj.value("default_ram_mb", 4096), 1024, 32768);
+            config_.custom_java_path = cj.value("custom_java_path", "");
+            config_.show_snapshots = cj.value("show_snapshots", false);
+        } catch (...) {}
+    }
+
+    // Load instances.json
+    instances_.clear();
+    selected_id_.clear();
+    if (std::ifstream ifs(paths::InstancesFile()); ifs) {
+        try {
+            json ij;
+            ifs >> ij;
+            selected_id_ = ij.value("selected_id", "");
+            if (ij.contains("instances") && ij["instances"].is_array()) {
+                for (const auto& it : ij["instances"]) {
+                    Instance inst;
+                    inst.id = it.value("id", "");
+                    inst.name = it.value("name", "Untitled");
+                    inst.mc_version = it.value("mc_version", "1.21.4");
+                    inst.loader = it.value("loader", "Vanilla");
+                    inst.ram_mb = std::clamp(it.value("ram_mb", config_.default_ram_mb), 1024, 32768);
+                    inst.extra_jvm_args = it.value("extra_jvm_args", "");
+                    inst.last_played = it.value("last_played", "Never played");
+                    inst.badge = it.value("badge", MakeBadge(inst.name));
+                    if (!inst.id.empty()) {
+                        instances_.push_back(std::move(inst));
+                    }
+                }
+            }
+            if (selected_id_.empty() && !instances_.empty()) {
+                selected_id_ = instances_.front().id;
+            }
+        } catch (...) {
+            instances_.clear();
+        }
+    }
+}
+
+void InstanceManager::SaveConfig() const {
+    paths::EnsureBaseDirs();
+    json cj = {
+        {"ms_client_id", config_.ms_client_id},
+        {"default_ram_mb", config_.default_ram_mb},
+        {"custom_java_path", config_.custom_java_path},
+        {"show_snapshots", config_.show_snapshots}
+    };
+    std::ofstream ofs(paths::ConfigFile(), std::ios::trunc);
+    if (ofs) ofs << cj.dump(2);
+}
+
+void InstanceManager::Save() const {
+    SaveConfig();
+    json arr = json::array();
+    for (const auto& inst : instances_) {
+        arr.push_back({
+            {"id", inst.id},
+            {"name", inst.name},
+            {"mc_version", inst.mc_version},
+            {"loader", inst.loader},
+            {"ram_mb", inst.ram_mb},
+            {"extra_jvm_args", inst.extra_jvm_args},
+            {"last_played", inst.last_played},
+            {"badge", inst.badge}
+        });
+    }
+    json root = {
+        {"selected_id", selected_id_},
+        {"instances", arr}
+    };
+    std::ofstream ofs(paths::InstancesFile(), std::ios::trunc);
+    if (ofs) ofs << root.dump(2);
+}
+
+void InstanceManager::SetSelectedInstanceId(const std::string& id) {
+    if (!FindById(id)) return;
+    selected_id_ = id;
+    Save();
+}
+
+Instance* InstanceManager::SelectedInstance() {
+    if (auto* inst = FindById(selected_id_)) return inst;
+    return instances_.empty() ? nullptr : &instances_.front();
+}
+
+const Instance* InstanceManager::SelectedInstance() const {
+    for (const auto& inst : instances_) {
+        if (inst.id == selected_id_) return &inst;
+    }
+    return instances_.empty() ? nullptr : &instances_.front();
+}
+
+Instance* InstanceManager::FindById(const std::string& id) {
+    for (auto& inst : instances_) {
+        if (inst.id == id) return &inst;
+    }
+    return nullptr;
+}
+
+Instance& InstanceManager::CreateInstance(const std::string& name, const std::string& mc_version, int ram_mb) {
+    std::string base = MakeSlugId(name);
+    std::string id = base;
+    int suffix = 2;
+    while (FindById(id) != nullptr) {
+        id = base + "-" + std::to_string(suffix++);
+    }
+
+    Instance inst;
+    inst.id = id;
+    inst.name = name.empty() ? ("Minecraft " + mc_version) : name;
+    inst.mc_version = mc_version;
+    inst.loader = "Vanilla";
+    inst.ram_mb = std::clamp(ram_mb, 1024, 32768);
+    inst.last_played = "Ready to play";
+    inst.badge = MakeBadge(inst.name);
+
+    std::error_code ec;
+    std::filesystem::create_directories(InstanceGameDir(inst), ec);
+
+    instances_.push_back(std::move(inst));
+    selected_id_ = instances_.back().id;
+    Save();
+    return instances_.back();
+}
+
+bool InstanceManager::DeleteInstance(const std::string& id) {
+    auto it = std::find_if(instances_.begin(), instances_.end(), [&](const Instance& i) { return i.id == id; });
+    if (it == instances_.end()) return false;
+    instances_.erase(it);
+    if (selected_id_ == id) {
+        selected_id_ = instances_.empty() ? "" : instances_.front().id;
+    }
+    Save();
+    return true;
+}
+
+void InstanceManager::EnsureDefaultInstance(const std::string& latest_release_version) {
+    if (!instances_.empty()) return;
+    std::string ver = latest_release_version.empty() ? "1.21.4" : latest_release_version;
+    CreateInstance("Survival Vanilla", ver, config_.default_ram_mb);
+}
+
+void InstanceManager::TouchLastPlayed(const std::string& id) {
+    if (auto* inst = FindById(id)) {
+        inst->last_played = FormatTodayLabel();
+        Save();
+    }
+}
+
+std::filesystem::path InstanceManager::InstanceGameDir(const Instance& inst) const {
+    return paths::InstancesDir() / inst.id / ".minecraft";
+}
+
+bool InstanceManager::BuildLaunchCommand(const Instance& inst,
+                                         const mojang::VersionDetails& details,
+                                         const auth::Account& account,
+                                         const std::vector<mojang::JavaRuntime>& runtimes,
+                                         LaunchCommand& out_cmd,
+                                         std::string& out_error) const {
+    auto selected_java = mojang::JavaFinder::SelectBest(runtimes, details.java_major_version, config_.custom_java_path);
+    if (!selected_java) {
+        out_error = "No Java installation found. Install Java " + std::to_string(details.java_major_version) + " or set a custom Java path in Settings.";
+        return false;
+    }
+
+    // Prefer java.exe over javaw.exe so ProcessRunner (CREATE_NO_WINDOW) captures live stdout/stderr logs
+    std::filesystem::path java_exe = selected_java->executable;
+    std::error_code ec;
+    if (java_exe.filename() == "javaw.exe") {
+        auto console_java = java_exe.parent_path() / "java.exe";
+        if (std::filesystem::exists(console_java, ec)) {
+            java_exe = console_java;
+        }
+    }
+
+    auto game_dir = InstanceGameDir(inst);
+    std::filesystem::create_directories(game_dir, ec);
+    auto natives_dir = paths::VersionsDir() / details.id / "natives";
+    std::filesystem::create_directories(natives_dir, ec);
+
+    // Build classpath (libraries + client JAR, deduplicated)
+#ifdef _WIN32
+    const std::string cp_sep = ";";
+#else
+    const std::string cp_sep = ":";
+#endif
+    std::string classpath;
+    std::set<std::string> seen_cp;
+    auto add_cp = [&](const std::filesystem::path& p) {
+        std::string s = p.string();
+        if (seen_cp.insert(s).second) {
+            if (!classpath.empty()) classpath += cp_sep;
+            classpath += s;
+        }
+    };
+    for (const auto& lib : details.libraries) {
+        if (std::filesystem::exists(lib.path, ec)) {
+            add_cp(lib.path);
+        }
+    }
+    add_cp(details.client_jar.path);
+
+    std::map<std::string, std::string> vars = {
+        {"natives_directory", natives_dir.string()},
+        {"launcher_name", "BlazeLauncher"},
+        {"launcher_version", BLAZE_VERSION_STRING},
+        {"classpath", classpath},
+        {"classpath_separator", cp_sep},
+        {"library_directory", paths::LibrariesDir().string()},
+        {"auth_player_name", account.username},
+        {"version_name", details.id},
+        {"game_directory", game_dir.string()},
+        {"assets_root", paths::AssetsDir().string()},
+        {"game_assets", (paths::AssetsDir() / "virtual" / "legacy").string()},
+        {"assets_index_name", details.asset_index_id},
+        {"auth_uuid", account.uuid},
+        {"auth_access_token", account.mc_access_token.empty() ? "0" : account.mc_access_token},
+        {"clientid", config_.ms_client_id.empty() ? "0" : config_.ms_client_id},
+        {"auth_xuid", account.xuid.empty() ? "0" : account.xuid},
+        {"user_type", account.is_microsoft ? "msa" : "legacy"},
+        {"version_type", "Blaze " + details.type},
+        {"user_properties", "{}"}
+    };
+
+    out_cmd = LaunchCommand{};
+    out_cmd.java_exe = java_exe;
+    out_cmd.game_dir = game_dir;
+
+    // Memory & modern GC defaults
+    int xms = std::min(inst.ram_mb, 512);
+    out_cmd.args.push_back("-Xms" + std::to_string(xms) + "M");
+    out_cmd.args.push_back("-Xmx" + std::to_string(inst.ram_mb) + "M");
+    out_cmd.args.push_back("-XX:+UseG1GC");
+
+    // Optional custom user JVM flags
+    if (!inst.extra_jvm_args.empty()) {
+        std::stringstream ss(inst.extra_jvm_args);
+        std::string tok;
+        while (ss >> tok) out_cmd.args.push_back(tok);
+    }
+
+    // Mojang JVM args
+    bool has_cp = false;
+    for (const auto& arg : details.jvm_args) {
+        std::string resolved = ReplaceVars(arg, vars);
+        if (resolved == "-cp" || resolved == "-classpath") has_cp = true;
+        out_cmd.args.push_back(std::move(resolved));
+    }
+    if (!has_cp) {
+        out_cmd.args.push_back("-Djava.library.path=" + natives_dir.string());
+        out_cmd.args.push_back("-cp");
+        out_cmd.args.push_back(classpath);
+    }
+
+    // Main class
+    out_cmd.args.push_back(details.main_class);
+
+    // Game args
+    for (const auto& arg : details.game_args) {
+        out_cmd.args.push_back(ReplaceVars(arg, vars));
+    }
+
+    return true;
+}
+
+} // namespace blaze::instances
