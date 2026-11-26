@@ -32,12 +32,21 @@ class BlazeBackend : public QObject {
     Q_PROPERTY(QString selectedVersion READ selectedVersion NOTIFY stateChanged)
     Q_PROPERTY(QString selectedLoader READ selectedLoader NOTIFY stateChanged)
     Q_PROPERTY(int selectedRamMb READ selectedRamMb NOTIFY stateChanged)
+    Q_PROPERTY(QString selectedPlayTime READ selectedPlayTime NOTIFY stateChanged)
     Q_PROPERTY(QString selectedLastPlayed READ selectedLastPlayed NOTIFY stateChanged)
     Q_PROPERTY(QString selectedGameDir READ selectedGameDir NOTIFY stateChanged)
+    Q_PROPERTY(QString selectedIconUrl READ selectedIconUrl NOTIFY stateChanged)
+    Q_PROPERTY(QString selectedBannerUrl READ selectedBannerUrl NOTIFY stateChanged)
     Q_PROPERTY(QVariantMap selectedInstanceConfig READ selectedInstanceConfig NOTIFY stateChanged)
     Q_PROPERTY(QVariantList instanceMods READ instanceMods NOTIFY contentChanged)
     Q_PROPERTY(QVariantList instanceResourcePacks READ instanceResourcePacks NOTIFY contentChanged)
     Q_PROPERTY(QVariantList instanceShaderPacks READ instanceShaderPacks NOTIFY contentChanged)
+    Q_PROPERTY(QString currentFilesSubpath READ currentFilesSubpath NOTIFY filesChanged)
+    Q_PROPERTY(QVariantList instanceFiles READ instanceFiles NOTIFY filesChanged)
+    Q_PROPERTY(QStringList instanceLogFiles READ instanceLogFiles NOTIFY instanceLogsChanged)
+    Q_PROPERTY(QString selectedInstanceLogFile READ selectedInstanceLogFile NOTIFY instanceLogsChanged)
+    Q_PROPERTY(QStringList instanceLogLines READ instanceLogLines NOTIFY instanceLogsChanged)
+    Q_PROPERTY(QVariantList modpackVersions READ modpackVersions NOTIFY modpackVersionsChanged)
     Q_PROPERTY(QString pixelFontFamily READ pixelFontFamily CONSTANT)
     Q_PROPERTY(QString monoFontFamily READ monoFontFamily CONSTANT)
 
@@ -108,12 +117,21 @@ public:
     QString selectedVersion() const;
     QString selectedLoader() const;
     int selectedRamMb() const;
+    QString selectedPlayTime() const;
     QString selectedLastPlayed() const;
     QString selectedGameDir() const;
+    QString selectedIconUrl() const;
+    QString selectedBannerUrl() const;
     QVariantMap selectedInstanceConfig() const;
     QVariantList instanceMods() const;
     QVariantList instanceResourcePacks() const;
     QVariantList instanceShaderPacks() const;
+    QString currentFilesSubpath() const { return current_files_subpath_; }
+    QVariantList instanceFiles() const;
+    QStringList instanceLogFiles() const { return instance_log_files_; }
+    QString selectedInstanceLogFile() const { return selected_instance_log_file_; }
+    QStringList instanceLogLines() const { return instance_log_lines_; }
+    QVariantList modpackVersions() const { return modpack_versions_; }
     QString pixelFontFamily() const { return pixel_font_family_; }
     QString monoFontFamily() const { return mono_font_family_; }
 
@@ -199,7 +217,25 @@ public:
     Q_INVOKABLE void deleteContentItem(const QString& category, const QString& fileName);
     Q_INVOKABLE void importLocalContentFile(const QString& category, const QString& fileUrlOrPath);
     Q_INVOKABLE void saveInstanceSettings(const QVariantMap& cfg);
+    Q_INVOKABLE void setInstanceIcon(const QString& fileUrlOrPath);
+    Q_INVOKABLE void setInstanceBanner(const QString& fileUrlOrPath);
     Q_INVOKABLE void exportInstanceToFile(const QString& destFileUrlOrPath, bool includeSaves);
+    Q_INVOKABLE void fetchSelectedModpackVersions();
+    Q_INVOKABLE void reinstallOrSwitchModpack(const QString& targetVersionId);
+
+    Q_INVOKABLE void navigateFiles(const QString& relativeSubpath);
+    Q_INVOKABLE void navigateFilesUp();
+    Q_INVOKABLE void refreshInstanceFiles();
+    Q_INVOKABLE void createInstanceFolder(const QString& folderName);
+    Q_INVOKABLE void renameInstancePath(const QString& oldName, const QString& newName);
+    Q_INVOKABLE void deleteInstancePath(const QString& name);
+    Q_INVOKABLE void importFileToCurrentDir(const QString& fileUrlOrPath);
+    Q_INVOKABLE void revealInstancePath(const QString& name);
+    Q_INVOKABLE QVariantMap readInstanceTextFile(const QString& relativePath);
+    Q_INVOKABLE bool saveInstanceTextFile(const QString& relativePath, const QString& content);
+
+    Q_INVOKABLE void refreshInstanceLogs();
+    Q_INVOKABLE void selectInstanceLogFile(const QString& relName);
 
     Q_INVOKABLE void searchMods(const QString& platform,
                                 const QString& query,
@@ -263,6 +299,9 @@ public:
 signals:
     void stateChanged();
     void contentChanged();
+    void filesChanged();
+    void instanceLogsChanged();
+    void modpackVersionsChanged();
     void worldsChanged();
     void authChanged();
     void skinsChanged();
@@ -278,6 +317,7 @@ private:
     void AppendLog(const std::string& line);
     void AppendServerLog(const std::string& line);
     void RefreshSkinPreview();
+    void LoadSelectedInstanceLogContent();
     void RefreshManifestAsync(bool force_online);
     void StartLaunchWorkflow(const std::string& instance_id,
                              const std::string& quick_play_world = "",
@@ -335,6 +375,11 @@ private:
     QString auth_error_;
 
     QString settings_notice_;
+    QString current_files_subpath_;
+    QStringList instance_log_files_;
+    QString selected_instance_log_file_;
+    QStringList instance_log_lines_;
+    QVariantList modpack_versions_;
     QVariantList mod_search_results_;
     bool mods_busy_ = false;
     QString mods_status_;

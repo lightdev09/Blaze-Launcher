@@ -78,10 +78,26 @@ Start-Process -FilePath ".\build\BlazeLauncher.exe" -ArgumentList @("--capture-u
 - **Native Windows WIC `.webp` Mod Icon Provider (`src/ui/mod_icon_provider.*`, `-lwindowscodecs`):**
   - Asynchronous disk-cached `QQuickAsyncImageProvider` (`image://modicon/<base64url>`) decoding PNG/JPG/GIF/SVG via `QImage` and `.webp` icons (`Sodium`, `Iris Shaders`, `Entity Culling`, `Cloth Config API`, etc.) natively via Windows Imaging Component (`IWICImagingFactory`).
 
+### [DONE] Phase H — Modrinth-Style Instance Workspace, 5-Section Settings Modal, Built-In Files/Logs Managers, Official MC Shortcut Icons & Optical Button Centering
+- **Skin Remove Fix & Streamlined Skin Studio (`qml/components/SkinsView.qml`, `src/ui/blaze_backend.cpp`):**
+  - Switched `SkinPortraitCard` hover detection from sibling `MouseArea` to non-exclusive Qt 6 `HoverHandler` so hovering the top-left `X` delete badge never steals hover or hides the button before click, enabled removing active saved skins (automatically resetting offline active skin to default `Steve`), and removed the duplicate `Add / Import` button below the 3D character.
+- **Optical & Geometric Centering Across All Controls (`assets/fonts/MinecraftOfficial.ttf`, `qml/components/TactileButton.qml`, `qml/Main.qml`):**
+  - Rebuilt `MinecraftOfficial.ttf` with symmetric `+64 UPM` left/right glyph bearings (`0px` horizontal bias) and `line_gap = 0`, centered `TactileButton` content directly inside the visible beveled button face (`verticalCenterOffset` tracking press state and lip depth) with `topPadding: 1` cap-height compensation, and aligned `20x20` navigation rail icons.
+- **Single Instance Logo Sidebar & Official Minecraft Desktop Shortcut `.ico` (`assets/icons/default_mc_icon.png`, `default_mc_icon.ico`, `src/core/shortcut.*`, `src/ui/blaze_backend.cpp`):**
+  - Removed the duplicate `All Instances` card grid from `HomeView`, upgraded the left sidebar dock to show per-instance logos (defaulting to Mojang's official isometric Grass Block icon), and updated Windows `.lnk` Desktop shortcuts (`IShellLinkW::SetIconLocation`) with a multi-size (`256/64/48/32/16`) PNG-in-ICO generator for custom instance icons or `default_mc_icon.ico`.
+- **Expanded Hero Banner & Playtime Tracking (`qml/components/HomeView.qml`, `src/instances/instance_manager.*`, `src/ui/blaze_backend.*`):**
+  - Expanded Hero Banner (`248px`) with custom banner support, crisp non-overlapping layout, `"READY TO PLAY"` pill removed, cumulative `play_time_seconds` tracked automatically on game exit and displayed (`0m played` / `Xh Ym played`) before `Last played`, and banner actions collapsed into `[ Settings ]` and `[ ... ]` quick menu.
+- **Modrinth-Style 5-Section Instance Settings Modal (`qml/components/InstanceDetailModal.qml`, `src/mods/mod_platform.*`):**
+  - Full left-nav modal (`General`, `Installation`, `Java & Memory`, `Window`, `Launch Hooks`) covering Name, custom Icon & Hero Banner picker/reset, Duplicate / Desktop Shortcut / Portable `.zip` Export / Delete, Loader + MC Version + Modpack Version switcher & Reinstall (`FetchModpackVersions` + `reinstallOrSwitchModpack`), RAM sliders, Java runtime + JVM arguments + JDWP, custom Window resolution (`--width`/`--height`/`--fullscreen`), and Pre/Wrapper/Post launch hooks.
+- **Workspace Sub-Tabs (`Mods`, `Resource Packs`, `Shaders`, `Files`, `Logs`) & Conditional Search (`qml/components/HomeView.qml`, `src/ui/blaze_backend.*`):**
+  - Removed `All Instances`, `Java & Settings`, and right-side `+ New Instance` buttons; added conditional search bar on `Mods` / `Resource Packs` / `Shaders` that hides automatically when 0 items are installed.
+  - Added built-in `.minecraft` **Files** manager (breadcrumb navigation, `New Folder`, `Import File`, `Delete`, `Explorer`, and inline text/config editor for `.txt`/`.json`/`.toml`/`.properties`/`.cfg`/`.yml`/`.log` with `weakly_canonical` sandbox bounds) and per-instance **Logs** viewer (`logs/*.log`, `miniz` `.log.gz` decompression, `crash-reports/*.txt`, line filter, copy, and live session log view).
+
 ---
 
 ## Source Tree Map (For Future Agents)
-- `assets/fonts/` — `MinecraftOfficial.ttf` (`Minecraft Seven` pixel font built from Mojang `ascii.png`), `JetBrainsMono-Medium.ttf`, `JetBrainsMono-Bold.ttf`.
+- `assets/fonts/` — `MinecraftOfficial.ttf` (`Minecraft Seven` symmetric pixel font built from Mojang `ascii.png`), `JetBrainsMono-Medium.ttf`, `JetBrainsMono-Bold.ttf`.
+- `assets/icons/` — `default_mc_icon.png` and multi-res `default_mc_icon.ico` (official Mojang Grass Block icon).
 - `assets/skins/` — Official Mojang 64x64 player skins (`steve`, `alex`, `ari`, `efe`, `kai`, `makena`, `noor`, `sunny`, `zuri`).
 - `src/core/` — `paths.*`, `crypto.*`, `http_client.*`, `zip_util.*`, `process.*`, `shortcut.*`.
 - `src/auth/` — `microsoft_auth.*`, `skin_cape_service.*`.

@@ -37,7 +37,7 @@ ApplicationWindow {
     }
 
     // =========================================================================
-    // Beveled Left Navigation Icon Rail Button
+    // Beveled Left Navigation Icon Rail Button (Dead-Center 20x20 Icons)
     // =========================================================================
     component RailNavButton: Item {
         id: rbtn
@@ -47,7 +47,7 @@ ApplicationWindow {
         readonly property bool selected: win.activeTab === tabId
 
         Layout.preferredWidth: 44
-        Layout.preferredHeight: 42
+        Layout.preferredHeight: 44
         Layout.alignment: Qt.AlignHCenter
 
         // Active Molten Blaze bar on left rail edge
@@ -65,6 +65,7 @@ ApplicationWindow {
             color: (rbtn.selected || rMouse.containsMouse) ? "#050608" : "transparent"
 
             Rectangle {
+                id: navFace
                 anchors.fill: parent
                 anchors.margins: 2
                 color: rbtn.selected
@@ -72,88 +73,89 @@ ApplicationWindow {
                        : (rMouse.containsMouse ? "#1B202C" : "transparent")
                 border.width: (rbtn.selected || rMouse.containsMouse) ? 1 : 0
                 border.color: rbtn.selected ? "#FF8A24" : "#343C50"
-            }
 
-            Canvas {
-                anchors.centerIn: parent
-                width: 20
-                height: 20
-                property color fg: rbtn.selected
-                                   ? "#FFA44F"
-                                   : (rMouse.containsMouse ? "#F4F5F8" : "#8A92A6")
-                onFgChanged: requestPaint()
-                onPaint: {
-                    var ctx = getContext("2d")
-                    ctx.clearRect(0, 0, width, height)
-                    ctx.strokeStyle = fg
-                    ctx.fillStyle = fg
-                    ctx.lineWidth = 1.8
-                    ctx.lineCap = "square"
-                    ctx.lineJoin = "miter"
+                Canvas {
+                    anchors.centerIn: parent
+                    width: 20
+                    height: 20
+                    property color fg: rbtn.selected
+                                       ? "#FFA44F"
+                                       : (rMouse.containsMouse ? "#F4F5F8" : "#8A92A6")
+                    onFgChanged: requestPaint()
+                    onPaint: {
+                        var ctx = getContext("2d")
+                        ctx.clearRect(0, 0, width, height)
+                        ctx.strokeStyle = fg
+                        ctx.fillStyle = fg
+                        ctx.lineWidth = 1.8
+                        ctx.lineCap = "square"
+                        ctx.lineJoin = "miter"
 
-                    if (rbtn.iconKind === "home") {
-                        ctx.beginPath()
-                        ctx.moveTo(5, 3.5)
-                        ctx.lineTo(16.5, 10)
-                        ctx.lineTo(5, 16.5)
-                        ctx.closePath()
-                        ctx.stroke()
-                    } else if (rbtn.iconKind === "mods") {
-                        ctx.strokeRect(3, 3, 14, 14)
-                        ctx.beginPath()
-                        ctx.moveTo(13, 7)
-                        ctx.lineTo(11, 11)
-                        ctx.lineTo(7, 13)
-                        ctx.lineTo(9, 9)
-                        ctx.closePath()
-                        ctx.stroke()
-                    } else if (rbtn.iconKind === "skins") {
-                        ctx.beginPath()
-                        ctx.moveTo(6.5, 3.5)
-                        ctx.lineTo(8.2, 5.2)
-                        ctx.lineTo(11.8, 5.2)
-                        ctx.lineTo(13.5, 3.5)
-                        ctx.lineTo(17.5, 6.2)
-                        ctx.lineTo(15.5, 9.5)
-                        ctx.lineTo(14, 8.5)
-                        ctx.lineTo(14, 16.5)
-                        ctx.lineTo(6, 16.5)
-                        ctx.lineTo(6, 8.5)
-                        ctx.lineTo(4.5, 9.5)
-                        ctx.lineTo(2.5, 6.2)
-                        ctx.closePath()
-                        ctx.stroke()
-                    } else if (rbtn.iconKind === "worlds") {
-                        ctx.strokeRect(3, 3, 14, 14)
-                        ctx.fillRect(3, 3, 14, 5)
-                        ctx.fillRect(6, 11, 4, 3)
-                    } else if (rbtn.iconKind === "servers") {
-                        ctx.strokeRect(3, 3.5, 14, 5.2)
-                        ctx.strokeRect(3, 11.3, 14, 5.2)
-                        ctx.fillRect(5.5, 5.4, 2, 1.5)
-                        ctx.fillRect(5.5, 13.2, 2, 1.5)
-                    } else if (rbtn.iconKind === "console") {
-                        ctx.strokeRect(2.5, 3.5, 15, 13)
-                        ctx.beginPath()
-                        ctx.moveTo(6, 8)
-                        ctx.lineTo(8.8, 10.2)
-                        ctx.lineTo(6, 12.5)
-                        ctx.moveTo(10.5, 12.5)
-                        ctx.lineTo(14, 12.5)
-                        ctx.stroke()
-                    } else if (rbtn.iconKind === "settings") {
-                        ctx.beginPath()
-                        ctx.moveTo(3, 6);  ctx.lineTo(17, 6)
-                        ctx.moveTo(3, 10); ctx.lineTo(17, 10)
-                        ctx.moveTo(3, 14); ctx.lineTo(17, 14)
-                        ctx.stroke()
-                        ctx.fillStyle = "#0B0D12"
-                        ctx.fillRect(10, 4, 4, 4)
-                        ctx.fillRect(5, 8, 4, 4)
-                        ctx.fillRect(11, 12, 4, 4)
-                        ctx.strokeRect(10, 4, 4, 4)
-                        ctx.strokeRect(5, 8, 4, 4)
-                        ctx.strokeRect(11, 12, 4, 4)
+                        if (rbtn.iconKind === "home") {
+                            // Optically centered Play triangle around (10, 10)
+                            ctx.beginPath()
+                            ctx.moveTo(6, 4)
+                            ctx.lineTo(16, 10)
+                            ctx.lineTo(6, 16)
+                            ctx.closePath()
+                            ctx.stroke()
+                        } else if (rbtn.iconKind === "mods") {
+                            ctx.strokeRect(3, 3, 14, 14)
+                            ctx.beginPath()
+                            ctx.moveTo(13, 7)
+                            ctx.lineTo(11, 11)
+                            ctx.lineTo(7, 13)
+                            ctx.lineTo(9, 9)
+                            ctx.closePath()
+                            ctx.stroke()
+                        } else if (rbtn.iconKind === "skins") {
+                            ctx.beginPath()
+                            ctx.moveTo(6.5, 4)
+                            ctx.lineTo(8.2, 5.5)
+                            ctx.lineTo(11.8, 5.5)
+                            ctx.lineTo(13.5, 4)
+                            ctx.lineTo(17, 6.5)
+                            ctx.lineTo(15.2, 9.5)
+                            ctx.lineTo(13.8, 8.6)
+                            ctx.lineTo(13.8, 16)
+                            ctx.lineTo(6.2, 16)
+                            ctx.lineTo(6.2, 8.6)
+                            ctx.lineTo(4.8, 9.5)
+                            ctx.lineTo(3, 6.5)
+                            ctx.closePath()
+                            ctx.stroke()
+                        } else if (rbtn.iconKind === "worlds") {
+                            ctx.strokeRect(3, 3, 14, 14)
+                            ctx.fillRect(3, 3, 14, 5)
+                            ctx.fillRect(6, 11, 4, 3)
+                        } else if (rbtn.iconKind === "servers") {
+                            ctx.strokeRect(3, 3.5, 14, 5)
+                            ctx.strokeRect(3, 11.5, 14, 5)
+                            ctx.fillRect(5.5, 5.2, 2, 1.6)
+                            ctx.fillRect(5.5, 13.2, 2, 1.6)
+                        } else if (rbtn.iconKind === "console") {
+                            ctx.strokeRect(3, 3.5, 14, 13)
+                            ctx.beginPath()
+                            ctx.moveTo(6, 7.8)
+                            ctx.lineTo(8.8, 10)
+                            ctx.lineTo(6, 12.2)
+                            ctx.moveTo(10.5, 12.2)
+                            ctx.lineTo(14, 12.2)
+                            ctx.stroke()
+                        } else if (rbtn.iconKind === "settings") {
+                            ctx.beginPath()
+                            ctx.moveTo(3, 6);  ctx.lineTo(17, 6)
+                            ctx.moveTo(3, 10); ctx.lineTo(17, 10)
+                            ctx.moveTo(3, 14); ctx.lineTo(17, 14)
+                            ctx.stroke()
+                            ctx.fillStyle = "#0B0D12"
+                            ctx.fillRect(10, 4, 4, 4)
+                            ctx.fillRect(5, 8, 4, 4)
+                            ctx.fillRect(11, 12, 4, 4)
+                            ctx.strokeRect(10, 4, 4, 4)
+                            ctx.strokeRect(5, 8, 4, 4)
+                            ctx.strokeRect(11, 12, 4, 4)
+                        }
                     }
                 }
             }
@@ -188,8 +190,8 @@ ApplicationWindow {
 
         Canvas {
             anchors.centerIn: parent
-            width: 11
-            height: 11
+            width: 12
+            height: 12
             property color fg: (wMouse.containsMouse && wbtn.kind === "close") ? "#FFFFFF" : "#9CA3B4"
             onFgChanged: requestPaint()
             onPaint: {
@@ -199,15 +201,15 @@ ApplicationWindow {
                 ctx.lineWidth = 1.5
                 if (wbtn.kind === "min") {
                     ctx.beginPath()
-                    ctx.moveTo(1.5, 6)
-                    ctx.lineTo(9.5, 6)
+                    ctx.moveTo(2, 6)
+                    ctx.lineTo(10, 6)
                     ctx.stroke()
                 } else if (wbtn.kind === "max") {
-                    ctx.strokeRect(1.5, 1.5, 8, 8)
+                    ctx.strokeRect(2, 2, 8, 8)
                 } else {
                     ctx.beginPath()
-                    ctx.moveTo(1.5, 1.5); ctx.lineTo(9.5, 9.5)
-                    ctx.moveTo(9.5, 1.5); ctx.lineTo(1.5, 9.5)
+                    ctx.moveTo(2, 2); ctx.lineTo(10, 10)
+                    ctx.moveTo(10, 2); ctx.lineTo(2, 10)
                     ctx.stroke()
                 }
             }
@@ -263,8 +265,15 @@ ApplicationWindow {
                         color: "#050608"
 
                         Rectangle {
-                            anchors.fill: parent
-                            anchors.margins: 2
+                            id: logoFace
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.top: parent.top
+                            anchors.bottom: parent.bottom
+                            anchors.leftMargin: 2
+                            anchors.rightMargin: 2
+                            anchors.topMargin: 2
+                            anchors.bottomMargin: 5
                             color: "#DF6214"
 
                             Rectangle {
@@ -274,13 +283,6 @@ ApplicationWindow {
                                 height: 2
                                 color: "#FFA860"
                             }
-                            Rectangle {
-                                anchors.left: parent.left
-                                anchors.right: parent.right
-                                anchors.bottom: parent.bottom
-                                height: 3
-                                color: "#7D3005"
-                            }
 
                             Canvas {
                                 anchors.centerIn: parent
@@ -289,7 +291,6 @@ ApplicationWindow {
                                 onPaint: {
                                     var ctx = getContext("2d")
                                     ctx.clearRect(0, 0, width, height)
-                                    // Crisp pixelated Blaze flame crown
                                     ctx.fillStyle = "#FFF7EB"
                                     ctx.fillRect(6, 1, 4, 3)
                                     ctx.fillRect(4, 4, 8, 4)
@@ -300,6 +301,15 @@ ApplicationWindow {
                                 }
                             }
                         }
+
+                        Rectangle {
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.bottom: parent.bottom
+                            anchors.margins: 2
+                            height: 3
+                            color: "#7D3005"
+                        }
                     }
 
                     Text {
@@ -308,6 +318,7 @@ ApplicationWindow {
                         font.family: blaze.pixelFontFamily
                         font.pixelSize: 16
                         font.hintingPreference: Font.PreferFullHinting
+                        topPadding: 1
                     }
                 }
 
@@ -319,6 +330,7 @@ ApplicationWindow {
                     font.family: blaze.pixelFontFamily
                     font.pixelSize: 10
                     font.hintingPreference: Font.PreferFullHinting
+                    topPadding: 1
                 }
 
                 // Draggable Window Space
@@ -364,6 +376,7 @@ ApplicationWindow {
                         Rectangle {
                             Layout.preferredWidth: 8
                             Layout.preferredHeight: 8
+                            Layout.alignment: Qt.AlignVCenter
                             color: (blaze.isRunning || blaze.serverRunning)
                                    ? "#2AE86E"
                                    : (blaze.isBusy ? "#FF9636" : "#5A6072")
@@ -385,11 +398,12 @@ ApplicationWindow {
                             font.weight: Font.Medium
                             elide: Text.ElideRight
                             Layout.fillWidth: true
+                            Layout.alignment: Qt.AlignVCenter
                         }
                     }
                 }
 
-                // Playing As Account Selector Box (OreUI Beveled)
+                // Playing As Account Selector Box
                 Rectangle {
                     Layout.preferredHeight: 38
                     Layout.preferredWidth: Math.min(244, Math.max(168, accContentRow.implicitWidth + 28))
@@ -413,6 +427,7 @@ ApplicationWindow {
                         Rectangle {
                             Layout.preferredWidth: 24
                             Layout.preferredHeight: 24
+                            Layout.alignment: Qt.AlignVCenter
                             color: "#050608"
                             clip: true
 
@@ -427,6 +442,7 @@ ApplicationWindow {
 
                         ColumnLayout {
                             Layout.fillWidth: true
+                            Layout.alignment: Qt.AlignVCenter
                             spacing: 1
 
                             Text {
@@ -435,6 +451,7 @@ ApplicationWindow {
                                 font.family: blaze.pixelFontFamily
                                 font.pixelSize: 11
                                 font.hintingPreference: Font.PreferFullHinting
+                                topPadding: 1
                                 elide: Text.ElideRight
                                 Layout.fillWidth: true
                             }
@@ -451,6 +468,7 @@ ApplicationWindow {
                         Canvas {
                             Layout.preferredWidth: 12
                             Layout.preferredHeight: 8
+                            Layout.alignment: Qt.AlignVCenter
                             onPaint: {
                                 var ctx = getContext("2d")
                                 ctx.clearRect(0, 0, width, height)
@@ -490,7 +508,7 @@ ApplicationWindow {
         }
 
         // =====================================================================
-        // 2. MAIN BODY: LEFT NAVIGATION + PINNED INSTANCES RAIL | STAGE
+        // 2. MAIN BODY: LEFT NAVIGATION + INSTANCE LOGOS SIDEBAR | STAGE
         // =====================================================================
         RowLayout {
             Layout.fillWidth: true
@@ -527,7 +545,7 @@ ApplicationWindow {
                     RailNavButton { tabId: "skins";   tipText: "Skin & Cape Selector";  iconKind: "skins" }
                     RailNavButton { tabId: "worlds";  tipText: "Singleplayer Worlds";   iconKind: "worlds" }
                     RailNavButton { tabId: "servers"; tipText: "Local Servers";         iconKind: "servers" }
-                    RailNavButton { tabId: "console"; tipText: "Game Console";          iconKind: "console" }
+                    RailNavButton { tabId: "console"; tipText: "Launcher Console";      iconKind: "console" }
 
                     Rectangle {
                         Layout.alignment: Qt.AlignHCenter
@@ -538,7 +556,7 @@ ApplicationWindow {
                         color: "#1E2330"
                     }
 
-                    // Pinned Quick-Instance Beveled Badges
+                    // Single Canonical Instance Sidebar (Displays Official MC Logo or Custom Instance Logo!)
                     ListView {
                         id: railInstances
                         Layout.preferredWidth: 66
@@ -550,36 +568,46 @@ ApplicationWindow {
                         delegate: Item {
                             id: railDel
                             width: 66
-                            height: 42
+                            height: 44
 
                             readonly property bool isSel: Boolean(modelData.selected) && win.activeTab === "home"
                             readonly property bool isRun: Boolean(modelData.running)
 
+                            // Left active indicator bar for selected instance
+                            Rectangle {
+                                visible: railDel.isSel
+                                x: 0
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 3
+                                height: 24
+                                color: "#FF8A24"
+                            }
+
                             Rectangle {
                                 anchors.centerIn: parent
-                                width: 40
-                                height: 40
+                                width: 42
+                                height: 42
                                 color: "#050608"
 
                                 Rectangle {
                                     anchors.fill: parent
                                     anchors.margins: 2
                                     color: railDel.isSel
-                                           ? "#2A1B10"
+                                           ? "#261910"
                                            : (instRailMouse.containsMouse ? "#1E2330" : "#151821")
                                     border.width: railDel.isSel ? 2 : 1
                                     border.color: railDel.isRun
                                                   ? "#2AE86E"
-                                                  : (railDel.isSel ? "#FF8A24" : "#292F40")
-                                }
+                                                  : (railDel.isSel ? "#FF8A24" : (instRailMouse.containsMouse ? "#3B4359" : "#292F40"))
 
-                                Text {
-                                    anchors.centerIn: parent
-                                    text: modelData.badge || "MC"
-                                    color: railDel.isSel ? "#FFB36B" : "#D5DAE6"
-                                    font.family: blaze.pixelFontFamily
-                                    font.pixelSize: 11
-                                    font.hintingPreference: Font.PreferFullHinting
+                                    Image {
+                                        anchors.centerIn: parent
+                                        width: 28
+                                        height: 28
+                                        source: modelData.iconUrl || "qrc:/qt/qml/BlazeLauncher/assets/icons/default_mc_icon.png"
+                                        fillMode: Image.PreserveAspectFit
+                                        smooth: true
+                                    }
                                 }
 
                                 Rectangle {
@@ -612,10 +640,10 @@ ApplicationWindow {
                         }
                     }
 
-                    // Quick [+] Create Instance Beveled Button
+                    // Quick [+] Create Instance Button (Dead-Center Symmetric Pixel Plus)
                     Item {
                         Layout.preferredWidth: 44
-                        Layout.preferredHeight: 42
+                        Layout.preferredHeight: 44
                         Layout.alignment: Qt.AlignHCenter
 
                         Rectangle {
@@ -629,12 +657,19 @@ ApplicationWindow {
                                 border.color: plusMouse.containsMouse ? "#FF8A24" : "#292F40"
                                 border.width: 1
 
-                                Text {
+                                Canvas {
                                     anchors.centerIn: parent
-                                    text: "+"
-                                    color: plusMouse.containsMouse ? "#FFA44F" : "#A6AEBF"
-                                    font.family: blaze.pixelFontFamily
-                                    font.pixelSize: 15
+                                    width: 16
+                                    height: 16
+                                    property color fg: plusMouse.containsMouse ? "#FFA44F" : "#A6AEBF"
+                                    onFgChanged: requestPaint()
+                                    onPaint: {
+                                        var ctx = getContext("2d")
+                                        ctx.clearRect(0, 0, width, height)
+                                        ctx.fillStyle = fg
+                                        ctx.fillRect(7, 2, 2, 12)
+                                        ctx.fillRect(2, 7, 12, 2)
+                                    }
                                 }
                             }
                         }
@@ -777,6 +812,8 @@ ApplicationWindow {
                         anchors.fill: parent
 
                         HomeView {
+                            id: homeView
+                            objectName: "homeView"
                             anchors.fill: parent
                             visible: win.activeTab === "home"
                             onRequestNewInstance: newInstanceModal.open()
@@ -788,7 +825,7 @@ ApplicationWindow {
                                 win.activeTab = "mods"
                                 modsHub.openWithType(projectType)
                             }
-                            onRequestAdvancedModal: function(sec) {
+                            onRequestInstanceSettings: function(sec) {
                                 instanceDetailModal.openSection(sec)
                             }
                         }
@@ -842,6 +879,7 @@ ApplicationWindow {
     NewInstanceModal { id: newInstanceModal }
     InstanceDetailModal {
         id: instanceDetailModal
+        objectName: "instanceDetailModal"
         onBrowseHubRequested: function(projectType) {
             win.activeTab = "mods"
             modsHub.openWithType(projectType)

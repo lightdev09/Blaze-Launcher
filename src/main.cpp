@@ -130,6 +130,46 @@ int main(int argc, char* argv[]) {
                 });
                 cursor_ms += 120;
             }
+
+            // Also capture built-in Files manager, Per-Instance Logs, and Instance Settings Modal!
+            const QString orig_sel = backend.selectedId();
+            QTimer::singleShot(cursor_ms, root_win, [root_win, &backend]() {
+                root_win->setProperty("activeTab", QStringLiteral("home"));
+                if (auto* hv = root_win->findChild<QObject*>(QStringLiteral("homeView"))) {
+                    backend.selectInstance(QStringLiteral("new-adventure"));
+                    hv->setProperty("activeSubTab", QStringLiteral("files"));
+                }
+            });
+            cursor_ms += 400;
+            QTimer::singleShot(cursor_ms, root_win, [root_win, capture_dir]() {
+                root_win->grabWindow().save(capture_dir + QStringLiteral("/home_files.png"), "PNG");
+            });
+            cursor_ms += 120;
+            QTimer::singleShot(cursor_ms, root_win, [root_win, &backend]() {
+                if (auto* hv = root_win->findChild<QObject*>(QStringLiteral("homeView"))) {
+                    backend.refreshInstanceLogs();
+                    hv->setProperty("activeSubTab", QStringLiteral("logs"));
+                }
+            });
+            cursor_ms += 400;
+            QTimer::singleShot(cursor_ms, root_win, [root_win, capture_dir]() {
+                root_win->grabWindow().save(capture_dir + QStringLiteral("/home_logs.png"), "PNG");
+            });
+            cursor_ms += 120;
+            QTimer::singleShot(cursor_ms, root_win, [root_win, &backend, orig_sel]() {
+                if (!orig_sel.isEmpty()) backend.selectInstance(orig_sel);
+                if (auto* hv = root_win->findChild<QObject*>(QStringLiteral("homeView"))) {
+                    hv->setProperty("activeSubTab", QStringLiteral("mods"));
+                }
+                if (auto* md = root_win->findChild<QObject*>(QStringLiteral("instanceDetailModal"))) {
+                    QMetaObject::invokeMethod(md, "openSection", Q_ARG(QVariant, QStringLiteral("general")));
+                }
+            });
+            cursor_ms += 400;
+            QTimer::singleShot(cursor_ms, root_win, [root_win, capture_dir]() {
+                root_win->grabWindow().save(capture_dir + QStringLiteral("/home_settings_modal.png"), "PNG");
+            });
+
             QTimer::singleShot(cursor_ms + 250, &app, &QCoreApplication::quit);
         }
     }

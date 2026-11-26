@@ -131,17 +131,24 @@ Rectangle {
                                 Layout.preferredWidth: 38
                                 Layout.preferredHeight: 38
                                 color: "#050608"
+                                readonly property string instIconUrl: {
+                                    var list = blaze.instances || []
+                                    for (var i = 0; i < list.length; ++i) {
+                                        if (list[i].id === grp.instanceId && list[i].iconUrl) return list[i].iconUrl
+                                    }
+                                    return "qrc:/qt/qml/BlazeLauncher/assets/icons/default_mc_icon.png"
+                                }
                                 Rectangle {
                                     anchors.fill: parent; anchors.margins: 2
-                                    color: "#261A10"
-                                    border.color: "#88FF8A24"
+                                    color: "#1B1F2B"
+                                    border.color: "#343C52"
                                     border.width: 1
-                                    Text {
+                                    Image {
                                         anchors.centerIn: parent
-                                        text: grp.badge || "MC"
-                                        color: "#FFB067"
-                                        font.family: blaze.pixelFontFamily
-                                        font.pixelSize: 11
+                                        width: 28
+                                        height: 28
+                                        source: parent.parent.instIconUrl
+                                        fillMode: Image.PreserveAspectFit
                                     }
                                 }
                             }

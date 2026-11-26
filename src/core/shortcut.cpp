@@ -37,6 +37,7 @@ std::string SanitizeShortcutName(const std::string& raw) {
 
 bool CreateInstanceDesktopShortcut(const std::string& instance_id,
                                    const std::string& instance_name,
+                                   const std::filesystem::path& icon_ico_path,
                                    std::filesystem::path& out_shortcut_path,
                                    std::string& out_error) {
 #ifdef _WIN32
@@ -89,7 +90,12 @@ bool CreateInstanceDesktopShortcut(const std::string& instance_id,
     shell_link->SetArguments(args.c_str());
     shell_link->SetWorkingDirectory(exe_dir.wstring().c_str());
     shell_link->SetDescription(desc.c_str());
-    shell_link->SetIconLocation(exe_path.wstring().c_str(), 0);
+
+    if (!icon_ico_path.empty() && std::filesystem::exists(icon_ico_path, ec)) {
+        shell_link->SetIconLocation(icon_ico_path.wstring().c_str(), 0);
+    } else {
+        shell_link->SetIconLocation(exe_path.wstring().c_str(), 0);
+    }
 
     IPersistFile* persist_file = nullptr;
     hr = shell_link->QueryInterface(IID_IPersistFile, reinterpret_cast<void**>(&persist_file));
@@ -113,6 +119,7 @@ bool CreateInstanceDesktopShortcut(const std::string& instance_id,
 #else
     (void)instance_id;
     (void)instance_name;
+    (void)icon_ico_path;
     (void)out_shortcut_path;
     out_error = "Desktop shortcuts are currently implemented on Windows.";
     return false;

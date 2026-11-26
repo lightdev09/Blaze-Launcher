@@ -5,13 +5,29 @@
 #include "mojang/loader_installer.h"
 #include "ui/hero_scene_3d.h"
 
+#include <QBuffer>
 #include <QClipboard>
+#include <QFile>
 #include <QGuiApplication>
+#include <QImage>
 #include <QMetaObject>
 #include <QUrl>
 #include <QVariantMap>
 
+#include <miniz.h>
+
+#ifdef _WIN32
+#include <windows.h>
+#include <objbase.h>
+#include <wincodec.h>
+#endif
+
 #include <algorithm>
+#include <chrono>
+#include <cstring>
+#include <ctime>
+#include <fstream>
+#include <iomanip>
 #include <memory>
 #include <mutex>
 #include <sstream>
@@ -48,6 +64,8 @@ void BlazeBackend::Initialize() {
 
     RefreshSkinPreview();
     refreshWorlds();
+    refreshInstanceFiles();
+    refreshInstanceLogs();
     emit stateChanged();
     emit contentChanged();
     emit skinsChanged();
@@ -83,6 +101,28 @@ int BlazeBackend::selectedRamMb() const {
     return instances_.Config().default_ram_mb;
 }
 
+namespace {
+
+QString DefaultMcIconQmlUrl() {
+    return QStringLiteral("qrc:/qt/qml/BlazeLauncher/assets/icons/default_mc_icon.png");
+}
+
+QString FormatPlayTimeLabel(int64_t sec) {
+    if (sec <= 0) return QStringLiteral("0m played");
+    if (sec < 60) return QStringLiteral("< 1m played");
+    if (sec < 3600) return QString("%1m played").arg(sec / 60);
+    int64_t hrs = sec / 3600;
+    int64_t mins = (sec % 3600) / 60;
+    return mins > 0 ? QString("%1h %2m played").arg(hrs).arg(mins) : QString("%1h played").arg(hrs);
+}
+
+} // namespace
+
+QString BlazeBackend::selectedPlayTime() const {
+    if (const auto* s = instances_.SelectedInstance()) return FormatPlayTimeLabel(s->play_time_seconds);
+    return QStringLiteral("0m played");
+}
+
 QString BlazeBackend::selectedLastPlayed() const {
     if (const auto* s = instances_.SelectedInstance()) return QString::fromStdString(s->last_played);
     return QStringLiteral("Never");
@@ -95,29 +135,218 @@ QString BlazeBackend::selectedGameDir() const {
     return QString::fromStdString(paths::InstancesDir().string());
 }
 
+QString BlazeBackend::selectedIconUrl() const {
+    if (const auto* s = instances_.SelectedInstance()) {
+        std::error_code ec;
+        if (!s->icon_path.empty() && std::filesystem::exists(s->icon_path, ec)) {
+            return QUrl::fromLocalFile(QString::fromStdString(s->icon_path)).toString();
+        }
+    }
+    return DefaultMcIconQmlUrl();
+}
+
+QString BlazeBackend::selectedBannerUrl() const {
+    if (const auto* s = instances_.SelectedInstance()) {
+        std::error_code ec;
+        if (!s->banner_path.empty() && std::filesystem::exists(s->banner_path, ec)) {
+            return QUrl::fromLocalFile(QString::fromStdString(s->banner_path)).toString();
+        }
+    }
+    return QString();
+}
+
 QVariantMap BlazeBackend::selectedInstanceConfig() const {
     QVariantMap m;
     if (const auto* s = instances_.SelectedInstance()) {
+        std::error_code ec;
+        const bool has_icon = !s->icon_path.empty() && std::filesystem::exists(s->icon_path, ec);
+        const bool has_banner = !s->banner_path.empty() && std::filesystem::exists(s->banner_path, ec);
         m["id"] = QString::fromStdString(s->id);
         m["name"] = QString::fromStdString(s->name);
         m["mcVersion"] = QString::fromStdString(s->mc_version);
         m["loader"] = QString::fromStdString(s->loader);
         m["loaderVersion"] = QString::fromStdString(s->loader_version);
+        m["iconPath"] = QString::fromStdString(s->icon_path);
+        m["iconUrl"] = has_icon ? QUrl::fromLocalFile(QString::fromStdString(s->icon_path)).toString() : DefaultMcIconQmlUrl();
+        m["hasCustomIcon"] = has_icon;
+        m["bannerPath"] = QString::fromStdString(s->banner_path);
+        m["bannerUrl"] = has_banner ? QUrl::fromLocalFile(QString::fromStdString(s->banner_path)).toString() : QString();
+        m["hasCustomBanner"] = has_banner;
+        m["modpackPlatform"] = QString::fromStdString(s->modpack_platform);
+        m["modpackProjectId"] = QString::fromStdString(s->modpack_project_id);
+        m["modpackVersionId"] = QString::fromStdString(s->modpack_version_id);
+        m["modpackVersionName"] = QString::fromStdString(s->modpack_version_name);
+        m["isModpack"] = !s->modpack_project_id.empty();
         m["minRamMb"] = s->min_ram_mb;
         m["ramMb"] = s->ram_mb;
         m["javaPathOverride"] = QString::fromStdString(s->java_path_override);
         m["extraJvmArgs"] = QString::fromStdString(s->extra_jvm_args);
+        m["customWindowSize"] = s->custom_window_size;
+        m["windowWidth"] = s->window_width;
+        m["windowHeight"] = s->window_height;
+        m["fullscreen"] = s->fullscreen;
         m["preLaunchCmd"] = QString::fromStdString(s->pre_launch_cmd);
         m["wrapperCmd"] = QString::fromStdString(s->wrapper_cmd);
         m["postExitCmd"] = QString::fromStdString(s->post_exit_cmd);
         m["enableJdwpDebug"] = s->enable_jdwp_debug;
         m["jdwpPort"] = s->jdwp_port;
         m["verboseLogging"] = s->verbose_logging;
+        m["playTime"] = FormatPlayTimeLabel(s->play_time_seconds);
     }
     return m;
 }
 
 namespace {
+
+QImage LoadImageAnyFormat(const std::filesystem::path& file_path) {
+    QImage img(QString::fromStdString(file_path.string()));
+    if (!img.isNull()) return img;
+#ifdef _WIN32
+    HRESULT co_hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    const bool must_uninit = (co_hr == S_OK || co_hr == S_FALSE);
+    IWICImagingFactory* factory = nullptr;
+    if (SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                                   IID_IWICImagingFactory, reinterpret_cast<void**>(&factory))) && factory) {
+        IWICBitmapDecoder* decoder = nullptr;
+        if (SUCCEEDED(factory->CreateDecoderFromFilename(
+                file_path.wstring().c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &decoder)) && decoder) {
+            IWICBitmapFrameDecode* frame = nullptr;
+            if (SUCCEEDED(decoder->GetFrame(0, &frame)) && frame) {
+                IWICFormatConverter* conv = nullptr;
+                if (SUCCEEDED(factory->CreateFormatConverter(&conv)) && conv) {
+                    if (SUCCEEDED(conv->Initialize(frame, GUID_WICPixelFormat32bppRGBA, WICBitmapDitherTypeNone,
+                                                   nullptr, 0.0, WICBitmapPaletteTypeCustom))) {
+                        UINT w = 0, h = 0;
+                        conv->GetSize(&w, &h);
+                        if (w > 0 && h > 0 && w <= 4096 && h <= 4096) {
+                            QImage decoded(static_cast<int>(w), static_cast<int>(h), QImage::Format_RGBA8888);
+                            if (SUCCEEDED(conv->CopyPixels(nullptr, static_cast<UINT>(decoded.bytesPerLine()),
+                                                           static_cast<UINT>(decoded.bytesPerLine() * h), decoded.bits()))) {
+                                img = std::move(decoded);
+                            }
+                        }
+                    }
+                    conv->Release();
+                }
+                frame->Release();
+            }
+            decoder->Release();
+        }
+        factory->Release();
+    }
+    if (must_uninit) CoUninitialize();
+#endif
+    return img;
+}
+
+bool WriteMultiSizeIcoFromImage(const QImage& src, const std::filesystem::path& ico_path) {
+    if (src.isNull()) return false;
+    static constexpr int kSizes[] = {256, 48, 32, 16};
+    std::vector<QByteArray> blobs;
+    for (int sz : kSizes) {
+        QImage scaled = src.scaled(sz, sz, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        QImage square(sz, sz, QImage::Format_RGBA8888);
+        square.fill(Qt::transparent);
+        int ox = (sz - scaled.width()) / 2;
+        int oy = (sz - scaled.height()) / 2;
+        for (int y = 0; y < scaled.height(); ++y) {
+            for (int x = 0; x < scaled.width(); ++x) {
+                square.setPixelColor(ox + x, oy + y, scaled.pixelColor(x, y));
+            }
+        }
+        QByteArray bytes;
+        QBuffer buf(&bytes);
+        buf.open(QIODevice::WriteOnly);
+        square.save(&buf, "PNG");
+        if (!bytes.isEmpty()) blobs.push_back(std::move(bytes));
+    }
+    if (blobs.empty()) return false;
+
+    std::error_code ec;
+    std::filesystem::create_directories(ico_path.parent_path(), ec);
+    std::ofstream ofs(ico_path, std::ios::binary | std::ios::trunc);
+    if (!ofs) return false;
+
+    uint16_t hdr[3] = {0, 1, static_cast<uint16_t>(blobs.size())};
+    ofs.write(reinterpret_cast<const char*>(hdr), 6);
+
+    uint32_t offset = static_cast<uint32_t>(6 + blobs.size() * 16);
+    for (size_t i = 0; i < blobs.size(); ++i) {
+        int sz = kSizes[i];
+        uint8_t entry[16]{};
+        entry[0] = (sz >= 256) ? 0 : static_cast<uint8_t>(sz);
+        entry[1] = (sz >= 256) ? 0 : static_cast<uint8_t>(sz);
+        entry[4] = 1;
+        entry[6] = 32;
+        uint32_t len = static_cast<uint32_t>(blobs[i].size());
+        std::memcpy(entry + 8, &len, 4);
+        std::memcpy(entry + 12, &offset, 4);
+        ofs.write(reinterpret_cast<const char*>(entry), 16);
+        offset += len;
+    }
+    for (const auto& b : blobs) {
+        ofs.write(b.constData(), b.size());
+    }
+    return ofs.good();
+}
+
+std::filesystem::path EnsureInstanceShortcutIco(const instances::Instance& inst) {
+    auto icons_dir = paths::DataDir() / "icons";
+    std::error_code ec;
+    std::filesystem::create_directories(icons_dir, ec);
+
+    if (!inst.icon_path.empty() && std::filesystem::exists(inst.icon_path, ec)) {
+        auto custom_ico = icons_dir / (inst.id + ".ico");
+        if (!std::filesystem::exists(custom_ico, ec)) {
+            QImage custom_img = LoadImageAnyFormat(inst.icon_path);
+            if (!custom_img.isNull()) {
+                WriteMultiSizeIcoFromImage(custom_img, custom_ico);
+            }
+        }
+        if (std::filesystem::exists(custom_ico, ec)) return custom_ico;
+    }
+
+    auto default_ico = icons_dir / "default_mc_icon.ico";
+    if (!std::filesystem::exists(default_ico, ec)) {
+        QFile res(QStringLiteral(":/qt/qml/BlazeLauncher/assets/icons/default_mc_icon.ico"));
+        if (res.open(QIODevice::ReadOnly)) {
+            QByteArray raw = res.readAll();
+            std::ofstream ofs(default_ico, std::ios::binary | std::ios::trunc);
+            if (ofs) ofs.write(raw.constData(), raw.size());
+        }
+    }
+    return default_ico;
+}
+
+bool DecompressGzipBytes(const std::string& raw, std::string& out_text) {
+    const auto* p = reinterpret_cast<const uint8_t*>(raw.data());
+    const size_t n = raw.size();
+    if (n < 18 || p[0] != 0x1F || p[1] != 0x8B || p[2] != 8) return false;
+    uint8_t flg = p[3];
+    size_t pos = 10;
+    if (flg & 0x04) {
+        if (pos + 2 > n) return false;
+        uint16_t xlen = static_cast<uint16_t>(p[pos] | (p[pos + 1] << 8));
+        pos += 2 + xlen;
+    }
+    if (flg & 0x08) {
+        while (pos < n && p[pos] != 0) ++pos;
+        ++pos;
+    }
+    if (flg & 0x10) {
+        while (pos < n && p[pos] != 0) ++pos;
+        ++pos;
+    }
+    if (flg & 0x02) pos += 2;
+    if (pos + 8 > n) return false;
+
+    size_t out_len = 0;
+    void* dec = tinfl_decompress_mem_to_heap(p + pos, n - pos - 8, &out_len, 0);
+    if (!dec) return false;
+    out_text.assign(static_cast<const char*>(dec), out_len);
+    mz_free(dec);
+    return true;
+}
 
 QVariantList BuildContentVariantList(const std::filesystem::path& game_dir, const std::string& category) {
     QVariantList out;
@@ -303,15 +532,19 @@ QVariantList BlazeBackend::ownedCapes() const {
 QVariantList BlazeBackend::instances() const {
     QVariantList list;
     const auto* sel = instances_.SelectedInstance();
+    std::error_code ec;
     for (const auto& inst : instances_.Instances()) {
+        const bool has_icon = !inst.icon_path.empty() && std::filesystem::exists(inst.icon_path, ec);
         QVariantMap m;
         m["id"] = QString::fromStdString(inst.id);
         m["name"] = QString::fromStdString(inst.name);
         m["mcVersion"] = QString::fromStdString(inst.mc_version);
         m["loader"] = QString::fromStdString(inst.loader);
         m["ramMb"] = inst.ram_mb;
+        m["playTime"] = FormatPlayTimeLabel(inst.play_time_seconds);
         m["lastPlayed"] = QString::fromStdString(inst.last_played);
         m["badge"] = QString::fromStdString(inst.badge);
+        m["iconUrl"] = has_icon ? QUrl::fromLocalFile(QString::fromStdString(inst.icon_path)).toString() : DefaultMcIconQmlUrl();
         m["selected"] = (sel && sel->id == inst.id);
         m["running"] = (is_running_ && running_instance_id_ == QString::fromStdString(inst.id));
         list.append(m);
@@ -444,6 +677,14 @@ void BlazeBackend::AppendLog(const std::string& line) {
             logs_.remove(0, 150);
         }
         emit logsChanged();
+        if (is_running_ && running_instance_id_ == selectedId() &&
+            selected_instance_log_file_ == QStringLiteral("Live Session Output")) {
+            instance_log_lines_.append(qline);
+            if (instance_log_lines_.size() > 800) {
+                instance_log_lines_.remove(0, 200);
+            }
+            emit instanceLogsChanged();
+        }
     }, Qt::QueuedConnection);
 }
 
@@ -556,6 +797,11 @@ void BlazeBackend::refreshVersions() {
 
 void BlazeBackend::selectInstance(const QString& id) {
     instances_.SetSelectedInstanceId(id.toStdString());
+    current_files_subpath_.clear();
+    modpack_versions_.clear();
+    emit modpackVersionsChanged();
+    refreshInstanceFiles();
+    refreshInstanceLogs();
     emit stateChanged();
     emit contentChanged();
 }
@@ -692,9 +938,10 @@ void BlazeBackend::createDesktopShortcut(const QString& id) {
     const auto* inst = instances_.FindById(target);
     if (!inst) return;
 
+    std::filesystem::path icon_ico = EnsureInstanceShortcutIco(*inst);
     std::filesystem::path shortcut_path;
     std::string err;
-    if (shortcut::CreateInstanceDesktopShortcut(inst->id, inst->name, shortcut_path, err)) {
+    if (shortcut::CreateInstanceDesktopShortcut(inst->id, inst->name, icon_ico, shortcut_path, err)) {
         AppendLog("[BLAZE] Created Desktop shortcut: " + shortcut_path.string());
         error_banner_.clear();
         notice_banner_ = QString::fromStdString("Desktop shortcut created: " + shortcut_path.filename().string());
@@ -823,6 +1070,10 @@ void BlazeBackend::saveInstanceSettings(const QVariantMap& cfg) {
 
     inst->java_path_override = cfg.value("javaPathOverride").toString().trimmed().toStdString();
     inst->extra_jvm_args = cfg.value("extraJvmArgs").toString().trimmed().toStdString();
+    if (cfg.contains("customWindowSize")) inst->custom_window_size = cfg.value("customWindowSize").toBool();
+    if (cfg.contains("windowWidth")) inst->window_width = std::clamp(cfg.value("windowWidth", inst->window_width).toInt(), 320, 7680);
+    if (cfg.contains("windowHeight")) inst->window_height = std::clamp(cfg.value("windowHeight", inst->window_height).toInt(), 240, 4320);
+    if (cfg.contains("fullscreen")) inst->fullscreen = cfg.value("fullscreen").toBool();
     inst->pre_launch_cmd = cfg.value("preLaunchCmd").toString().trimmed().toStdString();
     inst->wrapper_cmd = cfg.value("wrapperCmd").toString().trimmed().toStdString();
     inst->post_exit_cmd = cfg.value("postExitCmd").toString().trimmed().toStdString();
@@ -833,6 +1084,98 @@ void BlazeBackend::saveInstanceSettings(const QVariantMap& cfg) {
     instances_.Save();
     AppendLog("[BLAZE] Saved instance settings for '" + inst->name + "' (" + inst->loader + " " + inst->mc_version + ")");
     notice_banner_ = QString::fromStdString("Saved settings for '" + inst->name + "'.");
+    emit stateChanged();
+}
+
+void BlazeBackend::setInstanceIcon(const QString& fileUrlOrPath) {
+    auto* inst = instances_.SelectedInstance();
+    if (!inst) return;
+
+    auto icons_dir = paths::DataDir() / "icons";
+    std::error_code ec;
+    std::filesystem::create_directories(icons_dir, ec);
+
+    if (fileUrlOrPath.trimmed().isEmpty()) {
+        if (!inst->icon_path.empty()) std::filesystem::remove(inst->icon_path, ec);
+        std::filesystem::remove(icons_dir / (inst->id + ".ico"), ec);
+        inst->icon_path.clear();
+        instances_.Save();
+        notice_banner_ = QStringLiteral("Reset instance icon to default Minecraft logo.");
+        emit stateChanged();
+        return;
+    }
+
+    QUrl qurl(fileUrlOrPath);
+    QString local_str = qurl.isLocalFile() ? qurl.toLocalFile() : fileUrlOrPath;
+    std::filesystem::path src(paths::Utf8ToWide(local_str.toStdString()));
+    QImage img = LoadImageAnyFormat(src);
+    if (img.isNull()) {
+        error_banner_ = QStringLiteral("Could not decode selected icon image.");
+        emit stateChanged();
+        return;
+    }
+
+    QImage scaled = (img.width() > 256 || img.height() > 256)
+                        ? img.scaled(256, 256, Qt::KeepAspectRatio, Qt::SmoothTransformation)
+                        : img;
+    auto stamp = std::chrono::duration_cast<std::chrono::milliseconds>(
+                     std::chrono::system_clock::now().time_since_epoch()).count();
+    auto dst_png = icons_dir / (inst->id + "_icon_" + std::to_string(stamp) + ".png");
+    if (!scaled.save(QString::fromStdString(dst_png.string()), "PNG")) {
+        error_banner_ = QStringLiteral("Failed to write instance icon PNG.");
+        emit stateChanged();
+        return;
+    }
+    if (!inst->icon_path.empty()) std::filesystem::remove(inst->icon_path, ec);
+    inst->icon_path = dst_png.string();
+    WriteMultiSizeIcoFromImage(scaled, icons_dir / (inst->id + ".ico"));
+    instances_.Save();
+    notice_banner_ = QStringLiteral("Updated instance icon.");
+    emit stateChanged();
+}
+
+void BlazeBackend::setInstanceBanner(const QString& fileUrlOrPath) {
+    auto* inst = instances_.SelectedInstance();
+    if (!inst) return;
+
+    auto icons_dir = paths::DataDir() / "icons";
+    std::error_code ec;
+    std::filesystem::create_directories(icons_dir, ec);
+
+    if (fileUrlOrPath.trimmed().isEmpty()) {
+        if (!inst->banner_path.empty()) std::filesystem::remove(inst->banner_path, ec);
+        inst->banner_path.clear();
+        instances_.Save();
+        notice_banner_ = QStringLiteral("Reset instance banner to default Blaze horizon.");
+        emit stateChanged();
+        return;
+    }
+
+    QUrl qurl(fileUrlOrPath);
+    QString local_str = qurl.isLocalFile() ? qurl.toLocalFile() : fileUrlOrPath;
+    std::filesystem::path src(paths::Utf8ToWide(local_str.toStdString()));
+    QImage img = LoadImageAnyFormat(src);
+    if (img.isNull()) {
+        error_banner_ = QStringLiteral("Could not decode selected banner image.");
+        emit stateChanged();
+        return;
+    }
+
+    if (img.width() > 1600) {
+        img = img.scaledToWidth(1600, Qt::SmoothTransformation);
+    }
+    auto stamp = std::chrono::duration_cast<std::chrono::milliseconds>(
+                     std::chrono::system_clock::now().time_since_epoch()).count();
+    auto dst_png = icons_dir / (inst->id + "_banner_" + std::to_string(stamp) + ".png");
+    if (!img.save(QString::fromStdString(dst_png.string()), "PNG")) {
+        error_banner_ = QStringLiteral("Failed to save instance banner image.");
+        emit stateChanged();
+        return;
+    }
+    if (!inst->banner_path.empty()) std::filesystem::remove(inst->banner_path, ec);
+    inst->banner_path = dst_png.string();
+    instances_.Save();
+    notice_banner_ = QStringLiteral("Updated custom instance banner.");
     emit stateChanged();
 }
 
@@ -1081,6 +1424,7 @@ void BlazeBackend::StartLaunchWorkflow(const std::string& instance_id,
 
         auto last_err_line = std::make_shared<std::string>();
         auto last_err_mtx = std::make_shared<std::mutex>();
+        auto launch_started_at = std::chrono::steady_clock::now();
 
         bool started = game_process_.Start(
             launch_exe,
@@ -1095,7 +1439,9 @@ void BlazeBackend::StartLaunchWorkflow(const std::string& instance_id,
                 }
                 AppendLog(line);
             },
-            [this, inst_name = inst_copy.name, post_cmd = inst_copy.post_exit_cmd, gdir = cmd.game_dir, last_err_line, last_err_mtx](int exit_code) {
+            [this, inst_id = inst_copy.id, inst_name = inst_copy.name, post_cmd = inst_copy.post_exit_cmd, gdir = cmd.game_dir, last_err_line, last_err_mtx, launch_started_at](int exit_code) {
+                int64_t session_secs = std::max<int64_t>(1, std::chrono::duration_cast<std::chrono::seconds>(
+                    std::chrono::steady_clock::now() - launch_started_at).count());
                 AppendLog("[BLAZE] '" + inst_name + "' exited with code " + std::to_string(exit_code));
                 if (!post_cmd.empty()) {
                     AppendLog("[POST-EXIT] " + post_cmd);
@@ -1108,9 +1454,10 @@ void BlazeBackend::StartLaunchWorkflow(const std::string& instance_id,
                     std::lock_guard<std::mutex> lk(*last_err_mtx);
                     captured = *last_err_line;
                 }
-                QMetaObject::invokeMethod(this, [this, exit_code, captured]() {
+                QMetaObject::invokeMethod(this, [this, inst_id, session_secs, exit_code, captured]() {
                     is_running_ = false;
                     running_instance_id_.clear();
+                    instances_.AddPlayTime(inst_id, session_secs);
                     if (exit_code == 0) {
                         status_text_ = QStringLiteral("Ready to play");
                     } else {
@@ -1121,6 +1468,8 @@ void BlazeBackend::StartLaunchWorkflow(const std::string& instance_id,
                     }
                     progress_pct_ = 0;
                     refreshWorlds();
+                    refreshInstanceFiles();
+                    refreshInstanceLogs();
                     emit stateChanged();
                 }, Qt::QueuedConnection);
             },
@@ -1138,6 +1487,7 @@ void BlazeBackend::StartLaunchWorkflow(const std::string& instance_id,
             status_text_ = QString::fromStdString("Playing " + inst_name);
             progress_pct_ = 100;
             instances_.TouchLastPlayed(inst_id);
+            refreshInstanceLogs();
             emit stateChanged();
         }, Qt::QueuedConnection);
     });
@@ -1399,8 +1749,30 @@ void BlazeBackend::equipPresetSkin(const QString& presetId) {
 }
 
 void BlazeBackend::removeWardrobeSkin(const QString& skinId) {
+    auto list = auth::SkinCapeService::LoadWardrobe();
+    QString removed_path;
+    for (const auto& s : list) {
+        if (QString::fromStdString(s.id) == skinId) {
+            removed_path = QString::fromStdString(s.png_path);
+            break;
+        }
+    }
+    QImage removed_img = removed_path.isEmpty() ? QImage() : LoadNormalizedSkinImage(removed_path);
+
     if (auth::SkinCapeService::RemoveFromWardrobe(skinId.toStdString())) {
-        emit skinsChanged();
+        if (auto* acc = accounts_.ActiveAccount(); acc && !acc->is_microsoft && !acc->cached_skin_path.empty() && !removed_img.isNull()) {
+            QImage cur_img = LoadNormalizedSkinImage(QString::fromStdString(acc->cached_skin_path));
+            if (cur_img == removed_img) {
+                std::error_code ec;
+                std::filesystem::remove(acc->cached_skin_path, ec);
+                auth::Account updated = *acc;
+                updated.cached_skin_path.clear();
+                updated.skin_slim = false;
+                accounts_.UpsertAccount(updated, true);
+            }
+        }
+        RefreshSkinPreview();
+        emit stateChanged();
     }
 }
 
@@ -1624,13 +1996,16 @@ void BlazeBackend::installModpackFromHub(const QString& platform,
         mods::InstalledModpackSpec spec;
         std::string err;
 
-        auto create_dir_cb = [this, def_ram](const mods::InstalledModpackSpec& s) -> std::filesystem::path {
+        auto create_dir_cb = [this, def_ram, plat, pid](const mods::InstalledModpackSpec& s) -> std::filesystem::path {
             std::filesystem::path created_dir;
             QMetaObject::invokeMethod(
                 this,
-                [this, s, def_ram, &created_dir]() {
+                [this, s, def_ram, plat, pid, &created_dir]() {
                     auto& inst = instances_.CreateInstance(
                         s.name, s.mc_version, std::max(def_ram, 4096), s.loader, s.loader_version);
+                    inst.modpack_platform = plat;
+                    inst.modpack_project_id = pid;
+                    instances_.Save();
                     created_dir = instances_.InstanceGameDir(inst);
                 },
                 Qt::BlockingQueuedConnection);
@@ -1657,11 +2032,17 @@ void BlazeBackend::installModpackFromHub(const QString& platform,
         QMetaObject::invokeMethod(this, [this, ok, spec, err]() {
             mods_busy_ = false;
             if (ok) {
+                if (auto* sel = instances_.SelectedInstance()) {
+                    sel->modpack_version_id = spec.version_id;
+                    sel->modpack_version_name = spec.version_number;
+                    instances_.Save();
+                }
                 mods_status_ = QString::fromStdString(
                     "Created modpack instance '" + spec.name + "' (" + spec.loader + " " + spec.mc_version + ").");
                 notice_banner_ = mods_status_;
                 AppendLog("[MODPACK] Installed modpack '" + spec.name + "' (" + spec.loader + " " + spec.mc_version + ")");
                 refreshWorlds();
+                refreshInstanceFiles();
             } else {
                 mods_status_.clear();
                 error_banner_ = QString::fromStdString(err);
@@ -1994,6 +2375,522 @@ void BlazeBackend::openServerSubfolder(const QString& subfolder) {
         }
         proc::OpenFolderInExplorer(dir);
     }
+}
+
+void BlazeBackend::fetchSelectedModpackVersions() {
+    const auto* inst = instances_.SelectedInstance();
+    modpack_versions_.clear();
+    emit modpackVersionsChanged();
+    if (!inst || inst->modpack_project_id.empty() || mods_busy_) return;
+
+    if (mods_thread_.joinable()) mods_thread_.join();
+    std::string plat = inst->modpack_platform.empty() ? "modrinth" : inst->modpack_platform;
+    std::string pid = inst->modpack_project_id;
+    std::string cf_key = instances_.Config().cf_api_key;
+
+    mods_thread_ = std::thread([this, plat, pid, cf_key]() {
+        std::vector<mods::ModpackVersionInfo> vers;
+        std::string err;
+        bool ok = mods::ModPlatform::FetchModpackVersions(plat, pid, cf_key, vers, err);
+        QVariantList qlist;
+        if (ok) {
+            for (const auto& v : vers) {
+                QVariantMap m;
+                m["versionId"] = QString::fromStdString(v.version_id);
+                m["versionNumber"] = QString::fromStdString(v.version_number);
+                QString label = QString::fromStdString(v.version_number.empty() ? v.name : v.version_number);
+                if (!v.mc_version.empty()) {
+                    label += QString("  (MC %1%2)")
+                                 .arg(QString::fromStdString(v.mc_version),
+                                      v.loader.empty() ? QString() : QString(" " + QString::fromStdString(v.loader)));
+                }
+                m["label"] = label;
+                qlist.append(m);
+            }
+        }
+        QMetaObject::invokeMethod(this, [this, qlist = std::move(qlist)]() mutable {
+            modpack_versions_ = std::move(qlist);
+            emit modpackVersionsChanged();
+        }, Qt::QueuedConnection);
+    });
+}
+
+void BlazeBackend::reinstallOrSwitchModpack(const QString& targetVersionId) {
+    if (is_busy_ || is_running_ || mods_busy_) return;
+    auto* sel = instances_.SelectedInstance();
+    if (!sel) return;
+
+    if (sel->modpack_project_id.empty()) {
+        prepareSelectedAgain();
+        return;
+    }
+
+    if (mods_thread_.joinable()) mods_thread_.join();
+    mods_busy_ = true;
+    is_busy_ = true;
+    progress_pct_ = 8;
+    status_text_ = QStringLiteral("Updating / reinstalling modpack...");
+    cancel_download_.store(false);
+    emit modsChanged();
+    emit stateChanged();
+
+    std::string inst_id = sel->id;
+    std::string plat = sel->modpack_platform.empty() ? "modrinth" : sel->modpack_platform;
+    std::string pid = sel->modpack_project_id;
+    std::string req_ver = targetVersionId.trimmed().isEmpty() ? sel->modpack_version_id : targetVersionId.trimmed().toStdString();
+    std::string cf_key = instances_.Config().cf_api_key;
+    std::filesystem::path game_dir = instances_.InstanceGameDir(*sel);
+
+    mods_thread_ = std::thread([this, inst_id, plat, pid, req_ver, cf_key, game_dir]() {
+        std::error_code ec;
+        if (std::filesystem::exists(game_dir / "mods", ec)) {
+            for (const auto& entry : std::filesystem::directory_iterator(game_dir / "mods", ec)) {
+                if (entry.is_regular_file(ec)) {
+                    std::filesystem::remove(entry.path(), ec);
+                }
+            }
+        }
+
+        mods::InstalledModpackSpec spec;
+        std::string err;
+        bool ok = mods::ModPlatform::DownloadAndExtractModpack(
+            plat,
+            pid,
+            "",
+            cf_key,
+            [game_dir](const mods::InstalledModpackSpec&) { return game_dir; },
+            [this](const std::string& st, int pct) {
+                QString qst = QString::fromStdString(st);
+                QMetaObject::invokeMethod(this, [this, qst, pct]() {
+                    status_text_ = qst;
+                    progress_pct_ = std::clamp(pct, 0, 100);
+                    emit stateChanged();
+                }, Qt::QueuedConnection);
+            },
+            cancel_download_,
+            spec,
+            err,
+            req_ver);
+
+        QMetaObject::invokeMethod(this, [this, ok, inst_id, spec, err]() {
+            mods_busy_ = false;
+            is_busy_ = false;
+            progress_pct_ = 0;
+            status_text_ = QStringLiteral("Ready to play");
+            if (ok) {
+                if (auto* ptr = instances_.FindById(inst_id)) {
+                    if (!spec.mc_version.empty()) ptr->mc_version = spec.mc_version;
+                    if (!spec.loader.empty()) ptr->loader = spec.loader;
+                    ptr->loader_version = spec.loader_version;
+                    if (!spec.version_id.empty()) ptr->modpack_version_id = spec.version_id;
+                    if (!spec.version_number.empty()) ptr->modpack_version_name = spec.version_number;
+                    instances_.Save();
+                }
+                notice_banner_ = QStringLiteral("Modpack reinstalled / updated cleanly (worlds & options preserved).");
+                refreshInstanceContent();
+                refreshInstanceFiles();
+            } else {
+                error_banner_ = QString::fromStdString(err);
+            }
+            emit modsChanged();
+            emit stateChanged();
+        }, Qt::QueuedConnection);
+    });
+}
+
+// =============================================================================
+// Built-In Instance File Manager (.minecraft)
+// =============================================================================
+namespace {
+
+bool ResolveSafeInstancePath(const std::filesystem::path& game_dir,
+                             const QString& rel_q,
+                             std::filesystem::path& out_path) {
+    std::error_code ec;
+    std::filesystem::create_directories(game_dir, ec);
+    const auto base = std::filesystem::weakly_canonical(game_dir, ec);
+    QString clean = rel_q;
+    clean.replace('\\', '/');
+    while (clean.startsWith('/')) clean.remove(0, 1);
+    if (clean.contains(QStringLiteral(".."))) return false;
+
+    auto candidate = clean.isEmpty() ? base : std::filesystem::weakly_canonical(base / paths::Utf8ToWide(clean.toStdString()), ec);
+    std::wstring base_w = base.wstring();
+    std::wstring cand_w = candidate.wstring();
+    if (cand_w.size() < base_w.size()) return false;
+    for (size_t i = 0; i < base_w.size(); ++i) {
+        if (towlower(cand_w[i]) != towlower(base_w[i])) return false;
+    }
+    out_path = std::move(candidate);
+    return true;
+}
+
+bool IsEditableTextExtension(const std::string& ext_raw) {
+    std::string ext = ext_raw;
+    for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    static const char* kExts[] = {
+        ".txt", ".json", ".json5", ".toml", ".properties", ".cfg", ".conf",
+        ".yml", ".yaml", ".ini", ".log", ".mcmeta", ".lang", ".zs", ".snbt"
+    };
+    for (const char* k : kExts) {
+        if (ext == k) return true;
+    }
+    return false;
+}
+
+QString FormatFileModifiedTime(const std::filesystem::file_time_type& ftime) {
+    try {
+        auto sctp = std::chrono::time_point_cast<std::chrono::system_clock::duration>(
+            ftime - std::filesystem::file_time_type::clock::now() + std::chrono::system_clock::now());
+        std::time_t tt = std::chrono::system_clock::to_time_t(sctp);
+        std::tm tm_buf{};
+#ifdef _WIN32
+        localtime_s(&tm_buf, &tt);
+#else
+        localtime_r(&tt, &tm_buf);
+#endif
+        std::ostringstream oss;
+        oss << std::put_time(&tm_buf, "%Y-%m-%d %H:%M");
+        return QString::fromStdString(oss.str());
+    } catch (...) {
+        return QString();
+    }
+}
+
+} // namespace
+
+QVariantList BlazeBackend::instanceFiles() const {
+    QVariantList out;
+    const auto* inst = instances_.SelectedInstance();
+    if (!inst) return out;
+
+    auto game_dir = instances_.InstanceGameDir(*inst);
+    std::filesystem::path cur_dir;
+    if (!ResolveSafeInstancePath(game_dir, current_files_subpath_, cur_dir)) {
+        cur_dir = game_dir;
+    }
+
+    std::error_code ec;
+    if (!std::filesystem::exists(cur_dir, ec) || !std::filesystem::is_directory(cur_dir, ec)) {
+        return out;
+    }
+
+    struct Row {
+        bool is_dir = false;
+        std::string name;
+        std::string rel;
+        uint64_t bytes = 0;
+        bool editable = false;
+        QString modified;
+    };
+    std::vector<Row> rows;
+
+    const auto base = std::filesystem::weakly_canonical(game_dir, ec);
+    for (const auto& entry : std::filesystem::directory_iterator(cur_dir, ec)) {
+        std::string nm = entry.path().filename().string();
+        if (nm.empty()) continue;
+        Row r;
+        r.is_dir = entry.is_directory(ec);
+        r.name = nm;
+        auto rel_p = std::filesystem::relative(entry.path(), base, ec);
+        r.rel = ec ? nm : rel_p.generic_string();
+        if (!r.is_dir && entry.is_regular_file(ec)) {
+            r.bytes = entry.file_size(ec);
+            r.editable = (r.bytes <= 262144) && IsEditableTextExtension(entry.path().extension().string());
+        }
+        auto wt = entry.last_write_time(ec);
+        if (!ec) r.modified = FormatFileModifiedTime(wt);
+        rows.push_back(std::move(r));
+    }
+
+    std::sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) {
+        if (a.is_dir != b.is_dir) return a.is_dir > b.is_dir;
+        return a.name < b.name;
+    });
+
+    for (const auto& r : rows) {
+        QVariantMap m;
+        m["name"] = QString::fromStdString(r.name);
+        m["relPath"] = QString::fromStdString(r.rel);
+        m["isDir"] = r.is_dir;
+        m["isEditable"] = r.editable;
+        if (r.is_dir) {
+            m["sizeLabel"] = QStringLiteral("FOLDER");
+        } else if (r.bytes >= 1048576) {
+            m["sizeLabel"] = QString::number(r.bytes / 1048576.0, 'f', 2) + " MB";
+        } else if (r.bytes >= 1024) {
+            m["sizeLabel"] = QString::number(r.bytes / 1024.0, 'f', 0) + " KB";
+        } else {
+            m["sizeLabel"] = QString::number(r.bytes) + " B";
+        }
+        m["modifiedLabel"] = r.modified;
+        out.append(m);
+    }
+    return out;
+}
+
+void BlazeBackend::navigateFiles(const QString& relativeSubpath) {
+    const auto* inst = instances_.SelectedInstance();
+    if (!inst) return;
+    std::filesystem::path target;
+    if (!ResolveSafeInstancePath(instances_.InstanceGameDir(*inst), relativeSubpath, target)) return;
+    std::error_code ec;
+    if (!std::filesystem::is_directory(target, ec)) return;
+
+    auto base = std::filesystem::weakly_canonical(instances_.InstanceGameDir(*inst), ec);
+    auto rel = std::filesystem::relative(target, base, ec);
+    QString next = (ec || rel == ".") ? QString() : QString::fromStdString(rel.generic_string());
+    current_files_subpath_ = next;
+    emit filesChanged();
+}
+
+void BlazeBackend::navigateFilesUp() {
+    if (current_files_subpath_.isEmpty()) return;
+    int slash = current_files_subpath_.lastIndexOf('/');
+    current_files_subpath_ = (slash > 0) ? current_files_subpath_.left(slash) : QString();
+    emit filesChanged();
+}
+
+void BlazeBackend::refreshInstanceFiles() {
+    emit filesChanged();
+}
+
+void BlazeBackend::createInstanceFolder(const QString& folderName) {
+    const auto* inst = instances_.SelectedInstance();
+    QString clean = folderName.trimmed();
+    if (!inst || clean.isEmpty() || clean.contains('/') || clean.contains('\\') || clean.contains("..")) return;
+
+    std::filesystem::path cur_dir;
+    if (!ResolveSafeInstancePath(instances_.InstanceGameDir(*inst), current_files_subpath_, cur_dir)) return;
+    std::error_code ec;
+    std::filesystem::create_directories(cur_dir / paths::Utf8ToWide(clean.toStdString()), ec);
+    emit filesChanged();
+}
+
+void BlazeBackend::renameInstancePath(const QString& oldName, const QString& newName) {
+    const auto* inst = instances_.SelectedInstance();
+    QString nclean = newName.trimmed();
+    if (!inst || oldName.isEmpty() || nclean.isEmpty() || nclean.contains('/') || nclean.contains('\\') || nclean.contains("..")) return;
+
+    std::filesystem::path cur_dir;
+    if (!ResolveSafeInstancePath(instances_.InstanceGameDir(*inst), current_files_subpath_, cur_dir)) return;
+    std::error_code ec;
+    std::filesystem::rename(cur_dir / paths::Utf8ToWide(oldName.toStdString()),
+                            cur_dir / paths::Utf8ToWide(nclean.toStdString()), ec);
+    if (ec) {
+        error_banner_ = QString::fromStdString("Rename failed: " + ec.message());
+        emit stateChanged();
+    }
+    emit filesChanged();
+    emit contentChanged();
+}
+
+void BlazeBackend::deleteInstancePath(const QString& name) {
+    const auto* inst = instances_.SelectedInstance();
+    if (!inst || name.isEmpty() || name.contains('/') || name.contains('\\') || name.contains("..")) return;
+
+    std::filesystem::path cur_dir;
+    if (!ResolveSafeInstancePath(instances_.InstanceGameDir(*inst), current_files_subpath_, cur_dir)) return;
+    std::error_code ec;
+    std::filesystem::remove_all(cur_dir / paths::Utf8ToWide(name.toStdString()), ec);
+    if (ec) {
+        error_banner_ = QString::fromStdString("Delete failed: " + ec.message());
+        emit stateChanged();
+    }
+    emit filesChanged();
+    emit contentChanged();
+}
+
+void BlazeBackend::importFileToCurrentDir(const QString& fileUrlOrPath) {
+    const auto* inst = instances_.SelectedInstance();
+    if (!inst || fileUrlOrPath.trimmed().isEmpty()) return;
+
+    QUrl qurl(fileUrlOrPath);
+    QString local_str = qurl.isLocalFile() ? qurl.toLocalFile() : fileUrlOrPath;
+    std::filesystem::path src(paths::Utf8ToWide(local_str.toStdString()));
+    std::error_code ec;
+    if (!std::filesystem::exists(src, ec) || !std::filesystem::is_regular_file(src, ec)) return;
+
+    std::filesystem::path cur_dir;
+    if (!ResolveSafeInstancePath(instances_.InstanceGameDir(*inst), current_files_subpath_, cur_dir)) return;
+    auto dst = cur_dir / src.filename();
+    if (!std::filesystem::exists(dst, ec) || !std::filesystem::equivalent(src, dst, ec)) {
+        std::filesystem::remove(dst, ec);
+        ec.clear();
+        std::filesystem::copy_file(src, dst, std::filesystem::copy_options::overwrite_existing, ec);
+    }
+    emit filesChanged();
+    emit contentChanged();
+}
+
+void BlazeBackend::revealInstancePath(const QString& name) {
+    const auto* inst = instances_.SelectedInstance();
+    if (!inst) return;
+    std::filesystem::path cur_dir;
+    if (!ResolveSafeInstancePath(instances_.InstanceGameDir(*inst), current_files_subpath_, cur_dir)) return;
+    if (name.isEmpty()) {
+        proc::OpenFolderInExplorer(cur_dir);
+        return;
+    }
+    auto target = cur_dir / paths::Utf8ToWide(name.toStdString());
+    std::error_code ec;
+    proc::OpenFolderInExplorer(std::filesystem::is_directory(target, ec) ? target : cur_dir);
+}
+
+QVariantMap BlazeBackend::readInstanceTextFile(const QString& relativePath) {
+    QVariantMap res;
+    res["ok"] = false;
+    const auto* inst = instances_.SelectedInstance();
+    if (!inst) return res;
+
+    std::filesystem::path target;
+    if (!ResolveSafeInstancePath(instances_.InstanceGameDir(*inst), relativePath, target)) {
+        res["error"] = QStringLiteral("Invalid relative path.");
+        return res;
+    }
+    std::ifstream ifs(target, std::ios::binary);
+    if (!ifs) {
+        res["error"] = QStringLiteral("Could not open file for reading.");
+        return res;
+    }
+    std::string content((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+    res["ok"] = true;
+    res["content"] = QString::fromUtf8(content.data(), static_cast<qsizetype>(content.size()));
+    return res;
+}
+
+bool BlazeBackend::saveInstanceTextFile(const QString& relativePath, const QString& content) {
+    const auto* inst = instances_.SelectedInstance();
+    if (!inst) return false;
+    std::filesystem::path target;
+    if (!ResolveSafeInstancePath(instances_.InstanceGameDir(*inst), relativePath, target)) return false;
+
+    std::ofstream ofs(target, std::ios::binary | std::ios::trunc);
+    if (!ofs) return false;
+    QByteArray utf8 = content.toUtf8();
+    ofs.write(utf8.constData(), utf8.size());
+    notice_banner_ = QString("Saved %1").arg(relativePath);
+    emit stateChanged();
+    emit filesChanged();
+    return ofs.good();
+}
+
+// =============================================================================
+// Per-Instance Logs Viewer (<instance>/.minecraft/logs & crash-reports)
+// =============================================================================
+void BlazeBackend::refreshInstanceLogs() {
+    instance_log_files_.clear();
+    instance_log_lines_.clear();
+
+    const auto* inst = instances_.SelectedInstance();
+    if (!inst) {
+        selected_instance_log_file_.clear();
+        emit instanceLogsChanged();
+        return;
+    }
+
+    const bool running_this = (is_running_ && running_instance_id_ == QString::fromStdString(inst->id));
+    if (running_this) {
+        instance_log_files_.append(QStringLiteral("Live Session Output"));
+    }
+
+    auto game_dir = instances_.InstanceGameDir(*inst);
+    std::error_code ec;
+    struct LogEntry {
+        QString rel;
+        std::filesystem::file_time_type mtime{};
+        bool is_latest = false;
+    };
+    std::vector<LogEntry> found;
+
+    for (const char* sub : {"logs", "crash-reports"}) {
+        auto dir = game_dir / sub;
+        if (!std::filesystem::exists(dir, ec)) continue;
+        for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+            if (!entry.is_regular_file(ec)) continue;
+            std::string fn = entry.path().filename().string();
+            QString qfn = QString::fromStdString(fn);
+            if (!qfn.endsWith(".log", Qt::CaseInsensitive) &&
+                !qfn.endsWith(".log.gz", Qt::CaseInsensitive) &&
+                !qfn.endsWith(".txt", Qt::CaseInsensitive)) {
+                continue;
+            }
+            LogEntry le;
+            le.rel = QString::fromLatin1(sub) + QStringLiteral("/") + qfn;
+            le.mtime = entry.last_write_time(ec);
+            le.is_latest = (qfn.compare(QStringLiteral("latest.log"), Qt::CaseInsensitive) == 0);
+            found.push_back(std::move(le));
+        }
+    }
+
+    std::sort(found.begin(), found.end(), [](const LogEntry& a, const LogEntry& b) {
+        if (a.is_latest != b.is_latest) return a.is_latest > b.is_latest;
+        return a.mtime > b.mtime;
+    });
+
+    for (const auto& f : found) {
+        instance_log_files_.append(f.rel);
+    }
+
+    if (instance_log_files_.isEmpty()) {
+        selected_instance_log_file_.clear();
+        emit instanceLogsChanged();
+        return;
+    }
+
+    if (!instance_log_files_.contains(selected_instance_log_file_)) {
+        selected_instance_log_file_ = instance_log_files_.first();
+    }
+    LoadSelectedInstanceLogContent();
+    emit instanceLogsChanged();
+}
+
+void BlazeBackend::selectInstanceLogFile(const QString& relName) {
+    if (!instance_log_files_.contains(relName)) return;
+    selected_instance_log_file_ = relName;
+    LoadSelectedInstanceLogContent();
+    emit instanceLogsChanged();
+}
+
+void BlazeBackend::LoadSelectedInstanceLogContent() {
+    instance_log_lines_.clear();
+    if (selected_instance_log_file_.isEmpty()) return;
+
+    if (selected_instance_log_file_ == QStringLiteral("Live Session Output")) {
+        instance_log_lines_ = logs_;
+        return;
+    }
+
+    const auto* inst = instances_.SelectedInstance();
+    if (!inst) return;
+    std::filesystem::path target;
+    if (!ResolveSafeInstancePath(instances_.InstanceGameDir(*inst), selected_instance_log_file_, target)) return;
+
+    std::ifstream ifs(target, std::ios::binary);
+    if (!ifs) return;
+    std::string raw((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+    std::string text;
+    if (selected_instance_log_file_.endsWith(QStringLiteral(".gz"), Qt::CaseInsensitive)) {
+        if (!DecompressGzipBytes(raw, text)) {
+            instance_log_lines_.append(QStringLiteral("[Could not decompress .log.gz archive]"));
+            return;
+        }
+    } else {
+        text = std::move(raw);
+    }
+
+    QString qtext = QString::fromUtf8(text.data(), static_cast<qsizetype>(text.size()));
+    QStringList all_lines = qtext.split('\n');
+    for (QString& l : all_lines) {
+        if (l.endsWith('\r')) l.chop(1);
+    }
+    while (!all_lines.isEmpty() && all_lines.last().trimmed().isEmpty()) {
+        all_lines.removeLast();
+    }
+    if (all_lines.size() > 1000) {
+        all_lines = all_lines.mid(all_lines.size() - 1000);
+    }
+    instance_log_lines_ = std::move(all_lines);
 }
 
 } // namespace blaze::ui

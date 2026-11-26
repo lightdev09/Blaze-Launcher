@@ -12,13 +12,18 @@ Item {
     property int cornerRadius: 0
     property bool pixelFont: true
     property bool showPlayTriangle: false
+    // Optional iconKind: "", "gear", "dots", "plus", "folder"
+    property string iconKind: ""
     property bool enabledButton: true
     signal clicked()
 
     readonly property bool isLink: variant === "link"
     readonly property bool isSolid: variant === "primary" || variant === "emerald" || variant === "amber" || variant === "danger"
+    readonly property bool iconOnly: text.length === 0 && (showPlayTriangle || iconKind.length > 0)
 
-    implicitWidth: isLink ? (rowContent.implicitWidth + 10) : Math.max(82, rowContent.implicitWidth + 32)
+    implicitWidth: isLink
+                   ? (rowContent.implicitWidth + 10)
+                   : (iconOnly ? implicitHeight : Math.max(82, rowContent.implicitWidth + 32))
     implicitHeight: isLink ? 26 : 38
 
     readonly property bool isPressed: mouseArea.pressed && root.enabledButton
@@ -59,6 +64,12 @@ Item {
         return "#0B0D12"
     }
 
+    readonly property color contentFg: {
+        if (isLink) return isHovered ? "#FF9B42" : "#B8BFCE"
+        if (variant === "ghost") return isHovered ? "#FFFFFF" : "#E4E7F0"
+        return "#FFFFFF"
+    }
+
     opacity: enabledButton ? 1.0 : 0.45
 
     // Outer 2px solid black OreUI / Horizon voxel frame
@@ -82,7 +93,7 @@ Item {
             color: root.lipColor
         }
 
-        // Main flat in-game button face
+        // Main flat in-game button face (content centers directly inside this face!)
         Rectangle {
             id: mainFace
             anchors.left: parent.left
@@ -141,44 +152,86 @@ Item {
     RowLayout {
         id: rowContent
         anchors.centerIn: parent
-        anchors.verticalCenterOffset: root.isLink ? 0 : (root.activePressOffset - 1)
-        spacing: 10
+        anchors.verticalCenterOffset: root.isLink
+            ? 0
+            : ((root.activePressOffset + 2 - Math.max(1, root.lipDepth - root.activePressOffset)) * 0.5)
+        spacing: root.text.length > 0 ? 9 : 0
 
-        // Authentic pixelated hollow |> Play triangle (exact 2x2 pixel-block craft!)
+        // Authentic symmetric pixelated hollow |> Play triangle (exact 1..9 inside 10x14)
         Canvas {
             visible: root.showPlayTriangle
             Layout.preferredWidth: 10
             Layout.preferredHeight: 14
-            property color triCol: "#FFFFFF"
+            Layout.alignment: Qt.AlignVCenter
+            property color triCol: root.contentFg
             onTriColChanged: requestPaint()
             onPaint: {
                 var ctx = getContext("2d")
                 ctx.clearRect(0, 0, width, height)
                 ctx.fillStyle = triCol
-                // Left vertical spine (7 blocks * 2px = 14px)
-                ctx.fillRect(0, 0, 2, 14)
-                // Upper & lower diagonal pixel steps
-                ctx.fillRect(2, 2, 2, 2)
-                ctx.fillRect(2, 10, 2, 2)
-                ctx.fillRect(4, 4, 2, 2)
-                ctx.fillRect(4, 8, 2, 2)
-                // Right center tip
-                ctx.fillRect(6, 6, 2, 2)
+                ctx.fillRect(1, 0, 2, 14)
+                ctx.fillRect(3, 2, 2, 2)
+                ctx.fillRect(3, 10, 2, 2)
+                ctx.fillRect(5, 4, 2, 2)
+                ctx.fillRect(5, 8, 2, 2)
+                ctx.fillRect(7, 6, 2, 2)
+            }
+        }
+
+        // Optional Crisp Centered Icon (gear, dots, plus, folder)
+        Canvas {
+            visible: root.iconKind.length > 0
+            Layout.preferredWidth: 16
+            Layout.preferredHeight: 16
+            Layout.alignment: Qt.AlignVCenter
+            property string kind: root.iconKind
+            property color fg: root.contentFg
+            onKindChanged: requestPaint()
+            onFgChanged: requestPaint()
+            onPaint: {
+                var ctx = getContext("2d")
+                ctx.clearRect(0, 0, width, height)
+                ctx.fillStyle = fg
+                ctx.strokeStyle = fg
+                ctx.lineWidth = 1.6
+                if (kind === "dots") {
+                    // Three crisp 2x2 / 3x3 centered dots
+                    ctx.fillRect(2, 6.5, 3, 3)
+                    ctx.fillRect(6.5, 6.5, 3, 3)
+                    ctx.fillRect(11, 6.5, 3, 3)
+                } else if (kind === "gear") {
+                    // Clean symmetric pixel-block cog / settings icon
+                    ctx.fillRect(6, 1, 4, 2)
+                    ctx.fillRect(6, 13, 4, 2)
+                    ctx.fillRect(1, 6, 2, 4)
+                    ctx.fillRect(13, 6, 2, 4)
+                    ctx.fillRect(3, 3, 2, 2)
+                    ctx.fillRect(11, 3, 2, 2)
+                    ctx.fillRect(3, 11, 2, 2)
+                    ctx.fillRect(11, 11, 2, 2)
+                    ctx.strokeRect(4.5, 4.5, 7, 7)
+                } else if (kind === "plus") {
+                    ctx.fillRect(7, 2, 2, 12)
+                    ctx.fillRect(2, 7, 12, 2)
+                } else if (kind === "folder") {
+                    ctx.strokeRect(2, 4.5, 12, 8.5)
+                    ctx.fillRect(2, 3, 5, 2)
+                }
             }
         }
 
         Text {
             id: labelText
+            visible: root.text.length > 0
             text: root.text
-            color: {
-                if (root.isLink) return root.isHovered ? "#FF9B42" : "#B8BFCE"
-                if (root.variant === "ghost") return root.isHovered ? "#FFFFFF" : "#E4E7F0"
-                return "#FFFFFF"
-            }
+            color: root.contentFg
             font.family: root.pixelFont ? blaze.pixelFontFamily : "Segoe UI"
             font.pixelSize: root.fontSize
             font.weight: root.pixelFont ? Font.Normal : Font.DemiBold
             font.hintingPreference: Font.PreferFullHinting
+            Layout.alignment: Qt.AlignVCenter
+            // Compensate the +0.5 pixel row descender reserve in Mojang's ascii.png so cap-height sits dead-center
+            topPadding: (root.pixelFont && !root.isLink) ? 1 : 0
         }
     }
 

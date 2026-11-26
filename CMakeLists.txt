@@ -116,6 +116,8 @@ qt_add_qml_module(BlazeLauncher
         assets/fonts/MinecraftOfficial.ttf
         assets/fonts/JetBrainsMono-Medium.ttf
         assets/fonts/JetBrainsMono-Bold.ttf
+        assets/icons/default_mc_icon.png
+        assets/icons/default_mc_icon.ico
         assets/skins/steve.png
         assets/skins/alex.png
         assets/skins/ari.png

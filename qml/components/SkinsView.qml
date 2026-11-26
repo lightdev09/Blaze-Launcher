@@ -40,6 +40,7 @@ Rectangle {
             Canvas {
                 width: 12
                 height: 8
+                Layout.alignment: Qt.AlignVCenter
                 property bool exp: sh.expanded
                 onExpChanged: requestPaint()
                 onPaint: {
@@ -63,6 +64,8 @@ Rectangle {
                 font.pixelSize: 14
                 font.weight: Font.Normal
                 font.hintingPreference: Font.PreferFullHinting
+                Layout.alignment: Qt.AlignVCenter
+                topPadding: 1
             }
         }
 
@@ -73,7 +76,7 @@ Rectangle {
         }
     }
 
-    // Beveled OreUI 3D Portrait Skin Card
+    // Beveled OreUI 3D Portrait Skin Card (HoverHandler prevents child delete button from stealing hover!)
     component SkinPortraitCard: Rectangle {
         id: scard
         property string skinName: "Steve"
@@ -88,14 +91,16 @@ Rectangle {
         color: "#050608"
         clip: true
 
+        HoverHandler { id: cardHover }
+
         Rectangle {
             anchors.fill: parent
             anchors.margins: 2
-            color: cardHover.containsMouse ? "#1F2432" : "#171A24"
+            color: cardHover.hovered ? "#1F2432" : "#171A24"
             border.width: scard.isActive ? 2 : 1
             border.color: scard.isActive
                           ? "#FF8A24"
-                          : (cardHover.containsMouse ? "#3E465E" : "#272C3D")
+                          : (cardHover.hovered ? "#3E465E" : "#272C3D")
             Behavior on color { ColorAnimation { duration: 100 } }
 
             // Top bevel highlight strip
@@ -155,6 +160,7 @@ Rectangle {
                     font.family: blaze.pixelFontFamily
                     font.pixelSize: 10
                     font.hintingPreference: Font.PreferFullHinting
+                    topPadding: 1
                     elide: Text.ElideRight
                     width: parent.width - 14
                     horizontalAlignment: Text.AlignHCenter
@@ -162,10 +168,9 @@ Rectangle {
             }
         }
 
+        // Main card click selects skin
         MouseArea {
-            id: cardHover
             anchors.fill: parent
-            hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
             onClicked: scard.selectSkin()
         }
@@ -189,54 +194,69 @@ Rectangle {
 
                 Canvas {
                     anchors.centerIn: parent
-                    width: 12
-                    height: 10
+                    width: 10
+                    height: 8
                     onPaint: {
                         var ctx = getContext("2d")
                         ctx.clearRect(0, 0, width, height)
                         ctx.fillStyle = "#080604"
-                        ctx.fillRect(1, 5, 2, 2)
-                        ctx.fillRect(3, 7, 2, 2)
-                        ctx.fillRect(5, 5, 2, 2)
-                        ctx.fillRect(7, 3, 2, 2)
-                        ctx.fillRect(9, 1, 2, 2)
+                        ctx.fillRect(0, 4, 2, 2)
+                        ctx.fillRect(2, 6, 2, 2)
+                        ctx.fillRect(4, 4, 2, 2)
+                        ctx.fillRect(6, 2, 2, 2)
+                        ctx.fillRect(8, 0, 2, 2)
                     }
                 }
             }
         }
 
-        // Remove Button on Hover for Saved Wardrobe Skins
+        // Reliable Remove Button in Top-Left for ANY Saved Wardrobe Skin (stays visible while hovered!)
         Rectangle {
-            visible: scard.isRemovable && cardHover.containsMouse && !scard.isActive
+            id: removeBadge
+            visible: scard.isRemovable && cardHover.hovered
+            z: 5
             anchors.top: parent.top
-            anchors.right: parent.right
+            anchors.left: parent.left
             anchors.margins: 8
-            width: 24
-            height: 24
+            width: 26
+            height: 26
             color: "#050608"
+
+            HoverHandler { id: delHover }
 
             Rectangle {
                 anchors.fill: parent
                 anchors.margins: 2
-                color: delHover.containsMouse ? "#C62D39" : "#181B25"
-                border.color: "#3A4156"
+                color: delHover.hovered ? "#C62D39" : "#181B25"
+                border.color: delHover.hovered ? "#FF828C" : "#3A4156"
                 border.width: 1
-                Text {
+
+                Canvas {
                     anchors.centerIn: parent
-                    text: "X"
-                    color: "#FFFFFF"
-                    font.family: blaze.pixelFontFamily
-                    font.pixelSize: 10
+                    width: 10
+                    height: 10
+                    onPaint: {
+                        var ctx = getContext("2d")
+                        ctx.clearRect(0, 0, width, height)
+                        ctx.fillStyle = "#FFFFFF"
+                        ctx.fillRect(1, 1, 2, 2)
+                        ctx.fillRect(7, 1, 2, 2)
+                        ctx.fillRect(3, 3, 4, 4)
+                        ctx.fillRect(1, 7, 2, 2)
+                        ctx.fillRect(7, 7, 2, 2)
+                    }
                 }
             }
 
             MouseArea {
-                id: delHover
                 anchors.fill: parent
-                hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
                 onClicked: scard.deleteSkin()
             }
+
+            ToolTip.visible: delHover.hovered
+            ToolTip.delay: 200
+            ToolTip.text: "Remove skin"
         }
     }
 
@@ -249,7 +269,7 @@ Rectangle {
         spacing: 28
 
         // =====================================================================
-        // 1. LEFT STUDIO STAGE (In-Game Nametag + 3D Character + Quick Controls)
+        // 1. LEFT STUDIO STAGE (In-Game Nametag + 3D Character + View Toggle)
         // =====================================================================
         ColumnLayout {
             Layout.preferredWidth: 292
@@ -284,6 +304,7 @@ Rectangle {
                     font.family: blaze.pixelFontFamily
                     font.pixelSize: 13
                     font.hintingPreference: Font.PreferFullHinting
+                    topPadding: 1
                     elide: Text.ElideRight
                     width: Math.min(238, implicitWidth)
                     horizontalAlignment: Text.AlignHCenter
@@ -329,26 +350,15 @@ Rectangle {
                 font.pixelSize: 11
             }
 
-            RowLayout {
+            TactileButton {
                 Layout.alignment: Qt.AlignHCenter
-                spacing: 8
-
-                TactileButton {
-                    text: "Add / Import"
-                    variant: "primary"
-                    fontSize: 11
-                    implicitHeight: 38
-                    onClicked: addSkinModal.open()
-                }
-
-                TactileButton {
-                    text: Math.abs(root.previewYaw % 360) > 90 ? "View Front" : "View Back"
-                    variant: "ghost"
-                    fontSize: 11
-                    implicitHeight: 38
-                    onClicked: {
-                        root.previewYaw = (Math.abs(root.previewYaw % 360) > 90) ? 0 : 180
-                    }
+                text: Math.abs(root.previewYaw % 360) > 90 ? "View Front" : "View Back"
+                variant: "ghost"
+                fontSize: 11
+                implicitWidth: 140
+                implicitHeight: 38
+                onClicked: {
+                    root.previewYaw = (Math.abs(root.previewYaw % 360) > 90) ? 0 : 180
                 }
             }
         }
@@ -383,20 +393,22 @@ Rectangle {
                         Layout.fillWidth: true
                         spacing: 12
 
-                        // [+ Add skin / Drag and drop] Beveled Card
+                        // [+ Add skin / PNG or Username] Beveled Card
                         Rectangle {
                             width: 152
                             height: 204
                             color: "#050608"
 
+                            HoverHandler { id: addCardHover }
+
                             Rectangle {
                                 anchors.fill: parent
                                 anchors.margins: 2
-                                color: (addCardHover.containsMouse || pngDrop.containsDrag) ? "#212636" : "#161922"
+                                color: (addCardHover.hovered || pngDrop.containsDrag) ? "#212636" : "#161922"
                                 border.width: pngDrop.containsDrag ? 2 : 1
                                 border.color: pngDrop.containsDrag
                                               ? "#FF8A24"
-                                              : (addCardHover.containsMouse ? "#404963" : "#282E3F")
+                                              : (addCardHover.hovered ? "#404963" : "#282E3F")
                             }
 
                             DropArea {
@@ -413,12 +425,17 @@ Rectangle {
                                 anchors.centerIn: parent
                                 spacing: 8
 
-                                Text {
+                                Canvas {
                                     Layout.alignment: Qt.AlignHCenter
-                                    text: "+"
-                                    color: "#FF9838"
-                                    font.family: blaze.pixelFontFamily
-                                    font.pixelSize: 22
+                                    width: 18
+                                    height: 18
+                                    onPaint: {
+                                        var ctx = getContext("2d")
+                                        ctx.clearRect(0, 0, width, height)
+                                        ctx.fillStyle = "#FF9838"
+                                        ctx.fillRect(8, 2, 2, 14)
+                                        ctx.fillRect(2, 8, 14, 2)
+                                    }
                                 }
 
                                 Text {
@@ -439,9 +456,7 @@ Rectangle {
                             }
 
                             MouseArea {
-                                id: addCardHover
                                 anchors.fill: parent
-                                hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
                                 onClicked: addSkinModal.open()
                             }
@@ -464,7 +479,7 @@ Rectangle {
                     }
                 }
 
-                // SECTION 2: OFFICIAL MINECRAFT DEFAULT SKINS (All 9 Canonical Characters!)
+                // SECTION 2: OFFICIAL MINECRAFT DEFAULT SKINS
                 ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 12

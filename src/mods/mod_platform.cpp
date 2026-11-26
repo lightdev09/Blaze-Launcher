@@ -178,7 +178,37 @@ bool SelectModrinthVersionFile(const std::string& project_id,
                                const std::string& loader,
                                std::string& out_url,
                                std::string& out_filename,
-                               std::string& out_error) {
+                               std::string& out_error,
+                               const std::string& specific_version_id = "",
+                               std::string* out_version_id = nullptr,
+                               std::string* out_version_number = nullptr) {
+    if (!specific_version_id.empty()) {
+        auto vresp = http::Client::Get("https://api.modrinth.com/v2/version/" + http::Client::UrlEncode(specific_version_id));
+        if (!vresp.Ok()) {
+            out_error = "Could not fetch Modrinth version '" + specific_version_id + "'.";
+            return false;
+        }
+        try {
+            auto ver = json::parse(vresp.body);
+            if (!ver.contains("files") || !ver["files"].is_array() || ver["files"].empty()) {
+                out_error = "Selected Modrinth version has no downloadable files.";
+                return false;
+            }
+            const json* chosen = &ver["files"][0];
+            for (const auto& f : ver["files"]) {
+                if (f.value("primary", false)) { chosen = &f; break; }
+            }
+            out_url = chosen->value("url", "");
+            out_filename = chosen->value("filename", "");
+            if (out_version_id) *out_version_id = ver.value("id", specific_version_id);
+            if (out_version_number) *out_version_number = ver.value("version_number", "");
+            return !out_url.empty() && !out_filename.empty();
+        } catch (const std::exception& e) {
+            out_error = std::string("Invalid Modrinth version JSON: ") + e.what();
+            return false;
+        }
+    }
+
     auto fetch_versions = [&](bool filter_ver, bool filter_loader) -> http::Response {
         std::string url = "https://api.modrinth.com/v2/project/" + http::Client::UrlEncode(project_id) + "/version?";
         bool has_q = false;
@@ -239,6 +269,8 @@ bool SelectModrinthVersionFile(const std::string& project_id,
 
     out_url = chosen->value("url", "");
     out_filename = chosen->value("filename", "");
+    if (out_version_id) *out_version_id = ver.value("id", "");
+    if (out_version_number) *out_version_number = ver.value("version_number", "");
     if (out_url.empty() || out_filename.empty()) {
         out_error = "Modrinth file entry missing download URL.";
         return false;
@@ -263,10 +295,37 @@ bool SelectCurseForgeFile(const std::string& project_id,
                           const std::string& cf_api_key,
                           std::string& out_url,
                           std::string& out_filename,
-                          std::string& out_error) {
+                          std::string& out_error,
+                          const std::string& specific_version_id = "",
+                          std::string* out_version_id = nullptr,
+                          std::string* out_version_number = nullptr) {
     if (cf_api_key.empty()) {
         out_error = "CurseForge requires an API key. Paste your CurseForge Eternal API key in Settings, or switch platform to Modrinth.";
         return false;
+    }
+
+    if (!specific_version_id.empty()) {
+        std::string furl = "https://api.curseforge.com/v1/mods/" + http::Client::UrlEncode(project_id) +
+                           "/files/" + http::Client::UrlEncode(specific_version_id);
+        auto fresp = http::Client::Get(furl, {{"x-api-key", cf_api_key}, {"Accept", "application/json"}});
+        if (!fresp.Ok()) {
+            out_error = "CurseForge file lookup failed (HTTP " + std::to_string(fresp.status_code) + ").";
+            return false;
+        }
+        try {
+            auto j = json::parse(fresp.body);
+            const auto& f = j.at("data");
+            int fid = f.value("id", 0);
+            out_filename = f.value("fileName", "");
+            out_url = f["downloadUrl"].is_string() ? f["downloadUrl"].get<std::string>() : "";
+            if (out_url.empty()) out_url = BuildForgeCdnFallbackUrl(fid, out_filename);
+            if (out_version_id) *out_version_id = std::to_string(fid);
+            if (out_version_number) *out_version_number = f.value("displayName", out_filename);
+            return !out_url.empty() && !out_filename.empty();
+        } catch (const std::exception& e) {
+            out_error = std::string("Invalid CurseForge file JSON: ") + e.what();
+            return false;
+        }
     }
 
     std::string url = "https://api.curseforge.com/v1/mods/" + http::Client::UrlEncode(project_id) + "/files?pageSize=20";
@@ -297,6 +356,8 @@ bool SelectCurseForgeFile(const std::string& project_id,
         if (out_url.empty()) {
             out_url = BuildForgeCdnFallbackUrl(fid, out_filename);
         }
+        if (out_version_id) *out_version_id = std::to_string(fid);
+        if (out_version_number) *out_version_number = f.value("displayName", out_filename);
         if (out_url.empty() || out_filename.empty()) {
             out_error = "This CurseForge project disallows third-party launcher downloads.";
             return false;
@@ -454,6 +515,88 @@ bool ModPlatform::InstallProjectToInstance(const std::string& platform,
     return true;
 }
 
+bool ModPlatform::FetchModpackVersions(const std::string& platform,
+                                       const std::string& project_id,
+                                       const std::string& cf_api_key,
+                                       std::vector<ModpackVersionInfo>& out_versions,
+                                       std::string& out_error) {
+    out_versions.clear();
+    if (project_id.empty()) {
+        out_error = "No modpack project ID associated with this instance.";
+        return false;
+    }
+
+    if (Lower(platform) == "curseforge") {
+        if (cf_api_key.empty()) {
+            out_error = "Enter a CurseForge API key in Settings to fetch CurseForge modpack versions.";
+            return false;
+        }
+        std::string url = "https://api.curseforge.com/v1/mods/" + http::Client::UrlEncode(project_id) + "/files?pageSize=40";
+        auto resp = http::Client::Get(url, {{"x-api-key", cf_api_key}, {"Accept", "application/json"}});
+        if (!resp.Ok()) {
+            out_error = "CurseForge versions request failed (HTTP " + std::to_string(resp.status_code) + ").";
+            return false;
+        }
+        try {
+            auto j = json::parse(resp.body);
+            if (j.contains("data") && j["data"].is_array()) {
+                for (const auto& f : j["data"]) {
+                    ModpackVersionInfo vi;
+                    vi.version_id = std::to_string(f.value("id", 0));
+                    vi.version_number = f.value("displayName", f.value("fileName", ""));
+                    vi.name = vi.version_number;
+                    if (f.contains("gameVersions") && f["gameVersions"].is_array()) {
+                        for (const auto& gv : f["gameVersions"]) {
+                            std::string s = gv.get<std::string>();
+                            if (!s.empty() && std::isdigit(static_cast<unsigned char>(s[0])) && vi.mc_version.empty()) {
+                                vi.mc_version = s;
+                            } else if (Lower(s) == "fabric" || Lower(s) == "quilt" || Lower(s) == "forge" || Lower(s) == "neoforge") {
+                                vi.loader = s;
+                            }
+                        }
+                    }
+                    out_versions.push_back(std::move(vi));
+                }
+            }
+            return true;
+        } catch (const std::exception& e) {
+            out_error = std::string("Failed to parse CurseForge versions: ") + e.what();
+            return false;
+        }
+    }
+
+    auto resp = http::Client::Get("https://api.modrinth.com/v2/project/" + http::Client::UrlEncode(project_id) + "/version");
+    if (!resp.Ok()) {
+        out_error = "Modrinth versions request failed (HTTP " + std::to_string(resp.status_code) + ").";
+        return false;
+    }
+    try {
+        auto arr = json::parse(resp.body);
+        if (arr.is_array()) {
+            for (const auto& v : arr) {
+                ModpackVersionInfo vi;
+                vi.version_id = v.value("id", "");
+                vi.version_number = v.value("version_number", "");
+                vi.name = v.value("name", vi.version_number);
+                if (v.contains("game_versions") && v["game_versions"].is_array() && !v["game_versions"].empty()) {
+                    vi.mc_version = v["game_versions"][0].get<std::string>();
+                }
+                if (v.contains("loaders") && v["loaders"].is_array() && !v["loaders"].empty()) {
+                    vi.loader = v["loaders"][0].get<std::string>();
+                }
+                if (!vi.version_id.empty()) {
+                    out_versions.push_back(std::move(vi));
+                }
+                if (out_versions.size() >= 40) break;
+            }
+        }
+        return true;
+    } catch (const std::exception& e) {
+        out_error = std::string("Failed to parse Modrinth versions: ") + e.what();
+        return false;
+    }
+}
+
 bool ModPlatform::DownloadAndExtractModpack(
     const std::string& platform,
     const std::string& project_id,
@@ -463,14 +606,17 @@ bool ModPlatform::DownloadAndExtractModpack(
     ModProgressCallback on_progress,
     const std::atomic<bool>& cancel_flag,
     InstalledModpackSpec& out_spec,
-    std::string& out_error) {
+    std::string& out_error,
+    const std::string& specific_version_id) {
     if (on_progress) on_progress("Resolving modpack archive...", 4);
 
     std::string dl_url;
     std::string file_name;
+    std::string resolved_vid;
+    std::string resolved_vnum;
     bool ok = (Lower(platform) == "curseforge")
-                  ? SelectCurseForgeFile(project_id, "modpack", mc_version_filter, "", cf_api_key, dl_url, file_name, out_error)
-                  : SelectModrinthVersionFile(project_id, "modpack", mc_version_filter, "", dl_url, file_name, out_error);
+                  ? SelectCurseForgeFile(project_id, "modpack", mc_version_filter, "", cf_api_key, dl_url, file_name, out_error, specific_version_id, &resolved_vid, &resolved_vnum)
+                  : SelectModrinthVersionFile(project_id, "modpack", mc_version_filter, "", dl_url, file_name, out_error, specific_version_id, &resolved_vid, &resolved_vnum);
     if (!ok) return false;
 
     auto temp_archive = paths::DataDir() / "cache" / file_name;
@@ -484,6 +630,8 @@ bool ModPlatform::DownloadAndExtractModpack(
 
     bool installed = InstallModpackArchive(
         temp_archive, cf_api_key, std::move(create_instance_dir_fn), std::move(on_progress), cancel_flag, out_spec, out_error);
+    out_spec.version_id = resolved_vid;
+    out_spec.version_number = resolved_vnum;
     std::filesystem::remove(temp_archive, ec);
     return installed;
 }

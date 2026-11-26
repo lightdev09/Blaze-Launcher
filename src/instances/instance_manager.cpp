@@ -109,16 +109,27 @@ void InstanceManager::Load() {
                     inst.mc_version = it.value("mc_version", "1.21.4");
                     inst.loader = it.value("loader", "Vanilla");
                     inst.loader_version = it.value("loader_version", "");
+                    inst.icon_path = it.value("icon_path", "");
+                    inst.banner_path = it.value("banner_path", "");
+                    inst.modpack_platform = it.value("modpack_platform", "");
+                    inst.modpack_project_id = it.value("modpack_project_id", "");
+                    inst.modpack_version_id = it.value("modpack_version_id", "");
+                    inst.modpack_version_name = it.value("modpack_version_name", "");
                     inst.min_ram_mb = std::clamp(it.value("min_ram_mb", 512), 256, 32768);
                     inst.ram_mb = std::clamp(it.value("ram_mb", config_.default_ram_mb), 1024, 32768);
                     inst.java_path_override = it.value("java_path_override", "");
                     inst.extra_jvm_args = it.value("extra_jvm_args", "");
+                    inst.custom_window_size = it.value("custom_window_size", false);
+                    inst.window_width = std::clamp(it.value("window_width", 854), 320, 7680);
+                    inst.window_height = std::clamp(it.value("window_height", 480), 240, 4320);
+                    inst.fullscreen = it.value("fullscreen", false);
                     inst.pre_launch_cmd = it.value("pre_launch_cmd", "");
                     inst.wrapper_cmd = it.value("wrapper_cmd", "");
                     inst.post_exit_cmd = it.value("post_exit_cmd", "");
                     inst.enable_jdwp_debug = it.value("enable_jdwp_debug", false);
                     inst.jdwp_port = std::clamp(it.value("jdwp_port", 5005), 1024, 65535);
                     inst.verbose_logging = it.value("verbose_logging", false);
+                    inst.play_time_seconds = std::max<int64_t>(0, it.value("play_time_seconds", static_cast<int64_t>(0)));
                     inst.last_played = it.value("last_played", "Never played");
                     inst.badge = it.value("badge", MakeBadge(inst.name));
                     if (!inst.id.empty()) {
@@ -158,16 +169,27 @@ void InstanceManager::Save() const {
             {"mc_version", inst.mc_version},
             {"loader", inst.loader},
             {"loader_version", inst.loader_version},
+            {"icon_path", inst.icon_path},
+            {"banner_path", inst.banner_path},
+            {"modpack_platform", inst.modpack_platform},
+            {"modpack_project_id", inst.modpack_project_id},
+            {"modpack_version_id", inst.modpack_version_id},
+            {"modpack_version_name", inst.modpack_version_name},
             {"min_ram_mb", inst.min_ram_mb},
             {"ram_mb", inst.ram_mb},
             {"java_path_override", inst.java_path_override},
             {"extra_jvm_args", inst.extra_jvm_args},
+            {"custom_window_size", inst.custom_window_size},
+            {"window_width", inst.window_width},
+            {"window_height", inst.window_height},
+            {"fullscreen", inst.fullscreen},
             {"pre_launch_cmd", inst.pre_launch_cmd},
             {"wrapper_cmd", inst.wrapper_cmd},
             {"post_exit_cmd", inst.post_exit_cmd},
             {"enable_jdwp_debug", inst.enable_jdwp_debug},
             {"jdwp_port", inst.jdwp_port},
             {"verbose_logging", inst.verbose_logging},
+            {"play_time_seconds", inst.play_time_seconds},
             {"last_played", inst.last_played},
             {"badge", inst.badge}
         });
@@ -262,6 +284,7 @@ Instance* InstanceManager::DuplicateInstance(const std::string& id) {
     Instance dup = src_copy;
     dup.id = new_id;
     dup.name = copy_name;
+    dup.play_time_seconds = 0;
     dup.last_played = "Ready to play";
     dup.badge = MakeBadge(dup.name);
 
@@ -320,6 +343,14 @@ void InstanceManager::EnsureDefaultInstance(const std::string& latest_release_ve
 void InstanceManager::TouchLastPlayed(const std::string& id) {
     if (auto* inst = FindById(id)) {
         inst->last_played = FormatTodayLabel();
+        Save();
+    }
+}
+
+void InstanceManager::AddPlayTime(const std::string& id, int64_t delta_seconds) {
+    if (delta_seconds <= 0) return;
+    if (auto* inst = FindById(id)) {
+        inst->play_time_seconds += delta_seconds;
         Save();
     }
 }
@@ -414,7 +445,9 @@ bool InstanceManager::BuildLaunchCommand(const Instance& inst,
         {"auth_xuid", account.xuid.empty() ? "0" : account.xuid},
         {"user_type", account.is_microsoft ? "msa" : "legacy"},
         {"version_type", "Blaze " + details.type},
-        {"user_properties", "{}"}
+        {"user_properties", "{}"},
+        {"resolution_width", std::to_string(inst.window_width)},
+        {"resolution_height", std::to_string(inst.window_height)}
     };
 
     out_cmd = LaunchCommand{};
@@ -461,8 +494,26 @@ bool InstanceManager::BuildLaunchCommand(const Instance& inst,
     out_cmd.args.push_back(details.main_class);
 
     // Game args
+    bool has_width = false;
+    bool has_height = false;
     for (const auto& arg : details.game_args) {
-        out_cmd.args.push_back(ReplaceVars(arg, vars));
+        std::string resolved = ReplaceVars(arg, vars);
+        if (resolved == "--width") has_width = true;
+        if (resolved == "--height") has_height = true;
+        out_cmd.args.push_back(std::move(resolved));
+    }
+
+    if (inst.fullscreen) {
+        out_cmd.args.push_back("--fullscreen");
+    } else if (inst.custom_window_size) {
+        if (!has_width) {
+            out_cmd.args.push_back("--width");
+            out_cmd.args.push_back(std::to_string(inst.window_width));
+        }
+        if (!has_height) {
+            out_cmd.args.push_back("--height");
+            out_cmd.args.push_back(std::to_string(inst.window_height));
+        }
     }
 
     // Optional Quick-Play directly into a saved singleplayer world (MC 1.20+ / 26.x+)

@@ -4,6 +4,7 @@
 #include "mojang/java_finder.h"
 #include "mojang/version_manifest.h"
 
+#include <cstdint>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -24,16 +25,27 @@ struct Instance {
     std::string mc_version;
     std::string loader = "Vanilla";
     std::string loader_version;
+    std::string icon_path;
+    std::string banner_path;
+    std::string modpack_platform;
+    std::string modpack_project_id;
+    std::string modpack_version_id;
+    std::string modpack_version_name;
     int min_ram_mb = 512;
     int ram_mb = 4096;
     std::string java_path_override;
     std::string extra_jvm_args;
+    bool custom_window_size = false;
+    int window_width = 854;
+    int window_height = 480;
+    bool fullscreen = false;
     std::string pre_launch_cmd;
     std::string wrapper_cmd;
     std::string post_exit_cmd;
     bool enable_jdwp_debug = false;
     int jdwp_port = 5005;
     bool verbose_logging = false;
+    int64_t play_time_seconds = 0;
     std::string last_played;
     std::string badge = "MC";
 };
@@ -74,10 +86,10 @@ public:
     bool DeleteInstance(const std::string& id);
     void EnsureDefaultInstance(const std::string& latest_release_version);
     void TouchLastPlayed(const std::string& id);
+    void AddPlayTime(const std::string& id, int64_t delta_seconds);
 
     std::filesystem::path InstanceGameDir(const Instance& inst) const;
 
-    // Build the exact JVM launch command for a prepared Minecraft version
     bool BuildLaunchCommand(const Instance& inst,
                             const mojang::VersionDetails& details,
                             const auth::Account& account,
