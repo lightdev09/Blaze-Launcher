@@ -1,0 +1,606 @@
+#include "ui/blaze_backend.h"
+#include "core/paths.h"
+#include "mojang/downloader.h"
+#include "ui/hero_scene_3d.h"
+
+#include <QClipboard>
+#include <QGuiApplication>
+#include <QMetaObject>
+#include <QVariantMap>
+
+#include <algorithm>
+#include <memory>
+#include <mutex>
+
+namespace blaze::ui {
+
+BlazeBackend::BlazeBackend(PlayerHeadProvider* head_provider, QObject* parent)
+    : QObject(parent), head_provider_(head_provider) {}
+
+BlazeBackend::~BlazeBackend() {
+    cancel_download_.store(true);
+    cancel_auth_.store(true);
+    game_process_.Stop();
+
+    if (manifest_thread_.joinable()) manifest_thread_.join();
+    if (java_thread_.joinable()) java_thread_.join();
+    if (launch_thread_.joinable()) launch_thread_.join();
+    if (auth_thread_.joinable()) auth_thread_.join();
+}
+
+void BlazeBackend::Initialize() {
+    paths::EnsureBaseDirs();
+    accounts_.Load();
+    instances_.Load();
+
+    AppendLog("[BLAZE] Blaze Launcher v" BLAZE_VERSION_STRING " started (C++20 + Qt 6 Quick + OpenGL 3.3).");
+    AppendLog("[BLAZE] Data directory: " + paths::DataDir().string());
+
+    RefreshSkinPreview();
+    emit stateChanged();
+    emit settingsChanged();
+
+    RefreshManifestAsync(true);
+    rescanJava();
+}
+
+QString BlazeBackend::selectedName() const {
+    if (const auto* s = instances_.SelectedInstance()) return QString::fromStdString(s->name);
+    return QStringLiteral("No Instance");
+}
+
+QString BlazeBackend::selectedVersion() const {
+    if (const auto* s = instances_.SelectedInstance()) return QString::fromStdString(s->mc_version);
+    return QStringLiteral("-");
+}
+
+QString BlazeBackend::selectedLoader() const {
+    if (const auto* s = instances_.SelectedInstance()) return QString::fromStdString(s->loader);
+    return QStringLiteral("Vanilla");
+}
+
+int BlazeBackend::selectedRamMb() const {
+    if (const auto* s = instances_.SelectedInstance()) return s->ram_mb;
+    return instances_.Config().default_ram_mb;
+}
+
+QString BlazeBackend::accountName() const {
+    if (const auto* a = accounts_.ActiveAccount()) return QString::fromStdString(a->username);
+    return QStringLiteral("Guest");
+}
+
+QString BlazeBackend::accountType() const {
+    if (const auto* a = accounts_.ActiveAccount()) {
+        return a->is_microsoft ? QStringLiteral("Microsoft Account") : QStringLiteral("Dev Offline Profile");
+    }
+    return QStringLiteral("Sign in to play");
+}
+
+bool BlazeBackend::hasAccount() const {
+    return accounts_.ActiveAccount() != nullptr;
+}
+
+QVariantList BlazeBackend::instances() const {
+    QVariantList list;
+    const auto* sel = instances_.SelectedInstance();
+    for (const auto& inst : instances_.Instances()) {
+        QVariantMap m;
+        m["id"] = QString::fromStdString(inst.id);
+        m["name"] = QString::fromStdString(inst.name);
+        m["mcVersion"] = QString::fromStdString(inst.mc_version);
+        m["loader"] = QString::fromStdString(inst.loader);
+        m["ramMb"] = inst.ram_mb;
+        m["lastPlayed"] = QString::fromStdString(inst.last_played);
+        m["badge"] = QString::fromStdString(inst.badge);
+        m["selected"] = (sel && sel->id == inst.id);
+        m["running"] = (is_running_ && running_instance_id_ == QString::fromStdString(inst.id));
+        list.append(m);
+    }
+    return list;
+}
+
+QVariantList BlazeBackend::accounts() const {
+    QVariantList list;
+    const auto* active = accounts_.ActiveAccount();
+    for (const auto& acc : accounts_.Accounts()) {
+        QVariantMap m;
+        m["id"] = QString::fromStdString(acc.id);
+        m["username"] = QString::fromStdString(acc.username);
+        m["kind"] = acc.is_microsoft ? QStringLiteral("Microsoft Account") : QStringLiteral("Dev Offline");
+        m["uuidShort"] = QString::fromStdString(acc.uuid.size() >= 13 ? (acc.uuid.substr(0, 13) + "...") : acc.uuid);
+        m["active"] = (active && active->id == acc.id);
+        list.append(m);
+    }
+    return list;
+}
+
+QStringList BlazeBackend::versionOptions() const {
+    QStringList out;
+    const bool snapshots = instances_.Config().show_snapshots;
+    for (const auto& v : manifest_.versions) {
+        if (v.type == "release" || (snapshots && v.type == "snapshot")) {
+            out.append(QString::fromStdString(v.id));
+            if (out.size() >= 120) break;
+        }
+    }
+    if (out.isEmpty()) out.append(QStringLiteral("1.21.4"));
+    return out;
+}
+
+QVariantList BlazeBackend::javaRuntimes() const {
+    QVariantList list;
+    for (const auto& rt : java_runtimes_) {
+        QVariantMap m;
+        m["label"] = QString::fromStdString("Java " + std::to_string(rt.major_version) +
+                                            " (" + rt.vendor + " " + rt.version_string + ")");
+        m["path"] = QString::fromStdString(rt.executable.string());
+        m["major"] = rt.major_version;
+        list.append(m);
+    }
+    return list;
+}
+
+void BlazeBackend::AppendLog(const std::string& line) {
+    QString qline = QString::fromStdString(line);
+    QMetaObject::invokeMethod(this, [this, qline]() {
+        logs_.append(qline);
+        if (logs_.size() > 600) {
+            logs_.remove(0, 150);
+        }
+        emit logsChanged();
+    }, Qt::QueuedConnection);
+}
+
+void BlazeBackend::RefreshSkinPreview() {
+    const auto* acc = accounts_.ActiveAccount();
+    QString path = (acc && !acc->cached_skin_path.empty())
+                       ? QString::fromStdString(acc->cached_skin_path)
+                       : QString();
+    active_skin_path_ = path;
+    ++skin_revision_;
+    if (head_provider_) {
+        head_provider_->SetSkinPath(path);
+    }
+}
+
+void BlazeBackend::RefreshManifestAsync(bool force_online) {
+    if (manifest_thread_.joinable()) manifest_thread_.join();
+    manifest_status_ = QStringLiteral("Fetching Mojang versions...");
+    emit stateChanged();
+
+    manifest_thread_ = std::thread([this, force_online]() {
+        mojang::VersionManifest fetched;
+        std::string err;
+        bool ok = mojang::ManifestService::FetchManifest(fetched, err, force_online);
+        QMetaObject::invokeMethod(this, [this, ok, fetched = std::move(fetched), err]() mutable {
+            if (ok) {
+                manifest_ = std::move(fetched);
+                manifest_status_ = QString::fromStdString(
+                    "Latest: " + manifest_.latest_release + " (" + std::to_string(manifest_.versions.size()) + " versions)");
+                instances_.EnsureDefaultInstance(manifest_.latest_release);
+                AppendLog("[BLAZE] Loaded Mojang manifest. Latest release: " + manifest_.latest_release);
+            } else {
+                manifest_status_ = QStringLiteral("Offline (cached versions)");
+                instances_.EnsureDefaultInstance("1.21.4");
+                AppendLog("[WARN] " + err);
+            }
+            emit stateChanged();
+        }, Qt::QueuedConnection);
+    });
+}
+
+void BlazeBackend::rescanJava() {
+    if (java_thread_.joinable()) java_thread_.join();
+    java_thread_ = std::thread([this]() {
+        auto found = mojang::JavaFinder::DiscoverRuntimes();
+        QMetaObject::invokeMethod(this, [this, found = std::move(found)]() mutable {
+            java_runtimes_ = std::move(found);
+            AppendLog("[BLAZE] Discovered " + std::to_string(java_runtimes_.size()) + " Java runtime(s):");
+            for (const auto& rt : java_runtimes_) {
+                AppendLog("  - Java " + std::to_string(rt.major_version) + " [" + rt.vendor + "] " + rt.executable.string());
+            }
+            emit stateChanged();
+        }, Qt::QueuedConnection);
+    });
+}
+
+void BlazeBackend::refreshVersions() {
+    RefreshManifestAsync(true);
+}
+
+void BlazeBackend::selectInstance(const QString& id) {
+    instances_.SetSelectedInstanceId(id.toStdString());
+    emit stateChanged();
+}
+
+void BlazeBackend::playSelected() {
+    if (is_running_ || is_busy_) {
+        stopOrCancel();
+        return;
+    }
+    if (const auto* sel = instances_.SelectedInstance()) {
+        StartLaunchWorkflow(sel->id);
+    }
+}
+
+void BlazeBackend::playInstance(const QString& id) {
+    if (is_running_ && running_instance_id_ == id) {
+        stopOrCancel();
+        return;
+    }
+    instances_.SetSelectedInstanceId(id.toStdString());
+    emit stateChanged();
+    StartLaunchWorkflow(id.toStdString());
+}
+
+void BlazeBackend::stopOrCancel() {
+    if (is_running_) {
+        AppendLog("[BLAZE] Stopping running Minecraft instance...");
+        game_process_.Stop();
+    } else if (is_busy_) {
+        cancel_download_.store(true);
+    }
+}
+
+void BlazeBackend::createInstance(const QString& name, const QString& mcVersion, int ramMb) {
+    std::string ver = mcVersion.toStdString();
+    if (ver.empty()) ver = manifest_.latest_release.empty() ? "1.21.4" : manifest_.latest_release;
+    instances_.CreateInstance(name.toStdString(), ver, ramMb);
+    AppendLog("[BLAZE] Created instance '" + name.toStdString() + "' (" + ver + ")");
+    emit stateChanged();
+}
+
+void BlazeBackend::deleteInstance(const QString& id) {
+    if (is_running_ && running_instance_id_ == id) return;
+    instances_.DeleteInstance(id.toStdString());
+    emit stateChanged();
+}
+
+void BlazeBackend::openInstanceFolder(const QString& id) {
+    std::string target = id.isEmpty() ? instances_.SelectedInstanceId() : id.toStdString();
+    if (auto* inst = instances_.FindById(target)) {
+        proc::OpenFolderInExplorer(instances_.InstanceGameDir(*inst));
+    }
+}
+
+void BlazeBackend::StartLaunchWorkflow(const std::string& instance_id) {
+    if (is_busy_ || is_running_) return;
+
+    auto* inst_ptr = instances_.FindById(instance_id);
+    if (!inst_ptr) {
+        error_banner_ = QStringLiteral("Select or create an instance first.");
+        emit stateChanged();
+        return;
+    }
+
+    auto* acc_ptr = accounts_.ActiveAccount();
+    if (!acc_ptr) {
+        emit requestAuthModal();
+        return;
+    }
+
+    if (launch_thread_.joinable()) launch_thread_.join();
+
+    instances::Instance inst_copy = *inst_ptr;
+    auth::Account acc_copy = *acc_ptr;
+    std::string client_id = instances_.Config().ms_client_id;
+    std::string custom_java = instances_.Config().custom_java_path;
+    auto runtimes_copy = java_runtimes_;
+    mojang::VersionManifest manifest_copy = manifest_;
+
+    is_busy_ = true;
+    error_banner_.clear();
+    progress_pct_ = 2;
+    status_text_ = QString::fromStdString("Preparing " + inst_copy.name + " (" + inst_copy.mc_version + ")...");
+    cancel_download_.store(false);
+    emit stateChanged();
+
+    AppendLog("[BLAZE] Preparing launch for '" + inst_copy.name + "' (Minecraft " + inst_copy.mc_version + ")...");
+
+    launch_thread_ = std::thread([this, inst_copy, acc_copy, client_id, custom_java, runtimes_copy, manifest_copy]() mutable {
+        auto set_status = [this](const std::string& msg, int pct) {
+            QString qmsg = QString::fromStdString(msg);
+            int clamped = std::clamp(pct, 0, 100);
+            QMetaObject::invokeMethod(this, [this, qmsg, clamped]() {
+                status_text_ = qmsg;
+                progress_pct_ = clamped;
+                emit stateChanged();
+            }, Qt::QueuedConnection);
+        };
+
+        auto fail = [this](const std::string& err) {
+            AppendLog("[ERROR] " + err);
+            QString qerr = QString::fromStdString(err);
+            QMetaObject::invokeMethod(this, [this, qerr]() {
+                is_busy_ = false;
+                status_text_ = QStringLiteral("Launch failed");
+                error_banner_ = qerr;
+                progress_pct_ = 0;
+                emit stateChanged();
+            }, Qt::QueuedConnection);
+        };
+
+        std::string err;
+
+        // 1. Refresh Microsoft token if needed
+        if (acc_copy.is_microsoft) {
+            if (!auth::MicrosoftAuth::EnsureFreshToken(
+                    client_id, acc_copy, [&](const std::string& s) { set_status(s, 5); }, err)) {
+                fail(err);
+                return;
+            }
+            QMetaObject::invokeMethod(this, [this, acc_copy]() {
+                accounts_.UpsertAccount(acc_copy, false);
+            }, Qt::QueuedConnection);
+        }
+
+        // 2. Fetch or load Mojang version JSON
+        set_status("Resolving Mojang metadata for " + inst_copy.mc_version + "...", 8);
+        mojang::VersionDetails details;
+        const auto* summary = manifest_copy.Find(inst_copy.mc_version);
+        bool have_details = summary
+                                ? mojang::ManifestService::FetchVersionDetails(*summary, details, err)
+                                : mojang::ManifestService::LoadCachedVersionDetails(inst_copy.mc_version, details, err);
+        if (!have_details) {
+            fail("Could not load version metadata for " + inst_copy.mc_version + ": " + err);
+            return;
+        }
+
+        // 3. Ensure compatible Java runtime exists (or auto-download Mojang's official managed JRE!)
+        auto matched_java = mojang::JavaFinder::SelectBest(runtimes_copy, details.java_major_version, custom_java);
+        if (!matched_java) {
+            AppendLog("[BLAZE] Minecraft " + details.id + " requires Java " +
+                      std::to_string(details.java_major_version) + " (" + details.java_component +
+                      "). Downloading official Mojang runtime...");
+            std::filesystem::path downloaded_java;
+            bool j_ok = mojang::GameDownloader::DownloadManagedJava(
+                details.java_component,
+                [&](const mojang::DownloadProgress& p) {
+                    int scaled = 10 + static_cast<int>(p.percent * 0.30f);
+                    std::string label = p.stage;
+                    if (p.total_files > 1) {
+                        label += " (" + std::to_string(p.completed_files) + "/" + std::to_string(p.total_files) + ")";
+                    }
+                    set_status(label, scaled);
+                },
+                cancel_download_,
+                downloaded_java,
+                err);
+            if (!j_ok) {
+                fail("Failed to install Java " + std::to_string(details.java_major_version) + ": " + err);
+                return;
+            }
+            if (auto inspected = mojang::JavaFinder::InspectJava(downloaded_java)) {
+                runtimes_copy.push_back(*inspected);
+                QMetaObject::invokeMethod(this, [this, rt = *inspected]() {
+                    java_runtimes_.push_back(rt);
+                    emit stateChanged();
+                }, Qt::QueuedConnection);
+            }
+        }
+
+        // 4. Verify & download client JAR, libraries, assets, and natives
+        bool prepared = mojang::GameDownloader::PrepareVersion(
+            details,
+            [&](const mojang::DownloadProgress& p) {
+                int scaled = 40 + static_cast<int>(p.percent * 0.55f);
+                std::string label = p.stage;
+                if (p.total_files > 1) {
+                    label += " (" + std::to_string(p.completed_files) + "/" + std::to_string(p.total_files) + ")";
+                }
+                set_status(label, scaled);
+            },
+            cancel_download_,
+            err);
+        if (!prepared) {
+            fail(err);
+            return;
+        }
+
+        // 5. Build JVM command and start Minecraft
+        set_status("Starting Minecraft " + details.id + "...", 98);
+        instances::LaunchCommand cmd;
+        if (!instances_.BuildLaunchCommand(inst_copy, details, acc_copy, runtimes_copy, cmd, err)) {
+            fail(err);
+            return;
+        }
+
+        AppendLog("[BLAZE] Java: " + cmd.java_exe.string());
+        AppendLog("[BLAZE] Game Dir: " + cmd.game_dir.string());
+        AppendLog("[BLAZE] Main Class: " + details.main_class + " (RAM: " + std::to_string(inst_copy.ram_mb) + " MB)");
+
+        auto last_err_line = std::make_shared<std::string>();
+        auto last_err_mtx = std::make_shared<std::mutex>();
+
+        bool started = game_process_.Start(
+            cmd.java_exe,
+            cmd.args,
+            cmd.game_dir,
+            [this, last_err_line, last_err_mtx](const std::string& line) {
+                if (line.find("Error") != std::string::npos ||
+                    line.find("Exception") != std::string::npos ||
+                    line.find("FATAL") != std::string::npos) {
+                    std::lock_guard<std::mutex> lk(*last_err_mtx);
+                    *last_err_line = line;
+                }
+                AppendLog(line);
+            },
+            [this, inst_name = inst_copy.name, last_err_line, last_err_mtx](int exit_code) {
+                AppendLog("[BLAZE] '" + inst_name + "' exited with code " + std::to_string(exit_code));
+                std::string captured;
+                {
+                    std::lock_guard<std::mutex> lk(*last_err_mtx);
+                    captured = *last_err_line;
+                }
+                QMetaObject::invokeMethod(this, [this, exit_code, captured]() {
+                    is_running_ = false;
+                    running_instance_id_.clear();
+                    if (exit_code == 0) {
+                        status_text_ = QStringLiteral("Ready to play");
+                    } else {
+                        status_text_ = QString("Game closed (exit code %1)").arg(exit_code);
+                        error_banner_ = captured.empty()
+                                            ? QString("Minecraft exited with code %1. Open the Logs tab for details.").arg(exit_code)
+                                            : QString("Minecraft exited (%1): %2").arg(exit_code).arg(QString::fromStdString(captured));
+                    }
+                    progress_pct_ = 0;
+                    emit stateChanged();
+                }, Qt::QueuedConnection);
+            },
+            err);
+
+        if (!started) {
+            fail(err);
+            return;
+        }
+
+        QMetaObject::invokeMethod(this, [this, inst_id = inst_copy.id, inst_name = inst_copy.name]() {
+            is_busy_ = false;
+            is_running_ = true;
+            running_instance_id_ = QString::fromStdString(inst_id);
+            status_text_ = QString::fromStdString("Playing " + inst_name);
+            progress_pct_ = 100;
+            instances_.TouchLastPlayed(inst_id);
+            emit stateChanged();
+        }, Qt::QueuedConnection);
+    });
+}
+
+void BlazeBackend::startMicrosoftLogin() {
+    if (auth_in_progress_) return;
+    if (auth_thread_.joinable()) auth_thread_.join();
+
+    std::string client_id = instances_.Config().ms_client_id;
+    cancel_auth_.store(false);
+    auth_in_progress_ = true;
+    auth_error_.clear();
+    auth_user_code_.clear();
+    auth_status_ = QStringLiteral("Contacting Microsoft OAuth...");
+    emit authChanged();
+
+    auth_thread_ = std::thread([this, client_id]() {
+        auth::DeviceCodeSession session;
+        std::string err;
+        if (!auth::MicrosoftAuth::RequestDeviceCode(client_id, session, err)) {
+            QMetaObject::invokeMethod(this, [this, err]() {
+                auth_in_progress_ = false;
+                auth_error_ = QString::fromStdString(err);
+                auth_status_.clear();
+                emit authChanged();
+            }, Qt::QueuedConnection);
+            return;
+        }
+
+        QMetaObject::invokeMethod(this, [this, session]() {
+            auth_user_code_ = QString::fromStdString(session.user_code);
+            auth_url_ = QString::fromStdString(session.verification_uri);
+            auth_status_ = QStringLiteral("Browser opened. Enter the code below on Microsoft's page.");
+            emit authChanged();
+            proc::OpenUrlInBrowser(session.verification_uri);
+        }, Qt::QueuedConnection);
+
+        auth::Account account;
+        bool ok = auth::MicrosoftAuth::PollAndCompleteLogin(
+            client_id,
+            session,
+            cancel_auth_,
+            [this](const std::string& st) {
+                QString qst = QString::fromStdString(st);
+                QMetaObject::invokeMethod(this, [this, qst]() {
+                    auth_status_ = qst;
+                    emit authChanged();
+                }, Qt::QueuedConnection);
+            },
+            account,
+            err);
+
+        QMetaObject::invokeMethod(this, [this, ok, account, err]() {
+            auth_in_progress_ = false;
+            if (ok) {
+                accounts_.UpsertAccount(account, true);
+                auth_user_code_.clear();
+                auth_status_.clear();
+                auth_error_.clear();
+                AppendLog("[BLAZE] Signed in as Microsoft account: " + account.username);
+                RefreshSkinPreview();
+                emit authChanged();
+                emit stateChanged();
+                emit authSucceeded();
+            } else {
+                auth_error_ = QString::fromStdString(err);
+                auth_status_.clear();
+                AppendLog("[AUTH] " + err);
+                emit authChanged();
+            }
+        }, Qt::QueuedConnection);
+    });
+}
+
+void BlazeBackend::cancelMicrosoftLogin() {
+    cancel_auth_.store(true);
+}
+
+void BlazeBackend::addOfflineAccount(const QString& username) {
+    auto acc = auth::MicrosoftAuth::CreateDevOfflineAccount(username.trimmed().toStdString());
+    accounts_.UpsertAccount(acc, true);
+    auth_error_.clear();
+    AppendLog("[BLAZE] Added Dev Offline Profile: " + acc.username + " (" + acc.uuid + ")");
+    RefreshSkinPreview();
+    emit authChanged();
+    emit stateChanged();
+    emit authSucceeded();
+}
+
+void BlazeBackend::selectAccount(const QString& id) {
+    accounts_.SetActiveAccountId(id.toStdString());
+    RefreshSkinPreview();
+    emit stateChanged();
+}
+
+void BlazeBackend::removeAccount(const QString& id) {
+    accounts_.RemoveAccount(id.toStdString());
+    RefreshSkinPreview();
+    emit stateChanged();
+}
+
+void BlazeBackend::copyToClipboard(const QString& text) {
+    if (auto* cb = QGuiApplication::clipboard()) {
+        cb->setText(text);
+    }
+}
+
+void BlazeBackend::saveSettings(const QString& clientId, int ramMb, const QString& customJava, bool showSnapshots) {
+    instances_.Config().ms_client_id = clientId.trimmed().toStdString();
+    instances_.Config().default_ram_mb = std::clamp(ramMb, 1024, 32768);
+    instances_.Config().custom_java_path = customJava.trimmed().toStdString();
+    instances_.Config().show_snapshots = showSnapshots;
+    if (auto* sel = instances_.SelectedInstance()) {
+        sel->ram_mb = instances_.Config().default_ram_mb;
+        instances_.Save();
+    } else {
+        instances_.SaveConfig();
+    }
+    settings_notice_ = QStringLiteral("Settings saved.");
+    emit settingsChanged();
+    emit stateChanged();
+}
+
+void BlazeBackend::openDataDir() {
+    proc::OpenFolderInExplorer(paths::DataDir());
+}
+
+void BlazeBackend::openUrl(const QString& url) {
+    proc::OpenUrlInBrowser(url.toStdString());
+}
+
+void BlazeBackend::clearLogs() {
+    logs_.clear();
+    emit logsChanged();
+}
+
+void BlazeBackend::clearError() {
+    error_banner_.clear();
+    emit stateChanged();
+}
+
+} // namespace blaze::ui

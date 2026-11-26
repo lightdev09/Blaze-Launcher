@@ -1,0 +1,176 @@
+#pragma once
+
+#include "auth/microsoft_auth.h"
+#include "core/process.h"
+#include "instances/instance_manager.h"
+#include "mojang/java_finder.h"
+#include "mojang/version_manifest.h"
+
+#include <QObject>
+#include <QString>
+#include <QStringList>
+#include <QVariantList>
+
+#include <atomic>
+#include <thread>
+#include <vector>
+
+namespace blaze::ui {
+
+class PlayerHeadProvider;
+
+class BlazeBackend : public QObject {
+    Q_OBJECT
+
+    Q_PROPERTY(QString selectedName READ selectedName NOTIFY stateChanged)
+    Q_PROPERTY(QString selectedVersion READ selectedVersion NOTIFY stateChanged)
+    Q_PROPERTY(QString selectedLoader READ selectedLoader NOTIFY stateChanged)
+    Q_PROPERTY(int selectedRamMb READ selectedRamMb NOTIFY stateChanged)
+
+    Q_PROPERTY(QString accountName READ accountName NOTIFY stateChanged)
+    Q_PROPERTY(QString accountType READ accountType NOTIFY stateChanged)
+    Q_PROPERTY(bool hasAccount READ hasAccount NOTIFY stateChanged)
+    Q_PROPERTY(QString activeSkinPath READ activeSkinPath NOTIFY stateChanged)
+    Q_PROPERTY(int skinRevision READ skinRevision NOTIFY stateChanged)
+
+    Q_PROPERTY(bool isBusy READ isBusy NOTIFY stateChanged)
+    Q_PROPERTY(bool isRunning READ isRunning NOTIFY stateChanged)
+    Q_PROPERTY(QString statusText READ statusText NOTIFY stateChanged)
+    Q_PROPERTY(QString errorBanner READ errorBanner NOTIFY stateChanged)
+    Q_PROPERTY(int progressPercent READ progressPercent NOTIFY stateChanged)
+    Q_PROPERTY(QString manifestStatus READ manifestStatus NOTIFY stateChanged)
+
+    Q_PROPERTY(bool authInProgress READ authInProgress NOTIFY authChanged)
+    Q_PROPERTY(QString authUserCode READ authUserCode NOTIFY authChanged)
+    Q_PROPERTY(QString authUrl READ authUrl NOTIFY authChanged)
+    Q_PROPERTY(QString authStatus READ authStatus NOTIFY authChanged)
+    Q_PROPERTY(QString authError READ authError NOTIFY authChanged)
+
+    Q_PROPERTY(QString msClientId READ msClientId NOTIFY settingsChanged)
+    Q_PROPERTY(int defaultRamMb READ defaultRamMb NOTIFY settingsChanged)
+    Q_PROPERTY(QString customJavaPath READ customJavaPath NOTIFY settingsChanged)
+    Q_PROPERTY(bool showSnapshots READ showSnapshots NOTIFY settingsChanged)
+    Q_PROPERTY(QString settingsNotice READ settingsNotice NOTIFY settingsChanged)
+
+    Q_PROPERTY(QVariantList instances READ instances NOTIFY stateChanged)
+    Q_PROPERTY(QVariantList accounts READ accounts NOTIFY stateChanged)
+    Q_PROPERTY(QStringList versionOptions READ versionOptions NOTIFY stateChanged)
+    Q_PROPERTY(QVariantList javaRuntimes READ javaRuntimes NOTIFY stateChanged)
+    Q_PROPERTY(QStringList logs READ logs NOTIFY logsChanged)
+
+public:
+    explicit BlazeBackend(PlayerHeadProvider* head_provider, QObject* parent = nullptr);
+    ~BlazeBackend() override;
+
+    void Initialize();
+
+    QString selectedName() const;
+    QString selectedVersion() const;
+    QString selectedLoader() const;
+    int selectedRamMb() const;
+
+    QString accountName() const;
+    QString accountType() const;
+    bool hasAccount() const;
+    QString activeSkinPath() const { return active_skin_path_; }
+    int skinRevision() const { return skin_revision_; }
+
+    bool isBusy() const { return is_busy_; }
+    bool isRunning() const { return is_running_; }
+    QString statusText() const { return status_text_; }
+    QString errorBanner() const { return error_banner_; }
+    int progressPercent() const { return progress_pct_; }
+    QString manifestStatus() const { return manifest_status_; }
+
+    bool authInProgress() const { return auth_in_progress_; }
+    QString authUserCode() const { return auth_user_code_; }
+    QString authUrl() const { return auth_url_; }
+    QString authStatus() const { return auth_status_; }
+    QString authError() const { return auth_error_; }
+
+    QString msClientId() const { return QString::fromStdString(instances_.Config().ms_client_id); }
+    int defaultRamMb() const { return instances_.Config().default_ram_mb; }
+    QString customJavaPath() const { return QString::fromStdString(instances_.Config().custom_java_path); }
+    bool showSnapshots() const { return instances_.Config().show_snapshots; }
+    QString settingsNotice() const { return settings_notice_; }
+
+    QVariantList instances() const;
+    QVariantList accounts() const;
+    QStringList versionOptions() const;
+    QVariantList javaRuntimes() const;
+    QStringList logs() const { return logs_; }
+
+    Q_INVOKABLE void selectInstance(const QString& id);
+    Q_INVOKABLE void playSelected();
+    Q_INVOKABLE void playInstance(const QString& id);
+    Q_INVOKABLE void stopOrCancel();
+    Q_INVOKABLE void createInstance(const QString& name, const QString& mcVersion, int ramMb);
+    Q_INVOKABLE void deleteInstance(const QString& id);
+    Q_INVOKABLE void openInstanceFolder(const QString& id);
+
+    Q_INVOKABLE void startMicrosoftLogin();
+    Q_INVOKABLE void cancelMicrosoftLogin();
+    Q_INVOKABLE void addOfflineAccount(const QString& username);
+    Q_INVOKABLE void selectAccount(const QString& id);
+    Q_INVOKABLE void removeAccount(const QString& id);
+    Q_INVOKABLE void copyToClipboard(const QString& text);
+
+    Q_INVOKABLE void saveSettings(const QString& clientId, int ramMb, const QString& customJava, bool showSnapshots);
+    Q_INVOKABLE void rescanJava();
+    Q_INVOKABLE void refreshVersions();
+    Q_INVOKABLE void openDataDir();
+    Q_INVOKABLE void openUrl(const QString& url);
+    Q_INVOKABLE void clearLogs();
+    Q_INVOKABLE void clearError();
+
+signals:
+    void stateChanged();
+    void authChanged();
+    void settingsChanged();
+    void logsChanged();
+    void requestAuthModal();
+    void authSucceeded();
+
+private:
+    void AppendLog(const std::string& line);
+    void RefreshSkinPreview();
+    void RefreshManifestAsync(bool force_online);
+    void StartLaunchWorkflow(const std::string& instance_id);
+
+    PlayerHeadProvider* head_provider_ = nullptr;
+
+    auth::AccountStore accounts_;
+    instances::InstanceManager instances_;
+    mojang::VersionManifest manifest_;
+    std::vector<mojang::JavaRuntime> java_runtimes_;
+    proc::ProcessRunner game_process_;
+
+    std::atomic<bool> cancel_download_{false};
+    std::atomic<bool> cancel_auth_{false};
+    std::thread manifest_thread_;
+    std::thread java_thread_;
+    std::thread launch_thread_;
+    std::thread auth_thread_;
+
+    QString running_instance_id_;
+    QString active_skin_path_;
+    int skin_revision_ = 1;
+
+    bool is_busy_ = false;
+    bool is_running_ = false;
+    QString status_text_ = QStringLiteral("Ready to play");
+    QString error_banner_;
+    int progress_pct_ = 0;
+    QString manifest_status_ = QStringLiteral("Loading Mojang versions...");
+
+    bool auth_in_progress_ = false;
+    QString auth_user_code_;
+    QString auth_url_ = QStringLiteral("https://www.microsoft.com/link");
+    QString auth_status_;
+    QString auth_error_;
+
+    QString settings_notice_;
+    QStringList logs_;
+};
+
+} // namespace blaze::ui
