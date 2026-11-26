@@ -524,6 +524,11 @@ ApplicationWindow {
                 visible: win.activeTab === "skins"
             }
 
+            ServersView {
+                anchors.fill: parent
+                visible: win.activeTab === "servers"
+            }
+
             ConsoleView {
                 anchors.fill: parent
                 visible: win.activeTab === "console"
@@ -532,31 +537,6 @@ ApplicationWindow {
             SettingsView {
                 anchors.fill: parent
                 visible: win.activeTab === "settings"
-            }
-
-            // Placeholder view wired to be replaced immediately in Phase E
-            Rectangle {
-                anchors.fill: parent
-                visible: win.activeTab === "servers"
-                color: "#0C0C12"
-
-                ColumnLayout {
-                    anchors.centerIn: parent
-                    spacing: 8
-                    Text {
-                        Layout.alignment: Qt.AlignHCenter
-                        text: "Quick Server Manager"
-                        color: "#F4F4FC"
-                        font.family: blaze.pixelFontFamily
-                        font.pixelSize: 18
-                    }
-                    Text {
-                        Layout.alignment: Qt.AlignHCenter
-                        text: "Module active in upcoming build phase."
-                        color: "#8888A4"
-                        font.pixelSize: 12
-                    }
-                }
             }
         }
     }

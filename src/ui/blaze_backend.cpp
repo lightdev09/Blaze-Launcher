@@ -24,7 +24,9 @@ BlazeBackend::BlazeBackend(PlayerHeadProvider* head_provider, QObject* parent)
 BlazeBackend::~BlazeBackend() {
     cancel_download_.store(true);
     cancel_auth_.store(true);
+    cancel_server_.store(true);
     game_process_.Stop();
+    server_process_.Stop();
 
     if (manifest_thread_.joinable()) manifest_thread_.join();
     if (java_thread_.joinable()) java_thread_.join();
@@ -32,12 +34,14 @@ BlazeBackend::~BlazeBackend() {
     if (auth_thread_.joinable()) auth_thread_.join();
     if (mods_thread_.joinable()) mods_thread_.join();
     if (skins_thread_.joinable()) skins_thread_.join();
+    if (server_thread_.joinable()) server_thread_.join();
 }
 
 void BlazeBackend::Initialize() {
     paths::EnsureBaseDirs();
     accounts_.Load();
     instances_.Load();
+    servers_.Load();
 
     AppendLog("[BLAZE] Blaze Launcher v" BLAZE_VERSION_STRING " started (C++20 + Qt 6 Quick + OpenGL 3.3).");
     AppendLog("[BLAZE] Data directory: " + paths::DataDir().string());
@@ -47,6 +51,7 @@ void BlazeBackend::Initialize() {
     emit stateChanged();
     emit contentChanged();
     emit skinsChanged();
+    emit serversChanged();
     emit settingsChanged();
 
     RefreshManifestAsync(true);
@@ -321,6 +326,43 @@ QVariantList BlazeBackend::javaRuntimes() const {
     return list;
 }
 
+QVariantList BlazeBackend::servers() const {
+    QVariantList out;
+    const auto* sel = servers_.SelectedServer();
+    for (const auto& s : servers_.Servers()) {
+        QVariantMap m;
+        m["id"] = QString::fromStdString(s.id);
+        m["name"] = QString::fromStdString(s.name);
+        m["platform"] = QString::fromStdString(s.platform);
+        m["mcVersion"] = QString::fromStdString(s.mc_version);
+        m["ramMb"] = s.ram_mb;
+        m["port"] = s.port;
+        m["selected"] = (sel && sel->id == s.id);
+        m["running"] = (server_running_ && running_server_id_ == QString::fromStdString(s.id));
+        out.append(m);
+    }
+    return out;
+}
+
+QVariantMap BlazeBackend::selectedServerConfig() const {
+    QVariantMap m;
+    if (const auto* s = servers_.SelectedServer()) {
+        m["id"] = QString::fromStdString(s->id);
+        m["name"] = QString::fromStdString(s->name);
+        m["platform"] = QString::fromStdString(s->platform);
+        m["mcVersion"] = QString::fromStdString(s->mc_version);
+        m["ramMb"] = s->ram_mb;
+        m["port"] = s->port;
+        m["motd"] = QString::fromStdString(s->motd);
+        m["maxPlayers"] = s->max_players;
+        m["gamemode"] = QString::fromStdString(s->gamemode);
+        m["difficulty"] = QString::fromStdString(s->difficulty);
+        m["onlineMode"] = s->online_mode;
+        m["eulaAccepted"] = s->eula_accepted;
+    }
+    return m;
+}
+
 void BlazeBackend::AppendLog(const std::string& line) {
     QString qline = QString::fromStdString(line);
     QMetaObject::invokeMethod(this, [this, qline]() {
@@ -329,6 +371,17 @@ void BlazeBackend::AppendLog(const std::string& line) {
             logs_.remove(0, 150);
         }
         emit logsChanged();
+    }, Qt::QueuedConnection);
+}
+
+void BlazeBackend::AppendServerLog(const std::string& line) {
+    QString qline = QString::fromStdString(line);
+    QMetaObject::invokeMethod(this, [this, qline]() {
+        server_logs_.append(qline);
+        if (server_logs_.size() > 700) {
+            server_logs_.remove(0, 200);
+        }
+        emit serverLogsChanged();
     }, Qt::QueuedConnection);
 }
 
@@ -1598,6 +1651,224 @@ void BlazeBackend::clearError() {
 void BlazeBackend::clearNotice() {
     notice_banner_.clear();
     emit stateChanged();
+}
+
+void BlazeBackend::selectServer(const QString& id) {
+    servers_.SetSelectedServerId(id.toStdString());
+    emit serversChanged();
+}
+
+void BlazeBackend::createServer(const QString& name,
+                                const QString& platform,
+                                const QString& mcVersion,
+                                int ramMb,
+                                int port,
+                                bool eulaAccepted) {
+    auto& srv = servers_.CreateServer(
+        name.trimmed().toStdString(),
+        platform.trimmed().toStdString(),
+        mcVersion.trimmed().toStdString(),
+        ramMb,
+        port,
+        eulaAccepted);
+    AppendServerLog("[SERVER] Created " + srv.platform + " " + srv.mc_version +
+                    " server '" + srv.name + "' on port " + std::to_string(srv.port));
+    notice_banner_ = QString::fromStdString("Created server '" + srv.name + "' (" + srv.platform + " " + srv.mc_version + ").");
+    emit serversChanged();
+    emit stateChanged();
+}
+
+void BlazeBackend::deleteSelectedServer() {
+    if (server_running_ || server_busy_) return;
+    if (const auto* sel = servers_.SelectedServer()) {
+        std::string nm = sel->name;
+        servers_.DeleteServer(sel->id);
+        AppendServerLog("[SERVER] Deleted server '" + nm + "'");
+        emit serversChanged();
+    }
+}
+
+void BlazeBackend::saveSelectedServerConfig(const QVariantMap& cfg) {
+    auto* srv = servers_.SelectedServer();
+    if (!srv) return;
+    srv->port = std::clamp(cfg.value("port", srv->port).toInt(), 1024, 65535);
+    srv->max_players = std::clamp(cfg.value("maxPlayers", srv->max_players).toInt(), 1, 1000);
+    srv->motd = cfg.value("motd", QString::fromStdString(srv->motd)).toString().toStdString();
+    srv->gamemode = cfg.value("gamemode", QString::fromStdString(srv->gamemode)).toString().toStdString();
+    srv->difficulty = cfg.value("difficulty", QString::fromStdString(srv->difficulty)).toString().toStdString();
+    srv->ram_mb = std::clamp(cfg.value("ramMb", srv->ram_mb).toInt(), 1024, 32768);
+    srv->online_mode = cfg.value("onlineMode", srv->online_mode).toBool();
+    srv->eula_accepted = cfg.value("eulaAccepted", srv->eula_accepted).toBool();
+
+    servers_.WriteConfigFiles(*srv);
+    servers_.Save();
+    notice_banner_ = QString::fromStdString("Saved server.properties for '" + srv->name + "'.");
+    emit serversChanged();
+    emit stateChanged();
+}
+
+void BlazeBackend::startSelectedServer() {
+    if (server_running_ || server_busy_) return;
+    auto* srv_ptr = servers_.SelectedServer();
+    if (!srv_ptr) return;
+
+    if (!srv_ptr->eula_accepted) {
+        error_banner_ = QStringLiteral("Accept the Minecraft EULA in server.properties before starting the server.");
+        emit stateChanged();
+        return;
+    }
+
+    servers_.WriteConfigFiles(*srv_ptr);
+    if (server_thread_.joinable()) server_thread_.join();
+
+    servers::ServerInstance srv_copy = *srv_ptr;
+    auto srv_dir = servers_.ServerDir(srv_copy);
+    auto manifest_copy = manifest_;
+    auto runtimes_copy = java_runtimes_;
+    std::string custom_java = instances_.Config().custom_java_path;
+
+    server_busy_ = true;
+    cancel_server_.store(false);
+    server_status_ = QStringLiteral("Preparing server JAR...");
+    emit serversChanged();
+
+    AppendServerLog("[SERVER] Preparing '" + srv_copy.name + "' (" + srv_copy.platform + " " + srv_copy.mc_version + ")...");
+
+    server_thread_ = std::thread([this, srv_copy, srv_dir, manifest_copy, runtimes_copy, custom_java]() mutable {
+        auto set_srv_status = [this](const std::string& st) {
+            QString qst = QString::fromStdString(st);
+            QMetaObject::invokeMethod(this, [this, qst]() {
+                server_status_ = qst;
+                emit serversChanged();
+            }, Qt::QueuedConnection);
+        };
+
+        auto fail_srv = [this](const std::string& err) {
+            AppendServerLog("[ERROR] " + err);
+            QString qerr = QString::fromStdString(err);
+            QMetaObject::invokeMethod(this, [this, qerr]() {
+                server_busy_ = false;
+                server_status_.clear();
+                error_banner_ = qerr;
+                emit serversChanged();
+                emit stateChanged();
+            }, Qt::QueuedConnection);
+        };
+
+        int req_java_major = 21;
+        std::string java_comp = "java-runtime-delta";
+        std::string err;
+
+        if (!servers::ServerManager::EnsureServerJar(
+                srv_copy, srv_dir, manifest_copy, set_srv_status, cancel_server_, req_java_major, java_comp, err)) {
+            fail_srv(err);
+            return;
+        }
+
+        auto matched_java = mojang::JavaFinder::SelectBest(runtimes_copy, req_java_major, custom_java);
+        if (!matched_java) {
+            set_srv_status("Downloading official Java " + std::to_string(req_java_major) + " runtime for server...");
+            std::filesystem::path dl_java;
+            if (!mojang::GameDownloader::DownloadManagedJava(java_comp, nullptr, cancel_server_, dl_java, err)) {
+                fail_srv("Could not install Java " + std::to_string(req_java_major) + " for server: " + err);
+                return;
+            }
+            matched_java = mojang::JavaFinder::InspectJava(dl_java);
+            if (!matched_java) {
+                fail_srv("Downloaded Java runtime could not be verified.");
+                return;
+            }
+        }
+
+        std::filesystem::path java_exe = matched_java->executable;
+        std::error_code ec;
+        if (java_exe.filename() == "javaw.exe") {
+            auto console_java = java_exe.parent_path() / "java.exe";
+            if (std::filesystem::exists(console_java, ec)) java_exe = console_java;
+        }
+
+        std::vector<std::string> args = {
+            "-Xms512M",
+            "-Xmx" + std::to_string(srv_copy.ram_mb) + "M",
+            "-XX:+UseG1GC",
+            "-jar",
+            "server.jar",
+            "nogui"
+        };
+
+        AppendServerLog("[SERVER] Launching with Java " + std::to_string(matched_java->major_version) + ": " + java_exe.string());
+        bool started = server_process_.Start(
+            java_exe,
+            args,
+            srv_dir,
+            [this](const std::string& line) {
+                AppendServerLog(line);
+            },
+            [this, sname = srv_copy.name](int exit_code) {
+                AppendServerLog("[SERVER] '" + sname + "' stopped (exit code " + std::to_string(exit_code) + ").");
+                QMetaObject::invokeMethod(this, [this]() {
+                    server_running_ = false;
+                    running_server_id_.clear();
+                    server_status_.clear();
+                    emit serversChanged();
+                }, Qt::QueuedConnection);
+            },
+            err);
+
+        if (!started) {
+            fail_srv(err);
+            return;
+        }
+
+        QMetaObject::invokeMethod(this, [this, sid = srv_copy.id, port = srv_copy.port]() {
+            server_busy_ = false;
+            server_running_ = true;
+            running_server_id_ = QString::fromStdString(sid);
+            server_status_ = QString("Listening on localhost:%1").arg(port);
+            emit serversChanged();
+        }, Qt::QueuedConnection);
+    });
+}
+
+void BlazeBackend::stopServerGracefully() {
+    if (!server_running_) return;
+    AppendServerLog("> stop");
+    server_status_ = QStringLiteral("Saving chunks and stopping...");
+    emit serversChanged();
+    server_process_.WriteStdin("stop");
+}
+
+void BlazeBackend::killServer() {
+    if (server_busy_) {
+        cancel_server_.store(true);
+    }
+    if (server_running_) {
+        AppendServerLog("[SERVER] Force-killing server process...");
+        server_process_.Stop();
+    }
+}
+
+void BlazeBackend::sendServerCommand(const QString& command) {
+    QString trimmed = command.trimmed();
+    if (!server_running_ || trimmed.isEmpty()) return;
+    if (trimmed.startsWith('/')) trimmed.remove(0, 1);
+    AppendServerLog("> " + trimmed.toStdString());
+    server_process_.WriteStdin(trimmed.toStdString());
+}
+
+void BlazeBackend::clearServerLogs() {
+    server_logs_.clear();
+    emit serverLogsChanged();
+}
+
+void BlazeBackend::openServerSubfolder(const QString& subfolder) {
+    if (const auto* srv = servers_.SelectedServer()) {
+        auto dir = servers_.ServerDir(*srv);
+        if (!subfolder.trimmed().isEmpty()) {
+            dir /= subfolder.trimmed().toStdString();
+        }
+        proc::OpenFolderInExplorer(dir);
+    }
 }
 
 } // namespace blaze::ui

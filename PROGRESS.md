@@ -64,7 +64,22 @@ C:\Qt\6.8.3\mingw_64\bin\qmllint.exe -I build qml/Main.qml
 - **Interactive 360-Degree 3D Preview (`src/ui/hero_scene_3d.*`, `qml/components/SkinsView.qml`):**
   - Mouse-drag 360-degree rotation (`Front` / `Back (Cape)` buttons), Slim 3px vs Classic 4px arm geometry, and real 64x32 Cape PNG texture rendering.
 
-### [PENDING] Phase E — Quick Server Creator, Manager & Interactive Server Console
-- Writable `stdin` pipe support in `ProcessRunner`.
-- One-click server creator & downloader for **Vanilla**, **Paper**, **Purpur**, and **Fabric** (`src/servers/server_manager.h/.cpp`).
-- `eula.txt` toggle, `server.properties` editor, concurrent client+server execution, graceful `stop`, and interactive live Server Console (`ServersView.qml`).
+### [DONE] Phase E — Quick Server Creator, Manager & Interactive Server Console
+- **Writable `stdin` Process Support (`src/core/process.*`):**
+  - `ProcessRunner::WriteStdin` sends live server commands (`stop`, `op`, `gamemode`, `whitelist`, etc.) to child `stdin`.
+- **Multi-Platform Server Manager (`src/servers/server_manager.*`, `qml/components/ServersView.qml`):**
+  - One-click server creation & automated JAR resolution for **Vanilla** (Mojang Piston Meta), **Fabric** (`meta.fabricmc.net` executable server JAR), **Paper** (`api.papermc.io/v2`), and **Purpur** (`api.purpurmc.org/v2`).
+  - Automatic Java runtime matching / Mojang JRE download, `eula.txt` + `server.properties` visual editor (`port`, `motd`, `max-players`, `gamemode`, `difficulty`, `online-mode`), concurrent client + server execution (`game_process_` + `server_process_`), graceful `stop`, and live interactive Server Console.
+
+---
+
+## Source Tree Map (For Future Agents)
+- `assets/fonts/BlazePixel.ttf` — Embedded TrueType pixel display font (`Blaze Pixel`).
+- `src/core/` — `paths.*`, `crypto.*` (SHA-1, SHA-256, MD5, Base64URL, PKCE, DPAPI), `http_client.*` (WinHTTP GET/POST/PUT/DELETE/Multipart/Download), `zip_util.*`, `process.*` (piped stdout/stderr + writable stdin + shell hooks), `shortcut.*` (Windows `.lnk` Desktop shortcuts).
+- `src/auth/` — `microsoft_auth.*` (OAuth2 PKCE Loopback + Device Code -> XBL -> XSTS -> Minecraft Profile + Capes + DPAPI store), `skin_cape_service.*` (Skin Wardrobe, SessionServer username skin importer, Mojang Skin Upload & Cape Equip/Unequip).
+- `src/mojang/` — `version_manifest.*`, `loader_installer.*` (Fabric & Quilt profile/library merger), `java_finder.*`, `downloader.*`, `world_scanner.*` (GZIP + NBT `level.dat` parser).
+- `src/mods/` — `mod_platform.*` (Modrinth v2 & CurseForge v1 search, mod/pack/shader downloader, 8-thread `.mrpack`, CurseForge `.zip`, and Blaze `.zip` modpack/instance installer).
+- `src/instances/` — `instance_manager.*`, `instance_content.*` (`.jar`/`.disabled` toggles, delete, local import, `.zip` exporter).
+- `src/servers/` — `server_manager.*` (Vanilla / Fabric / Paper / Purpur server JAR downloader & `server.properties` manager).
+- `src/ui/` — `hero_scene_3d.*` (4x MSAA OpenGL 3.3 360-degree 3D player + cape viewport & `PlayerHeadProvider`), `blaze_backend.*` (Qt `QObject` bridge).
+- `qml/` — `Main.qml` and modular `qml/components/{TactileButton,HomeView,ModsBrowserView,WorldsView,SkinsView,ServersView,ConsoleView,SettingsView,AuthModal,NewInstanceModal,InstanceDetailModal}.qml`.

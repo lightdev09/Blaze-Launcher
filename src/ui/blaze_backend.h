@@ -9,6 +9,7 @@
 #include "mojang/java_finder.h"
 #include "mojang/version_manifest.h"
 #include "mojang/world_scanner.h"
+#include "servers/server_manager.h"
 
 #include <QObject>
 #include <QString>
@@ -85,6 +86,13 @@ class BlazeBackend : public QObject {
     Q_PROPERTY(QVariantList javaRuntimes READ javaRuntimes NOTIFY stateChanged)
     Q_PROPERTY(QStringList logs READ logs NOTIFY logsChanged)
 
+    Q_PROPERTY(QVariantList servers READ servers NOTIFY serversChanged)
+    Q_PROPERTY(QVariantMap selectedServerConfig READ selectedServerConfig NOTIFY serversChanged)
+    Q_PROPERTY(bool serverRunning READ serverRunning NOTIFY serversChanged)
+    Q_PROPERTY(bool serverBusy READ serverBusy NOTIFY serversChanged)
+    Q_PROPERTY(QString serverStatus READ serverStatus NOTIFY serversChanged)
+    Q_PROPERTY(QStringList serverLogs READ serverLogs NOTIFY serverLogsChanged)
+
 public:
     explicit BlazeBackend(PlayerHeadProvider* head_provider, QObject* parent = nullptr);
     ~BlazeBackend() override;
@@ -150,6 +158,13 @@ public:
     QStringList versionOptions() const;
     QVariantList javaRuntimes() const;
     QStringList logs() const { return logs_; }
+
+    QVariantList servers() const;
+    QVariantMap selectedServerConfig() const;
+    bool serverRunning() const { return server_running_; }
+    bool serverBusy() const { return server_busy_; }
+    QString serverStatus() const { return server_status_; }
+    QStringList serverLogs() const { return server_logs_; }
 
     Q_INVOKABLE void selectInstance(const QString& id);
     Q_INVOKABLE void playSelected();
@@ -223,6 +238,22 @@ public:
     Q_INVOKABLE void clearError();
     Q_INVOKABLE void clearNotice();
 
+    Q_INVOKABLE void selectServer(const QString& id);
+    Q_INVOKABLE void createServer(const QString& name,
+                                  const QString& platform,
+                                  const QString& mcVersion,
+                                  int ramMb,
+                                  int port,
+                                  bool eulaAccepted);
+    Q_INVOKABLE void deleteSelectedServer();
+    Q_INVOKABLE void saveSelectedServerConfig(const QVariantMap& cfg);
+    Q_INVOKABLE void startSelectedServer();
+    Q_INVOKABLE void stopServerGracefully();
+    Q_INVOKABLE void killServer();
+    Q_INVOKABLE void sendServerCommand(const QString& command);
+    Q_INVOKABLE void clearServerLogs();
+    Q_INVOKABLE void openServerSubfolder(const QString& subfolder);
+
 signals:
     void stateChanged();
     void contentChanged();
@@ -232,11 +263,14 @@ signals:
     void modsChanged();
     void settingsChanged();
     void logsChanged();
+    void serversChanged();
+    void serverLogsChanged();
     void requestAuthModal();
     void authSucceeded();
 
 private:
     void AppendLog(const std::string& line);
+    void AppendServerLog(const std::string& line);
     void RefreshSkinPreview();
     void RefreshManifestAsync(bool force_online);
     void StartLaunchWorkflow(const std::string& instance_id,
@@ -250,18 +284,27 @@ private:
     mojang::VersionManifest manifest_;
     std::vector<mojang::JavaRuntime> java_runtimes_;
     std::vector<mojang::InstanceWorldsGroup> world_groups_;
+    servers::ServerManager servers_;
     proc::ProcessRunner game_process_;
+    proc::ProcessRunner server_process_;
 
     std::atomic<bool> cancel_download_{false};
     std::atomic<bool> cancel_auth_{false};
+    std::atomic<bool> cancel_server_{false};
     std::thread manifest_thread_;
     std::thread java_thread_;
     std::thread launch_thread_;
     std::thread auth_thread_;
     std::thread mods_thread_;
     std::thread skins_thread_;
+    std::thread server_thread_;
 
     QString running_instance_id_;
+    QString running_server_id_;
+    bool server_running_ = false;
+    bool server_busy_ = false;
+    QString server_status_;
+    QStringList server_logs_;
     QString active_skin_path_;
     QString active_cape_path_;
     bool skins_busy_ = false;

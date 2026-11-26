@@ -86,6 +86,7 @@ qt_add_executable(BlazeLauncher
     src/mods/mod_platform.cpp
     src/instances/instance_manager.cpp
     src/instances/instance_content.cpp
+    src/servers/server_manager.cpp
     src/ui/hero_scene_3d.h
     src/ui/hero_scene_3d.cpp
     src/ui/blaze_backend.h
@@ -101,6 +102,7 @@ qt_add_qml_module(BlazeLauncher
         qml/components/HomeView.qml
         qml/components/ModsBrowserView.qml
         qml/components/SkinsView.qml
+        qml/components/ServersView.qml
         qml/components/WorldsView.qml
         qml/components/ConsoleView.qml
         qml/components/SettingsView.qml
