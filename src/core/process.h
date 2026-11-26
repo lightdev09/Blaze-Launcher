@@ -28,6 +28,9 @@ public:
                ExitCallback on_exit,
                std::string& out_error);
 
+    // Send a line/command to child process stdin (e.g. Minecraft server console commands)
+    bool WriteStdin(const std::string& line);
+
     void Stop();
     bool IsRunning() const { return running_.load(); }
 
@@ -35,6 +38,7 @@ private:
     std::atomic<bool> running_{false};
     std::mutex handle_mutex_;
     void* process_handle_ = nullptr;
+    void* stdin_write_handle_ = nullptr;
     std::thread reader_thread_;
 };
 
@@ -43,6 +47,12 @@ bool RunCaptureOutput(const std::filesystem::path& executable,
                       const std::vector<std::string>& args,
                       std::string& out_output,
                       int& out_exit_code);
+
+// Execute a custom shell command (pre-launch / post-exit hook) via cmd.exe /C in working_dir
+bool RunShellCommand(const std::string& command_line,
+                     const std::filesystem::path& working_dir,
+                     LogCallback on_log,
+                     int& out_exit_code);
 
 // Open a URL or local folder in the user's OS browser/file explorer
 void OpenUrlInBrowser(const std::string& url);

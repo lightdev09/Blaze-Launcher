@@ -13,7 +13,6 @@ namespace blaze::proc {
 namespace {
 
 #ifdef _WIN32
-// Properly quote a single Windows CreateProcess argument (MSDN CommandLineToArgvW rules)
 std::wstring QuoteWindowsArg(const std::wstring& arg) {
     if (arg.empty()) return L"\"\"";
     bool needs_quotes = false;
@@ -71,7 +70,7 @@ bool ProcessRunner::Start(const std::filesystem::path& executable,
                           ExitCallback on_exit,
                           std::string& out_error) {
     if (running_.load()) {
-        out_error = "A Minecraft instance is already running";
+        out_error = "Process is already running";
         return false;
     }
     if (reader_thread_.joinable()) {
@@ -83,21 +82,31 @@ bool ProcessRunner::Start(const std::filesystem::path& executable,
     sa.nLength = sizeof(sa);
     sa.bInheritHandle = TRUE;
 
-    HANDLE read_pipe = nullptr;
-    HANDLE write_pipe = nullptr;
-    if (!CreatePipe(&read_pipe, &write_pipe, &sa, 0)) {
-        out_error = "CreatePipe failed";
+    HANDLE stdout_read = nullptr;
+    HANDLE stdout_write = nullptr;
+    if (!CreatePipe(&stdout_read, &stdout_write, &sa, 0)) {
+        out_error = "CreatePipe (stdout) failed";
         return false;
     }
-    SetHandleInformation(read_pipe, HANDLE_FLAG_INHERIT, 0);
+    SetHandleInformation(stdout_read, HANDLE_FLAG_INHERIT, 0);
+
+    HANDLE stdin_read = nullptr;
+    HANDLE stdin_write = nullptr;
+    if (!CreatePipe(&stdin_read, &stdin_write, &sa, 0)) {
+        CloseHandle(stdout_read);
+        CloseHandle(stdout_write);
+        out_error = "CreatePipe (stdin) failed";
+        return false;
+    }
+    SetHandleInformation(stdin_write, HANDLE_FLAG_INHERIT, 0);
 
     STARTUPINFOW si{};
     si.cb = sizeof(si);
     si.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
     si.wShowWindow = SW_HIDE;
-    si.hStdOutput = write_pipe;
-    si.hStdError = write_pipe;
-    si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+    si.hStdOutput = stdout_write;
+    si.hStdError = stdout_write;
+    si.hStdInput = stdin_read;
 
     PROCESS_INFORMATION pi{};
     std::wstring cmd_line = BuildCommandLine(executable, args);
@@ -115,10 +124,12 @@ bool ProcessRunner::Start(const std::filesystem::path& executable,
         &si,
         &pi);
 
-    CloseHandle(write_pipe);
+    CloseHandle(stdout_write);
+    CloseHandle(stdin_read);
 
     if (!ok) {
-        CloseHandle(read_pipe);
+        CloseHandle(stdout_read);
+        CloseHandle(stdin_write);
         out_error = "CreateProcessW failed (error " + std::to_string(GetLastError()) + ")";
         return false;
     }
@@ -127,14 +138,15 @@ bool ProcessRunner::Start(const std::filesystem::path& executable,
     {
         std::lock_guard<std::mutex> lock(handle_mutex_);
         process_handle_ = pi.hProcess;
+        stdin_write_handle_ = stdin_write;
     }
     running_.store(true);
 
-    reader_thread_ = std::thread([this, read_pipe, proc_handle = pi.hProcess, on_log = std::move(on_log), on_exit = std::move(on_exit)]() {
+    reader_thread_ = std::thread([this, stdout_read, proc_handle = pi.hProcess, on_log = std::move(on_log), on_exit = std::move(on_exit)]() {
         std::array<char, 4096> buf{};
         std::string pending;
         DWORD bytes_read = 0;
-        while (ReadFile(read_pipe, buf.data(), static_cast<DWORD>(buf.size()), &bytes_read, nullptr) && bytes_read > 0) {
+        while (ReadFile(stdout_read, buf.data(), static_cast<DWORD>(buf.size()), &bytes_read, nullptr) && bytes_read > 0) {
             pending.append(buf.data(), bytes_read);
             size_t pos = 0;
             while ((pos = pending.find('\n')) != std::string::npos) {
@@ -148,13 +160,17 @@ bool ProcessRunner::Start(const std::filesystem::path& executable,
             if (pending.back() == '\r') pending.pop_back();
             on_log(pending);
         }
-        CloseHandle(read_pipe);
+        CloseHandle(stdout_read);
 
         WaitForSingleObject(proc_handle, INFINITE);
         DWORD exit_code = 0;
         GetExitCodeProcess(proc_handle, &exit_code);
         {
             std::lock_guard<std::mutex> lock(handle_mutex_);
+            if (stdin_write_handle_) {
+                CloseHandle(static_cast<HANDLE>(stdin_write_handle_));
+                stdin_write_handle_ = nullptr;
+            }
             CloseHandle(proc_handle);
             process_handle_ = nullptr;
         }
@@ -169,9 +185,34 @@ bool ProcessRunner::Start(const std::filesystem::path& executable,
 #endif
 }
 
+bool ProcessRunner::WriteStdin(const std::string& line) {
+#ifdef _WIN32
+    std::lock_guard<std::mutex> lock(handle_mutex_);
+    if (!running_.load() || !stdin_write_handle_) return false;
+    std::string payload = line;
+    if (payload.empty() || payload.back() != '\n') payload.push_back('\n');
+    DWORD written = 0;
+    BOOL ok = WriteFile(
+        static_cast<HANDLE>(stdin_write_handle_),
+        payload.data(),
+        static_cast<DWORD>(payload.size()),
+        &written,
+        nullptr);
+    FlushFileBuffers(static_cast<HANDLE>(stdin_write_handle_));
+    return ok && written == payload.size();
+#else
+    (void)line;
+    return false;
+#endif
+}
+
 void ProcessRunner::Stop() {
 #ifdef _WIN32
     std::lock_guard<std::mutex> lock(handle_mutex_);
+    if (stdin_write_handle_) {
+        CloseHandle(static_cast<HANDLE>(stdin_write_handle_));
+        stdin_write_handle_ = nullptr;
+    }
     if (process_handle_) {
         TerminateProcess(static_cast<HANDLE>(process_handle_), 1);
     }
@@ -236,6 +277,85 @@ bool RunCaptureOutput(const std::filesystem::path& executable,
     CloseHandle(pi.hProcess);
     return true;
 #else
+    return false;
+#endif
+}
+
+bool RunShellCommand(const std::string& command_line,
+                     const std::filesystem::path& working_dir,
+                     LogCallback on_log,
+                     int& out_exit_code) {
+    out_exit_code = 0;
+    if (command_line.empty()) return true;
+#ifdef _WIN32
+    SECURITY_ATTRIBUTES sa{};
+    sa.nLength = sizeof(sa);
+    sa.bInheritHandle = TRUE;
+
+    HANDLE read_pipe = nullptr;
+    HANDLE write_pipe = nullptr;
+    if (!CreatePipe(&read_pipe, &write_pipe, &sa, 0)) return false;
+    SetHandleInformation(read_pipe, HANDLE_FLAG_INHERIT, 0);
+
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
+    si.wShowWindow = SW_HIDE;
+    si.hStdOutput = write_pipe;
+    si.hStdError = write_pipe;
+
+    std::wstring full_cmd = L"cmd.exe /C " + paths::Utf8ToWide(command_line);
+    std::wstring work_dir = working_dir.wstring();
+    PROCESS_INFORMATION pi{};
+
+    BOOL ok = CreateProcessW(
+        nullptr,
+        full_cmd.data(),
+        nullptr,
+        nullptr,
+        TRUE,
+        CREATE_NO_WINDOW,
+        nullptr,
+        work_dir.empty() ? nullptr : work_dir.c_str(),
+        &si,
+        &pi);
+
+    CloseHandle(write_pipe);
+    if (!ok) {
+        CloseHandle(read_pipe);
+        out_exit_code = -1;
+        return false;
+    }
+
+    std::array<char, 2048> buf{};
+    std::string pending;
+    DWORD bytes_read = 0;
+    while (ReadFile(read_pipe, buf.data(), static_cast<DWORD>(buf.size()), &bytes_read, nullptr) && bytes_read > 0) {
+        pending.append(buf.data(), bytes_read);
+        size_t pos = 0;
+        while ((pos = pending.find('\n')) != std::string::npos) {
+            std::string line = pending.substr(0, pos);
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            if (on_log) on_log(line);
+            pending.erase(0, pos + 1);
+        }
+    }
+    if (!pending.empty() && on_log) {
+        if (pending.back() == '\r') pending.pop_back();
+        on_log(pending);
+    }
+    CloseHandle(read_pipe);
+
+    WaitForSingleObject(pi.hProcess, 30000);
+    DWORD code = 0;
+    GetExitCodeProcess(pi.hProcess, &code);
+    out_exit_code = static_cast<int>(code);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return out_exit_code == 0;
+#else
+    (void)working_dir;
+    (void)on_log;
     return false;
 #endif
 }

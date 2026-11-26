@@ -84,6 +84,7 @@ qt_add_executable(BlazeLauncher
     src/mojang/world_scanner.cpp
     src/mods/mod_platform.cpp
     src/instances/instance_manager.cpp
+    src/instances/instance_content.cpp
     src/ui/hero_scene_3d.h
     src/ui/hero_scene_3d.cpp
     src/ui/blaze_backend.h
@@ -103,6 +104,7 @@ qt_add_qml_module(BlazeLauncher
         qml/components/SettingsView.qml
         qml/components/AuthModal.qml
         qml/components/NewInstanceModal.qml
+        qml/components/InstanceDetailModal.qml
     RESOURCES
         assets/fonts/BlazePixel.ttf
 )

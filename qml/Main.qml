@@ -504,8 +504,8 @@ ApplicationWindow {
                     win.activeTab = tabId
                     if (tabId === "worlds") blaze.refreshWorlds()
                 }
-                onRequestEditInstance: win.activeTab = "settings"
-                onRequestExportInstance: blaze.openInstanceFolder(blaze.selectedId)
+                onRequestEditInstance: instanceDetailModal.openSection("mods")
+                onRequestExportInstance: instanceDetailModal.openSection("export")
             }
 
             WorldsView {
@@ -514,6 +514,7 @@ ApplicationWindow {
             }
 
             ModsBrowserView {
+                id: modsHub
                 anchors.fill: parent
                 visible: win.activeTab === "mods"
             }
@@ -567,4 +568,11 @@ ApplicationWindow {
 
     AuthModal { id: authModal }
     NewInstanceModal { id: newInstanceModal }
+    InstanceDetailModal {
+        id: instanceDetailModal
+        onBrowseHubRequested: function(projectType) {
+            win.activeTab = "mods"
+            modsHub.openWithType(projectType)
+        }
+    }
 }

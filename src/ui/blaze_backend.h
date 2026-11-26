@@ -2,6 +2,7 @@
 
 #include "auth/microsoft_auth.h"
 #include "core/process.h"
+#include "instances/instance_content.h"
 #include "instances/instance_manager.h"
 #include "mods/mod_platform.h"
 #include "mojang/java_finder.h"
@@ -31,6 +32,10 @@ class BlazeBackend : public QObject {
     Q_PROPERTY(int selectedRamMb READ selectedRamMb NOTIFY stateChanged)
     Q_PROPERTY(QString selectedLastPlayed READ selectedLastPlayed NOTIFY stateChanged)
     Q_PROPERTY(QString selectedGameDir READ selectedGameDir NOTIFY stateChanged)
+    Q_PROPERTY(QVariantMap selectedInstanceConfig READ selectedInstanceConfig NOTIFY stateChanged)
+    Q_PROPERTY(QVariantList instanceMods READ instanceMods NOTIFY contentChanged)
+    Q_PROPERTY(QVariantList instanceResourcePacks READ instanceResourcePacks NOTIFY contentChanged)
+    Q_PROPERTY(QVariantList instanceShaderPacks READ instanceShaderPacks NOTIFY contentChanged)
     Q_PROPERTY(QString pixelFontFamily READ pixelFontFamily CONSTANT)
 
     Q_PROPERTY(QString accountName READ accountName NOTIFY stateChanged)
@@ -87,6 +92,10 @@ public:
     int selectedRamMb() const;
     QString selectedLastPlayed() const;
     QString selectedGameDir() const;
+    QVariantMap selectedInstanceConfig() const;
+    QVariantList instanceMods() const;
+    QVariantList instanceResourcePacks() const;
+    QVariantList instanceShaderPacks() const;
     QString pixelFontFamily() const { return pixel_font_family_; }
 
     QString accountName() const;
@@ -150,6 +159,14 @@ public:
     Q_INVOKABLE void launchFromCli(const QString& id);
     Q_INVOKABLE void deleteInstance(const QString& id);
     Q_INVOKABLE void openInstanceFolder(const QString& id);
+    Q_INVOKABLE void openInstanceSubfolder(const QString& subfolder);
+
+    Q_INVOKABLE void refreshInstanceContent();
+    Q_INVOKABLE void toggleContentItem(const QString& category, const QString& fileName);
+    Q_INVOKABLE void deleteContentItem(const QString& category, const QString& fileName);
+    Q_INVOKABLE void importLocalContentFile(const QString& category, const QString& fileUrlOrPath);
+    Q_INVOKABLE void saveInstanceSettings(const QVariantMap& cfg);
+    Q_INVOKABLE void exportInstanceToFile(const QString& destFileUrlOrPath, bool includeSaves);
 
     Q_INVOKABLE void searchMods(const QString& platform,
                                 const QString& query,
@@ -188,6 +205,7 @@ public:
 
 signals:
     void stateChanged();
+    void contentChanged();
     void worldsChanged();
     void authChanged();
     void modsChanged();

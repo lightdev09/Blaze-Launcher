@@ -50,9 +50,12 @@ C:\Qt\6.8.3\mingw_64\bin\qmllint.exe -I build qml/Main.qml
   - Search & one-click install for Mods, Modpacks, Resource Packs, and Shader Packs across Modrinth (zero API key) and CurseForge (`cf_api_key` in Settings).
   - Parallel 8-thread `.mrpack` (`modrinth.index.json`) and CurseForge `.zip` (`manifest.json`) modpack installer + local archive importer in `ModsBrowserView.qml` and `NewInstanceModal.qml`.
 
-### [PENDING] Phase C — Comprehensive Instance Settings, Content Manager, Debugging & Instance Export
-- Enable/disable mods (`.jar` <-> `.jar.disabled`), delete/import mods, resource packs, and shader packs per instance.
-- Per-instance min/max RAM, Java runtime selector, custom JVM args, custom pre-launch / wrapper / post-exit commands, JDWP remote debug support, built-in instance game console, and `.zip` / `.mrpack` instance exporter (`InstanceDetailModal.qml`).
+### [DONE] Phase C — Comprehensive Instance Settings, Content Manager, Debugging & Instance Export
+- **Instance Content Manager (`src/instances/instance_content.*`):**
+  - Enable/disable mods (`.jar` <-> `.jar.disabled`), resource packs, and shader packs, delete items, and import local `.jar`/`.zip` files.
+  - Portable `.zip` Instance Exporter (`ExportInstanceZip` writing `blaze-instance.json` + `mods/`, `config/`, `resourcepacks/`, `shaderpacks/`, `options.txt`, and optional `saves/`), round-trippable via `ImportModpackArchive`.
+- **Advanced Instance Settings & Debugging (`qml/components/InstanceDetailModal.qml`, `src/core/process.*`):**
+  - Per-instance Min/Max RAM, Loader (`Vanilla` / `Fabric` / `Quilt`) + version, Per-Instance Java runtime selector, custom JVM flags, Pre-launch / Wrapper / Post-exit console commands (`RunShellCommand`), JDWP Remote Debugger (`-agentlib:jdwp=...`) + port, verbose logging, embedded per-instance Game Console, and one-click jump into Modrinth/CurseForge Hub.
 
 ### [PENDING] Phase D — Skin & Cape Changer
 - Quick skin switcher (upload local `.png`, URL, import by Minecraft username, Classic 4px vs Slim 3px arms, local Skin Wardrobe) + Mojang Skin Upload API.

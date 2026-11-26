@@ -11,6 +11,11 @@ Rectangle {
     property string activeType: "mod"            // "mod", "modpack", "resourcepack", "shader"
     property bool filterToInstance: true
 
+    function openWithType(pt) {
+        activeType = pt
+        triggerSearch()
+    }
+
     function triggerSearch() {
         var ver = (root.filterToInstance && root.activeType !== "modpack") ? blaze.selectedVersion : ""
         var ldr = (root.filterToInstance && root.activeType === "mod") ? blaze.selectedLoader : ""

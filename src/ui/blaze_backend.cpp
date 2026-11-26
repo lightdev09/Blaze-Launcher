@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <memory>
 #include <mutex>
+#include <sstream>
 
 namespace blaze::ui {
 
@@ -43,6 +44,7 @@ void BlazeBackend::Initialize() {
     RefreshSkinPreview();
     refreshWorlds();
     emit stateChanged();
+    emit contentChanged();
     emit settingsChanged();
 
     RefreshManifestAsync(true);
@@ -84,6 +86,75 @@ QString BlazeBackend::selectedGameDir() const {
         return QString::fromStdString(instances_.InstanceGameDir(*s).string());
     }
     return QString::fromStdString(paths::InstancesDir().string());
+}
+
+QVariantMap BlazeBackend::selectedInstanceConfig() const {
+    QVariantMap m;
+    if (const auto* s = instances_.SelectedInstance()) {
+        m["id"] = QString::fromStdString(s->id);
+        m["name"] = QString::fromStdString(s->name);
+        m["mcVersion"] = QString::fromStdString(s->mc_version);
+        m["loader"] = QString::fromStdString(s->loader);
+        m["loaderVersion"] = QString::fromStdString(s->loader_version);
+        m["minRamMb"] = s->min_ram_mb;
+        m["ramMb"] = s->ram_mb;
+        m["javaPathOverride"] = QString::fromStdString(s->java_path_override);
+        m["extraJvmArgs"] = QString::fromStdString(s->extra_jvm_args);
+        m["preLaunchCmd"] = QString::fromStdString(s->pre_launch_cmd);
+        m["wrapperCmd"] = QString::fromStdString(s->wrapper_cmd);
+        m["postExitCmd"] = QString::fromStdString(s->post_exit_cmd);
+        m["enableJdwpDebug"] = s->enable_jdwp_debug;
+        m["jdwpPort"] = s->jdwp_port;
+        m["verboseLogging"] = s->verbose_logging;
+    }
+    return m;
+}
+
+namespace {
+
+QVariantList BuildContentVariantList(const std::filesystem::path& game_dir, const std::string& category) {
+    QVariantList out;
+    auto items = instances::InstanceContent::ListItems(game_dir, category);
+    for (const auto& it : items) {
+        QVariantMap m;
+        m["fileName"] = QString::fromStdString(it.file_name);
+        m["displayName"] = QString::fromStdString(it.display_name);
+        m["enabled"] = it.enabled;
+        QString sz;
+        if (it.size_bytes >= 1048576) {
+            sz = QString::number(it.size_bytes / 1048576.0, 'f', 2) + " MB";
+        } else if (it.size_bytes >= 1024) {
+            sz = QString::number(it.size_bytes / 1024.0, 'f', 0) + " KB";
+        } else {
+            sz = QString::number(it.size_bytes) + " B";
+        }
+        m["sizeLabel"] = sz;
+        out.append(m);
+    }
+    return out;
+}
+
+} // namespace
+
+QVariantList BlazeBackend::instanceMods() const {
+    if (const auto* s = instances_.SelectedInstance()) {
+        return BuildContentVariantList(instances_.InstanceGameDir(*s), "mods");
+    }
+    return {};
+}
+
+QVariantList BlazeBackend::instanceResourcePacks() const {
+    if (const auto* s = instances_.SelectedInstance()) {
+        return BuildContentVariantList(instances_.InstanceGameDir(*s), "resourcepacks");
+    }
+    return {};
+}
+
+QVariantList BlazeBackend::instanceShaderPacks() const {
+    if (const auto* s = instances_.SelectedInstance()) {
+        return BuildContentVariantList(instances_.InstanceGameDir(*s), "shaderpacks");
+    }
+    return {};
 }
 
 QString BlazeBackend::accountName() const {
@@ -278,6 +349,7 @@ void BlazeBackend::refreshVersions() {
 void BlazeBackend::selectInstance(const QString& id) {
     instances_.SetSelectedInstanceId(id.toStdString());
     emit stateChanged();
+    emit contentChanged();
 }
 
 void BlazeBackend::playSelected() {
@@ -454,6 +526,131 @@ void BlazeBackend::openInstanceFolder(const QString& id) {
     }
 }
 
+void BlazeBackend::openInstanceSubfolder(const QString& subfolder) {
+    if (const auto* inst = instances_.SelectedInstance()) {
+        auto dir = instances_.InstanceGameDir(*inst);
+        if (!subfolder.trimmed().isEmpty()) {
+            dir /= subfolder.trimmed().toStdString();
+        }
+        proc::OpenFolderInExplorer(dir);
+    }
+}
+
+void BlazeBackend::refreshInstanceContent() {
+    emit contentChanged();
+}
+
+void BlazeBackend::toggleContentItem(const QString& category, const QString& fileName) {
+    const auto* inst = instances_.SelectedInstance();
+    if (!inst) return;
+    std::string err;
+    if (instances::InstanceContent::ToggleItem(
+            instances_.InstanceGameDir(*inst), category.toStdString(), fileName.toStdString(), err)) {
+        emit contentChanged();
+    } else {
+        error_banner_ = QString::fromStdString(err);
+        emit stateChanged();
+    }
+}
+
+void BlazeBackend::deleteContentItem(const QString& category, const QString& fileName) {
+    const auto* inst = instances_.SelectedInstance();
+    if (!inst) return;
+    std::string err;
+    if (instances::InstanceContent::DeleteItem(
+            instances_.InstanceGameDir(*inst), category.toStdString(), fileName.toStdString(), err)) {
+        AppendLog("[BLAZE] Deleted " + category.toStdString() + "/" + fileName.toStdString());
+        emit contentChanged();
+    } else {
+        error_banner_ = QString::fromStdString(err);
+        emit stateChanged();
+    }
+}
+
+void BlazeBackend::importLocalContentFile(const QString& category, const QString& fileUrlOrPath) {
+    const auto* inst = instances_.SelectedInstance();
+    if (!inst || fileUrlOrPath.trimmed().isEmpty()) return;
+
+    QUrl qurl(fileUrlOrPath);
+    QString local_str = qurl.isLocalFile() ? qurl.toLocalFile() : fileUrlOrPath;
+    std::filesystem::path src(paths::Utf8ToWide(local_str.toStdString()));
+
+    std::string err;
+    if (instances::InstanceContent::ImportLocalFile(
+            instances_.InstanceGameDir(*inst), category.toStdString(), src, err)) {
+        AppendLog("[BLAZE] Imported " + src.filename().string() + " into " + category.toStdString());
+        notice_banner_ = QString::fromStdString("Added " + src.filename().string() + " to " + category.toStdString() + ".");
+        emit contentChanged();
+        emit stateChanged();
+    } else {
+        error_banner_ = QString::fromStdString(err);
+        emit stateChanged();
+    }
+}
+
+void BlazeBackend::saveInstanceSettings(const QVariantMap& cfg) {
+    auto* inst = instances_.SelectedInstance();
+    if (!inst) return;
+
+    QString new_name = cfg.value("name").toString().trimmed();
+    if (!new_name.isEmpty()) inst->name = new_name.toStdString();
+
+    QString new_ver = cfg.value("mcVersion").toString().trimmed();
+    if (!new_ver.isEmpty()) inst->mc_version = new_ver.toStdString();
+
+    QString new_ldr = cfg.value("loader").toString().trimmed();
+    if (!new_ldr.isEmpty()) {
+        if (inst->loader != new_ldr.toStdString()) {
+            inst->loader = new_ldr.toStdString();
+            inst->loader_version.clear();
+        }
+    }
+    if (cfg.contains("loaderVersion")) {
+        inst->loader_version = cfg.value("loaderVersion").toString().trimmed().toStdString();
+    }
+
+    inst->min_ram_mb = std::clamp(cfg.value("minRamMb", inst->min_ram_mb).toInt(), 256, 32768);
+    inst->ram_mb = std::clamp(cfg.value("ramMb", inst->ram_mb).toInt(), 1024, 32768);
+    if (inst->min_ram_mb > inst->ram_mb) inst->min_ram_mb = inst->ram_mb;
+
+    inst->java_path_override = cfg.value("javaPathOverride").toString().trimmed().toStdString();
+    inst->extra_jvm_args = cfg.value("extraJvmArgs").toString().trimmed().toStdString();
+    inst->pre_launch_cmd = cfg.value("preLaunchCmd").toString().trimmed().toStdString();
+    inst->wrapper_cmd = cfg.value("wrapperCmd").toString().trimmed().toStdString();
+    inst->post_exit_cmd = cfg.value("postExitCmd").toString().trimmed().toStdString();
+    inst->enable_jdwp_debug = cfg.value("enableJdwpDebug", false).toBool();
+    inst->jdwp_port = std::clamp(cfg.value("jdwpPort", 5005).toInt(), 1024, 65535);
+    inst->verbose_logging = cfg.value("verboseLogging", false).toBool();
+
+    instances_.Save();
+    AppendLog("[BLAZE] Saved instance settings for '" + inst->name + "' (" + inst->loader + " " + inst->mc_version + ")");
+    notice_banner_ = QString::fromStdString("Saved settings for '" + inst->name + "'.");
+    emit stateChanged();
+}
+
+void BlazeBackend::exportInstanceToFile(const QString& destFileUrlOrPath, bool includeSaves) {
+    const auto* inst = instances_.SelectedInstance();
+    if (!inst || destFileUrlOrPath.trimmed().isEmpty()) return;
+
+    QUrl qurl(destFileUrlOrPath);
+    QString local_str = qurl.isLocalFile() ? qurl.toLocalFile() : destFileUrlOrPath;
+    if (!local_str.endsWith(".zip", Qt::CaseInsensitive)) {
+        local_str += ".zip";
+    }
+    std::filesystem::path dst(paths::Utf8ToWide(local_str.toStdString()));
+
+    std::string err;
+    if (instances::InstanceContent::ExportInstanceZip(
+            *inst, instances_.InstanceGameDir(*inst), dst, includeSaves, err)) {
+        AppendLog("[BLAZE] Exported instance '" + inst->name + "' to " + dst.string());
+        notice_banner_ = QString::fromStdString("Exported instance to " + dst.filename().string());
+    } else {
+        AppendLog("[ERROR] Export failed: " + err);
+        error_banner_ = QString::fromStdString(err);
+    }
+    emit stateChanged();
+}
+
 void BlazeBackend::StartLaunchWorkflow(const std::string& instance_id,
                                        const std::string& quick_play_world,
                                        bool launch_after) {
@@ -628,7 +825,21 @@ void BlazeBackend::StartLaunchWorkflow(const std::string& instance_id,
             return;
         }
 
-        // 5. Build JVM command and start Minecraft
+        // 5. Pre-launch command hook, optional wrapper command, and start Minecraft
+        if (!inst_copy.pre_launch_cmd.empty()) {
+            set_status("Running pre-launch command...", 96);
+            AppendLog("[PRE-LAUNCH] " + inst_copy.pre_launch_cmd);
+            int hook_code = 0;
+            if (!proc::RunShellCommand(
+                    inst_copy.pre_launch_cmd,
+                    instances_.InstanceGameDir(inst_copy),
+                    [this](const std::string& l) { AppendLog("[PRE] " + l); },
+                    hook_code)) {
+                fail("Pre-launch command failed with exit code " + std::to_string(hook_code));
+                return;
+            }
+        }
+
         set_status("Starting Minecraft " + details.id + "...", 98);
         instances::LaunchCommand cmd;
         if (!instances_.BuildLaunchCommand(inst_copy, details, acc_copy, runtimes_copy, cmd, err, quick_play_world)) {
@@ -636,16 +847,36 @@ void BlazeBackend::StartLaunchWorkflow(const std::string& instance_id,
             return;
         }
 
+        std::filesystem::path launch_exe = cmd.java_exe;
+        std::vector<std::string> launch_args = cmd.args;
+        if (!inst_copy.wrapper_cmd.empty()) {
+            std::stringstream wss(inst_copy.wrapper_cmd);
+            std::vector<std::string> wtokens;
+            std::string wt;
+            while (wss >> wt) wtokens.push_back(wt);
+            if (!wtokens.empty()) {
+                launch_exe = std::filesystem::path(wtokens.front());
+                std::vector<std::string> combined(wtokens.begin() + 1, wtokens.end());
+                combined.push_back(cmd.java_exe.string());
+                combined.insert(combined.end(), cmd.args.begin(), cmd.args.end());
+                launch_args = std::move(combined);
+                AppendLog("[WRAPPER] Using wrapper command: " + inst_copy.wrapper_cmd);
+            }
+        }
+
         AppendLog("[BLAZE] Java: " + cmd.java_exe.string());
         AppendLog("[BLAZE] Game Dir: " + cmd.game_dir.string());
         AppendLog("[BLAZE] Main Class: " + details.main_class + " (RAM: " + std::to_string(inst_copy.ram_mb) + " MB)");
+        if (inst_copy.enable_jdwp_debug) {
+            AppendLog("[DEBUG] JDWP Remote Debugger listening on port " + std::to_string(inst_copy.jdwp_port));
+        }
 
         auto last_err_line = std::make_shared<std::string>();
         auto last_err_mtx = std::make_shared<std::mutex>();
 
         bool started = game_process_.Start(
-            cmd.java_exe,
-            cmd.args,
+            launch_exe,
+            launch_args,
             cmd.game_dir,
             [this, last_err_line, last_err_mtx](const std::string& line) {
                 if (line.find("Error") != std::string::npos ||
@@ -656,8 +887,14 @@ void BlazeBackend::StartLaunchWorkflow(const std::string& instance_id,
                 }
                 AppendLog(line);
             },
-            [this, inst_name = inst_copy.name, last_err_line, last_err_mtx](int exit_code) {
+            [this, inst_name = inst_copy.name, post_cmd = inst_copy.post_exit_cmd, gdir = cmd.game_dir, last_err_line, last_err_mtx](int exit_code) {
                 AppendLog("[BLAZE] '" + inst_name + "' exited with code " + std::to_string(exit_code));
+                if (!post_cmd.empty()) {
+                    AppendLog("[POST-EXIT] " + post_cmd);
+                    int post_code = 0;
+                    proc::RunShellCommand(
+                        post_cmd, gdir, [this](const std::string& l) { AppendLog("[POST] " + l); }, post_code);
+                }
                 std::string captured;
                 {
                     std::lock_guard<std::mutex> lk(*last_err_mtx);
@@ -954,6 +1191,7 @@ void BlazeBackend::installProjectToSelected(const QString& platform,
                     "Installed " + installed_file + " into '" + inst_name + "'.");
                 notice_banner_ = mods_status_;
                 AppendLog("[MODS] Installed '" + item_title + "' (" + installed_file + ") -> " + inst_name);
+                emit contentChanged();
                 emit stateChanged();
             } else {
                 mods_status_.clear();
