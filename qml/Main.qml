@@ -727,10 +727,14 @@ ApplicationWindow {
                         }
 
                         TactileButton {
-                            text: "Dismiss"
+                            text: ""
+                            iconKind: "close"
                             variant: "ghost"
-                            fontSize: 10
+                            implicitWidth: 28
                             implicitHeight: 28
+                            ToolTip.visible: isHovered
+                            ToolTip.delay: 300
+                            ToolTip.text: "Dismiss"
                             onClicked: blaze.clearError()
                         }
                     }
@@ -761,10 +765,14 @@ ApplicationWindow {
                         }
 
                         TactileButton {
-                            text: "OK"
+                            text: ""
+                            iconKind: "close"
                             variant: "ghost"
-                            fontSize: 10
+                            implicitWidth: 28
                             implicitHeight: 28
+                            ToolTip.visible: isHovered
+                            ToolTip.delay: 300
+                            ToolTip.text: "Dismiss"
                             onClicked: blaze.clearNotice()
                         }
                     }

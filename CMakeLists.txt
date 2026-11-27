@@ -112,6 +112,7 @@ qt_add_qml_module(BlazeLauncher
         qml/components/AuthModal.qml
         qml/components/NewInstanceModal.qml
         qml/components/InstanceDetailModal.qml
+        qml/components/ImageCropModal.qml
     RESOURCES
         assets/fonts/MinecraftOfficial.ttf
         assets/fonts/JetBrainsMono-Medium.ttf

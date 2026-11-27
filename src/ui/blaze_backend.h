@@ -217,8 +217,11 @@ public:
     Q_INVOKABLE void deleteContentItem(const QString& category, const QString& fileName);
     Q_INVOKABLE void importLocalContentFile(const QString& category, const QString& fileUrlOrPath);
     Q_INVOKABLE void saveInstanceSettings(const QVariantMap& cfg);
+    Q_INVOKABLE QString prepareCropPreviewUrl(const QString& fileUrlOrPath);
     Q_INVOKABLE void setInstanceIcon(const QString& fileUrlOrPath);
+    Q_INVOKABLE void setInstanceIconCropped(const QString& fileUrlOrPath, double normX, double normY, double normW, double normH);
     Q_INVOKABLE void setInstanceBanner(const QString& fileUrlOrPath);
+    Q_INVOKABLE void setInstanceBannerCropped(const QString& fileUrlOrPath, double normX, double normY, double normW, double normH);
     Q_INVOKABLE void exportInstanceToFile(const QString& destFileUrlOrPath, bool includeSaves);
     Q_INVOKABLE void fetchSelectedModpackVersions();
     Q_INVOKABLE void reinstallOrSwitchModpack(const QString& targetVersionId);

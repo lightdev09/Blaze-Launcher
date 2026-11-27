@@ -73,7 +73,17 @@ Popup {
         RowLayout {
             Layout.fillWidth: true
             Text { text: "Create New Instance"; color: "#F4F5F8"; font.family: blaze.pixelFontFamily; font.pixelSize: 15; Layout.fillWidth: true }
-            TactileButton { text: "Close"; variant: "ghost"; fontSize: 11; implicitHeight: 32; onClicked: modal.close() }
+            TactileButton {
+                text: ""
+                iconKind: "close"
+                variant: "ghost"
+                implicitWidth: 34
+                implicitHeight: 34
+                ToolTip.visible: isHovered
+                ToolTip.delay: 300
+                ToolTip.text: "Close"
+                onClicked: modal.close()
+            }
         }
 
         RowLayout {

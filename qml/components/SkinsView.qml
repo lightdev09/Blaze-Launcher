@@ -690,10 +690,14 @@ Rectangle {
                     Layout.fillWidth: true
                 }
                 TactileButton {
-                    text: "Close"
+                    text: ""
+                    iconKind: "close"
                     variant: "ghost"
-                    fontSize: 11
-                    implicitHeight: 32
+                    implicitWidth: 34
+                    implicitHeight: 34
+                    ToolTip.visible: isHovered
+                    ToolTip.delay: 300
+                    ToolTip.text: "Close"
                     onClicked: addSkinModal.close()
                 }
             }

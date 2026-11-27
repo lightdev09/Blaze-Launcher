@@ -24,6 +24,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstring>
 #include <ctime>
 #include <fstream>
@@ -1053,14 +1054,53 @@ void BlazeBackend::saveInstanceSettings(const QVariantMap& cfg) {
     QString new_ver = cfg.value("mcVersion").toString().trimmed();
     if (!new_ver.isEmpty()) inst->mc_version = new_ver.toStdString();
 
+    bool mods_cleared = false;
+    int removed_mod_count = 0;
+    QString old_loader_q = QString::fromStdString(inst->loader.empty() ? "Vanilla" : inst->loader);
+
     QString new_ldr = cfg.value("loader").toString().trimmed();
     if (!new_ldr.isEmpty()) {
-        if (inst->loader != new_ldr.toStdString()) {
-            inst->loader = new_ldr.toStdString();
-            inst->loader_version.clear();
+        const std::string cur_ldr = inst->loader.empty() ? "Vanilla" : inst->loader;
+        const std::string dst_ldr = new_ldr.toStdString();
+        if (cur_ldr != dst_ldr) {
+            const bool old_modded = (cur_ldr != "Vanilla");
+            const bool new_modded = (dst_ldr != "Vanilla");
+
+            if (old_modded && new_modded) {
+                error_banner_ = QStringLiteral(
+                    "Cannot switch directly between mod loaders. Revert to Vanilla first (this clears installed mods).");
+                emit stateChanged();
+                return;
+            }
+            if (old_modded && !new_modded) {
+                if (!cfg.value("confirmClearMods", false).toBool()) {
+                    error_banner_ = QStringLiteral(
+                        "Reverting a modded instance back to Vanilla requires confirming mod deletion.");
+                    emit stateChanged();
+                    return;
+                }
+                std::error_code ec;
+                auto mods_dir = instances_.InstanceGameDir(*inst) / "mods";
+                if (std::filesystem::exists(mods_dir, ec) && std::filesystem::is_directory(mods_dir, ec)) {
+                    for (const auto& entry : std::filesystem::directory_iterator(mods_dir, ec)) {
+                        std::error_code rm_ec;
+                        std::filesystem::remove_all(entry.path(), rm_ec);
+                        if (!rm_ec) ++removed_mod_count;
+                    }
+                }
+                mods_cleared = true;
+                inst->loader = "Vanilla";
+                inst->loader_version.clear();
+                AppendLog("[BLAZE] Reverted '" + inst->name + "' from " + cur_ldr +
+                          " to Vanilla and removed " + std::to_string(removed_mod_count) + " item(s) from mods/.");
+            } else {
+                // Vanilla -> Fabric / Quilt
+                inst->loader = dst_ldr;
+                inst->loader_version.clear();
+            }
         }
     }
-    if (cfg.contains("loaderVersion")) {
+    if (cfg.contains("loaderVersion") && !mods_cleared) {
         inst->loader_version = cfg.value("loaderVersion").toString().trimmed().toStdString();
     }
 
@@ -1083,11 +1123,82 @@ void BlazeBackend::saveInstanceSettings(const QVariantMap& cfg) {
 
     instances_.Save();
     AppendLog("[BLAZE] Saved instance settings for '" + inst->name + "' (" + inst->loader + " " + inst->mc_version + ")");
-    notice_banner_ = QString::fromStdString("Saved settings for '" + inst->name + "'.");
+    if (mods_cleared) {
+        notice_banner_ = QString("Reverted '%1' from %2 to Vanilla and deleted %3 mod(s).")
+                             .arg(QString::fromStdString(inst->name), old_loader_q)
+                             .arg(removed_mod_count);
+        emit contentChanged();
+        refreshInstanceFiles();
+    } else {
+        notice_banner_ = QString::fromStdString("Saved settings for '" + inst->name + "'.");
+    }
     emit stateChanged();
 }
 
+namespace {
+
+QImage CropImageNormalized(const QImage& src, double norm_x, double norm_y, double norm_w, double norm_h) {
+    if (src.isNull() || src.width() <= 0 || src.height() <= 0) return {};
+    const int iw = src.width();
+    const int ih = src.height();
+    const double nx = std::clamp(norm_x, 0.0, 0.99);
+    const double ny = std::clamp(norm_y, 0.0, 0.99);
+    const double nw = std::clamp(norm_w, 0.01, 1.0 - nx);
+    const double nh = std::clamp(norm_h, 0.01, 1.0 - ny);
+    const int cx = std::clamp(static_cast<int>(std::lround(nx * iw)), 0, std::max(0, iw - 1));
+    const int cy = std::clamp(static_cast<int>(std::lround(ny * ih)), 0, std::max(0, ih - 1));
+    const int cw = std::clamp(static_cast<int>(std::lround(nw * iw)), 1, iw - cx);
+    const int ch = std::clamp(static_cast<int>(std::lround(nh * ih)), 1, ih - cy);
+    return src.copy(cx, cy, cw, ch);
+}
+
+} // namespace
+
+QString BlazeBackend::prepareCropPreviewUrl(const QString& fileUrlOrPath) {
+    if (fileUrlOrPath.trimmed().isEmpty()) return {};
+    QUrl qurl(fileUrlOrPath);
+    QString local_str = qurl.isLocalFile() ? qurl.toLocalFile() : fileUrlOrPath;
+    std::filesystem::path src(paths::Utf8ToWide(local_str.toStdString()));
+
+    // Fast path: Qt natively decodes PNG/JPG/BMP/GIF directly
+    QImage direct(local_str);
+    if (!direct.isNull()) {
+        return QUrl::fromLocalFile(local_str).toString();
+    }
+
+    // Fallback: decode WebP / HEIF / other Windows WIC formats to a temporary preview PNG
+    QImage decoded = LoadImageAnyFormat(src);
+    if (decoded.isNull()) return {};
+
+    auto cache_dir = paths::DataDir() / "cache";
+    std::error_code ec;
+    std::filesystem::create_directories(cache_dir, ec);
+    for (const auto& e : std::filesystem::directory_iterator(cache_dir, ec)) {
+        auto fn = e.path().filename().string();
+        if (fn.rfind("crop_preview_", 0) == 0) {
+            std::filesystem::remove(e.path(), ec);
+        }
+    }
+    auto stamp = std::chrono::duration_cast<std::chrono::milliseconds>(
+                     std::chrono::system_clock::now().time_since_epoch()).count();
+    auto preview_png = cache_dir / ("crop_preview_" + std::to_string(stamp) + ".png");
+    if (!decoded.save(QString::fromStdString(preview_png.string()), "PNG")) return {};
+    return QUrl::fromLocalFile(QString::fromStdString(preview_png.string())).toString();
+}
+
 void BlazeBackend::setInstanceIcon(const QString& fileUrlOrPath) {
+    if (fileUrlOrPath.trimmed().isEmpty()) {
+        setInstanceIconCropped(QString(), 0.0, 0.0, 1.0, 1.0);
+    } else {
+        setInstanceIconCropped(fileUrlOrPath, 0.0, 0.0, 1.0, 1.0);
+    }
+}
+
+void BlazeBackend::setInstanceIconCropped(const QString& fileUrlOrPath,
+                                          double normX,
+                                          double normY,
+                                          double normW,
+                                          double normH) {
     auto* inst = instances_.SelectedInstance();
     if (!inst) return;
 
@@ -1115,9 +1226,11 @@ void BlazeBackend::setInstanceIcon(const QString& fileUrlOrPath) {
         return;
     }
 
-    QImage scaled = (img.width() > 256 || img.height() > 256)
-                        ? img.scaled(256, 256, Qt::KeepAspectRatio, Qt::SmoothTransformation)
-                        : img;
+    QImage cropped = CropImageNormalized(img, normX, normY, normW, normH);
+    if (cropped.isNull()) cropped = img;
+    QImage scaled = (cropped.width() > 256 || cropped.height() > 256)
+                        ? cropped.scaled(256, 256, Qt::KeepAspectRatio, Qt::SmoothTransformation)
+                        : cropped;
     auto stamp = std::chrono::duration_cast<std::chrono::milliseconds>(
                      std::chrono::system_clock::now().time_since_epoch()).count();
     auto dst_png = icons_dir / (inst->id + "_icon_" + std::to_string(stamp) + ".png");
@@ -1126,7 +1239,9 @@ void BlazeBackend::setInstanceIcon(const QString& fileUrlOrPath) {
         emit stateChanged();
         return;
     }
-    if (!inst->icon_path.empty()) std::filesystem::remove(inst->icon_path, ec);
+    if (!inst->icon_path.empty() && inst->icon_path != dst_png.string()) {
+        std::filesystem::remove(inst->icon_path, ec);
+    }
     inst->icon_path = dst_png.string();
     WriteMultiSizeIcoFromImage(scaled, icons_dir / (inst->id + ".ico"));
     instances_.Save();
@@ -1135,6 +1250,18 @@ void BlazeBackend::setInstanceIcon(const QString& fileUrlOrPath) {
 }
 
 void BlazeBackend::setInstanceBanner(const QString& fileUrlOrPath) {
+    if (fileUrlOrPath.trimmed().isEmpty()) {
+        setInstanceBannerCropped(QString(), 0.0, 0.0, 1.0, 1.0);
+    } else {
+        setInstanceBannerCropped(fileUrlOrPath, 0.0, 0.0, 1.0, 1.0);
+    }
+}
+
+void BlazeBackend::setInstanceBannerCropped(const QString& fileUrlOrPath,
+                                            double normX,
+                                            double normY,
+                                            double normW,
+                                            double normH) {
     auto* inst = instances_.SelectedInstance();
     if (!inst) return;
 
@@ -1161,18 +1288,22 @@ void BlazeBackend::setInstanceBanner(const QString& fileUrlOrPath) {
         return;
     }
 
-    if (img.width() > 1600) {
-        img = img.scaledToWidth(1600, Qt::SmoothTransformation);
+    QImage cropped = CropImageNormalized(img, normX, normY, normW, normH);
+    if (cropped.isNull()) cropped = img;
+    if (cropped.width() > 1600) {
+        cropped = cropped.scaledToWidth(1600, Qt::SmoothTransformation);
     }
     auto stamp = std::chrono::duration_cast<std::chrono::milliseconds>(
                      std::chrono::system_clock::now().time_since_epoch()).count();
     auto dst_png = icons_dir / (inst->id + "_banner_" + std::to_string(stamp) + ".png");
-    if (!img.save(QString::fromStdString(dst_png.string()), "PNG")) {
+    if (!cropped.save(QString::fromStdString(dst_png.string()), "PNG")) {
         error_banner_ = QStringLiteral("Failed to save instance banner image.");
         emit stateChanged();
         return;
     }
-    if (!inst->banner_path.empty()) std::filesystem::remove(inst->banner_path, ec);
+    if (!inst->banner_path.empty() && inst->banner_path != dst_png.string()) {
+        std::filesystem::remove(inst->banner_path, ec);
+    }
     inst->banner_path = dst_png.string();
     instances_.Save();
     notice_banner_ = QStringLiteral("Updated custom instance banner.");

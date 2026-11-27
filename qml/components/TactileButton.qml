@@ -12,7 +12,7 @@ Item {
     property int cornerRadius: 0
     property bool pixelFont: true
     property bool showPlayTriangle: false
-    // Optional iconKind: "", "gear", "dots", "plus", "folder"
+    // Optional iconKind: "", "gear", "dots", "plus", "folder", "close"
     property string iconKind: ""
     property bool enabledButton: true
     signal clicked()
@@ -216,6 +216,13 @@ Item {
                 } else if (kind === "folder") {
                     ctx.strokeRect(2, 4.5, 12, 8.5)
                     ctx.fillRect(2, 3, 5, 2)
+                } else if (kind === "close") {
+                    // Symmetric crisp 10x10 pixel X centered inside 16x16 (3px margin on all sides)
+                    ctx.fillRect(3, 3, 2, 2);   ctx.fillRect(11, 3, 2, 2)
+                    ctx.fillRect(5, 5, 2, 2);   ctx.fillRect(9, 5, 2, 2)
+                    ctx.fillRect(7, 7, 2, 2)
+                    ctx.fillRect(5, 9, 2, 2);   ctx.fillRect(9, 9, 2, 2)
+                    ctx.fillRect(3, 11, 2, 2);  ctx.fillRect(11, 11, 2, 2)
                 }
             }
         }

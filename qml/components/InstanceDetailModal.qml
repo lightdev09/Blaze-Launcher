@@ -6,8 +6,8 @@ import QtQuick.Dialogs
 Popup {
     id: modal
     anchors.centerIn: Overlay.overlay
-    width: 820
-    height: 616
+    width: 832
+    height: 648
     padding: 20
     modal: true
     focus: true
@@ -23,6 +23,16 @@ Popup {
     property bool includeSavesInExport: false
     property bool confirmingDelete: false
 
+    readonly property string savedLoader: (blaze.selectedInstanceConfig.loader && blaze.selectedInstanceConfig.loader.length > 0)
+                                          ? blaze.selectedInstanceConfig.loader : "Vanilla"
+    readonly property string savedVersion: blaze.selectedInstanceConfig.mcVersion || ""
+    readonly property bool isCurrentlyModded: savedLoader !== "Vanilla"
+    readonly property bool isModpackInst: Boolean(blaze.selectedInstanceConfig.isModpack)
+    readonly property bool revertingToVanilla: isCurrentlyModded && editLoader === "Vanilla"
+    readonly property bool changingModdedVersion: isCurrentlyModded && editLoader !== "Vanilla" &&
+                                                  instVerCombo.currentText.length > 0 &&
+                                                  instVerCombo.currentText !== savedVersion
+
     function openSection(sec) {
         if (sec === "commands") currentSection = "hooks"
         else if (sec === "export") currentSection = "general"
@@ -31,6 +41,10 @@ Popup {
         secScroll.contentY = 0
         modal.open()
         secScroll.contentY = 0
+    }
+
+    function openCropPreview(mode, fileUrlOrPath) {
+        imageCropModal.openFor(mode, fileUrlOrPath)
     }
 
     function loadFieldsFromBackend() {
@@ -63,10 +77,11 @@ Popup {
         }
     }
 
-    function saveAllFields() {
+    function saveAllFields(confirmClearMods) {
         var cur = blaze.selectedInstanceConfig
         cur.name = instNameEdit.text
         cur.loader = modal.editLoader
+        cur.confirmClearMods = Boolean(confirmClearMods)
         if (instVerCombo.currentText.length > 0) cur.mcVersion = instVerCombo.currentText
         cur.minRamMb = Math.round(minRamSlider.value)
         cur.ramMb = Math.round(maxRamSlider.value)
@@ -89,14 +104,139 @@ Popup {
         id: pickIconDlg
         title: "Choose Instance Icon (.png, .jpg, .webp)"
         nameFilters: ["Images (*.png *.jpg *.jpeg *.webp *.ico)", "All files (*)"]
-        onAccepted: blaze.setInstanceIcon(selectedFile.toString())
+        onAccepted: imageCropModal.openFor("icon", selectedFile.toString())
     }
 
     FileDialog {
         id: pickBannerDlg
         title: "Choose Custom Hero Banner (.png, .jpg, .webp)"
         nameFilters: ["Images (*.png *.jpg *.jpeg *.webp)", "All files (*)"]
-        onAccepted: blaze.setInstanceBanner(selectedFile.toString())
+        onAccepted: imageCropModal.openFor("banner", selectedFile.toString())
+    }
+
+    ImageCropModal {
+        id: imageCropModal
+        objectName: "imageCropModal"
+        onCropApplied: function(mode, sourcePath, nx, ny, nw, nh) {
+            if (mode === "icon") {
+                blaze.setInstanceIconCropped(sourcePath, nx, ny, nw, nh)
+            } else {
+                blaze.setInstanceBannerCropped(sourcePath, nx, ny, nw, nh)
+            }
+        }
+    }
+
+    Popup {
+        id: revertConfirmPopup
+        anchors.centerIn: Overlay.overlay
+        width: 500
+        padding: 20
+        modal: true
+        focus: true
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+
+        Overlay.modal: Rectangle { color: "#D4050608" }
+        background: Rectangle {
+            color: "#050608"
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: 2
+                color: "#161922"
+                border.color: "#C62D39"
+                border.width: 1
+            }
+        }
+
+        contentItem: ColumnLayout {
+            spacing: 14
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 10
+                Text {
+                    text: "Revert to Vanilla & Delete Mods?"
+                    color: "#FF9BA3"
+                    font.family: blaze.pixelFontFamily
+                    font.pixelSize: 14
+                    Layout.fillWidth: true
+                }
+                TactileButton {
+                    text: ""
+                    iconKind: "close"
+                    variant: "ghost"
+                    implicitWidth: 32
+                    implicitHeight: 32
+                    ToolTip.visible: isHovered
+                    ToolTip.delay: 300
+                    ToolTip.text: "Close"
+                    onClicked: revertConfirmPopup.close()
+                }
+            }
+
+            Rectangle {
+                Layout.fillWidth: true
+                implicitHeight: warnBodyCol.implicitHeight + 24
+                color: "#050608"
+                Rectangle {
+                    anchors.fill: parent
+                    anchors.margins: 2
+                    color: "#281115"
+                    border.color: "#9E2630"
+                    border.width: 1
+                }
+                ColumnLayout {
+                    id: warnBodyCol
+                    anchors.fill: parent
+                    anchors.margins: 12
+                    spacing: 8
+                    Text {
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        text: "Switching '" + blaze.selectedName + "' from " + modal.savedLoader +
+                              " back to Vanilla will permanently delete all " + blaze.instanceMods.length +
+                              (blaze.instanceMods.length === 1 ? " installed mod" : " installed mods") +
+                              " in this instance's .minecraft/mods/ folder."
+                        color: "#FFD8DC"
+                        font.family: "Segoe UI"
+                        font.pixelSize: 13
+                        font.weight: Font.DemiBold
+                    }
+                    Text {
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        text: "Any singleplayer worlds that depend on those mods may break, lose modded items/blocks, or fail to load."
+                        color: "#F0A8AE"
+                        font.family: "Segoe UI"
+                        font.pixelSize: 12
+                    }
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 10
+                Item { Layout.fillWidth: true }
+                TactileButton {
+                    text: "Cancel"
+                    variant: "ghost"
+                    fontSize: 11
+                    implicitHeight: 38
+                    onClicked: revertConfirmPopup.close()
+                }
+                TactileButton {
+                    text: "Delete Mods & Revert"
+                    variant: "danger"
+                    fontSize: 11
+                    implicitWidth: 196
+                    implicitHeight: 38
+                    onClicked: {
+                        revertConfirmPopup.close()
+                        modal.saveAllFields(true)
+                        modal.close()
+                    }
+                }
+            }
+        }
     }
 
     FileDialog {
@@ -262,10 +402,14 @@ Popup {
             }
 
             TactileButton {
-                text: "Close"
+                text: ""
+                iconKind: "close"
                 variant: "ghost"
-                fontSize: 10
+                implicitWidth: 34
                 implicitHeight: 34
+                ToolTip.visible: isHovered
+                ToolTip.delay: 300
+                ToolTip.text: "Close"
                 onClicked: modal.close()
             }
         }
@@ -341,56 +485,15 @@ Popup {
                             background: OreFieldBg { focused: instNameEdit.activeFocus }
                         }
 
-                        // Icon & Banner Row
+                        // Icon & Banner Visual Preview Row
                         RowLayout {
                             Layout.fillWidth: true
                             spacing: 14
 
-                            // Instance Icon Card
+                            // Instance Icon Card (1:1 preview + Choose/Crop + Reset)
                             Rectangle {
-                                Layout.fillWidth: true
-                                implicitHeight: 116
-                                color: "#050608"
-                                Rectangle {
-                                    anchors.fill: parent; anchors.margins: 2
-                                    color: "#12151E"; border.color: "#272C3D"; border.width: 1
-                                }
-                                RowLayout {
-                                    anchors.fill: parent; anchors.margins: 12; spacing: 14
-                                    Rectangle {
-                                        Layout.preferredWidth: 64; Layout.preferredHeight: 64
-                                        color: "#050608"
-                                        Rectangle {
-                                            anchors.fill: parent; anchors.margins: 2
-                                            color: "#1A1E2A"; border.color: "#343C52"; border.width: 1
-                                            Image {
-                                                anchors.centerIn: parent
-                                                width: 48; height: 48
-                                                source: blaze.selectedIconUrl
-                                                fillMode: Image.PreserveAspectFit
-                                            }
-                                        }
-                                    }
-                                    ColumnLayout {
-                                        Layout.fillWidth: true; spacing: 8
-                                        Text { text: "INSTANCE ICON"; color: "#9AA2B5"; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
-                                        RowLayout {
-                                            spacing: 6
-                                            TactileButton { text: "Choose..."; variant: "primary"; fontSize: 10; implicitHeight: 34; onClicked: pickIconDlg.open() }
-                                            TactileButton {
-                                                visible: Boolean(blaze.selectedInstanceConfig.hasCustomIcon)
-                                                text: "Reset"; variant: "ghost"; fontSize: 10; implicitHeight: 34
-                                                onClicked: blaze.setInstanceIcon("")
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            // Instance Banner Card
-                            Rectangle {
-                                Layout.fillWidth: true
-                                implicitHeight: 116
+                                Layout.preferredWidth: 236
+                                implicitHeight: 152
                                 color: "#050608"
                                 Rectangle {
                                     anchors.fill: parent; anchors.margins: 2
@@ -398,15 +501,184 @@ Popup {
                                 }
                                 ColumnLayout {
                                     anchors.fill: parent; anchors.margins: 12; spacing: 8
-                                    Text { text: "HERO BANNER IMAGE"; color: "#9AA2B5"; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
-                                    Text {
-                                        text: Boolean(blaze.selectedInstanceConfig.hasCustomBanner) ? "Custom banner active" : "Default volcanic horizon"
-                                        color: "#858D9F"; font.family: blaze.monoFontFamily; font.pixelSize: 11
-                                        elide: Text.ElideRight; Layout.fillWidth: true
+                                    Text { text: "INSTANCE ICON"; color: "#9AA2B5"; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
+
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 12
+                                        Rectangle {
+                                            Layout.preferredWidth: 62; Layout.preferredHeight: 62
+                                            color: "#050608"
+                                            Rectangle {
+                                                anchors.fill: parent; anchors.margins: 2
+                                                color: "#1A1E2A"
+                                                border.color: iconThumbHover.containsMouse ? "#FF8A24" : "#343C52"
+                                                border.width: 1
+                                                clip: true
+                                                Image {
+                                                    anchors.centerIn: parent
+                                                    width: Boolean(blaze.selectedInstanceConfig.hasCustomIcon) ? parent.width - 2 : 46
+                                                    height: Boolean(blaze.selectedInstanceConfig.hasCustomIcon) ? parent.height - 2 : 46
+                                                    source: blaze.selectedIconUrl
+                                                    fillMode: Boolean(blaze.selectedInstanceConfig.hasCustomIcon) ? Image.PreserveAspectCrop : Image.PreserveAspectFit
+                                                    smooth: true
+                                                    cache: false
+                                                }
+                                            }
+                                            MouseArea {
+                                                id: iconThumbHover
+                                                anchors.fill: parent
+                                                hoverEnabled: true
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: {
+                                                    if (Boolean(blaze.selectedInstanceConfig.hasCustomIcon)) {
+                                                        imageCropModal.openFor("icon", blaze.selectedIconUrl)
+                                                    } else {
+                                                        pickIconDlg.open()
+                                                    }
+                                                }
+                                            }
+                                            ToolTip.visible: iconThumbHover.containsMouse
+                                            ToolTip.delay: 250
+                                            ToolTip.text: Boolean(blaze.selectedInstanceConfig.hasCustomIcon) ? "Click to re-crop icon" : "Click to choose icon"
+                                        }
+                                        ColumnLayout {
+                                            Layout.fillWidth: true; spacing: 3
+                                            Text {
+                                                text: Boolean(blaze.selectedInstanceConfig.hasCustomIcon) ? "Custom icon" : "Default MC logo"
+                                                color: "#D0D6E4"; font.family: blaze.monoFontFamily; font.pixelSize: 11
+                                                elide: Text.ElideRight; Layout.fillWidth: true
+                                            }
+                                            Text {
+                                                text: "1:1 square crop"
+                                                color: "#767E94"; font.family: "Segoe UI"; font.pixelSize: 11
+                                            }
+                                        }
                                     }
+
                                     RowLayout {
                                         spacing: 6
-                                        TactileButton { text: "Choose Banner..."; variant: "ghost"; fontSize: 10; implicitHeight: 32; onClicked: pickBannerDlg.open() }
+                                        TactileButton { text: "Choose..."; variant: "primary"; fontSize: 10; implicitHeight: 32; onClicked: pickIconDlg.open() }
+                                        TactileButton {
+                                            visible: Boolean(blaze.selectedInstanceConfig.hasCustomIcon)
+                                            text: "Reset"; variant: "ghost"; fontSize: 10; implicitHeight: 32
+                                            onClicked: blaze.setInstanceIcon("")
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Instance Banner Card (Live Visual Banner Thumbnail + Choose/Crop + Reset)
+                            Rectangle {
+                                Layout.fillWidth: true
+                                implicitHeight: 152
+                                color: "#050608"
+                                Rectangle {
+                                    anchors.fill: parent; anchors.margins: 2
+                                    color: "#12151E"; border.color: "#272C3D"; border.width: 1
+                                }
+                                ColumnLayout {
+                                    anchors.fill: parent; anchors.margins: 12; spacing: 8
+
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        Text { text: "HERO BANNER IMAGE"; color: "#9AA2B5"; font.family: blaze.pixelFontFamily; font.pixelSize: 10; Layout.fillWidth: true }
+                                        Text {
+                                            text: Boolean(blaze.selectedInstanceConfig.hasCustomBanner) ? "Custom" : "Default"
+                                            color: Boolean(blaze.selectedInstanceConfig.hasCustomBanner) ? "#FFB36B" : "#767E94"
+                                            font.family: blaze.monoFontFamily; font.pixelSize: 10
+                                        }
+                                    }
+
+                                    // Live Visual Banner Thumbnail Preview
+                                    Rectangle {
+                                        Layout.fillWidth: true
+                                        Layout.preferredHeight: 62
+                                        color: "#050608"
+
+                                        Rectangle {
+                                            anchors.fill: parent
+                                            anchors.margins: 2
+                                            color: "#151821"
+                                            border.color: bannerThumbHover.containsMouse ? "#FF8A24" : "#343C52"
+                                            border.width: 1
+                                            clip: true
+
+                                            Image {
+                                                visible: blaze.selectedBannerUrl.length > 0
+                                                anchors.fill: parent
+                                                anchors.margins: 1
+                                                source: blaze.selectedBannerUrl
+                                                fillMode: Image.PreserveAspectCrop
+                                                smooth: true
+                                                cache: false
+                                            }
+
+                                            // Miniature Default Volcanic Horizon Preview when no custom banner is set
+                                            Canvas {
+                                                visible: blaze.selectedBannerUrl.length === 0
+                                                anchors.fill: parent
+                                                anchors.margins: 1
+                                                onWidthChanged: requestPaint()
+                                                onHeightChanged: requestPaint()
+                                                onPaint: {
+                                                    var ctx = getContext("2d")
+                                                    var w = width, h = height
+                                                    ctx.clearRect(0, 0, w, h)
+                                                    var grad = ctx.createRadialGradient(w * 0.78, h * 0.45, 4, w * 0.78, h * 0.45, w * 0.6)
+                                                    grad.addColorStop(0.0, "rgba(255, 138, 36, 0.36)")
+                                                    grad.addColorStop(0.55, "rgba(223, 98, 20, 0.14)")
+                                                    grad.addColorStop(1.0, "rgba(21, 24, 33, 0.0)")
+                                                    ctx.fillStyle = grad
+                                                    ctx.fillRect(0, 0, w, h)
+                                                    ctx.fillStyle = "rgba(255, 196, 102, 0.40)"
+                                                    ctx.fillRect(w - 58, 12, 16, 16)
+                                                    ctx.fillStyle = "#1D212E"
+                                                    for (var x1 = Math.floor(w * 0.32); x1 < w; x1 += 6) {
+                                                        var bh = Math.floor(10 + 8 * Math.sin(x1 * 0.09) + 5 * Math.cos(x1 * 0.15))
+                                                        ctx.fillRect(x1, h - bh, 6, bh)
+                                                    }
+                                                    ctx.fillStyle = "#10131B"
+                                                    for (var x2 = Math.floor(w * 0.46); x2 < w; x2 += 6) {
+                                                        var bh2 = Math.floor(6 + 5 * Math.cos(x2 * 0.12))
+                                                        ctx.fillRect(x2, h - bh2, 6, bh2)
+                                                    }
+                                                }
+                                            }
+
+                                            // Subtle hover overlay hint
+                                            Rectangle {
+                                                visible: bannerThumbHover.containsMouse
+                                                anchors.fill: parent
+                                                color: "#66050608"
+                                                Text {
+                                                    anchors.centerIn: parent
+                                                    text: Boolean(blaze.selectedInstanceConfig.hasCustomBanner) ? "Click to re-crop banner" : "Click to choose banner"
+                                                    color: "#FFFFFF"
+                                                    font.family: blaze.monoFontFamily
+                                                    font.pixelSize: 10
+                                                }
+                                            }
+                                        }
+
+                                        MouseArea {
+                                            id: bannerThumbHover
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: {
+                                                if (Boolean(blaze.selectedInstanceConfig.hasCustomBanner)) {
+                                                    imageCropModal.openFor("banner", blaze.selectedBannerUrl)
+                                                } else {
+                                                    pickBannerDlg.open()
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    RowLayout {
+                                        spacing: 6
+                                        TactileButton { text: "Choose Banner..."; variant: "primary"; fontSize: 10; implicitHeight: 32; onClicked: pickBannerDlg.open() }
                                         TactileButton {
                                             visible: Boolean(blaze.selectedInstanceConfig.hasCustomBanner)
                                             text: "Reset"; variant: "ghost"; fontSize: 10; implicitHeight: 32
@@ -497,11 +769,83 @@ Popup {
                             Repeater {
                                 model: ["Vanilla", "Fabric", "Quilt"]
                                 delegate: TactileButton {
+                                    readonly property bool isCrossLoaderLocked: modal.isModpackInst ||
+                                        (modal.isCurrentlyModded && modelData !== "Vanilla" && modelData !== modal.savedLoader)
                                     text: modelData
-                                    variant: modal.editLoader === modelData ? "primary" : "ghost"
+                                    variant: modal.editLoader === modelData
+                                             ? (modelData === "Vanilla" && modal.isCurrentlyModded ? "danger" : "primary")
+                                             : "ghost"
                                     fontSize: 11
                                     implicitHeight: 38
+                                    enabledButton: !isCrossLoaderLocked
+                                    ToolTip.visible: isHovered && isCrossLoaderLocked
+                                    ToolTip.delay: 200
+                                    ToolTip.text: modal.isModpackInst
+                                                  ? "Loader is managed by the installed modpack."
+                                                  : ("Cannot switch directly from " + modal.savedLoader + " to " + modelData + ". Revert to Vanilla first.")
                                     onClicked: modal.editLoader = modelData
+                                }
+                            }
+                        }
+
+                        // Inline explanation when currently modded and not yet reverting
+                        Text {
+                            visible: modal.isCurrentlyModded && !modal.revertingToVanilla && !modal.isModpackInst
+                            Layout.fillWidth: true
+                            wrapMode: Text.WordWrap
+                            text: "Switching directly from " + modal.savedLoader +
+                                  " to another mod loader is disabled to prevent broken mods. To change loaders, revert to Vanilla first (this deletes installed mods)."
+                            color: "#8E96AA"
+                            font.family: "Segoe UI"
+                            font.pixelSize: 12
+                        }
+
+                        // Destructive Warning Box when reverting Modded -> Vanilla
+                        Rectangle {
+                            visible: modal.revertingToVanilla
+                            Layout.fillWidth: true
+                            implicitHeight: revertWarnCol.implicitHeight + 24
+                            color: "#050608"
+
+                            Rectangle {
+                                anchors.fill: parent
+                                anchors.margins: 2
+                                color: "#2A1216"
+                                border.color: "#D93B47"
+                                border.width: 1
+                                Rectangle {
+                                    anchors.left: parent.left
+                                    anchors.top: parent.top
+                                    anchors.bottom: parent.bottom
+                                    width: 3
+                                    color: "#FF6673"
+                                }
+                            }
+
+                            ColumnLayout {
+                                id: revertWarnCol
+                                anchors.fill: parent
+                                anchors.leftMargin: 16
+                                anchors.rightMargin: 14
+                                anchors.topMargin: 12
+                                anchors.bottomMargin: 12
+                                spacing: 5
+
+                                Text {
+                                    text: "WARNING: ALL INSTALLED MODS WILL BE DELETED"
+                                    color: "#FF9BA3"
+                                    font.family: blaze.pixelFontFamily
+                                    font.pixelSize: 10
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.WordWrap
+                                    text: "Reverting from " + modal.savedLoader + " back to Vanilla will permanently delete all " +
+                                          blaze.instanceMods.length + (blaze.instanceMods.length === 1 ? " mod" : " mods") +
+                                          " in this instance's mods/ folder. Worlds using those mods may break or fail to load."
+                                    color: "#FFD8DC"
+                                    font.family: "Segoe UI"
+                                    font.pixelSize: 12
                                 }
                             }
                         }
@@ -510,8 +854,48 @@ Popup {
                             id: instVerCombo
                             Layout.fillWidth: true
                             implicitHeight: 48
+                            enabled: !modal.isModpackInst
                             label: "MINECRAFT VERSION"
                             model: blaze.versionOptions
+                        }
+
+                        // Caution Box when changing MC Version on a Modded instance
+                        Rectangle {
+                            visible: modal.changingModdedVersion
+                            Layout.fillWidth: true
+                            implicitHeight: verWarnTxt.implicitHeight + 20
+                            color: "#050608"
+
+                            Rectangle {
+                                anchors.fill: parent
+                                anchors.margins: 2
+                                color: "#261A10"
+                                border.color: "#E08224"
+                                border.width: 1
+                                Rectangle {
+                                    anchors.left: parent.left
+                                    anchors.top: parent.top
+                                    anchors.bottom: parent.bottom
+                                    width: 3
+                                    color: "#FF9E44"
+                                }
+                            }
+
+                            Text {
+                                id: verWarnTxt
+                                anchors.fill: parent
+                                anchors.leftMargin: 16
+                                anchors.rightMargin: 14
+                                anchors.topMargin: 10
+                                anchors.bottomMargin: 10
+                                wrapMode: Text.WordWrap
+                                text: "Changing Minecraft version from " + modal.savedVersion + " to " + instVerCombo.currentText +
+                                      " on a " + modal.savedLoader + " instance may break installed mods (" +
+                                      blaze.instanceMods.length + ") until they are updated for the new version."
+                                color: "#FFD8B0"
+                                font.family: "Segoe UI"
+                                font.pixelSize: 12
+                            }
                         }
 
                         Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: "#272C3D" }
@@ -824,14 +1208,18 @@ Popup {
                 onClicked: modal.close()
             }
             TactileButton {
-                text: "Save Changes"
-                variant: "primary"
+                text: modal.revertingToVanilla ? "Revert & Delete Mods" : "Save Changes"
+                variant: modal.revertingToVanilla ? "danger" : "primary"
                 fontSize: 12
-                implicitWidth: 168
+                implicitWidth: modal.revertingToVanilla ? 216 : 168
                 implicitHeight: 40
                 onClicked: {
-                    modal.saveAllFields()
-                    modal.close()
+                    if (modal.revertingToVanilla) {
+                        revertConfirmPopup.open()
+                    } else {
+                        modal.saveAllFields(false)
+                        modal.close()
+                    }
                 }
             }
         }

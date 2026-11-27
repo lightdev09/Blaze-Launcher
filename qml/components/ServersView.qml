@@ -708,7 +708,21 @@ RowLayout {
             anchors.margins: 22
             spacing: 12
 
-            Text { text: "Create Local Server"; color: "#F4F5F8"; font.family: blaze.pixelFontFamily; font.pixelSize: 15 }
+            RowLayout {
+                Layout.fillWidth: true
+                Text { text: "Create Local Server"; color: "#F4F5F8"; font.family: blaze.pixelFontFamily; font.pixelSize: 15; Layout.fillWidth: true }
+                TactileButton {
+                    text: ""
+                    iconKind: "close"
+                    variant: "ghost"
+                    implicitWidth: 34
+                    implicitHeight: 34
+                    ToolTip.visible: isHovered
+                    ToolTip.delay: 300
+                    ToolTip.text: "Close"
+                    onClicked: createSrvModal.close()
+                }
+            }
 
             Text { text: "SERVER NAME"; color: "#9AA2B5"; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
             TextField {

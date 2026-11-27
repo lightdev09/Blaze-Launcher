@@ -169,6 +169,37 @@ int main(int argc, char* argv[]) {
             QTimer::singleShot(cursor_ms, root_win, [root_win, capture_dir]() {
                 root_win->grabWindow().save(capture_dir + QStringLiteral("/home_settings_modal.png"), "PNG");
             });
+            cursor_ms += 150;
+            QTimer::singleShot(cursor_ms, root_win, [root_win]() {
+                if (auto* md = root_win->findChild<QObject*>(QStringLiteral("instanceDetailModal"))) {
+                    md->setProperty("currentSection", QStringLiteral("installation"));
+                    md->setProperty("editLoader", QStringLiteral("Vanilla"));
+                }
+            });
+            cursor_ms += 350;
+            QTimer::singleShot(cursor_ms, root_win, [root_win, capture_dir]() {
+                root_win->grabWindow().save(capture_dir + QStringLiteral("/home_settings_installation.png"), "PNG");
+            });
+            cursor_ms += 150;
+            QTimer::singleShot(cursor_ms, root_win, [root_win, &backend]() {
+                if (auto* md = root_win->findChild<QObject*>(QStringLiteral("instanceDetailModal"))) {
+                    QString src = backend.selectedBannerUrl();
+                    QString mode = QStringLiteral("banner");
+                    if (src.isEmpty()) {
+                        src = backend.selectedIconUrl();
+                        mode = QStringLiteral("icon");
+                    }
+                    if (!src.isEmpty()) {
+                        QMetaObject::invokeMethod(md, "openCropPreview",
+                                                  Q_ARG(QVariant, mode),
+                                                  Q_ARG(QVariant, src));
+                    }
+                }
+            });
+            cursor_ms += 400;
+            QTimer::singleShot(cursor_ms, root_win, [root_win, capture_dir]() {
+                root_win->grabWindow().save(capture_dir + QStringLiteral("/image_crop_modal.png"), "PNG");
+            });
 
             QTimer::singleShot(cursor_ms + 250, &app, &QCoreApplication::quit);
         }
