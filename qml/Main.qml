@@ -17,9 +17,42 @@ ApplicationWindow {
 
     property string activeTab: "home"
     property bool browsingInstanceContent: false
+    property var projectNavStack: []
+    readonly property bool viewingProjectDetail: projectNavStack.length > 0
     readonly property bool isMaximized: win.visibility === Window.Maximized
 
+    function openProjectDetail(platform, projectId, title, iconKey, projectType) {
+        if (!projectId || projectId.length === 0) return
+        var next = projectNavStack.slice()
+        next.push({
+            platform: platform || "modrinth",
+            projectId: projectId,
+            title: title || "",
+            iconKey: iconKey || "",
+            projectType: projectType || "mod"
+        })
+        projectNavStack = next
+        projectDetailView.resetViewState()
+        blaze.fetchProjectDetails(platform || "modrinth", projectId, title || "", iconKey || "", projectType || "mod")
+        stageFade.restart()
+    }
+
+    function closeOrPopProjectDetail() {
+        if (projectNavStack.length <= 1) {
+            projectNavStack = []
+            stageFade.restart()
+            return
+        }
+        var next = projectNavStack.slice(0, projectNavStack.length - 1)
+        projectNavStack = next
+        var top = next[next.length - 1]
+        projectDetailView.resetViewState()
+        blaze.fetchProjectDetails(top.platform, top.projectId, top.title, top.iconKey, top.projectType)
+        stageFade.restart()
+    }
+
     readonly property string pageTitle: {
+        if (viewingProjectDetail)     return "PROJECT DETAILS"
         if (activeTab === "home")     return browsingInstanceContent ? "ADD INSTANCE CONTENT" : "LIBRARY & INSTANCES"
         if (activeTab === "mods")     return "DISCOVER CONTENT"
         if (activeTab === "skins")    return "SKIN & CAPE SELECTOR"
@@ -173,6 +206,7 @@ ApplicationWindow {
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
             onClicked: {
+                win.projectNavStack = []
                 win.browsingInstanceContent = false
                 win.activeTab = rbtn.tabId
                 if (rbtn.tabId === "worlds") blaze.refreshWorlds()
@@ -637,6 +671,7 @@ ApplicationWindow {
                                 cursorShape: Qt.PointingHandCursor
                                 onClicked: {
                                     blaze.selectInstance(modelData.id)
+                                    win.projectNavStack = []
                                     win.browsingInstanceContent = false
                                     win.activeTab = "home"
                                 }
@@ -835,14 +870,16 @@ ApplicationWindow {
                             id: homeView
                             objectName: "homeView"
                             anchors.fill: parent
-                            visible: win.activeTab === "home" && !win.browsingInstanceContent
+                            visible: !win.viewingProjectDetail && win.activeTab === "home" && !win.browsingInstanceContent
                             onRequestNewInstance: newInstanceModal.open()
                             onRequestOpenTab: function(tabId) {
+                                win.projectNavStack = []
                                 win.browsingInstanceContent = false
                                 win.activeTab = tabId
                                 if (tabId === "worlds") blaze.refreshWorlds()
                             }
                             onRequestBrowseHub: function(projectType) {
+                                win.projectNavStack = []
                                 win.activeTab = "home"
                                 win.browsingInstanceContent = true
                                 instanceContentBrowser.openForSelected(projectType)
@@ -850,45 +887,65 @@ ApplicationWindow {
                             onRequestInstanceSettings: function(sec) {
                                 instanceDetailModal.openSection(sec)
                             }
+                            onRequestOpenProject: function(platform, projectId, title, iconKey, projectType) {
+                                win.openProjectDetail(platform, projectId, title, iconKey, projectType)
+                            }
                         }
 
                         InstanceContentBrowserView {
                             id: instanceContentBrowser
                             objectName: "instanceContentBrowser"
                             anchors.fill: parent
-                            visible: win.activeTab === "home" && win.browsingInstanceContent
+                            visible: !win.viewingProjectDetail && win.activeTab === "home" && win.browsingInstanceContent
                             onRequestBackToInstance: win.browsingInstanceContent = false
+                            onRequestOpenProject: function(platform, projectId, title, iconKey, projectType) {
+                                win.openProjectDetail(platform, projectId, title, iconKey, projectType)
+                            }
                         }
 
                         ModsBrowserView {
                             id: modsHub
                             anchors.fill: parent
-                            visible: win.activeTab === "mods"
+                            visible: !win.viewingProjectDetail && win.activeTab === "mods"
+                            onRequestOpenProject: function(platform, projectId, title, iconKey, projectType) {
+                                win.openProjectDetail(platform, projectId, title, iconKey, projectType)
+                            }
+                        }
+
+                        ProjectDetailView {
+                            id: projectDetailView
+                            objectName: "projectDetailView"
+                            anchors.fill: parent
+                            visible: win.viewingProjectDetail
+                            onRequestBack: win.closeOrPopProjectDetail()
+                            onRequestOpenProject: function(platform, projectId, title, iconKey, projectType) {
+                                win.openProjectDetail(platform, projectId, title, iconKey, projectType)
+                            }
                         }
 
                         SkinsView {
                             anchors.fill: parent
-                            visible: win.activeTab === "skins"
+                            visible: !win.viewingProjectDetail && win.activeTab === "skins"
                         }
 
                         WorldsView {
                             anchors.fill: parent
-                            visible: win.activeTab === "worlds"
+                            visible: !win.viewingProjectDetail && win.activeTab === "worlds"
                         }
 
                         ServersView {
                             anchors.fill: parent
-                            visible: win.activeTab === "servers"
+                            visible: !win.viewingProjectDetail && win.activeTab === "servers"
                         }
 
                         ConsoleView {
                             anchors.fill: parent
-                            visible: win.activeTab === "console"
+                            visible: !win.viewingProjectDetail && win.activeTab === "console"
                         }
 
                         SettingsView {
                             anchors.fill: parent
-                            visible: win.activeTab === "settings"
+                            visible: !win.viewingProjectDetail && win.activeTab === "settings"
                         }
                     }
                 }

@@ -11,6 +11,7 @@
 #include <QGuiApplication>
 #include <QImage>
 #include <QMetaObject>
+#include <QRegularExpression>
 #include <QUrl>
 #include <QVariantMap>
 
@@ -51,6 +52,7 @@ BlazeBackend::~BlazeBackend() {
     if (launch_thread_.joinable()) launch_thread_.join();
     if (auth_thread_.joinable()) auth_thread_.join();
     if (mods_thread_.joinable()) mods_thread_.join();
+    if (details_thread_.joinable()) details_thread_.join();
     if (content_sync_thread_.joinable()) content_sync_thread_.join();
     if (skins_thread_.joinable()) skins_thread_.join();
     if (server_thread_.joinable()) server_thread_.join();
@@ -478,6 +480,356 @@ QVariantList BlazeBackend::modSearchResults() const {
         enriched.append(m);
     }
     return enriched;
+}
+
+namespace {
+
+QString FormatCompactNumber(uint64_t val) {
+    if (val >= 1000000) return QString::number(val / 1000000.0, 'f', 1) + QStringLiteral("M");
+    if (val >= 1000) return QString::number(val / 1000.0, 'f', 1) + QStringLiteral("K");
+    return QString::number(val);
+}
+
+QString FormatBytesCompact(uint64_t bytes) {
+    if (bytes >= 1048576) return QString::number(bytes / 1048576.0, 'f', 2) + QStringLiteral(" MB");
+    if (bytes >= 1024) return QString::number(bytes / 1024.0, 'f', 0) + QStringLiteral(" KB");
+    if (bytes > 0) return QString::number(bytes) + QStringLiteral(" B");
+    return QStringLiteral("-");
+}
+
+QString EncodeModIconKey(const std::string& url, bool full_res = false) {
+    if (url.empty()) return QString();
+    QString b64 = QString::fromUtf8(
+        QByteArray::fromStdString(url).toBase64(
+            QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals));
+    return full_res ? (QStringLiteral("full/") + b64) : b64;
+}
+
+QString CleanDescriptionForQt(const std::string& raw_body, bool is_html) {
+    QString s = QString::fromUtf8(raw_body.data(), static_cast<qsizetype>(raw_body.size()));
+    s.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+
+    if (is_html) {
+        s.remove(QRegularExpression(QStringLiteral("<(script|style|iframe)[^>]*>[\\s\\S]*?</\\1>"),
+                                    QRegularExpression::CaseInsensitiveOption));
+        s.remove(QRegularExpression(QStringLiteral("<img\\b[^>]*>"),
+                                    QRegularExpression::CaseInsensitiveOption));
+        return s.trimmed();
+    }
+
+    // Markdown path: remove remote inline images/badges (Qt Text doesn't fetch remote <img>;
+    // screenshots are displayed natively in full resolution inside the Gallery tab).
+    s.replace(QRegularExpression(QStringLiteral("\\[!\\[([^\\]]*)\\]\\([^)]*\\)\\]\\(([^)]+)\\)")),
+              QStringLiteral("[\\1](\\2)"));
+    s.remove(QRegularExpression(QStringLiteral("!\\[[^\\]]*\\]\\([^)]*\\)")));
+    s.replace(QRegularExpression(QStringLiteral("\\[\\s*\\]\\([^)]*\\)")), QString());
+
+    // Convert common HTML tags embedded inside Modrinth Markdown to clean Markdown
+    s.replace(QRegularExpression(QStringLiteral("<a\\b[^>]*href=[\"']([^\"']+)[\"'][^>]*>\\s*<img\\b[^>]*alt=[\"']([^\"']+)[\"'][^>]*>\\s*</a>"),
+                                 QRegularExpression::CaseInsensitiveOption),
+              QStringLiteral("[\\2](\\1)"));
+    s.remove(QRegularExpression(QStringLiteral("<a\\b[^>]*>\\s*<img\\b[^>]*>\\s*</a>"),
+                                QRegularExpression::CaseInsensitiveOption));
+    s.remove(QRegularExpression(QStringLiteral("<(img|source|picture|/picture)\\b[^>]*>"),
+                                QRegularExpression::CaseInsensitiveOption));
+
+    s.replace(QRegularExpression(QStringLiteral("<h1\\b[^>]*>([\\s\\S]*?)</h1>"), QRegularExpression::CaseInsensitiveOption),
+              QStringLiteral("\n# \\1\n"));
+    s.replace(QRegularExpression(QStringLiteral("<h2\\b[^>]*>([\\s\\S]*?)</h2>"), QRegularExpression::CaseInsensitiveOption),
+              QStringLiteral("\n## \\1\n"));
+    s.replace(QRegularExpression(QStringLiteral("<h3\\b[^>]*>([\\s\\S]*?)</h3>"), QRegularExpression::CaseInsensitiveOption),
+              QStringLiteral("\n### \\1\n"));
+    s.replace(QRegularExpression(QStringLiteral("<h4\\b[^>]*>([\\s\\S]*?)</h4>"), QRegularExpression::CaseInsensitiveOption),
+              QStringLiteral("\n#### \\1\n"));
+    s.replace(QRegularExpression(QStringLiteral("<a\\b[^>]*href=[\"']([^\"']+)[\"'][^>]*>([\\s\\S]*?)</a>"),
+                                 QRegularExpression::CaseInsensitiveOption),
+              QStringLiteral("[\\2](\\1)"));
+    s.replace(QRegularExpression(QStringLiteral("<(?:strong|b)\\b[^>]*>([\\s\\S]*?)</(?:strong|b)>"),
+                                 QRegularExpression::CaseInsensitiveOption),
+              QStringLiteral("**\\1**"));
+    s.replace(QRegularExpression(QStringLiteral("<(?:em|i)\\b[^>]*>([\\s\\S]*?)</(?:em|i)>"),
+                                 QRegularExpression::CaseInsensitiveOption),
+              QStringLiteral("*\\1*"));
+    s.replace(QRegularExpression(QStringLiteral("<code\\b[^>]*>([\\s\\S]*?)</code>"),
+                                 QRegularExpression::CaseInsensitiveOption),
+              QStringLiteral("`\\1`"));
+    s.replace(QRegularExpression(QStringLiteral("<summary\\b[^>]*>([\\s\\S]*?)</summary>"),
+                                 QRegularExpression::CaseInsensitiveOption),
+              QStringLiteral("\n**\\1**\n"));
+    s.replace(QRegularExpression(QStringLiteral("<br\\s*/?>"), QRegularExpression::CaseInsensitiveOption),
+              QStringLiteral("\n"));
+    s.replace(QRegularExpression(QStringLiteral("<hr\\s*/?>"), QRegularExpression::CaseInsensitiveOption),
+              QStringLiteral("\n---\n"));
+    s.replace(QRegularExpression(QStringLiteral("<li\\b[^>]*>"), QRegularExpression::CaseInsensitiveOption),
+              QStringLiteral("\n- "));
+    s.replace(QRegularExpression(QStringLiteral("</(?:p|div|center|details|ul|ol|blockquote)>"),
+                                 QRegularExpression::CaseInsensitiveOption),
+              QStringLiteral("\n\n"));
+    s.remove(QRegularExpression(QStringLiteral("</?[a-zA-Z][^>]*>")));
+
+    s.replace(QStringLiteral("&amp;"), QStringLiteral("&"));
+    s.replace(QStringLiteral("&lt;"), QStringLiteral("<"));
+    s.replace(QStringLiteral("&gt;"), QStringLiteral(">"));
+    s.replace(QStringLiteral("&quot;"), QStringLiteral("\""));
+    s.replace(QStringLiteral("&#39;"), QStringLiteral("'"));
+    s.replace(QStringLiteral("&nbsp;"), QStringLiteral(" "));
+    s.replace(QRegularExpression(QStringLiteral("\\n{3,}")), QStringLiteral("\n\n"));
+    return s.trimmed();
+}
+
+QString PrettyCategoryLabel(const std::string& raw) {
+    QString s = QString::fromStdString(raw);
+    s.replace('-', ' ');
+    s.replace('_', ' ');
+    QStringList parts = s.split(' ', Qt::SkipEmptyParts);
+    for (QString& w : parts) {
+        if (!w.isEmpty()) w[0] = w[0].toUpper();
+    }
+    return parts.join(' ');
+}
+
+QString PrettyLoaderLabel(const std::string& raw) {
+    const std::string l = ToLowerAscii(raw);
+    if (l == "fabric") return QStringLiteral("Fabric");
+    if (l == "quilt") return QStringLiteral("Quilt");
+    if (l == "forge") return QStringLiteral("Forge");
+    if (l == "neoforge") return QStringLiteral("NeoForge");
+    if (l == "iris") return QStringLiteral("Iris");
+    if (l == "optifine") return QStringLiteral("OptiFine");
+    if (l == "minecraft") return QStringLiteral("Minecraft");
+    return PrettyCategoryLabel(raw);
+}
+
+QVariantMap ConvertProjectDetailsToVariant(const mods::ProjectFullDetails& d) {
+    QVariantMap m;
+    m["loaded"] = true;
+    m["platform"] = QString::fromStdString(d.platform);
+    m["projectId"] = QString::fromStdString(d.project_id);
+    m["slug"] = QString::fromStdString(d.slug);
+    m["projectType"] = QString::fromStdString(d.project_type);
+    m["title"] = QString::fromStdString(d.title);
+    m["summary"] = QString::fromStdString(d.summary);
+    m["body"] = CleanDescriptionForQt(d.body, d.body_is_html);
+    m["bodyIsHtml"] = d.body_is_html;
+    m["iconUrl"] = QString::fromStdString(d.icon_url);
+    m["iconKey"] = EncodeModIconKey(d.icon_url, false);
+    m["clientSide"] = QString::fromStdString(d.client_side);
+    m["serverSide"] = QString::fromStdString(d.server_side);
+    m["licenseId"] = QString::fromStdString(d.license_id);
+    m["licenseName"] = QString::fromStdString(d.license_name.empty() ? d.license_id : d.license_name);
+    m["licenseUrl"] = QString::fromStdString(d.license_url);
+    m["published"] = QString::fromStdString(d.published);
+    m["updated"] = QString::fromStdString(d.updated);
+    m["projectUrl"] = QString::fromStdString(d.project_url);
+    m["downloads"] = static_cast<qulonglong>(d.downloads);
+    m["followers"] = static_cast<qulonglong>(d.followers);
+    m["downloadsLabel"] = FormatCompactNumber(d.downloads);
+    m["followersLabel"] = FormatCompactNumber(d.followers);
+
+    QStringList cats;
+    for (const auto& c : d.categories) cats.append(PrettyCategoryLabel(c));
+    m["categories"] = cats;
+
+    QStringList gvs;
+    for (const auto& g : d.game_versions) gvs.append(QString::fromStdString(g));
+    m["gameVersions"] = gvs;
+
+    QStringList ldrs;
+    QStringList ldrs_raw;
+    for (const auto& l : d.loaders) {
+        ldrs.append(PrettyLoaderLabel(l));
+        ldrs_raw.append(QString::fromStdString(ToLowerAscii(l)));
+    }
+    m["loaders"] = ldrs;
+    m["loadersRaw"] = ldrs_raw;
+
+    QVariantList links_list;
+    for (const auto& lk : d.links) {
+        QVariantMap lm;
+        lm["label"] = QString::fromStdString(lk.label);
+        lm["url"] = QString::fromStdString(lk.url);
+        links_list.append(lm);
+    }
+    m["links"] = links_list;
+
+    QVariantList donate_list;
+    for (const auto& dl : d.donation_links) {
+        QVariantMap dm;
+        dm["label"] = QString::fromStdString(dl.label);
+        dm["url"] = QString::fromStdString(dl.url);
+        donate_list.append(dm);
+    }
+    m["donationLinks"] = donate_list;
+
+    QVariantList mem_list;
+    for (const auto& mb : d.members) {
+        QVariantMap mm;
+        mm["username"] = QString::fromStdString(mb.username);
+        mm["role"] = QString::fromStdString(mb.role);
+        mm["avatarKey"] = EncodeModIconKey(mb.avatar_url, false);
+        mem_list.append(mm);
+    }
+    m["members"] = mem_list;
+
+    QVariantList gal_list;
+    for (const auto& gi : d.gallery) {
+        QVariantMap gm;
+        gm["thumbKey"] = EncodeModIconKey(gi.url, true);
+        gm["rawKey"] = EncodeModIconKey(gi.raw_url.empty() ? gi.url : gi.raw_url, true);
+        gm["title"] = QString::fromStdString(gi.title);
+        gm["description"] = QString::fromStdString(gi.description);
+        gm["created"] = QString::fromStdString(gi.created);
+        gm["featured"] = gi.featured;
+        gal_list.append(gm);
+    }
+    m["gallery"] = gal_list;
+
+    QVariantList dep_list;
+    for (const auto& dp : d.dependencies) {
+        QVariantMap dm;
+        dm["platform"] = QString::fromStdString(d.platform);
+        dm["projectId"] = QString::fromStdString(dp.project_id);
+        dm["slug"] = QString::fromStdString(dp.slug);
+        dm["title"] = QString::fromStdString(dp.title);
+        dm["projectType"] = QString::fromStdString(dp.project_type);
+        dm["iconKey"] = EncodeModIconKey(dp.icon_url, false);
+        dm["dependencyType"] = QString::fromStdString(dp.dependency_type);
+        dep_list.append(dm);
+    }
+    m["dependencies"] = dep_list;
+
+    QVariantList ver_list;
+    QVariantList ch_list;
+    for (const auto& vi : d.versions) {
+        QVariantMap vm;
+        vm["versionId"] = QString::fromStdString(vi.version_id);
+        vm["name"] = QString::fromStdString(vi.name.empty() ? vi.version_number : vi.name);
+        vm["versionNumber"] = QString::fromStdString(vi.version_number);
+        vm["versionType"] = QString::fromStdString(ToLowerAscii(vi.version_type));
+        vm["changelog"] = CleanDescriptionForQt(vi.changelog, false);
+        vm["datePublished"] = QString::fromStdString(vi.date_published);
+        vm["downloads"] = static_cast<qulonglong>(vi.downloads);
+        vm["downloadsLabel"] = FormatCompactNumber(vi.downloads);
+        vm["fileSizeLabel"] = FormatBytesCompact(vi.file_size);
+        vm["fileName"] = QString::fromStdString(vi.file_name);
+        vm["featured"] = vi.featured;
+
+        QStringList vgvs;
+        for (const auto& g : vi.game_versions) vgvs.append(QString::fromStdString(g));
+        vm["gameVersions"] = vgvs;
+        if (vgvs.size() <= 3) {
+            vm["gameVersionsLabel"] = vgvs.join(QStringLiteral(", "));
+        } else {
+            vm["gameVersionsLabel"] = vgvs.first() + QStringLiteral(" .. ") + vgvs.last() +
+                                      QString(" (+%1)").arg(vgvs.size() - 2);
+        }
+
+        QStringList vldrs;
+        QStringList vldrs_raw;
+        for (const auto& l : vi.loaders) {
+            vldrs.append(PrettyLoaderLabel(l));
+            vldrs_raw.append(QString::fromStdString(ToLowerAscii(l)));
+        }
+        vm["loaders"] = vldrs;
+        vm["loadersRaw"] = vldrs_raw;
+        vm["loadersLabel"] = vldrs.join(QStringLiteral(", "));
+
+        ver_list.append(vm);
+
+        if (!vi.changelog.empty() && ch_list.size() < 40) {
+            QVariantMap cm;
+            cm["versionId"] = vm["versionId"];
+            cm["name"] = vm["name"];
+            cm["versionNumber"] = vm["versionNumber"];
+            cm["versionType"] = vm["versionType"];
+            cm["datePublished"] = vm["datePublished"];
+            cm["loadersLabel"] = vm["loadersLabel"];
+            cm["gameVersionsLabel"] = vm["gameVersionsLabel"];
+            cm["changelog"] = vm["changelog"];
+            ch_list.append(cm);
+        }
+    }
+    m["versions"] = ver_list;
+    m["changelogs"] = ch_list;
+    return m;
+}
+
+} // namespace
+
+QVariantMap BlazeBackend::projectDetails() const {
+    QVariantMap m = project_details_raw_;
+    if (m.isEmpty()) return m;
+
+    const QString pt = m.value("projectType").toString().toLower();
+    const std::string plat = ToLowerAscii(m.value("platform").toString().toStdString());
+    const std::string pid = m.value("projectId").toString().toStdString();
+    const std::string slug = ToLowerAscii(m.value("slug").toString().toStdString());
+
+    QString state = QStringLiteral("none");
+    QString inst_vid;
+    QString inst_ver;
+    QString lat_ver;
+    QString inst_file;
+
+    const auto* sel = instances_.SelectedInstance();
+    const QString sel_mc = sel ? QString::fromStdString(sel->mc_version) : QString();
+    const QString sel_ldr = sel ? QString::fromStdString(ToLowerAscii(sel->loader)) : QStringLiteral("vanilla");
+
+    if (pt == QStringLiteral("modpack")) {
+        if (sel && !sel->modpack_project_id.empty() && sel->modpack_project_id == pid) {
+            inst_vid = QString::fromStdString(sel->modpack_version_id);
+            inst_ver = QString::fromStdString(sel->modpack_version_name);
+        }
+    } else {
+        const std::string cat = mods::ModPlatform::CategoryForProjectType(pt.toStdString());
+        for (const auto& tm : tracked_content_) {
+            if (tm.category != cat) continue;
+            bool matched = false;
+            if (!tm.project_id.empty() && tm.platform == plat && tm.project_id == pid) {
+                matched = true;
+            } else if (!slug.empty() && !tm.slug.empty() && ToLowerAscii(tm.slug) == slug) {
+                matched = true;
+            }
+            if (matched) {
+                state = tm.has_update ? QStringLiteral("update") : QStringLiteral("installed");
+                inst_vid = QString::fromStdString(tm.version_id);
+                inst_ver = QString::fromStdString(tm.version_number);
+                lat_ver = QString::fromStdString(tm.latest_version_number);
+                inst_file = QString::fromStdString(tm.file_name);
+                break;
+            }
+        }
+    }
+
+    m["installState"] = state;
+    m["installedVersionId"] = inst_vid;
+    m["installedVersion"] = inst_ver;
+    m["latestVersion"] = lat_ver;
+    m["installedFileName"] = inst_file;
+
+    // Annotate each version row with live isInstalled + matchesInstance flags
+    const QVariantList raw_vers = m.value("versions").toList();
+    if (!raw_vers.isEmpty()) {
+        QVariantList annotated;
+        annotated.reserve(raw_vers.size());
+        for (const QVariant& vv : raw_vers) {
+            QVariantMap vm = vv.toMap();
+            const QString vid = vm.value("versionId").toString();
+            const QStringList vgvs = vm.value("gameVersions").toStringList();
+            const QStringList vldrs = vm.value("loadersRaw").toStringList();
+            const bool ver_match = sel_mc.isEmpty() || vgvs.isEmpty() || vgvs.contains(sel_mc);
+            bool ldr_match = true;
+            if (pt == QStringLiteral("mod") && sel_ldr != QStringLiteral("vanilla") && !vldrs.isEmpty()) {
+                ldr_match = vldrs.contains(sel_ldr);
+            }
+            vm["isInstalled"] = (!inst_vid.isEmpty() && vid == inst_vid);
+            vm["matchesInstance"] = (ver_match && ldr_match);
+            annotated.append(vm);
+        }
+        m["versions"] = annotated;
+    }
+
+    return m;
 }
 
 QString BlazeBackend::accountName() const {
@@ -942,6 +1294,7 @@ void BlazeBackend::SyncInstalledContentAsync() {
             }
             emit contentChanged();
             emit modsChanged();
+            emit projectDetailsChanged();
             if (pending_content_resync_) {
                 pending_content_resync_ = false;
                 SyncInstalledContentAsync();
@@ -961,6 +1314,7 @@ void BlazeBackend::selectInstance(const QString& id) {
     emit stateChanged();
     emit contentChanged();
     emit modsChanged();
+    emit projectDetailsChanged();
     SyncInstalledContentAsync();
 }
 
@@ -1184,6 +1538,7 @@ void BlazeBackend::deleteContentItem(const QString& category, const QString& fil
         mods::ModPlatform::SaveContentManifest(instances_.InstanceGameDir(*inst), tracked_content_);
         emit contentChanged();
         emit modsChanged();
+        emit projectDetailsChanged();
     } else {
         error_banner_ = QString::fromStdString(err);
         emit stateChanged();
@@ -2334,6 +2689,7 @@ void BlazeBackend::installOrUpdateProject(const QString& platform,
                 emit stateChanged();
             }
             emit modsChanged();
+            emit projectDetailsChanged();
         }, Qt::QueuedConnection);
     });
 }
@@ -2414,6 +2770,275 @@ void BlazeBackend::installModpackFromHub(const QString& platform,
             }
             emit modsChanged();
             emit stateChanged();
+            emit projectDetailsChanged();
+        }, Qt::QueuedConnection);
+    });
+}
+
+void BlazeBackend::fetchProjectDetails(const QString& platform,
+                                       const QString& projectId,
+                                       const QString& fallbackTitle,
+                                       const QString& fallbackIconKey,
+                                       const QString& fallbackType) {
+    if (projectId.trimmed().isEmpty()) return;
+
+    ++details_gen_;
+    const uint64_t gen = details_gen_;
+
+    // Immediate optimistic stub so the header renders with zero lag
+    QVariantMap stub;
+    stub["loaded"] = false;
+    stub["platform"] = platform.isEmpty() ? QStringLiteral("modrinth") : platform.toLower();
+    stub["projectId"] = projectId.trimmed();
+    stub["projectType"] = fallbackType.isEmpty() ? QStringLiteral("mod") : fallbackType.toLower();
+    stub["title"] = fallbackTitle.isEmpty() ? projectId.trimmed() : fallbackTitle;
+    stub["iconKey"] = fallbackIconKey;
+    stub["summary"] = QString();
+    stub["body"] = QString();
+    stub["bodyIsHtml"] = false;
+    stub["downloadsLabel"] = QStringLiteral("-");
+    stub["followersLabel"] = QStringLiteral("-");
+    stub["categories"] = QStringList();
+    stub["gameVersions"] = QStringList();
+    stub["loaders"] = QStringList();
+    stub["loadersRaw"] = QStringList();
+    stub["links"] = QVariantList();
+    stub["donationLinks"] = QVariantList();
+    stub["members"] = QVariantList();
+    stub["gallery"] = QVariantList();
+    stub["dependencies"] = QVariantList();
+    stub["versions"] = QVariantList();
+    stub["changelogs"] = QVariantList();
+
+    project_details_raw_ = std::move(stub);
+    project_details_busy_ = true;
+    project_details_error_.clear();
+    emit projectDetailsChanged();
+
+    if (details_in_flight_) {
+        has_pending_details_ = true;
+        pending_details_ = {platform, projectId, fallbackTitle, fallbackIconKey, fallbackType};
+        return;
+    }
+
+    if (details_thread_.joinable()) details_thread_.join();
+    details_in_flight_ = true;
+
+    const std::string plat = platform.isEmpty() ? "modrinth" : platform.toLower().toStdString();
+    const std::string pid = projectId.trimmed().toStdString();
+    const std::string cf_key = instances_.Config().cf_api_key;
+
+    details_thread_ = std::thread([this, gen, plat, pid, cf_key]() {
+        mods::ProjectFullDetails details;
+        std::string err;
+        bool ok = mods::ModPlatform::FetchProjectDetails(plat, pid, cf_key, details, err);
+        QVariantMap parsed = ok ? ConvertProjectDetailsToVariant(details) : QVariantMap();
+
+        QMetaObject::invokeMethod(this, [this, gen, ok, parsed = std::move(parsed), err]() mutable {
+            details_in_flight_ = false;
+            if (has_pending_details_) {
+                auto next = pending_details_;
+                has_pending_details_ = false;
+                fetchProjectDetails(next.platform, next.project_id, next.fallback_title,
+                                    next.fallback_icon_key, next.fallback_type);
+                return;
+            }
+            if (gen != details_gen_) return;
+
+            project_details_busy_ = false;
+            if (ok) {
+                project_details_raw_ = std::move(parsed);
+                project_details_error_.clear();
+            } else {
+                project_details_error_ = QString::fromStdString(err);
+            }
+            emit projectDetailsChanged();
+        }, Qt::QueuedConnection);
+    });
+}
+
+void BlazeBackend::installSpecificProjectVersion(const QString& platform,
+                                                 const QString& projectId,
+                                                 const QString& projectType,
+                                                 const QString& versionId,
+                                                 const QString& title,
+                                                 const QString& slug,
+                                                 const QString& iconUrl) {
+    if (mods_busy_ || projectId.trimmed().isEmpty() || versionId.trimmed().isEmpty()) return;
+
+    const std::string plat = ToLowerAscii(platform.toStdString());
+    const std::string pid = projectId.trimmed().toStdString();
+    const std::string pt = ToLowerAscii(projectType.trimmed().toStdString());
+    const std::string vid = versionId.trimmed().toStdString();
+
+    if (pt == "modpack") {
+        if (mods_thread_.joinable()) mods_thread_.join();
+        mods_busy_ = true;
+        busy_project_id_ = projectId;
+        busy_version_id_ = versionId;
+        mods_error_.clear();
+        mods_status_ = QString("Installing modpack '%1'...").arg(title);
+        cancel_download_.store(false);
+        emit modsChanged();
+
+        std::string cf_key = instances_.Config().cf_api_key;
+        int def_ram = instances_.Config().default_ram_mb;
+
+        mods_thread_ = std::thread([this, plat, pid, vid, cf_key, def_ram]() {
+            mods::InstalledModpackSpec spec;
+            std::string err;
+
+            auto create_dir_cb = [this, def_ram, plat, pid](const mods::InstalledModpackSpec& s) -> std::filesystem::path {
+                std::filesystem::path created_dir;
+                QMetaObject::invokeMethod(
+                    this,
+                    [this, s, def_ram, plat, pid, &created_dir]() {
+                        auto& inst = instances_.CreateInstance(
+                            s.name, s.mc_version, std::max(def_ram, 4096), s.loader, s.loader_version);
+                        inst.modpack_platform = plat;
+                        inst.modpack_project_id = pid;
+                        instances_.Save();
+                        created_dir = instances_.InstanceGameDir(inst);
+                    },
+                    Qt::BlockingQueuedConnection);
+                return created_dir;
+            };
+
+            bool ok = mods::ModPlatform::DownloadAndExtractModpack(
+                plat,
+                pid,
+                "",
+                cf_key,
+                create_dir_cb,
+                [this](const std::string& st, int /*pct*/) {
+                    QString qst = QString::fromStdString(st);
+                    QMetaObject::invokeMethod(this, [this, qst]() {
+                        mods_status_ = qst;
+                        emit modsChanged();
+                    }, Qt::QueuedConnection);
+                },
+                cancel_download_,
+                spec,
+                err,
+                vid);
+
+            QMetaObject::invokeMethod(this, [this, ok, spec, err]() {
+                mods_busy_ = false;
+                busy_project_id_.clear();
+                busy_version_id_.clear();
+                if (ok) {
+                    if (auto* sel = instances_.SelectedInstance()) {
+                        sel->modpack_version_id = spec.version_id;
+                        sel->modpack_version_name = spec.version_number;
+                        instances_.Save();
+                    }
+                    mods_status_ = QString::fromStdString(
+                        "Created modpack instance '" + spec.name + "' (" + spec.loader + " " + spec.mc_version + ").");
+                    notice_banner_ = mods_status_;
+                    AppendLog("[MODPACK] Installed modpack '" + spec.name + "' v" + spec.version_number);
+                    refreshWorlds();
+                    refreshInstanceFiles();
+                } else {
+                    mods_status_.clear();
+                    error_banner_ = QString::fromStdString(err);
+                    AppendLog("[MODPACK ERROR] " + err);
+                }
+                emit modsChanged();
+                emit stateChanged();
+                emit projectDetailsChanged();
+            }, Qt::QueuedConnection);
+        });
+        return;
+    }
+
+    const auto* sel = instances_.SelectedInstance();
+    if (!sel) {
+        error_banner_ = QStringLiteral("Create or select a target instance first.");
+        emit stateChanged();
+        return;
+    }
+
+    if (mods_thread_.joinable()) mods_thread_.join();
+
+    const std::string cat = mods::ModPlatform::CategoryForProjectType(pt);
+    const std::string slug_str = slug.toStdString();
+    std::string icon_url_str = iconUrl.trimmed().toStdString();
+    std::string replace_file;
+    for (const auto& tm : tracked_content_) {
+        if (tm.category == cat && tm.platform == plat && tm.project_id == pid) {
+            replace_file = tm.file_name;
+            if (icon_url_str.empty() && !tm.icon_url.empty()) icon_url_str = tm.icon_url;
+            break;
+        }
+    }
+
+    mods_busy_ = true;
+    busy_project_id_ = projectId;
+    busy_version_id_ = versionId;
+    mods_error_.clear();
+    mods_status_ = QString("Installing '%1' into %2...").arg(title, QString::fromStdString(sel->name));
+    emit modsChanged();
+
+    std::string inst_id = sel->id;
+    std::string inst_name = sel->name;
+    std::string ver = sel->mc_version;
+    std::string ldr = sel->loader;
+    std::filesystem::path game_dir = instances_.InstanceGameDir(*sel);
+    std::string cf_key = instances_.Config().cf_api_key;
+    std::string item_title = title.toStdString();
+
+    mods_thread_ = std::thread([this, inst_id, plat, pid, pt, vid, cat, slug_str, icon_url_str, replace_file,
+                                inst_name, ver, ldr, game_dir, cf_key, item_title]() {
+        std::string installed_file;
+        std::string err;
+        mods::InstalledContentMeta meta;
+        bool ok = mods::ModPlatform::InstallProjectToInstance(
+            plat, pid, pt, game_dir, ver, ldr, cf_key, installed_file, err, &meta, replace_file, vid);
+        if (ok) {
+            meta.slug = slug_str;
+            meta.title = item_title;
+            meta.icon_url = icon_url_str;
+        }
+
+        QMetaObject::invokeMethod(this, [this, ok, inst_id, game_dir, cat, plat, pid, replace_file,
+                                         installed_file, inst_name, item_title, meta, err]() {
+            mods_busy_ = false;
+            busy_project_id_.clear();
+            busy_version_id_.clear();
+            if (ok) {
+                auto entries = (tracked_content_instance_id_ == inst_id)
+                                   ? tracked_content_
+                                   : mods::ModPlatform::LoadContentManifest(game_dir);
+                entries.erase(
+                    std::remove_if(entries.begin(), entries.end(), [&](const mods::InstalledContentMeta& e) {
+                        if (e.category != cat) return false;
+                        if (!e.project_id.empty() && e.platform == plat && e.project_id == pid) return true;
+                        if (!replace_file.empty() && ToLowerAscii(e.file_name) == ToLowerAscii(replace_file)) return true;
+                        if (ToLowerAscii(e.file_name) == ToLowerAscii(meta.file_name)) return true;
+                        return false;
+                    }),
+                    entries.end());
+                entries.push_back(meta);
+                mods::ModPlatform::SaveContentManifest(game_dir, entries);
+                if (const auto* cur = instances_.SelectedInstance(); cur && cur->id == inst_id) {
+                    tracked_content_ = std::move(entries);
+                    tracked_content_instance_id_ = inst_id;
+                }
+
+                mods_status_ = QString::fromStdString(
+                    "Installed " + installed_file + " in '" + inst_name + "'.");
+                notice_banner_ = mods_status_;
+                AppendLog("[MODS] Installed specific version of '" + item_title + "' (" + installed_file + ") -> " + inst_name);
+                emit contentChanged();
+                emit stateChanged();
+            } else {
+                mods_status_.clear();
+                error_banner_ = QString::fromStdString(err);
+                AppendLog("[MODS ERROR] " + err);
+                emit stateChanged();
+            }
+            emit modsChanged();
+            emit projectDetailsChanged();
         }, Qt::QueuedConnection);
     });
 }
@@ -2480,6 +3105,7 @@ void BlazeBackend::importModpackFile(const QString& fileUrlOrPath) {
             }
             emit modsChanged();
             emit stateChanged();
+            emit projectDetailsChanged();
         }, Qt::QueuedConnection);
     });
 }
@@ -2858,6 +3484,7 @@ void BlazeBackend::reinstallOrSwitchModpack(const QString& targetVersionId) {
             }
             emit modsChanged();
             emit stateChanged();
+            emit projectDetailsChanged();
         }, Qt::QueuedConnection);
     });
 }

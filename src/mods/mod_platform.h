@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <functional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace blaze::mods {
@@ -55,6 +56,83 @@ struct InstalledContentMeta {
     std::string latest_version_number;
 };
 
+struct ProjectGalleryImage {
+    std::string url;
+    std::string raw_url;
+    std::string title;
+    std::string description;
+    std::string created;
+    bool featured = false;
+    int ordering = 0;
+};
+
+struct ProjectMemberInfo {
+    std::string username;
+    std::string role;
+    std::string avatar_url;
+};
+
+struct ProjectDependencyInfo {
+    std::string project_id;
+    std::string slug;
+    std::string title;
+    std::string icon_url;
+    std::string project_type;
+    std::string dependency_type; // "required", "optional", "incompatible", "embedded"
+};
+
+struct ProjectVersionInfo {
+    std::string version_id;
+    std::string name;
+    std::string version_number;
+    std::string version_type; // "release", "beta", "alpha"
+    std::string changelog;
+    std::string date_published;
+    uint64_t downloads = 0;
+    uint64_t file_size = 0;
+    std::string file_name;
+    bool featured = false;
+    std::vector<std::string> game_versions;
+    std::vector<std::string> loaders;
+    std::vector<std::pair<std::string, std::string>> dependencies;
+};
+
+struct ProjectLinkInfo {
+    std::string label;
+    std::string url;
+};
+
+struct ProjectFullDetails {
+    std::string platform;
+    std::string project_id;
+    std::string slug;
+    std::string project_type;
+    std::string title;
+    std::string summary;
+    std::string body;
+    bool body_is_html = false;
+    std::string icon_url;
+    std::string client_side;
+    std::string server_side;
+    std::string license_id;
+    std::string license_name;
+    std::string license_url;
+    std::string published;
+    std::string updated;
+    std::string project_url;
+    uint64_t downloads = 0;
+    uint64_t followers = 0;
+    std::vector<std::string> categories;
+    std::vector<std::string> game_versions;
+    std::vector<std::string> loaders;
+    std::vector<ProjectLinkInfo> links;
+    std::vector<ProjectLinkInfo> donation_links;
+    std::vector<ProjectMemberInfo> members;
+    std::vector<ProjectGalleryImage> gallery;
+    std::vector<ProjectDependencyInfo> dependencies;
+    std::vector<ProjectVersionInfo> versions;
+};
+
 using ModProgressCallback = std::function<void(const std::string& stage, int percent)>;
 
 class ModPlatform {
@@ -83,6 +161,12 @@ public:
                                std::vector<ModSearchHit>& out_hits,
                                std::string& out_error);
 
+    static bool FetchProjectDetails(const std::string& platform,
+                                    const std::string& project_id,
+                                    const std::string& cf_api_key,
+                                    ProjectFullDetails& out_details,
+                                    std::string& out_error);
+
     static bool FetchModpackVersions(const std::string& platform,
                                      const std::string& project_id,
                                      const std::string& cf_api_key,
@@ -99,7 +183,8 @@ public:
                                          std::string& out_installed_filename,
                                          std::string& out_error,
                                          InstalledContentMeta* out_meta = nullptr,
-                                         const std::string& old_file_to_replace = "");
+                                         const std::string& old_file_to_replace = "",
+                                         const std::string& specific_version_id = "");
 
     static bool DownloadAndExtractModpack(const std::string& platform,
                                           const std::string& project_id,

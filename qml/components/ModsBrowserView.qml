@@ -7,6 +7,8 @@ Rectangle {
     id: root
     color: "#111318"
 
+    signal requestOpenProject(string platform, string projectId, string title, string iconKey, string projectType)
+
     property string activePlatform: "modrinth"
     property string activeType: "mod"
     property bool filterToInstance: true
@@ -347,7 +349,19 @@ Rectangle {
                     Behavior on color { ColorAnimation { duration: 100 } }
                 }
 
-                MouseArea { id: rowHover; anchors.fill: parent; hoverEnabled: true }
+                MouseArea {
+                    id: rowHover
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.requestOpenProject(
+                        modelData.platform || "modrinth",
+                        modelData.projectId || "",
+                        modelData.title || "",
+                        modelData.iconKey || "",
+                        modelData.projectType || "mod"
+                    )
+                }
 
                 RowLayout {
                     anchors.fill: parent

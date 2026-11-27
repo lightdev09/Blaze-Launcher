@@ -822,16 +822,17 @@ bool ModPlatform::InstallProjectToInstance(const std::string& platform,
                                            std::string& out_installed_filename,
                                            std::string& out_error,
                                            InstalledContentMeta* out_meta,
-                                           const std::string& old_file_to_replace) {
+                                           const std::string& old_file_to_replace,
+                                           const std::string& specific_version_id) {
     std::string dl_url;
     std::string file_name;
     std::string resolved_vid;
     std::string resolved_vnum;
     bool ok = (Lower(platform) == "curseforge")
                   ? SelectCurseForgeFile(project_id, project_type, mc_version, loader, cf_api_key,
-                                         dl_url, file_name, out_error, "", &resolved_vid, &resolved_vnum)
+                                         dl_url, file_name, out_error, specific_version_id, &resolved_vid, &resolved_vnum)
                   : SelectModrinthVersionFile(project_id, project_type, mc_version, loader,
-                                              dl_url, file_name, out_error, "", &resolved_vid, &resolved_vnum);
+                                              dl_url, file_name, out_error, specific_version_id, &resolved_vid, &resolved_vnum);
     if (!ok) return false;
 
     auto target_folder = SubfolderForProjectType(instance_game_dir, project_type);
@@ -867,6 +868,393 @@ bool ModPlatform::InstallProjectToInstance(const std::string& platform,
     }
 
     out_installed_filename = file_name;
+    return true;
+}
+
+bool ModPlatform::FetchProjectDetails(const std::string& platform,
+                                      const std::string& project_id,
+                                      const std::string& cf_api_key,
+                                      ProjectFullDetails& out_details,
+                                      std::string& out_error) {
+    out_details = ProjectFullDetails{};
+    const std::string plat = Lower(platform);
+    out_details.platform = plat.empty() ? "modrinth" : plat;
+    out_details.project_id = project_id;
+
+    if (project_id.empty()) {
+        out_error = "Missing project ID.";
+        return false;
+    }
+
+    auto short_date = [](const std::string& iso) -> std::string {
+        return iso.size() >= 10 ? iso.substr(0, 10) : iso;
+    };
+    auto safe_str = [](const json& obj, const char* key, const std::string& fallback = "") -> std::string {
+        if (obj.is_object() && obj.contains(key) && obj[key].is_string()) {
+            return obj[key].get<std::string>();
+        }
+        return fallback;
+    };
+    auto safe_u64 = [](const json& obj, const char* key) -> uint64_t {
+        if (obj.is_object() && obj.contains(key) && obj[key].is_number()) {
+            double v = obj[key].get<double>();
+            return v > 0 ? static_cast<uint64_t>(v) : 0;
+        }
+        return 0;
+    };
+
+    if (plat == "curseforge") {
+        if (cf_api_key.empty()) {
+            out_error = "CurseForge API key is required to load CurseForge project details.";
+            return false;
+        }
+        const std::map<std::string, std::string> hdrs = {{"x-api-key", cf_api_key}, {"Accept", "application/json"}};
+        const std::string enc_id = http::Client::UrlEncode(project_id);
+
+        http::Response r_proj, r_desc, r_files;
+        std::thread t1([&]() { r_proj = http::Client::Get("https://api.curseforge.com/v1/mods/" + enc_id, hdrs); });
+        std::thread t2([&]() { r_desc = http::Client::Get("https://api.curseforge.com/v1/mods/" + enc_id + "/description", hdrs); });
+        std::thread t3([&]() { r_files = http::Client::Get("https://api.curseforge.com/v1/mods/" + enc_id + "/files?pageSize=50", hdrs); });
+        t1.join(); t2.join(); t3.join();
+
+        if (!r_proj.Ok()) {
+            out_error = r_proj.error.empty()
+                            ? ("CurseForge project request failed (HTTP " + std::to_string(r_proj.status_code) + ").")
+                            : r_proj.error;
+            return false;
+        }
+        try {
+            auto j = json::parse(r_proj.body);
+            const auto& d = j.at("data");
+            out_details.slug = safe_str(d, "slug");
+            out_details.title = safe_str(d, "name", "Untitled");
+            out_details.summary = safe_str(d, "summary");
+            out_details.downloads = safe_u64(d, "downloadCount");
+            out_details.followers = safe_u64(d, "thumbsUpCount");
+            out_details.published = short_date(safe_str(d, "dateCreated"));
+            out_details.updated = short_date(safe_str(d, "dateModified"));
+            int cid = (d.contains("classId") && d["classId"].is_number_integer()) ? d["classId"].get<int>() : 6;
+            if (cid == 4471) out_details.project_type = "modpack";
+            else if (cid == 12) out_details.project_type = "resourcepack";
+            else if (cid == 6552) out_details.project_type = "shader";
+            else out_details.project_type = "mod";
+
+            if (d.contains("logo") && d["logo"].is_object()) {
+                out_details.icon_url = safe_str(d["logo"], "thumbnailUrl");
+            }
+            if (d.contains("categories") && d["categories"].is_array()) {
+                for (const auto& c : d["categories"]) {
+                    std::string cn = safe_str(c, "name");
+                    if (!cn.empty()) out_details.categories.push_back(cn);
+                }
+            }
+            if (d.contains("authors") && d["authors"].is_array()) {
+                for (const auto& a : d["authors"]) {
+                    ProjectMemberInfo mi;
+                    mi.username = safe_str(a, "name");
+                    mi.role = "Author";
+                    if (!mi.username.empty()) out_details.members.push_back(std::move(mi));
+                }
+            }
+            if (d.contains("links") && d["links"].is_object()) {
+                const auto& lks = d["links"];
+                auto add_lk = [&](const char* key, const char* lbl) {
+                    std::string u = safe_str(lks, key);
+                    if (!u.empty()) out_details.links.push_back({lbl, u});
+                };
+                out_details.project_url = safe_str(lks, "websiteUrl");
+                add_lk("websiteUrl", "CurseForge Page");
+                add_lk("sourceUrl", "Source Code");
+                add_lk("issuesUrl", "Issue Tracker");
+                add_lk("wikiUrl", "Wiki");
+            }
+            if (d.contains("screenshots") && d["screenshots"].is_array()) {
+                int ord = 0;
+                for (const auto& s : d["screenshots"]) {
+                    ProjectGalleryImage gi;
+                    gi.url = safe_str(s, "thumbnailUrl");
+                    gi.raw_url = safe_str(s, "url", gi.url);
+                    if (gi.url.empty()) gi.url = gi.raw_url;
+                    gi.title = safe_str(s, "title");
+                    gi.description = safe_str(s, "description");
+                    gi.ordering = ord++;
+                    if (!gi.url.empty()) out_details.gallery.push_back(std::move(gi));
+                }
+            }
+        } catch (const std::exception& e) {
+            out_error = std::string("Failed to parse CurseForge project JSON: ") + e.what();
+            return false;
+        }
+
+        if (r_desc.Ok()) {
+            try {
+                auto jd = json::parse(r_desc.body);
+                if (jd.contains("data") && jd["data"].is_string()) {
+                    out_details.body = jd["data"].get<std::string>();
+                    out_details.body_is_html = true;
+                }
+            } catch (...) {}
+        }
+        if (r_files.Ok()) {
+            try {
+                auto jf = json::parse(r_files.body);
+                std::set<std::string> all_gv, all_ldr;
+                if (jf.contains("data") && jf["data"].is_array()) {
+                    for (const auto& f : jf["data"]) {
+                        ProjectVersionInfo vi;
+                        vi.version_id = std::to_string(safe_u64(f, "id"));
+                        vi.file_name = safe_str(f, "fileName");
+                        vi.name = safe_str(f, "displayName", vi.file_name);
+                        vi.version_number = vi.file_name;
+                        int rt = (f.contains("releaseType") && f["releaseType"].is_number_integer()) ? f["releaseType"].get<int>() : 1;
+                        vi.version_type = (rt == 1) ? "release" : (rt == 2 ? "beta" : "alpha");
+                        vi.date_published = short_date(safe_str(f, "fileDate"));
+                        vi.downloads = safe_u64(f, "downloadCount");
+                        vi.file_size = safe_u64(f, "fileLength");
+                        if (f.contains("gameVersions") && f["gameVersions"].is_array()) {
+                            for (const auto& gv : f["gameVersions"]) {
+                                if (!gv.is_string()) continue;
+                                std::string s = gv.get<std::string>();
+                                std::string sl = Lower(s);
+                                if (sl == "fabric" || sl == "quilt" || sl == "forge" || sl == "neoforge") {
+                                    vi.loaders.push_back(sl);
+                                    all_ldr.insert(sl);
+                                } else if (!s.empty() && std::isdigit(static_cast<unsigned char>(s[0]))) {
+                                    vi.game_versions.push_back(s);
+                                    all_gv.insert(s);
+                                }
+                            }
+                        }
+                        out_details.versions.push_back(std::move(vi));
+                    }
+                }
+                for (const auto& g : all_gv) out_details.game_versions.push_back(g);
+                for (const auto& l : all_ldr) out_details.loaders.push_back(l);
+            } catch (...) {}
+        }
+        return true;
+    }
+
+    // Default: Modrinth v2 — fetch project, members, versions, and dependencies in parallel!
+    const std::string enc_id = http::Client::UrlEncode(project_id);
+    http::Response r_proj, r_mem, r_ver, r_dep;
+    std::thread t1([&]() { r_proj = http::Client::Get("https://api.modrinth.com/v2/project/" + enc_id); });
+    std::thread t2([&]() { r_mem = http::Client::Get("https://api.modrinth.com/v2/project/" + enc_id + "/members"); });
+    std::thread t3([&]() { r_ver = http::Client::Get("https://api.modrinth.com/v2/project/" + enc_id + "/version"); });
+    std::thread t4([&]() { r_dep = http::Client::Get("https://api.modrinth.com/v2/project/" + enc_id + "/dependencies"); });
+    t1.join(); t2.join(); t3.join(); t4.join();
+
+    if (!r_proj.Ok()) {
+        out_error = r_proj.error.empty()
+                        ? ("Modrinth project request failed (HTTP " + std::to_string(r_proj.status_code) + ").")
+                        : r_proj.error;
+        return false;
+    }
+
+    try {
+        auto p = json::parse(r_proj.body);
+        out_details.project_id = safe_str(p, "id", project_id);
+        out_details.slug = safe_str(p, "slug");
+        out_details.project_type = safe_str(p, "project_type", "mod");
+        out_details.title = safe_str(p, "title", "Untitled");
+        out_details.summary = safe_str(p, "description");
+        out_details.body = safe_str(p, "body");
+        out_details.body_is_html = false;
+        out_details.icon_url = safe_str(p, "icon_url");
+        out_details.client_side = safe_str(p, "client_side", "unknown");
+        out_details.server_side = safe_str(p, "server_side", "unknown");
+        out_details.downloads = safe_u64(p, "downloads");
+        out_details.followers = safe_u64(p, "followers");
+        out_details.published = short_date(safe_str(p, "published"));
+        out_details.updated = short_date(safe_str(p, "updated"));
+
+        std::string url_seg = out_details.project_type;
+        if (url_seg == "shader") url_seg = "shader";
+        out_details.project_url = "https://modrinth.com/" + url_seg + "/" +
+                                  (out_details.slug.empty() ? out_details.project_id : out_details.slug);
+
+        if (p.contains("license") && p["license"].is_object()) {
+            out_details.license_id = safe_str(p["license"], "id");
+            out_details.license_name = safe_str(p["license"], "name");
+            out_details.license_url = safe_str(p["license"], "url");
+        }
+
+        std::set<std::string> seen_cats;
+        auto pull_cats = [&](const char* key) {
+            if (p.contains(key) && p[key].is_array()) {
+                for (const auto& c : p[key]) {
+                    if (!c.is_string()) continue;
+                    std::string s = c.get<std::string>();
+                    if (!s.empty() && seen_cats.insert(s).second) out_details.categories.push_back(s);
+                }
+            }
+        };
+        pull_cats("categories");
+        pull_cats("additional_categories");
+
+        if (p.contains("loaders") && p["loaders"].is_array()) {
+            for (const auto& l : p["loaders"]) {
+                if (l.is_string()) out_details.loaders.push_back(l.get<std::string>());
+            }
+        }
+        if (p.contains("game_versions") && p["game_versions"].is_array()) {
+            for (const auto& gv : p["game_versions"]) {
+                if (gv.is_string()) out_details.game_versions.push_back(gv.get<std::string>());
+            }
+            std::reverse(out_details.game_versions.begin(), out_details.game_versions.end());
+        }
+
+        auto add_opt_link = [&](const char* key, const char* label) {
+            std::string u = safe_str(p, key);
+            if (!u.empty()) out_details.links.push_back({label, u});
+        };
+        out_details.links.push_back({"Modrinth Page", out_details.project_url});
+        add_opt_link("issues_url", "Issues");
+        add_opt_link("source_url", "Source");
+        add_opt_link("wiki_url", "Wiki");
+        add_opt_link("discord_url", "Discord");
+
+        if (p.contains("donation_urls") && p["donation_urls"].is_array()) {
+            for (const auto& dn : p["donation_urls"]) {
+                std::string u = safe_str(dn, "url");
+                std::string pl = safe_str(dn, "platform", "Donate");
+                if (!u.empty()) out_details.donation_links.push_back({pl, u});
+            }
+        }
+
+        if (p.contains("gallery") && p["gallery"].is_array()) {
+            for (const auto& g : p["gallery"]) {
+                ProjectGalleryImage gi;
+                gi.url = safe_str(g, "url");
+                gi.raw_url = safe_str(g, "raw_url", gi.url);
+                gi.title = safe_str(g, "title");
+                gi.description = safe_str(g, "description");
+                gi.created = short_date(safe_str(g, "created"));
+                gi.featured = (g.contains("featured") && g["featured"].is_boolean()) ? g["featured"].get<bool>() : false;
+                gi.ordering = (g.contains("ordering") && g["ordering"].is_number_integer()) ? g["ordering"].get<int>() : 0;
+                if (!gi.url.empty()) out_details.gallery.push_back(std::move(gi));
+            }
+            std::sort(out_details.gallery.begin(), out_details.gallery.end(), [](const auto& a, const auto& b) {
+                if (a.featured != b.featured) return a.featured > b.featured;
+                return a.ordering < b.ordering;
+            });
+        }
+    } catch (const std::exception& e) {
+        out_error = std::string("Failed to parse Modrinth project JSON: ") + e.what();
+        return false;
+    }
+
+    if (r_mem.Ok()) {
+        try {
+            auto arr = json::parse(r_mem.body);
+            if (arr.is_array()) {
+                for (const auto& m : arr) {
+                    if (!m.contains("user") || !m["user"].is_object()) continue;
+                    ProjectMemberInfo mi;
+                    mi.username = safe_str(m["user"], "username");
+                    mi.role = safe_str(m, "role", "Member");
+                    mi.avatar_url = safe_str(m["user"], "avatar_url");
+                    if (!mi.username.empty()) out_details.members.push_back(std::move(mi));
+                }
+                std::stable_sort(out_details.members.begin(), out_details.members.end(), [](const auto& a, const auto& b) {
+                    auto rank = [](const std::string& r) {
+                        std::string rl = Lower(r);
+                        if (rl.find("owner") != std::string::npos || rl.find("lead") != std::string::npos) return 0;
+                        if (rl.find("maintain") != std::string::npos || rl.find("dev") != std::string::npos) return 1;
+                        return 2;
+                    };
+                    return rank(a.role) < rank(b.role);
+                });
+            }
+        } catch (...) {}
+    }
+
+    std::map<std::string, std::string> dep_type_by_pid;
+    if (r_ver.Ok()) {
+        try {
+            auto arr = json::parse(r_ver.body);
+            if (arr.is_array()) {
+                for (const auto& v : arr) {
+                    ProjectVersionInfo vi;
+                    vi.version_id = safe_str(v, "id");
+                    vi.name = safe_str(v, "name");
+                    vi.version_number = safe_str(v, "version_number");
+                    vi.version_type = safe_str(v, "version_type", "release");
+                    vi.changelog = safe_str(v, "changelog");
+                    vi.date_published = short_date(safe_str(v, "date_published"));
+                    vi.downloads = safe_u64(v, "downloads");
+                    vi.featured = (v.contains("featured") && v["featured"].is_boolean()) ? v["featured"].get<bool>() : false;
+                    if (v.contains("game_versions") && v["game_versions"].is_array()) {
+                        for (const auto& gv : v["game_versions"]) {
+                            if (gv.is_string()) vi.game_versions.push_back(gv.get<std::string>());
+                        }
+                    }
+                    if (v.contains("loaders") && v["loaders"].is_array()) {
+                        for (const auto& l : v["loaders"]) {
+                            if (l.is_string()) vi.loaders.push_back(l.get<std::string>());
+                        }
+                    }
+                    if (v.contains("files") && v["files"].is_array() && !v["files"].empty()) {
+                        const json* chosen = &v["files"][0];
+                        for (const auto& f : v["files"]) {
+                            if (f.is_object() && f.contains("primary") && f["primary"].is_boolean() && f["primary"].get<bool>()) {
+                                chosen = &f;
+                                break;
+                            }
+                        }
+                        vi.file_name = safe_str(*chosen, "filename");
+                        vi.file_size = safe_u64(*chosen, "size");
+                    }
+                    if (v.contains("dependencies") && v["dependencies"].is_array()) {
+                        for (const auto& d : v["dependencies"]) {
+                            std::string dpid = safe_str(d, "project_id");
+                            std::string dtype = safe_str(d, "dependency_type", "optional");
+                            if (!dpid.empty()) {
+                                vi.dependencies.push_back({dpid, dtype});
+                                if (dep_type_by_pid.find(dpid) == dep_type_by_pid.end() || dtype == "required") {
+                                    dep_type_by_pid[dpid] = dtype;
+                                }
+                            }
+                        }
+                    }
+                    if (!vi.version_id.empty()) out_details.versions.push_back(std::move(vi));
+                    if (out_details.versions.size() >= 120) break;
+                }
+            }
+        } catch (...) {}
+    }
+
+    if (r_dep.Ok()) {
+        try {
+            auto jd = json::parse(r_dep.body);
+            if (jd.contains("projects") && jd["projects"].is_array()) {
+                for (const auto& dp : jd["projects"]) {
+                    ProjectDependencyInfo di;
+                    di.project_id = safe_str(dp, "id");
+                    di.slug = safe_str(dp, "slug");
+                    di.title = safe_str(dp, "title");
+                    di.project_type = safe_str(dp, "project_type", "mod");
+                    di.icon_url = safe_str(dp, "icon_url");
+                    auto it = dep_type_by_pid.find(di.project_id);
+                    di.dependency_type = (it != dep_type_by_pid.end()) ? it->second : "optional";
+                    if (!di.project_id.empty() && !di.title.empty()) {
+                        out_details.dependencies.push_back(std::move(di));
+                    }
+                    if (out_details.dependencies.size() >= 24) break;
+                }
+                std::stable_sort(out_details.dependencies.begin(), out_details.dependencies.end(), [](const auto& a, const auto& b) {
+                    auto r = [](const std::string& t) {
+                        if (t == "required") return 0;
+                        if (t == "optional") return 1;
+                        if (t == "incompatible") return 2;
+                        return 3;
+                    };
+                    return r(a.dependency_type) < r(b.dependency_type);
+                });
+            }
+        } catch (...) {}
+    }
+
     return true;
 }
 

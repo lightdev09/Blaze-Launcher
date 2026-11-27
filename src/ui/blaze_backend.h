@@ -87,9 +87,14 @@ class BlazeBackend : public QObject {
     Q_PROPERTY(QVariantList modSearchResults READ modSearchResults NOTIFY modsChanged)
     Q_PROPERTY(bool modsBusy READ modsBusy NOTIFY modsChanged)
     Q_PROPERTY(QString busyProjectId READ busyProjectId NOTIFY modsChanged)
+    Q_PROPERTY(QString busyVersionId READ busyVersionId NOTIFY modsChanged)
     Q_PROPERTY(bool contentSyncing READ contentSyncing NOTIFY contentChanged)
     Q_PROPERTY(QString modsStatus READ modsStatus NOTIFY modsChanged)
     Q_PROPERTY(QString modsError READ modsError NOTIFY modsChanged)
+
+    Q_PROPERTY(QVariantMap projectDetails READ projectDetails NOTIFY projectDetailsChanged)
+    Q_PROPERTY(bool projectDetailsBusy READ projectDetailsBusy NOTIFY projectDetailsChanged)
+    Q_PROPERTY(QString projectDetailsError READ projectDetailsError NOTIFY projectDetailsChanged)
 
     Q_PROPERTY(QVariantList instances READ instances NOTIFY stateChanged)
     Q_PROPERTY(QVariantList worldGroups READ worldGroups NOTIFY worldsChanged)
@@ -174,9 +179,14 @@ public:
     QVariantList modSearchResults() const;
     bool modsBusy() const { return mods_busy_; }
     QString busyProjectId() const { return busy_project_id_; }
+    QString busyVersionId() const { return busy_version_id_; }
     bool contentSyncing() const { return content_sync_in_flight_; }
     QString modsStatus() const { return mods_status_; }
     QString modsError() const { return mods_error_; }
+
+    QVariantMap projectDetails() const;
+    bool projectDetailsBusy() const { return project_details_busy_; }
+    QString projectDetailsError() const { return project_details_error_; }
 
     QVariantList instances() const;
     QVariantList worldGroups() const;
@@ -267,6 +277,18 @@ public:
                                            const QString& projectId,
                                            const QString& mcVersionFilter);
     Q_INVOKABLE void importModpackFile(const QString& fileUrlOrPath);
+    Q_INVOKABLE void fetchProjectDetails(const QString& platform,
+                                         const QString& projectId,
+                                         const QString& fallbackTitle = QString(),
+                                         const QString& fallbackIconKey = QString(),
+                                         const QString& fallbackType = QStringLiteral("mod"));
+    Q_INVOKABLE void installSpecificProjectVersion(const QString& platform,
+                                                   const QString& projectId,
+                                                   const QString& projectType,
+                                                   const QString& versionId,
+                                                   const QString& title,
+                                                   const QString& slug,
+                                                   const QString& iconUrl = QString());
 
     Q_INVOKABLE void startMicrosoftBrowserLogin();
     Q_INVOKABLE void startMicrosoftLogin();
@@ -323,6 +345,7 @@ signals:
     void authChanged();
     void skinsChanged();
     void modsChanged();
+    void projectDetailsChanged();
     void settingsChanged();
     void logsChanged();
     void serversChanged();
@@ -361,6 +384,7 @@ private:
     std::thread launch_thread_;
     std::thread auth_thread_;
     std::thread mods_thread_;
+    std::thread details_thread_;
     std::thread content_sync_thread_;
     std::thread skins_thread_;
     std::thread server_thread_;
@@ -408,8 +432,24 @@ private:
     bool pending_content_resync_ = false;
     bool mods_busy_ = false;
     QString busy_project_id_;
+    QString busy_version_id_;
     QString mods_status_;
     QString mods_error_;
+
+    struct PendingDetailsReq {
+        QString platform;
+        QString project_id;
+        QString fallback_title;
+        QString fallback_icon_key;
+        QString fallback_type;
+    };
+    QVariantMap project_details_raw_;
+    uint64_t details_gen_ = 0;
+    bool details_in_flight_ = false;
+    bool has_pending_details_ = false;
+    PendingDetailsReq pending_details_;
+    bool project_details_busy_ = false;
+    QString project_details_error_;
     QStringList logs_;
 };
 

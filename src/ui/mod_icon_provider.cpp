@@ -89,11 +89,17 @@ public:
     }
 
     void run() override {
-        QByteArray raw_bytes = QByteArray::fromBase64(encoded_id_.toUtf8(), QByteArray::Base64UrlEncoding);
+        QString raw_id = encoded_id_;
+        bool high_res = false;
+        if (raw_id.startsWith(QStringLiteral("full/"))) {
+            high_res = true;
+            raw_id = raw_id.mid(5);
+        }
+        QByteArray raw_bytes = QByteArray::fromBase64(raw_id.toUtf8(), QByteArray::Base64UrlEncoding);
         std::string url(raw_bytes.constData(), static_cast<size_t>(raw_bytes.size()));
 
         if (!url.empty() && (url.rfind("http://", 0) == 0 || url.rfind("https://", 0) == 0)) {
-            auto cache_dir = paths::DataDir() / "cache" / "mod_icons";
+            auto cache_dir = paths::DataDir() / "cache" / (high_res ? "gallery_imgs" : "mod_icons");
             std::error_code ec;
             std::filesystem::create_directories(cache_dir, ec);
 
@@ -119,8 +125,9 @@ public:
                     }
 #endif
                     if (!loaded.isNull()) {
-                        if (loaded.width() > 128 || loaded.height() > 128) {
-                            loaded = loaded.scaled(128, 128, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+                        const int max_dim = high_res ? 1600 : 128;
+                        if (loaded.width() > max_dim || loaded.height() > max_dim) {
+                            loaded = loaded.scaled(max_dim, max_dim, Qt::KeepAspectRatio, Qt::SmoothTransformation);
                         }
                         loaded.save(QString::fromStdString(cached_png.string()), "PNG");
                         std::filesystem::remove(cached_raw, ec);

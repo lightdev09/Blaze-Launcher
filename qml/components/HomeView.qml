@@ -12,6 +12,7 @@ Rectangle {
     signal requestOpenTab(string tabId)
     signal requestBrowseHub(string projectType)
     signal requestInstanceSettings(string section)
+    signal requestOpenProject(string platform, string projectId, string title, string iconKey, string projectType)
 
     // Default directly to Mods workspace (All Instances duplicate grid & Java tab removed)
     property string activeSubTab: "mods"
@@ -412,6 +413,22 @@ Rectangle {
 
                         HoverHandler { id: pRowHover }
 
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: model.projectId.length > 0 ? Qt.PointingHandCursor : Qt.ArrowCursor
+                            onClicked: {
+                                if (model.projectId.length > 0) {
+                                    homeRoot.requestOpenProject(
+                                        model.platform.length > 0 ? model.platform : "modrinth",
+                                        model.projectId,
+                                        model.projectTitle.length > 0 ? model.projectTitle : model.displayName,
+                                        model.iconKey || "",
+                                        ipm.hubType
+                                    )
+                                }
+                            }
+                        }
+
                         Rectangle {
                             anchors.fill: parent
                             anchors.margins: 2
@@ -487,7 +504,11 @@ Rectangle {
                                     Layout.fillWidth: true
                                 }
                                 Text {
-                                    text: (model.enabled ? "ENABLED" : "DISABLED") + "  |  " + model.sizeLabel +
+                                    text: (model.enabled ? "ENABLED" : "DISABLED") +
+                                          (model.installedVersion.length > 0
+                                           ? ("  |  " + (/^[0-9]/.test(model.installedVersion) ? ("v" + model.installedVersion) : model.installedVersion))
+                                           : "") +
+                                          "  |  " + model.sizeLabel +
                                           (model.projectTitle.length > 0 ? ("  |  " + model.displayName) : "") +
                                           (model.hasUpdate && model.latestVersion.length > 0
                                            ? ("  |  Update: " + model.latestVersion)

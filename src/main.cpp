@@ -219,6 +219,62 @@ int main(int argc, char* argv[]) {
                 root_win->grabWindow().save(capture_dir + QStringLiteral("/instance_content_browser.png"), "PNG");
             });
 
+            // Also capture Modrinth-parity Project Detail View (Description, Gallery, Versions)
+            cursor_ms += 150;
+            QTimer::singleShot(cursor_ms, root_win, [root_win]() {
+                QMetaObject::invokeMethod(root_win, "openProjectDetail",
+                                          Q_ARG(QVariant, QStringLiteral("modrinth")),
+                                          Q_ARG(QVariant, QStringLiteral("AANobbMI")),
+                                          Q_ARG(QVariant, QStringLiteral("Sodium")),
+                                          Q_ARG(QVariant, QString()),
+                                          Q_ARG(QVariant, QStringLiteral("mod")));
+            });
+            cursor_ms += 3200;
+            QTimer::singleShot(cursor_ms, root_win, [root_win, capture_dir]() {
+                root_win->grabWindow().save(capture_dir + QStringLiteral("/project_detail.png"), "PNG");
+            });
+            cursor_ms += 150;
+            QTimer::singleShot(cursor_ms, root_win, [root_win]() {
+                if (auto* pdv = root_win->findChild<QObject*>(QStringLiteral("projectDetailView"))) {
+                    pdv->setProperty("activeTab", QStringLiteral("gallery"));
+                }
+            });
+            cursor_ms += 2200;
+            QTimer::singleShot(cursor_ms, root_win, [root_win, capture_dir]() {
+                root_win->grabWindow().save(capture_dir + QStringLiteral("/project_detail_gallery.png"), "PNG");
+            });
+            cursor_ms += 150;
+            QTimer::singleShot(cursor_ms, root_win, [root_win]() {
+                if (auto* pdv = root_win->findChild<QObject*>(QStringLiteral("projectDetailView"))) {
+                    QMetaObject::invokeMethod(pdv, "openLightbox", Q_ARG(QVariant, 0));
+                }
+            });
+            cursor_ms += 900;
+            QTimer::singleShot(cursor_ms, root_win, [root_win, capture_dir]() {
+                root_win->grabWindow().save(capture_dir + QStringLiteral("/project_detail_lightbox.png"), "PNG");
+            });
+            cursor_ms += 150;
+            QTimer::singleShot(cursor_ms, root_win, [root_win]() {
+                if (auto* pdv = root_win->findChild<QObject*>(QStringLiteral("projectDetailView"))) {
+                    QMetaObject::invokeMethod(pdv, "resetViewState");
+                    pdv->setProperty("activeTab", QStringLiteral("changelog"));
+                }
+            });
+            cursor_ms += 400;
+            QTimer::singleShot(cursor_ms, root_win, [root_win, capture_dir]() {
+                root_win->grabWindow().save(capture_dir + QStringLiteral("/project_detail_changelog.png"), "PNG");
+            });
+            cursor_ms += 150;
+            QTimer::singleShot(cursor_ms, root_win, [root_win]() {
+                if (auto* pdv = root_win->findChild<QObject*>(QStringLiteral("projectDetailView"))) {
+                    pdv->setProperty("activeTab", QStringLiteral("versions"));
+                }
+            });
+            cursor_ms += 500;
+            QTimer::singleShot(cursor_ms, root_win, [root_win, capture_dir]() {
+                root_win->grabWindow().save(capture_dir + QStringLiteral("/project_detail_versions.png"), "PNG");
+            });
+
             QTimer::singleShot(cursor_ms + 250, &app, &QCoreApplication::quit);
         }
     }

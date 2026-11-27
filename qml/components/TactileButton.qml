@@ -12,7 +12,7 @@ Item {
     property int cornerRadius: 0
     property bool pixelFont: true
     property bool showPlayTriangle: false
-    // Optional iconKind: "", "gear", "dots", "plus", "folder", "close", "arrow_up", "arrow_left", "check"
+    // Optional iconKind: "", "gear", "dots", "plus", "folder", "close", "arrow_up", "arrow_left", "arrow_right", "check", "external"
     property string iconKind: ""
     property bool enabledButton: true
     signal clicked()
@@ -241,6 +241,11 @@ Item {
                     ctx.fillRect(2, 7, 12, 2)
                     ctx.fillRect(4, 5, 2, 2);   ctx.fillRect(4, 9, 2, 2)
                     ctx.fillRect(6, 3, 2, 2);   ctx.fillRect(6, 11, 2, 2)
+                } else if (kind === "arrow_right") {
+                    // Symmetric crisp pixel right-arrow centered inside 16x16
+                    ctx.fillRect(2, 7, 12, 2)
+                    ctx.fillRect(10, 5, 2, 2);  ctx.fillRect(10, 9, 2, 2)
+                    ctx.fillRect(8, 3, 2, 2);   ctx.fillRect(8, 11, 2, 2)
                 } else if (kind === "check") {
                     // Symmetric crisp pixel checkmark centered inside 16x16
                     ctx.fillRect(3, 8, 2, 2)
@@ -248,6 +253,17 @@ Item {
                     ctx.fillRect(7, 8, 2, 2)
                     ctx.fillRect(9, 6, 2, 2)
                     ctx.fillRect(11, 4, 2, 2)
+                } else if (kind === "external") {
+                    // Crisp pixel external-link box + diagonal arrow
+                    ctx.fillRect(2, 5, 2, 9)
+                    ctx.fillRect(2, 12, 9, 2)
+                    ctx.fillRect(9, 10, 2, 4)
+                    ctx.fillRect(2, 5, 4, 2)
+                    ctx.fillRect(8, 2, 6, 2)
+                    ctx.fillRect(12, 2, 2, 6)
+                    ctx.fillRect(10, 4, 2, 2)
+                    ctx.fillRect(8, 6, 2, 2)
+                    ctx.fillRect(6, 8, 2, 2)
                 }
             }
         }

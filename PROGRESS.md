@@ -115,6 +115,15 @@ Start-Process -FilePath ".\build\BlazeLauncher.exe" -ArgumentList @("--capture-u
 - **UI Micro-Animations & Transitions (`TactileButton.qml`, `OreComboBox.qml`, `Main.qml`, `HomeView.qml`, `InstanceDetailModal.qml`, `ImageCropModal.qml`, `AuthModal.qml`, `NewInstanceModal.qml`):**
   - Added tactile `70ms` button press easing, smooth hover color transitions, animated rail/dock active indicator bars, crisp scale+fade modal/popup transitions, and subtle section fade-slides.
 
+### [DONE] Phase M — Complete Modrinth-Parity Project Detail View, High-Res Gallery Lightbox & Per-Version Installer
+- **Parallel Project Details Fetcher (`src/mods/mod_platform.*`, `src/ui/mod_icon_provider.cpp`, `src/ui/blaze_backend.*`):**
+  - Added `ModPlatform::FetchProjectDetails(...)` fetching Modrinth v2 (`/v2/project/{id}`, `/members`, `/version`, `/dependencies`) in 4 parallel HTTP requests and CurseForge v1 (`/v1/mods/{id}`, `/description`, `/files?pageSize=50`) in 3 parallel requests, with null-safe JSON extraction and HTML/Markdown sanitization (`CleanDescriptionForQt`) for crisp native Qt rendering.
+  - Extended `ModIconProvider` with the `full/<base64url>` high-resolution path (`<=1600px` disk-cached under `cache/gallery_imgs/`) decoding `.webp`/PNG/JPG screenshots natively via Windows WIC.
+  - Added non-blocking `fetchProjectDetails(...)` (with optimistic header stub + latest-request coalescing) and `installSpecificProjectVersion(...)` supporting direct per-version installation for Mods, Resource Packs, Shaders, AND Modpacks, live-annotated with `isInstalled` and `matchesInstance`.
+- **Full Modrinth-Parity UI & Navigation Stack (`qml/components/ProjectDetailView.qml`, `qml/Main.qml`, `qml/components/HomeView.qml`, `qml/components/ModsBrowserView.qml`, `qml/components/InstanceContentBrowserView.qml`, `qml/components/TactileButton.qml`):**
+  - Built `ProjectDetailView.qml` featuring a beveled project header (Back button, `76x76` icon, type/platform/installed-version badges, summary, downloads/followers/category pills, primary Install/Update/Installed/Install Pack & Open Web buttons), 4 content tabs (**`Description`** with featured screenshot teaser, **`Gallery`** 2-column high-res grid + **Full-Screen Lightbox Viewer** with keyboard/arrow navigation, **`Changelog`** chronological release cards, and **`Versions`** filterable by Release/Beta/Alpha channel, Loader, instance compatibility, and search with expandable inline release notes and per-version Install), and a fixed `286px` right metadata sidebar (**Compatibility** Client/Server/Loaders/Minecraft Versions highlighting the active instance, **Links & Support/Donate**, **Creators**, clickable **Dependencies** with navigation stack history, and **Details** with clickable License, Published/Updated dates, and click-to-copy Project ID).
+  - Wired click-to-open project details across Discover Content, Add Instance Content, Installed Content rows on Home (also displaying installed version numbers cleanly), and Dependency cards.
+
 ---
 
 ## Source Tree Map (For Future Agents)
