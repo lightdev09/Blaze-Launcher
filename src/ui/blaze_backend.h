@@ -261,7 +261,8 @@ public:
                                             const QString& projectType,
                                             const QString& title,
                                             const QString& slug,
-                                            const QString& oldFileName);
+                                            const QString& oldFileName,
+                                            const QString& iconUrl = QString());
     Q_INVOKABLE void installModpackFromHub(const QString& platform,
                                            const QString& projectId,
                                            const QString& mcVersionFilter);

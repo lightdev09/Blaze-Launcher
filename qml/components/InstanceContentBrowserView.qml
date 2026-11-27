@@ -497,7 +497,8 @@ Rectangle {
                                 modelData.projectType,
                                 modelData.title,
                                 modelData.slug || "",
-                                modelData.installedFileName || ""
+                                modelData.installedFileName || "",
+                                modelData.iconUrl || ""
                             )
                         }
                     }

@@ -44,6 +44,7 @@ struct InstalledContentMeta {
     std::string project_id;      // Modrinth project_id or CurseForge numeric modId
     std::string slug;
     std::string title;
+    std::string icon_url;
     std::string version_id;      // Installed Modrinth version_id or CurseForge file_id
     std::string version_number;
     std::string file_name;       // Base filename without ".disabled"

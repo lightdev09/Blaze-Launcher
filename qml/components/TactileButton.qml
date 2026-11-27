@@ -29,7 +29,8 @@ Item {
     readonly property bool isPressed: mouseArea.pressed && root.enabledButton
     readonly property bool isHovered: mouseArea.containsMouse && root.enabledButton
     readonly property int lipDepth: root.implicitHeight >= 42 ? 4 : 3
-    readonly property int activePressOffset: isPressed ? 2 : 0
+    property real activePressOffset: isPressed ? 2.0 : 0.0
+    Behavior on activePressOffset { NumberAnimation { duration: 70; easing.type: Easing.OutQuad } }
 
     readonly property color faceColor: {
         if (variant === "primary")   return isHovered ? "#F27322" : "#DF6214"
@@ -119,6 +120,7 @@ Item {
                 anchors.top: parent.top
                 height: 2
                 color: root.topBevelColor
+                Behavior on color { ColorAnimation { duration: 100 } }
             }
 
             // Crisp 2px left inner bevel strip
@@ -129,6 +131,7 @@ Item {
                 anchors.topMargin: 2
                 width: 2
                 color: root.sideHighlightColor
+                Behavior on color { ColorAnimation { duration: 100 } }
             }
 
             // Crisp 2px right inner shade strip

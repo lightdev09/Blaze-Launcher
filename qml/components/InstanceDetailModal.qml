@@ -13,11 +13,27 @@ Popup {
     focus: true
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
+    enter: Transition {
+        ParallelAnimation {
+            NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 140; easing.type: Easing.OutCubic }
+            NumberAnimation { property: "scale"; from: 0.96; to: 1.0; duration: 160; easing.type: Easing.OutCubic }
+        }
+    }
+    exit: Transition {
+        ParallelAnimation {
+            NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 95; easing.type: Easing.InQuad }
+            NumberAnimation { property: "scale"; from: 1.0; to: 0.97; duration: 95; easing.type: Easing.InQuad }
+        }
+    }
+
     signal browseHubRequested(string projectType)
 
     // Sections: "general", "installation", "java", "window", "hooks"
     property string currentSection: "general"
-    onCurrentSectionChanged: secScroll.contentY = 0
+    onCurrentSectionChanged: {
+        secScroll.contentY = 0
+        secSwitchAnim.restart()
+    }
     onOpened: secScroll.contentY = 0
     property string editLoader: "Vanilla"
     property bool includeSavesInExport: false
@@ -319,14 +335,16 @@ Popup {
             color: msb.activeSec ? "#261910" : (msbMouse.containsMouse ? "#1B202C" : "#12151E")
             border.width: 1
             border.color: msb.activeSec ? "#FF8A24" : "#252A3A"
+            Behavior on color { ColorAnimation { duration: 110 } }
+            Behavior on border.color { ColorAnimation { duration: 110 } }
 
             Rectangle {
-                visible: msb.activeSec
                 anchors.left: parent.left
-                anchors.top: parent.top
-                anchors.bottom: parent.bottom
+                anchors.verticalCenter: parent.verticalCenter
                 width: 3
+                height: msb.activeSec ? parent.height : 0
                 color: "#FF8A24"
+                Behavior on height { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
             }
 
             Text {
@@ -335,6 +353,7 @@ Popup {
                 anchors.leftMargin: 12
                 text: msb.label
                 color: msb.activeSec ? "#FFB36B" : (msbMouse.containsMouse ? "#FFFFFF" : "#A6AEBF")
+                Behavior on color { ColorAnimation { duration: 100 } }
                 font.family: blaze.pixelFontFamily
                 font.pixelSize: 11
             }
@@ -454,6 +473,12 @@ Popup {
                     contentHeight: secInnerCol.implicitHeight + 16
                     boundsBehavior: Flickable.StopAtBounds
                     ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                    ParallelAnimation {
+                        id: secSwitchAnim
+                        NumberAnimation { target: secInnerCol; property: "opacity"; from: 0.45; to: 1.0; duration: 130; easing.type: Easing.OutCubic }
+                        NumberAnimation { target: secInnerCol; property: "y"; from: 6; to: 0; duration: 140; easing.type: Easing.OutCubic }
+                    }
 
                     ColumnLayout {
                         id: secInnerCol

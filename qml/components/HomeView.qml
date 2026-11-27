@@ -106,14 +106,18 @@ Rectangle {
             color: stp.activePill ? "#261910" : (stpMouse.containsMouse ? "#1D2230" : "#151822")
             border.width: 1
             border.color: stp.activePill ? "#FF8A24" : (stpMouse.containsMouse ? "#384056" : "#262B3B")
+            Behavior on color { ColorAnimation { duration: 120 } }
+            Behavior on border.color { ColorAnimation { duration: 120 } }
 
             Rectangle {
-                visible: stp.activePill
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
-                height: 2
+                height: stp.activePill ? 2 : 0
+                opacity: stp.activePill ? 1.0 : 0.0
                 color: "#FF8A24"
+                Behavior on height { NumberAnimation { duration: 130; easing.type: Easing.OutCubic } }
+                Behavior on opacity { NumberAnimation { duration: 130 } }
             }
 
             RowLayout {
@@ -124,6 +128,7 @@ Rectangle {
                 Text {
                     text: stp.label
                     color: stp.activePill ? "#FFB067" : (stpMouse.containsMouse ? "#FFFFFF" : "#A6AEBF")
+                    Behavior on color { ColorAnimation { duration: 110 } }
                     font.family: blaze.pixelFontFamily
                     font.pixelSize: 11
                     font.weight: Font.Normal
@@ -137,6 +142,8 @@ Rectangle {
                     color: stp.activePill ? "#DF6214" : "#232836"
                     border.width: 1
                     border.color: stp.activePill ? "#FFA45C" : "#32384A"
+                    Behavior on color { ColorAnimation { duration: 120 } }
+                    Behavior on border.color { ColorAnimation { duration: 120 } }
                     implicitWidth: Math.max(20, bTxt.implicitWidth + 10)
                     implicitHeight: 18
                     Text {
@@ -225,7 +232,7 @@ Rectangle {
     }
 
     // Reusable Inline Content Manager (Mods / Resource Packs / Shaders)
-    // Rule: Show search bar ONLY when itemsList.length > 0 ("No mods, nothing to search, no search bar")
+    // Uses an in-place ListModel sync so toggling one switch animates smoothly with ZERO flicker on sibling rows!
     component InlinePackManager: ColumnLayout {
         id: ipm
         property string category: "mods"
@@ -233,6 +240,74 @@ Rectangle {
         property string emptyHint: "No mods installed in this instance yet."
         property var itemsList: []
         spacing: 12
+
+        ListModel { id: packListModel }
+
+        function syncPackModel() {
+            var q = localFilter.text.trim().toLowerCase()
+            var src = ipm.itemsList || []
+            var filtered = []
+            for (var i = 0; i < src.length; ++i) {
+                var it = src[i]
+                var dn = (it.displayName || "").toLowerCase()
+                var pt = (it.projectTitle || "").toLowerCase()
+                if (q.length === 0 || dn.indexOf(q) >= 0 || pt.indexOf(q) >= 0) {
+                    filtered.push({
+                        fileName: String(it.fileName || ""),
+                        displayName: String(it.displayName || ""),
+                        projectTitle: String(it.projectTitle || ""),
+                        iconUrl: String(it.iconUrl || ""),
+                        iconKey: String(it.iconKey || ""),
+                        sizeLabel: String(it.sizeLabel || ""),
+                        enabled: Boolean(it.enabled),
+                        hasUpdate: Boolean(it.hasUpdate),
+                        platform: String(it.platform || ""),
+                        projectId: String(it.projectId || ""),
+                        slug: String(it.slug || ""),
+                        installedVersion: String(it.installedVersion || ""),
+                        latestVersion: String(it.latestVersion || "")
+                    })
+                }
+            }
+
+            // In-place update when row keys match -> preserves every delegate & prevents sibling flicker!
+            var sameOrder = (packListModel.count === filtered.length)
+            if (sameOrder) {
+                for (var j = 0; j < filtered.length; ++j) {
+                    if (packListModel.get(j).displayName !== filtered[j].displayName) {
+                        sameOrder = false
+                        break
+                    }
+                }
+            }
+            if (sameOrder) {
+                for (var k = 0; k < filtered.length; ++k) {
+                    var cur = packListModel.get(k)
+                    var nxt = filtered[k]
+                    if (cur.fileName !== nxt.fileName) packListModel.setProperty(k, "fileName", nxt.fileName)
+                    if (cur.enabled !== nxt.enabled) packListModel.setProperty(k, "enabled", nxt.enabled)
+                    if (cur.projectTitle !== nxt.projectTitle) packListModel.setProperty(k, "projectTitle", nxt.projectTitle)
+                    if (cur.iconUrl !== nxt.iconUrl) packListModel.setProperty(k, "iconUrl", nxt.iconUrl)
+                    if (cur.iconKey !== nxt.iconKey) packListModel.setProperty(k, "iconKey", nxt.iconKey)
+                    if (cur.sizeLabel !== nxt.sizeLabel) packListModel.setProperty(k, "sizeLabel", nxt.sizeLabel)
+                    if (cur.hasUpdate !== nxt.hasUpdate) packListModel.setProperty(k, "hasUpdate", nxt.hasUpdate)
+                    if (cur.platform !== nxt.platform) packListModel.setProperty(k, "platform", nxt.platform)
+                    if (cur.projectId !== nxt.projectId) packListModel.setProperty(k, "projectId", nxt.projectId)
+                    if (cur.slug !== nxt.slug) packListModel.setProperty(k, "slug", nxt.slug)
+                    if (cur.installedVersion !== nxt.installedVersion) packListModel.setProperty(k, "installedVersion", nxt.installedVersion)
+                    if (cur.latestVersion !== nxt.latestVersion) packListModel.setProperty(k, "latestVersion", nxt.latestVersion)
+                }
+                return
+            }
+
+            packListModel.clear()
+            for (var m = 0; m < filtered.length; ++m) {
+                packListModel.append(filtered[m])
+            }
+        }
+
+        onItemsListChanged: syncPackModel()
+        Component.onCompleted: syncPackModel()
 
         RowLayout {
             Layout.fillWidth: true
@@ -244,11 +319,12 @@ Rectangle {
                 Layout.fillWidth: true
                 implicitHeight: 38
                 placeholderText: "Search installed " + ipm.category + "..."
-                placeholderTextColor: "#666D7E"
+                placeholderTextColor: "#666D80"
                 color: "#F4F5F8"
                 font.family: blaze.monoFontFamily
                 font.pixelSize: 12
                 leftPadding: 14
+                onTextChanged: ipm.syncPackModel()
                 background: OreFieldBg { focused: localFilter.activeFocus }
             }
 
@@ -300,6 +376,8 @@ Rectangle {
                 color: dropArea.containsDrag ? "#221811" : "#151821"
                 border.width: 1
                 border.color: dropArea.containsDrag ? "#FF8A24" : "#262B3A"
+                Behavior on color { ColorAnimation { duration: 120 } }
+                Behavior on border.color { ColorAnimation { duration: 120 } }
             }
 
             DropArea {
@@ -321,77 +399,86 @@ Rectangle {
                 anchors.right: parent.right
                 anchors.top: parent.top
                 anchors.margins: 14
-                spacing: 6
+                spacing: 8
 
                 Repeater {
-                    model: {
-                        var q = localFilter.text.trim().toLowerCase()
-                        if (q.length === 0 || ipm.itemsList.length === 0) return ipm.itemsList
-                        var out = []
-                        for (var i = 0; i < ipm.itemsList.length; ++i) {
-                            if ((ipm.itemsList[i].displayName || "").toLowerCase().indexOf(q) >= 0)
-                                out.push(ipm.itemsList[i])
-                        }
-                        return out
-                    }
+                    model: packListModel
 
                     delegate: Rectangle {
+                        id: packRow
                         Layout.fillWidth: true
-                        implicitHeight: 52
+                        implicitHeight: 62
                         color: "#050608"
-                        opacity: modelData.enabled ? 1.0 : 0.62
+
+                        HoverHandler { id: pRowHover }
 
                         Rectangle {
                             anchors.fill: parent
                             anchors.margins: 2
-                            color: "#1B1F2B"
+                            color: pRowHover.hovered ? "#202534" : "#1B1F2B"
                             border.width: 1
-                            border.color: modelData.enabled ? "#2F3649" : "#222634"
+                            border.color: model.hasUpdate
+                                          ? "#B87822"
+                                          : (pRowHover.hovered ? "#3C455E" : (model.enabled ? "#2F3649" : "#222634"))
+                            Behavior on color { ColorAnimation { duration: 110 } }
+                            Behavior on border.color { ColorAnimation { duration: 120 } }
                         }
 
                         RowLayout {
                             anchors.fill: parent
-                            anchors.leftMargin: 14
-                            anchors.rightMargin: 14
-                            spacing: 12
+                            anchors.leftMargin: 12
+                            anchors.rightMargin: 12
+                            spacing: 14
 
-                            // Crisp OreUI Voxel Toggle Switch
+                            // Left: Mod / Resource Pack / Shader Icon Thumbnail
                             Rectangle {
-                                Layout.preferredWidth: 44
-                                Layout.preferredHeight: 24
+                                Layout.preferredWidth: 42
+                                Layout.preferredHeight: 42
+                                Layout.alignment: Qt.AlignVCenter
                                 color: "#050608"
+                                opacity: model.enabled ? 1.0 : 0.55
+                                Behavior on opacity { NumberAnimation { duration: 160 } }
 
                                 Rectangle {
                                     anchors.fill: parent
                                     anchors.margins: 2
-                                    color: modelData.enabled ? "#1FA347" : "#232836"
+                                    color: "#141822"
+                                    border.color: model.enabled ? "#343C52" : "#242836"
                                     border.width: 1
-                                    border.color: modelData.enabled ? "#5CE083" : "#343B4E"
-                                }
+                                    clip: true
 
-                                Rectangle {
-                                    x: modelData.enabled ? parent.width - width - 4 : 4
-                                    y: 4
-                                    width: 16
-                                    height: 16
-                                    color: "#FFFFFF"
-                                    border.color: "#050608"
-                                    border.width: 1
-                                    Behavior on x { NumberAnimation { duration: 100; easing.type: Easing.OutQuad } }
-                                }
+                                    Image {
+                                        id: rowModIcon
+                                        anchors.fill: parent
+                                        source: model.iconKey.length > 0 ? ("image://modicon/" + model.iconKey) : ""
+                                        asynchronous: true
+                                        smooth: true
+                                        fillMode: Image.PreserveAspectCrop
+                                        visible: status === Image.Ready
+                                    }
 
-                                MouseArea {
-                                    anchors.fill: parent
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: blaze.toggleContentItem(ipm.category, modelData.fileName)
+                                    // Clean monogram fallback when mod has no online icon
+                                    Text {
+                                        visible: rowModIcon.status !== Image.Ready
+                                        anchors.centerIn: parent
+                                        text: (model.projectTitle.length > 0 ? model.projectTitle : model.displayName).substring(0, 2).toUpperCase()
+                                        color: "#FF9F4A"
+                                        font.family: blaze.pixelFontFamily
+                                        font.pixelSize: 12
+                                    }
                                 }
                             }
 
+                            // Center: Mod Title & Metadata
                             ColumnLayout {
                                 Layout.fillWidth: true
-                                spacing: 2
+                                Layout.alignment: Qt.AlignVCenter
+                                spacing: 3
+                                opacity: model.enabled ? 1.0 : 0.58
+                                Behavior on opacity { NumberAnimation { duration: 160 } }
+
                                 Text {
-                                    text: modelData.displayName
+                                    text: model.projectTitle.length > 0 ? model.projectTitle : model.displayName
                                     color: "#F4F5F8"
                                     font.family: blaze.pixelFontFamily
                                     font.pixelSize: 12
@@ -400,13 +487,15 @@ Rectangle {
                                     Layout.fillWidth: true
                                 }
                                 Text {
-                                    text: (modelData.enabled ? "ENABLED" : "DISABLED") + "  |  " + modelData.sizeLabel +
-                                          (Boolean(modelData.hasUpdate) && (modelData.latestVersion || "").length > 0
-                                           ? ("  |  Update: " + modelData.latestVersion)
+                                    text: (model.enabled ? "ENABLED" : "DISABLED") + "  |  " + model.sizeLabel +
+                                          (model.projectTitle.length > 0 ? ("  |  " + model.displayName) : "") +
+                                          (model.hasUpdate && model.latestVersion.length > 0
+                                           ? ("  |  Update: " + model.latestVersion)
                                            : "")
-                                    color: Boolean(modelData.hasUpdate)
+                                    color: model.hasUpdate
                                            ? "#FFBE5C"
-                                           : (modelData.enabled ? "#68E394" : "#8A91A4")
+                                           : (model.enabled ? "#68E394" : "#8A91A4")
+                                    Behavior on color { ColorAnimation { duration: 150 } }
                                     font.family: blaze.monoFontFamily
                                     font.pixelSize: 11
                                     elide: Text.ElideRight
@@ -414,24 +503,98 @@ Rectangle {
                                 }
                             }
 
+                            // Right: [Update?]  [Smooth Toggle Switch]  [Remove]
                             TactileButton {
-                                visible: Boolean(modelData.hasUpdate) && (modelData.projectId || "").length > 0
-                                text: (blaze.modsBusy && blaze.busyProjectId === modelData.projectId) ? "Updating" : "Update"
+                                visible: model.hasUpdate && model.projectId.length > 0
+                                text: (blaze.modsBusy && blaze.busyProjectId === model.projectId) ? "Updating" : "Update"
                                 variant: "amber"
                                 fontSize: 11
                                 enabledButton: !blaze.modsBusy
                                 implicitHeight: 32
                                 ToolTip.visible: isHovered
                                 ToolTip.delay: 200
-                                ToolTip.text: "Update from " + (modelData.installedVersion || "current") + " to " + (modelData.latestVersion || "latest")
+                                ToolTip.text: "Update from " + (model.installedVersion || "current") + " to " + (model.latestVersion || "latest")
                                 onClicked: blaze.installOrUpdateProject(
-                                    modelData.platform,
-                                    modelData.projectId,
+                                    model.platform,
+                                    model.projectId,
                                     ipm.hubType,
-                                    modelData.projectTitle || modelData.displayName,
-                                    modelData.slug || "",
-                                    modelData.displayName
+                                    model.projectTitle || model.displayName,
+                                    model.slug || "",
+                                    model.displayName,
+                                    model.iconUrl || ""
                                 )
+                            }
+
+                            // Smooth, Zero-Flicker OreUI Voxel Toggle Switch beside Remove
+                            Rectangle {
+                                id: toggleSwitch
+                                Layout.preferredWidth: 46
+                                Layout.preferredHeight: 26
+                                Layout.alignment: Qt.AlignVCenter
+                                color: "#050608"
+
+                                property bool animateReady: false
+                                Component.onCompleted: Qt.callLater(function() { toggleSwitch.animateReady = true })
+
+                                Rectangle {
+                                    anchors.fill: parent
+                                    anchors.margins: 2
+                                    color: model.enabled
+                                           ? (swMouse.containsMouse ? "#25BA52" : "#1FA347")
+                                           : (swMouse.containsMouse ? "#2C3346" : "#232836")
+                                    border.width: 1
+                                    border.color: model.enabled ? "#5CE083" : "#3A4259"
+                                    Behavior on color {
+                                        enabled: toggleSwitch.animateReady
+                                        ColorAnimation { duration: 160; easing.type: Easing.OutCubic }
+                                    }
+                                    Behavior on border.color {
+                                        enabled: toggleSwitch.animateReady
+                                        ColorAnimation { duration: 160; easing.type: Easing.OutCubic }
+                                    }
+                                }
+
+                                Rectangle {
+                                    id: switchThumb
+                                    y: 4
+                                    width: 18
+                                    height: 18
+                                    x: model.enabled ? (parent.width - width - 4) : 4
+                                    color: "#FFFFFF"
+                                    border.color: "#050608"
+                                    border.width: 1
+
+                                    // Subtle top inner specular highlight on thumb
+                                    Rectangle {
+                                        anchors.left: parent.left
+                                        anchors.right: parent.right
+                                        anchors.top: parent.top
+                                        anchors.margins: 1
+                                        height: 2
+                                        color: "#FFFFFF"
+                                    }
+
+                                    Behavior on x {
+                                        enabled: toggleSwitch.animateReady
+                                        NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+                                    }
+                                }
+
+                                MouseArea {
+                                    id: swMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        var targetFile = model.fileName
+                                        packListModel.setProperty(index, "enabled", !model.enabled)
+                                        blaze.toggleContentItem(ipm.category, targetFile)
+                                    }
+                                }
+
+                                ToolTip.visible: swMouse.containsMouse
+                                ToolTip.delay: 300
+                                ToolTip.text: model.enabled ? "Disable" : "Enable"
                             }
 
                             TactileButton {
@@ -439,7 +602,7 @@ Rectangle {
                                 variant: "danger"
                                 fontSize: 11
                                 implicitHeight: 32
-                                onClicked: blaze.deleteContentItem(ipm.category, modelData.fileName)
+                                onClicked: blaze.deleteContentItem(ipm.category, model.fileName)
                             }
                         }
                     }
@@ -711,6 +874,15 @@ Rectangle {
                                     width: 236
                                     padding: 6
                                     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+                                    enter: Transition {
+                                        ParallelAnimation {
+                                            NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 115; easing.type: Easing.OutCubic }
+                                            NumberAnimation { property: "scale"; from: 0.96; to: 1.0; duration: 125; easing.type: Easing.OutCubic }
+                                        }
+                                    }
+                                    exit: Transition {
+                                        NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 85; easing.type: Easing.InQuad }
+                                    }
 
                                     background: Rectangle {
                                         color: "#050608"
@@ -1751,6 +1923,15 @@ Rectangle {
         width: 226
         padding: 6
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        enter: Transition {
+            ParallelAnimation {
+                NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 115; easing.type: Easing.OutCubic }
+                NumberAnimation { property: "scale"; from: 0.96; to: 1.0; duration: 125; easing.type: Easing.OutCubic }
+            }
+        }
+        exit: Transition {
+            NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 85; easing.type: Easing.InQuad }
+        }
 
         background: Rectangle {
             color: "#050608"
@@ -1833,6 +2014,15 @@ Rectangle {
         modal: true
         focus: true
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        enter: Transition {
+            ParallelAnimation {
+                NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 135; easing.type: Easing.OutCubic }
+                NumberAnimation { property: "scale"; from: 0.96; to: 1.0; duration: 150; easing.type: Easing.OutCubic }
+            }
+        }
+        exit: Transition {
+            NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 90; easing.type: Easing.InQuad }
+        }
 
         Overlay.modal: Rectangle { color: "#C8050608" }
         background: Rectangle {

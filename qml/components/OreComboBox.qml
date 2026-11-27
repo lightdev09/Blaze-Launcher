@@ -92,6 +92,8 @@ ComboBox {
             color: control.isOpen ? "#1D212E" : (control.isHovered ? "#181C27" : "#13161F")
             border.width: 1
             border.color: control.isOpen ? "#FF8A24" : (control.isHovered ? "#3D455C" : "#292E3E")
+            Behavior on color { ColorAnimation { duration: 110 } }
+            Behavior on border.color { ColorAnimation { duration: 110 } }
 
             // Subtle dark recessed bottom shadow inside dropdown box
             Rectangle {
@@ -157,6 +159,16 @@ ComboBox {
         width: Math.max(control.width, 200)
         implicitHeight: Math.min(280, contentItem.implicitHeight + 8)
         padding: 4
+
+        enter: Transition {
+            ParallelAnimation {
+                NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 120; easing.type: Easing.OutCubic }
+                NumberAnimation { property: "y"; from: control.height - 4; to: control.height + 2; duration: 130; easing.type: Easing.OutCubic }
+            }
+        }
+        exit: Transition {
+            NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 85; easing.type: Easing.InQuad }
+        }
 
         contentItem: ListView {
             clip: true

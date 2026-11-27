@@ -51,19 +51,22 @@ ApplicationWindow {
         Layout.preferredHeight: 44
         Layout.alignment: Qt.AlignHCenter
 
-        // Active Molten Blaze bar on left rail edge
+        // Active Molten Blaze bar on left rail edge (smoothly expands on select)
         Rectangle {
-            visible: rbtn.selected
             x: -11
             anchors.verticalCenter: parent.verticalCenter
             width: 3
-            height: 26
+            height: rbtn.selected ? 26 : 0
+            opacity: rbtn.selected ? 1.0 : 0.0
             color: "#FF8A24"
+            Behavior on height { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+            Behavior on opacity { NumberAnimation { duration: 130 } }
         }
 
         Rectangle {
             anchors.fill: parent
             color: (rbtn.selected || rMouse.containsMouse) ? "#050608" : "transparent"
+            Behavior on color { ColorAnimation { duration: 110 } }
 
             Rectangle {
                 id: navFace
@@ -74,6 +77,8 @@ ApplicationWindow {
                        : (rMouse.containsMouse ? "#1B202C" : "transparent")
                 border.width: (rbtn.selected || rMouse.containsMouse) ? 1 : 0
                 border.color: rbtn.selected ? "#FF8A24" : "#343C50"
+                Behavior on color { ColorAnimation { duration: 110 } }
+                Behavior on border.color { ColorAnimation { duration: 110 } }
 
                 Canvas {
                     anchors.centerIn: parent
@@ -574,12 +579,14 @@ ApplicationWindow {
 
                             // Left active indicator bar for selected instance
                             Rectangle {
-                                visible: railDel.isSel
                                 x: 0
                                 anchors.verticalCenter: parent.verticalCenter
                                 width: 3
-                                height: 24
+                                height: railDel.isSel ? 24 : 0
+                                opacity: railDel.isSel ? 1.0 : 0.0
                                 color: "#FF8A24"
+                                Behavior on height { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+                                Behavior on opacity { NumberAnimation { duration: 130 } }
                             }
 
                             Rectangle {
@@ -598,6 +605,8 @@ ApplicationWindow {
                                     border.color: railDel.isRun
                                                   ? "#2AE86E"
                                                   : (railDel.isSel ? "#FF8A24" : (instRailMouse.containsMouse ? "#3B4359" : "#292F40"))
+                                    Behavior on color { ColorAnimation { duration: 110 } }
+                                    Behavior on border.color { ColorAnimation { duration: 110 } }
 
                                     Image {
                                         anchors.centerIn: parent
@@ -791,6 +800,9 @@ ApplicationWindow {
                     Connections {
                         target: win
                         function onActiveTabChanged() {
+                            stageFade.restart()
+                        }
+                        function onBrowsingInstanceContentChanged() {
                             stageFade.restart()
                         }
                     }

@@ -106,6 +106,15 @@ Start-Process -FilePath ".\build\BlazeLauncher.exe" -ArgumentList @("--capture-u
   - Clicking `+ Browse Hub` / `+ Add Content` inside an instance now opens a dedicated instance-scoped browser (staying inside the `Home` instance context with a `[ <- ]` Back button, instance logo & version/loader pill, and **ONLY `Mods`, `Resource Packs`, `Shaders` — no `Modpacks` tab**).
   - Global Discover Hub (`ModsBrowserView.qml`) keeps `Modpacks`, `TARGET INSTANCE`, and `Import .mrpack` while also displaying live **`✓ Installed`** / **`Update`** states for the selected target instance.
 
+### [DONE] Phase L — Installed Mod Icons, Zero-Flicker Toggle Switch Beside Remove & UI Micro-Animations
+- **Installed Mod/Pack/Shader Icons & Clean Titles (`src/mods/mod_platform.*`, `src/ui/blaze_backend.*`, `qml/components/HomeView.qml`):**
+  - Extended `blaze-content.json` with `icon_url` and batch-fetches Modrinth project metadata (`GET /v2/projects?ids=[...]`) during content sync so every installed mod, resource pack, and shader (including pre-existing JARs identified by SHA-1) renders its official icon via `image://modicon/` on the left of each row alongside its clean project title and filename.
+- **Zero-Flicker In-Place Toggle Switch Beside `Remove` (`qml/components/HomeView.qml`):**
+  - Replaced `Repeater` raw JS-array binding (which destroyed/recreated every sibling delegate on toggle) with an in-place `ListModel` sync keyed by `displayName` + `animateReady` completion guard.
+  - Moved the beveled toggle switch beside `Remove` on the right with smooth `180ms OutCubic` thumb slide, `160ms` track color transition, and `160ms` row dimming — zero flicker on any sibling switch.
+- **UI Micro-Animations & Transitions (`TactileButton.qml`, `OreComboBox.qml`, `Main.qml`, `HomeView.qml`, `InstanceDetailModal.qml`, `ImageCropModal.qml`, `AuthModal.qml`, `NewInstanceModal.qml`):**
+  - Added tactile `70ms` button press easing, smooth hover color transitions, animated rail/dock active indicator bars, crisp scale+fade modal/popup transitions, and subtle section fade-slides.
+
 ---
 
 ## Source Tree Map (For Future Agents)

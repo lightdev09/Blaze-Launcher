@@ -379,7 +379,7 @@ QVariantList BuildContentVariantList(const std::filesystem::path& game_dir,
         m["sizeLabel"] = sz;
 
         bool has_upd = false;
-        QString plat_q, pid_q, slug_q, title_q, cur_ver_q, lat_ver_q;
+        QString plat_q, pid_q, slug_q, title_q, icon_url_q, icon_key_q, cur_ver_q, lat_ver_q;
         const std::string low_disp = ToLowerAscii(it.display_name);
         for (const auto& tm : tracked) {
             if (tm.category == category && ToLowerAscii(tm.file_name) == low_disp) {
@@ -387,7 +387,13 @@ QVariantList BuildContentVariantList(const std::filesystem::path& game_dir,
                 plat_q = QString::fromStdString(tm.platform);
                 pid_q = QString::fromStdString(tm.project_id);
                 slug_q = QString::fromStdString(tm.slug);
-                title_q = QString::fromStdString(tm.title.empty() ? it.display_name : tm.title);
+                title_q = QString::fromStdString(tm.title);
+                icon_url_q = QString::fromStdString(tm.icon_url);
+                if (!tm.icon_url.empty()) {
+                    icon_key_q = QString::fromUtf8(
+                        QByteArray::fromStdString(tm.icon_url).toBase64(
+                            QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals));
+                }
                 cur_ver_q = QString::fromStdString(tm.version_number);
                 lat_ver_q = QString::fromStdString(tm.latest_version_number);
                 break;
@@ -398,6 +404,8 @@ QVariantList BuildContentVariantList(const std::filesystem::path& game_dir,
         m["projectId"] = pid_q;
         m["slug"] = slug_q;
         m["projectTitle"] = title_q;
+        m["iconUrl"] = icon_url_q;
+        m["iconKey"] = icon_key_q;
         m["installedVersion"] = cur_ver_q;
         m["latestVersion"] = lat_ver_q;
         out.append(m);
@@ -2228,7 +2236,8 @@ void BlazeBackend::installOrUpdateProject(const QString& platform,
                                           const QString& projectType,
                                           const QString& title,
                                           const QString& slug,
-                                          const QString& oldFileName) {
+                                          const QString& oldFileName,
+                                          const QString& iconUrl) {
     if (mods_busy_) return;
     const auto* sel = instances_.SelectedInstance();
     if (!sel) {
@@ -2244,14 +2253,14 @@ void BlazeBackend::installOrUpdateProject(const QString& platform,
     const std::string pt = projectType.toStdString();
     const std::string cat = mods::ModPlatform::CategoryForProjectType(pt);
     const std::string slug_str = slug.toStdString();
+    std::string icon_url_str = iconUrl.trimmed().toStdString();
 
     std::string replace_file = oldFileName.toStdString();
-    if (replace_file.empty()) {
-        for (const auto& tm : tracked_content_) {
-            if (tm.category == cat && tm.platform == plat && tm.project_id == pid) {
-                replace_file = tm.file_name;
-                break;
-            }
+    for (const auto& tm : tracked_content_) {
+        if (tm.category == cat && tm.platform == plat && tm.project_id == pid) {
+            if (replace_file.empty()) replace_file = tm.file_name;
+            if (icon_url_str.empty() && !tm.icon_url.empty()) icon_url_str = tm.icon_url;
+            break;
         }
     }
     const bool is_update = !replace_file.empty();
@@ -2273,7 +2282,7 @@ void BlazeBackend::installOrUpdateProject(const QString& platform,
     std::string cf_key = instances_.Config().cf_api_key;
     std::string item_title = title.toStdString();
 
-    mods_thread_ = std::thread([this, inst_id, plat, pid, pt, cat, slug_str, replace_file, is_update,
+    mods_thread_ = std::thread([this, inst_id, plat, pid, pt, cat, slug_str, icon_url_str, replace_file, is_update,
                                 inst_name, ver, ldr, game_dir, cf_key, item_title]() {
         std::string installed_file;
         std::string err;
@@ -2283,6 +2292,7 @@ void BlazeBackend::installOrUpdateProject(const QString& platform,
         if (ok) {
             meta.slug = slug_str;
             meta.title = item_title;
+            meta.icon_url = icon_url_str;
         }
 
         QMetaObject::invokeMethod(this, [this, ok, inst_id, game_dir, cat, plat, pid, replace_file,

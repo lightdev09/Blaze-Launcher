@@ -557,6 +557,7 @@ std::vector<InstalledContentMeta> ModPlatform::LoadContentManifest(const std::fi
             m.project_id = it.value("project_id", "");
             m.slug = it.value("slug", "");
             m.title = it.value("title", "");
+            m.icon_url = it.value("icon_url", "");
             m.version_id = it.value("version_id", "");
             m.version_number = it.value("version_number", "");
             m.file_name = StripDisabledSuffix(it.value("file_name", ""));
@@ -586,6 +587,7 @@ void ModPlatform::SaveContentManifest(const std::filesystem::path& instance_game
             {"project_id", m.project_id},
             {"slug", m.slug},
             {"title", m.title},
+            {"icon_url", m.icon_url},
             {"version_id", m.version_id},
             {"version_number", m.version_number},
             {"file_name", StripDisabledSuffix(m.file_name)},
@@ -684,6 +686,46 @@ void ModPlatform::SyncAndCheckInstalledContent(const std::filesystem::path& inst
                         m.version_number = ver_obj.value("version_number", "");
                         if (ver_obj.contains("loaders") && ver_obj["loaders"].is_array() && !ver_obj["loaders"].empty()) {
                             m.installed_loader = Lower(ver_obj["loaders"][0].get<std::string>());
+                        }
+                    }
+                }
+            } catch (...) {
+            }
+        }
+    }
+
+    // 3b. Batch fetch Modrinth project metadata (title, slug, icon_url) for any identified Modrinth item missing icon/title
+    json missing_proj_ids = json::array();
+    std::set<std::string> seen_pids;
+    for (const auto& m : manifest_entries) {
+        if (m.platform == "modrinth" && !m.project_id.empty() &&
+            (m.icon_url.empty() || m.title.empty() || m.slug.empty())) {
+            if (seen_pids.insert(m.project_id).second) {
+                missing_proj_ids.push_back(m.project_id);
+            }
+        }
+    }
+    if (!missing_proj_ids.empty()) {
+        std::string purl = "https://api.modrinth.com/v2/projects?ids=" + http::Client::UrlEncode(missing_proj_ids.dump());
+        auto presp = http::Client::Get(purl);
+        if (presp.Ok()) {
+            try {
+                auto arr = json::parse(presp.body);
+                if (arr.is_array()) {
+                    std::map<std::string, json> by_id;
+                    for (const auto& p : arr) {
+                        std::string pid = p.value("id", "");
+                        if (!pid.empty()) by_id[pid] = p;
+                    }
+                    for (auto& m : manifest_entries) {
+                        if (m.platform != "modrinth" || m.project_id.empty()) continue;
+                        auto it = by_id.find(m.project_id);
+                        if (it == by_id.end()) continue;
+                        const auto& p = it->second;
+                        if (m.title.empty()) m.title = p.value("title", "");
+                        if (m.slug.empty()) m.slug = p.value("slug", "");
+                        if (m.icon_url.empty() && p.contains("icon_url") && p["icon_url"].is_string()) {
+                            m.icon_url = p["icon_url"].get<std::string>();
                         }
                     }
                 }
