@@ -19,6 +19,7 @@
 #ifdef _WIN32
 #include <windows.h>
 #include <objbase.h>
+#include <shellapi.h>
 #include <wincodec.h>
 #endif
 
@@ -2669,6 +2670,33 @@ bool IsEditableTextExtension(const std::string& ext_raw) {
     return false;
 }
 
+QString ClassifyFileKind(bool is_dir, bool is_editable, const std::string& ext_raw) {
+    if (is_dir) return QStringLiteral("dir");
+    std::string ext = ext_raw;
+    for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (ext == ".jar" || ext == ".zip" || ext == ".gz" || ext == ".mrpack" || ext == ".rar" || ext == ".7z" || ext == ".tar") {
+        return QStringLiteral("archive");
+    }
+    if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".webp" || ext == ".gif" || ext == ".bmp" || ext == ".ico") {
+        return QStringLiteral("image");
+    }
+    if (is_editable || ext == ".log" || ext == ".md" || ext == ".xml" || ext == ".csv") {
+        return QStringLiteral("text");
+    }
+    return QStringLiteral("file");
+}
+
+bool IsSubpathOrEqual(const std::filesystem::path& candidate, const std::filesystem::path& ancestor) {
+    std::error_code ec;
+    auto c = std::filesystem::weakly_canonical(candidate, ec).wstring();
+    auto a = std::filesystem::weakly_canonical(ancestor, ec).wstring();
+    if (c.size() < a.size()) return false;
+    for (size_t i = 0; i < a.size(); ++i) {
+        if (towlower(c[i]) != towlower(a[i])) return false;
+    }
+    return c.size() == a.size() || c[a.size()] == L'\\' || c[a.size()] == L'/';
+}
+
 QString FormatFileModifiedTime(const std::filesystem::file_time_type& ftime) {
     try {
         auto sctp = std::chrono::time_point_cast<std::chrono::system_clock::duration>(
@@ -2712,6 +2740,7 @@ QVariantList BlazeBackend::instanceFiles() const {
         std::string rel;
         uint64_t bytes = 0;
         bool editable = false;
+        QString file_kind;
         QString modified;
     };
     std::vector<Row> rows;
@@ -2729,6 +2758,7 @@ QVariantList BlazeBackend::instanceFiles() const {
             r.bytes = entry.file_size(ec);
             r.editable = (r.bytes <= 262144) && IsEditableTextExtension(entry.path().extension().string());
         }
+        r.file_kind = ClassifyFileKind(r.is_dir, r.editable, entry.path().extension().string());
         auto wt = entry.last_write_time(ec);
         if (!ec) r.modified = FormatFileModifiedTime(wt);
         rows.push_back(std::move(r));
@@ -2745,6 +2775,7 @@ QVariantList BlazeBackend::instanceFiles() const {
         m["relPath"] = QString::fromStdString(r.rel);
         m["isDir"] = r.is_dir;
         m["isEditable"] = r.editable;
+        m["fileKind"] = r.file_kind;
         if (r.is_dir) {
             m["sizeLabel"] = QStringLiteral("FOLDER");
         } else if (r.bytes >= 1048576) {
@@ -2832,6 +2863,126 @@ void BlazeBackend::deleteInstancePath(const QString& name) {
     emit contentChanged();
 }
 
+bool BlazeBackend::moveInstancePath(const QString& srcRelPath, const QString& destDirRelPath) {
+    const auto* inst = instances_.SelectedInstance();
+    if (!inst || srcRelPath.trimmed().isEmpty()) return false;
+
+    const auto game_dir = instances_.InstanceGameDir(*inst);
+    std::filesystem::path src_path, dest_dir;
+    if (!ResolveSafeInstancePath(game_dir, srcRelPath, src_path) ||
+        !ResolveSafeInstancePath(game_dir, destDirRelPath, dest_dir)) {
+        error_banner_ = QStringLiteral("Invalid source or destination path.");
+        emit stateChanged();
+        return false;
+    }
+
+    std::error_code ec;
+    if (!std::filesystem::exists(src_path, ec) || !std::filesystem::is_directory(dest_dir, ec)) {
+        error_banner_ = QStringLiteral("Source item or destination folder no longer exists.");
+        emit stateChanged();
+        return false;
+    }
+    if (std::filesystem::is_directory(src_path, ec) && IsSubpathOrEqual(dest_dir, src_path)) {
+        error_banner_ = QStringLiteral("Cannot move a folder into itself.");
+        emit stateChanged();
+        return false;
+    }
+
+    auto dst_path = dest_dir / src_path.filename();
+    if (std::filesystem::exists(dst_path, ec)) {
+        if (std::filesystem::equivalent(src_path, dst_path, ec)) {
+            notice_banner_ = QStringLiteral("Item is already in this folder.");
+            emit stateChanged();
+            return true;
+        }
+        error_banner_ = QString::fromStdString("An item named '" + src_path.filename().string() + "' already exists here.");
+        emit stateChanged();
+        return false;
+    }
+
+    std::filesystem::rename(src_path, dst_path, ec);
+    if (ec) {
+        ec.clear();
+        if (std::filesystem::is_directory(src_path, ec)) {
+            std::filesystem::copy(src_path, dst_path, std::filesystem::copy_options::recursive, ec);
+        } else {
+            std::filesystem::copy_file(src_path, dst_path, ec);
+        }
+        if (!ec) std::filesystem::remove_all(src_path, ec);
+    }
+    if (ec) {
+        error_banner_ = QString::fromStdString("Move failed: " + ec.message());
+        emit stateChanged();
+        return false;
+    }
+
+    notice_banner_ = QString::fromStdString("Moved '" + src_path.filename().string() + "'.");
+    emit filesChanged();
+    emit contentChanged();
+    emit stateChanged();
+    return true;
+}
+
+bool BlazeBackend::copyInstancePath(const QString& srcRelPath, const QString& destDirRelPath) {
+    const auto* inst = instances_.SelectedInstance();
+    if (!inst || srcRelPath.trimmed().isEmpty()) return false;
+
+    const auto game_dir = instances_.InstanceGameDir(*inst);
+    std::filesystem::path src_path, dest_dir;
+    if (!ResolveSafeInstancePath(game_dir, srcRelPath, src_path) ||
+        !ResolveSafeInstancePath(game_dir, destDirRelPath, dest_dir)) {
+        error_banner_ = QStringLiteral("Invalid source or destination path.");
+        emit stateChanged();
+        return false;
+    }
+
+    std::error_code ec;
+    if (!std::filesystem::exists(src_path, ec) || !std::filesystem::is_directory(dest_dir, ec)) {
+        error_banner_ = QStringLiteral("Source item or destination folder no longer exists.");
+        emit stateChanged();
+        return false;
+    }
+    const bool is_dir = std::filesystem::is_directory(src_path, ec);
+    if (is_dir && IsSubpathOrEqual(dest_dir, src_path)) {
+        error_banner_ = QStringLiteral("Cannot copy a folder into itself.");
+        emit stateChanged();
+        return false;
+    }
+
+    auto dst_path = dest_dir / src_path.filename();
+    if (std::filesystem::exists(dst_path, ec)) {
+        const std::string stem = is_dir ? src_path.filename().string() : src_path.stem().string();
+        const std::string ext = is_dir ? std::string() : src_path.extension().string();
+        for (int idx = 1; idx < 1000; ++idx) {
+            std::string candidate_name = (idx == 1)
+                ? (stem + " - Copy" + ext)
+                : (stem + " - Copy (" + std::to_string(idx) + ")" + ext);
+            auto cand = dest_dir / paths::Utf8ToWide(candidate_name);
+            if (!std::filesystem::exists(cand, ec)) {
+                dst_path = cand;
+                break;
+            }
+        }
+    }
+
+    if (is_dir) {
+        std::filesystem::copy(src_path, dst_path, std::filesystem::copy_options::recursive, ec);
+    } else {
+        std::filesystem::copy_file(src_path, dst_path, ec);
+    }
+    if (ec) {
+        error_banner_ = QString::fromStdString("Copy failed: " + ec.message());
+        emit stateChanged();
+        return false;
+    }
+
+    notice_banner_ = QString::fromStdString("Copied as '" + dst_path.filename().string() + "'.");
+    emit filesChanged();
+    emit contentChanged();
+    emit stateChanged();
+    return true;
+}
+
 void BlazeBackend::importFileToCurrentDir(const QString& fileUrlOrPath) {
     const auto* inst = instances_.SelectedInstance();
     if (!inst || fileUrlOrPath.trimmed().isEmpty()) return;
@@ -2865,7 +3016,16 @@ void BlazeBackend::revealInstancePath(const QString& name) {
     }
     auto target = cur_dir / paths::Utf8ToWide(name.toStdString());
     std::error_code ec;
+    if (!std::filesystem::exists(target, ec)) {
+        proc::OpenFolderInExplorer(cur_dir);
+        return;
+    }
+#ifdef _WIN32
+    std::wstring arg = L"/select,\"" + target.wstring() + L"\"";
+    ShellExecuteW(nullptr, L"open", L"explorer.exe", arg.c_str(), nullptr, SW_SHOWNORMAL);
+#else
     proc::OpenFolderInExplorer(std::filesystem::is_directory(target, ec) ? target : cur_dir);
+#endif
 }
 
 QVariantMap BlazeBackend::readInstanceTextFile(const QString& relativePath) {

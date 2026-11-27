@@ -232,6 +232,8 @@ public:
     Q_INVOKABLE void createInstanceFolder(const QString& folderName);
     Q_INVOKABLE void renameInstancePath(const QString& oldName, const QString& newName);
     Q_INVOKABLE void deleteInstancePath(const QString& name);
+    Q_INVOKABLE bool moveInstancePath(const QString& srcRelPath, const QString& destDirRelPath);
+    Q_INVOKABLE bool copyInstancePath(const QString& srcRelPath, const QString& destDirRelPath);
     Q_INVOKABLE void importFileToCurrentDir(const QString& fileUrlOrPath);
     Q_INVOKABLE void revealInstancePath(const QString& name);
     Q_INVOKABLE QVariantMap readInstanceTextFile(const QString& relativePath);

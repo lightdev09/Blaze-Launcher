@@ -17,8 +17,42 @@ Rectangle {
     property string activeSubTab: "mods"
     property string editingFileRelPath: ""
     property bool creatingFolderInline: false
+    property string filesSearchQuery: ""
+    property string fileClipMode: ""
+    property string fileClipRelPath: ""
+    property string fileClipName: ""
+    property string menuTargetName: ""
+    property string menuTargetRelPath: ""
+    property bool menuTargetIsDir: false
+    property bool menuConfirmingDelete: false
+    property string renamingOldName: ""
     property string logSearchQuery: ""
     property bool confirmingHeroDelete: false
+
+    function openFileItemMenu(anchorBtn, itemData) {
+        menuTargetName = itemData.name || ""
+        menuTargetRelPath = itemData.relPath || ""
+        menuTargetIsDir = Boolean(itemData.isDir)
+        menuConfirmingDelete = false
+        var ov = Overlay.overlay
+        if (ov && anchorBtn) {
+            var pt = anchorBtn.mapToItem(ov, anchorBtn.width - fileItemMenu.width, anchorBtn.height + 4)
+            fileItemMenu.x = Math.max(8, Math.min(ov.width - fileItemMenu.width - 8, pt.x))
+            var estH = 204
+            fileItemMenu.y = (pt.y + estH > ov.height - 8)
+                ? Math.max(8, pt.y - anchorBtn.height - estH - 8)
+                : Math.max(8, pt.y)
+        }
+        fileItemMenu.open()
+    }
+
+    function openRenamePopup(oldName) {
+        renamingOldName = oldName
+        renameInputField.text = oldName
+        renameFilePopup.open()
+        renameInputField.forceActiveFocus()
+        renameInputField.selectAll()
+    }
 
     onVisibleChanged: {
         if (visible) {
@@ -889,43 +923,72 @@ Rectangle {
             }
 
             // =================================================================
-            // SUB-TAB 4: BUILT-IN INSTANCE FILE MANAGER (.minecraft)
+            // SUB-TAB 4: MODRINTH-STYLE INSTANCE FILE MANAGER (.minecraft)
             // =================================================================
             ColumnLayout {
                 visible: homeRoot.activeSubTab === "files"
                 Layout.fillWidth: true
                 spacing: 10
 
-                // File Manager Toolbar / Breadcrumb
+                // Row 1 (Browsing): [ Up Arrow ]  [ Search directory... ]  [ ... ]
+                // Row 1 (Editing):  [ Back Arrow ] [ File path ] [ Save File ]
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 8
 
                     TactileButton {
                         visible: homeRoot.editingFileRelPath.length === 0
-                        text: "Up"
+                        text: ""
+                        iconKind: "arrow_up"
                         variant: "ghost"
-                        fontSize: 11
                         enabledButton: blaze.currentFilesSubpath.length > 0
-                        implicitHeight: 36
-                        onClicked: blaze.navigateFilesUp()
+                        implicitWidth: 38
+                        implicitHeight: 38
+                        ToolTip.visible: isHovered
+                        ToolTip.delay: 250
+                        ToolTip.text: "Up one folder"
+                        onClicked: {
+                            filesSearchInput.text = ""
+                            blaze.navigateFilesUp()
+                        }
                     }
 
                     TactileButton {
                         visible: homeRoot.editingFileRelPath.length > 0
-                        text: "Back to Files"
+                        text: ""
+                        iconKind: "arrow_left"
                         variant: "ghost"
-                        fontSize: 11
-                        implicitHeight: 36
+                        implicitWidth: 38
+                        implicitHeight: 38
+                        ToolTip.visible: isHovered
+                        ToolTip.delay: 250
+                        ToolTip.text: "Back to files"
                         onClicked: homeRoot.editingFileRelPath = ""
                     }
 
-                    // Current Path Breadcrumb Box
-                    Rectangle {
+                    // Search Bar for files & folders in current directory
+                    TextField {
+                        id: filesSearchInput
+                        visible: homeRoot.editingFileRelPath.length === 0
                         Layout.fillWidth: true
-                        implicitHeight: 36
-                        color: "#050608"
+                        implicitHeight: 38
+                        placeholderText: "Search files and folders in this directory..."
+                        placeholderTextColor: "#666D80"
+                        color: "#F4F5F8"
+                        font.family: blaze.monoFontFamily
+                        font.pixelSize: 12
+                        leftPadding: 14
+                        rightPadding: 12
+                        onTextChanged: homeRoot.filesSearchQuery = text
+                        background: OreFieldBg { focused: filesSearchInput.activeFocus }
+                    }
 
+                    // Editing File Header Path Box
+                    Rectangle {
+                        visible: homeRoot.editingFileRelPath.length > 0
+                        Layout.fillWidth: true
+                        implicitHeight: 38
+                        color: "#050608"
                         Rectangle {
                             anchors.fill: parent
                             anchors.margins: 2
@@ -933,16 +996,13 @@ Rectangle {
                             border.color: "#282E3E"
                             border.width: 1
                         }
-
                         Text {
                             anchors.verticalCenter: parent.verticalCenter
                             anchors.left: parent.left
                             anchors.right: parent.right
                             anchors.leftMargin: 12
                             anchors.rightMargin: 12
-                            text: homeRoot.editingFileRelPath.length > 0
-                                  ? (".minecraft / " + homeRoot.editingFileRelPath)
-                                  : (".minecraft" + (blaze.currentFilesSubpath.length > 0 ? (" / " + blaze.currentFilesSubpath) : ""))
+                            text: ".minecraft / " + homeRoot.editingFileRelPath
                             color: "#DCE2F0"
                             font.family: blaze.monoFontFamily
                             font.pixelSize: 12
@@ -955,40 +1015,248 @@ Rectangle {
                         text: "Save File"
                         variant: "primary"
                         fontSize: 11
-                        implicitHeight: 36
+                        implicitHeight: 38
                         onClicked: blaze.saveInstanceTextFile(homeRoot.editingFileRelPath, inlineFileEditor.text)
                     }
 
-                    TactileButton {
+                    // Collapsed Toolbar Three-Dot Button (New Folder / Import File / Open in Explorer / Refresh)
+                    Item {
                         visible: homeRoot.editingFileRelPath.length === 0
-                        text: "New Folder"
-                        iconKind: "plus"
-                        variant: "ghost"
-                        fontSize: 10
-                        implicitHeight: 36
-                        onClicked: {
-                            newFolderNameEdit.text = ""
-                            homeRoot.creatingFolderInline = !homeRoot.creatingFolderInline
+                        implicitWidth: 38
+                        implicitHeight: 38
+
+                        TactileButton {
+                            id: filesToolbarDotsBtn
+                            anchors.fill: parent
+                            text: ""
+                            iconKind: "dots"
+                            variant: "ghost"
+                            implicitHeight: 38
+                            ToolTip.visible: isHovered
+                            ToolTip.delay: 250
+                            ToolTip.text: "Folder actions"
+                            onClicked: filesToolbarMenu.open()
+                        }
+
+                        Popup {
+                            id: filesToolbarMenu
+                            x: filesToolbarDotsBtn.width - width
+                            y: filesToolbarDotsBtn.height + 4
+                            width: 226
+                            padding: 6
+                            closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+
+                            background: Rectangle {
+                                color: "#050608"
+                                Rectangle {
+                                    anchors.fill: parent
+                                    anchors.margins: 2
+                                    color: "#141720"
+                                    border.color: "#343B50"
+                                    border.width: 1
+                                }
+                            }
+
+                            contentItem: ColumnLayout {
+                                spacing: 2
+
+                                MenuRowItem {
+                                    label: "+ New Folder"
+                                    onTriggered: {
+                                        filesToolbarMenu.close()
+                                        newFolderNameEdit.text = ""
+                                        homeRoot.creatingFolderInline = true
+                                        newFolderNameEdit.forceActiveFocus()
+                                    }
+                                }
+                                MenuRowItem {
+                                    label: "Import File..."
+                                    onTriggered: {
+                                        filesToolbarMenu.close()
+                                        fileManagerImportDlg.open()
+                                    }
+                                }
+                                MenuRowItem {
+                                    label: "Open in File Explorer"
+                                    onTriggered: {
+                                        filesToolbarMenu.close()
+                                        blaze.revealInstancePath("")
+                                    }
+                                }
+                                MenuRowItem {
+                                    label: "Refresh Directory"
+                                    onTriggered: {
+                                        filesToolbarMenu.close()
+                                        blaze.refreshInstanceFiles()
+                                    }
+                                }
+                                Rectangle {
+                                    visible: homeRoot.fileClipMode.length > 0
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: 1
+                                    color: "#262B3A"
+                                    Layout.topMargin: 2
+                                    Layout.bottomMargin: 2
+                                }
+                                MenuRowItem {
+                                    visible: homeRoot.fileClipMode.length > 0
+                                    label: (homeRoot.fileClipMode === "move" ? "Move Here: " : "Paste Here: ") + homeRoot.fileClipName
+                                    onTriggered: {
+                                        filesToolbarMenu.close()
+                                        var ok = (homeRoot.fileClipMode === "move")
+                                            ? blaze.moveInstancePath(homeRoot.fileClipRelPath, blaze.currentFilesSubpath)
+                                            : blaze.copyInstancePath(homeRoot.fileClipRelPath, blaze.currentFilesSubpath)
+                                        if (ok) {
+                                            homeRoot.fileClipMode = ""
+                                            homeRoot.fileClipRelPath = ""
+                                            homeRoot.fileClipName = ""
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
+                }
 
-                    TactileButton {
-                        visible: homeRoot.editingFileRelPath.length === 0
-                        text: "Import File"
-                        variant: "ghost"
-                        fontSize: 10
-                        implicitHeight: 36
-                        onClicked: fileManagerImportDlg.open()
+                // Row 2: Clickable Breadcrumb Path Bar BELOW Search Bar + Active Move/Copy Paste Controls
+                Rectangle {
+                    visible: homeRoot.editingFileRelPath.length === 0
+                    Layout.fillWidth: true
+                    implicitHeight: 36
+                    color: "#050608"
+
+                    Rectangle {
+                        anchors.fill: parent
+                        anchors.margins: 2
+                        color: "#11141C"
+                        border.color: "#242938"
+                        border.width: 1
                     }
 
-                    TactileButton {
-                        visible: homeRoot.editingFileRelPath.length === 0
-                        text: "Explorer"
-                        iconKind: "folder"
-                        variant: "ghost"
-                        fontSize: 10
-                        implicitHeight: 36
-                        onClicked: blaze.revealInstancePath("")
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 12
+                        anchors.rightMargin: 8
+                        spacing: 6
+
+                        // Clickable ".minecraft" Root Segment
+                        Text {
+                            text: ".minecraft"
+                            color: blaze.currentFilesSubpath.length === 0 ? "#F0F2F7" : (rootSegHover.containsMouse ? "#FFB36B" : "#969EB2")
+                            font.family: blaze.monoFontFamily
+                            font.pixelSize: 12
+                            font.weight: blaze.currentFilesSubpath.length === 0 ? Font.Bold : Font.Medium
+                            MouseArea {
+                                id: rootSegHover
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: blaze.currentFilesSubpath.length > 0 ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                onClicked: {
+                                    if (blaze.currentFilesSubpath.length > 0) {
+                                        filesSearchInput.text = ""
+                                        blaze.navigateFiles("")
+                                    }
+                                }
+                            }
+                        }
+
+                        // Clickable Subpath Segments
+                        Repeater {
+                            model: blaze.currentFilesSubpath.length > 0 ? blaze.currentFilesSubpath.split("/") : []
+                            delegate: RowLayout {
+                                spacing: 6
+                                readonly property int segIdx: index
+                                readonly property var segParts: blaze.currentFilesSubpath.split("/")
+                                readonly property bool isLastSeg: segIdx === (segParts.length - 1)
+
+                                Text {
+                                    text: "/"
+                                    color: "#525A70"
+                                    font.family: blaze.monoFontFamily
+                                    font.pixelSize: 12
+                                }
+
+                                Text {
+                                    text: modelData
+                                    color: isLastSeg ? "#FFD0A3" : (segHover.containsMouse ? "#FFB36B" : "#969EB2")
+                                    font.family: blaze.monoFontFamily
+                                    font.pixelSize: 12
+                                    font.weight: isLastSeg ? Font.Bold : Font.Medium
+                                    MouseArea {
+                                        id: segHover
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: !isLastSeg ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                        onClicked: {
+                                            if (!isLastSeg) {
+                                                filesSearchInput.text = ""
+                                                blaze.navigateFiles(segParts.slice(0, segIdx + 1).join("/"))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Item { Layout.fillWidth: true }
+
+                        // Active Move / Copy Action Bar
+                        RowLayout {
+                            visible: homeRoot.fileClipMode.length > 0
+                            spacing: 6
+
+                            Text {
+                                text: (homeRoot.fileClipMode === "move" ? "Moving: " : "Copying: ") + homeRoot.fileClipName
+                                color: "#FFB36B"
+                                font.family: blaze.monoFontFamily
+                                font.pixelSize: 11
+                                elide: Text.ElideMiddle
+                                Layout.maximumWidth: 220
+                            }
+
+                            TactileButton {
+                                text: homeRoot.fileClipMode === "move" ? "Move Here" : "Paste Here"
+                                variant: "primary"
+                                fontSize: 10
+                                implicitHeight: 26
+                                onClicked: {
+                                    var ok = (homeRoot.fileClipMode === "move")
+                                        ? blaze.moveInstancePath(homeRoot.fileClipRelPath, blaze.currentFilesSubpath)
+                                        : blaze.copyInstancePath(homeRoot.fileClipRelPath, blaze.currentFilesSubpath)
+                                    if (ok) {
+                                        homeRoot.fileClipMode = ""
+                                        homeRoot.fileClipRelPath = ""
+                                        homeRoot.fileClipName = ""
+                                    }
+                                }
+                            }
+
+                            TactileButton {
+                                text: ""
+                                iconKind: "close"
+                                variant: "ghost"
+                                implicitWidth: 26
+                                implicitHeight: 26
+                                ToolTip.visible: isHovered
+                                ToolTip.delay: 250
+                                ToolTip.text: "Cancel"
+                                onClicked: {
+                                    homeRoot.fileClipMode = ""
+                                    homeRoot.fileClipRelPath = ""
+                                    homeRoot.fileClipName = ""
+                                }
+                            }
+                        }
+
+                        // Subtle item count when idle
+                        Text {
+                            visible: homeRoot.fileClipMode.length === 0
+                            text: blaze.instanceFiles.length + (blaze.instanceFiles.length === 1 ? " item" : " items")
+                            color: "#6B7388"
+                            font.family: blaze.monoFontFamily
+                            font.pixelSize: 11
+                            rightPadding: 4
+                        }
                     }
                 }
 
@@ -1029,6 +1297,18 @@ Rectangle {
                             }
                         }
                     }
+
+                    TactileButton {
+                        text: ""
+                        iconKind: "close"
+                        variant: "ghost"
+                        implicitWidth: 36
+                        implicitHeight: 36
+                        ToolTip.visible: isHovered
+                        ToolTip.delay: 250
+                        ToolTip.text: "Cancel"
+                        onClicked: homeRoot.creatingFolderInline = false
+                    }
                 }
 
                 // Inline Text/Config File Editor View
@@ -1063,12 +1343,23 @@ Rectangle {
                     }
                 }
 
-                // Directory & File Listing Table
+                // Directory & File Listing Table (Modrinth-Style Icons, Taller Rows, Three-Dot Action Menu)
                 Rectangle {
                     visible: homeRoot.editingFileRelPath.length === 0
                     Layout.fillWidth: true
-                    implicitHeight: Math.max(240, filesCol.implicitHeight + 24)
+                    implicitHeight: Math.max(256, filesCol.implicitHeight + 24)
                     color: "#050608"
+
+                    readonly property var filteredFiles: {
+                        var q = homeRoot.filesSearchQuery.trim().toLowerCase()
+                        var list = blaze.instanceFiles || []
+                        if (q.length === 0) return list
+                        var out = []
+                        for (var i = 0; i < list.length; ++i) {
+                            if ((list[i].name || "").toLowerCase().indexOf(q) >= 0) out.push(list[i])
+                        }
+                        return out
+                    }
 
                     Rectangle {
                         anchors.fill: parent
@@ -1084,13 +1375,14 @@ Rectangle {
                         anchors.right: parent.right
                         anchors.top: parent.top
                         anchors.margins: 12
-                        spacing: 4
+                        spacing: 6
 
                         Repeater {
-                            model: blaze.instanceFiles
+                            model: parent.parent.filteredFiles
                             delegate: Rectangle {
+                                id: fRow
                                 Layout.fillWidth: true
-                                implicitHeight: 42
+                                implicitHeight: 54
                                 color: "#050608"
 
                                 HoverHandler { id: fRowHover }
@@ -1098,56 +1390,132 @@ Rectangle {
                                 Rectangle {
                                     anchors.fill: parent
                                     anchors.margins: 2
-                                    color: fRowHover.hovered ? "#1F2432" : "#191D28"
-                                    border.color: fRowHover.hovered ? "#3A4258" : "#252A3A"
+                                    color: fRowHover.hovered ? "#1F2432" : "#181C26"
+                                    border.color: fRowHover.hovered ? "#3C455E" : "#252A3A"
                                     border.width: 1
+                                    Behavior on color { ColorAnimation { duration: 80 } }
+                                }
+
+                                // Row click opens folders or inline-edits text files
+                                MouseArea {
+                                    anchors.fill: parent
+                                    anchors.rightMargin: 52
+                                    cursorShape: (modelData.isDir || modelData.isEditable) ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                    onClicked: {
+                                        if (modelData.isDir) {
+                                            filesSearchInput.text = ""
+                                            blaze.navigateFiles(modelData.relPath)
+                                        } else if (modelData.isEditable) {
+                                            var r = blaze.readInstanceTextFile(modelData.relPath)
+                                            if (r.ok) {
+                                                inlineFileEditor.text = r.content
+                                                homeRoot.editingFileRelPath = modelData.relPath
+                                            }
+                                        }
+                                    }
                                 }
 
                                 RowLayout {
                                     anchors.fill: parent
-                                    anchors.leftMargin: 12
+                                    anchors.leftMargin: 14
                                     anchors.rightMargin: 12
-                                    spacing: 12
+                                    spacing: 14
 
+                                    // Modrinth-Style Crisp Vector/Pixel File & Folder Icon
                                     Rectangle {
-                                        Layout.preferredWidth: 58
-                                        Layout.preferredHeight: 20
-                                        color: modelData.isDir ? "#281A10" : "#12151E"
-                                        border.color: modelData.isDir ? "#88FF8A24" : "#2D3446"
+                                        Layout.preferredWidth: 34
+                                        Layout.preferredHeight: 34
+                                        Layout.alignment: Qt.AlignVCenter
+                                        color: modelData.fileKind === "dir"
+                                               ? "#261A10"
+                                               : (modelData.fileKind === "archive"
+                                                  ? "#1E192E"
+                                                  : (modelData.fileKind === "image" ? "#11261C" : "#121620"))
+                                        border.color: modelData.fileKind === "dir"
+                                                      ? "#66FF9838"
+                                                      : (modelData.fileKind === "archive"
+                                                         ? "#558C75FF"
+                                                         : (modelData.fileKind === "image" ? "#5532D67A" : "#2B3246"))
                                         border.width: 1
-                                        Text {
+
+                                        Canvas {
                                             anchors.centerIn: parent
-                                            text: modelData.isDir ? "DIR" : (modelData.isEditable ? "TEXT" : "FILE")
-                                            color: modelData.isDir ? "#FFB067" : "#9AA2B5"
-                                            font.family: blaze.pixelFontFamily
-                                            font.pixelSize: 9
+                                            width: 20
+                                            height: 20
+                                            property string kind: modelData.fileKind || (modelData.isDir ? "dir" : "file")
+                                            onKindChanged: requestPaint()
+                                            onPaint: {
+                                                var ctx = getContext("2d")
+                                                ctx.clearRect(0, 0, width, height)
+                                                if (kind === "dir") {
+                                                    // Modrinth-style warm folder silhouette
+                                                    ctx.fillStyle = "#E07D20"
+                                                    ctx.fillRect(2, 3, 7, 3)
+                                                    ctx.fillStyle = "#FFAC4B"
+                                                    ctx.fillRect(2, 6, 16, 11)
+                                                    ctx.fillStyle = "#FFD08A"
+                                                    ctx.fillRect(2, 6, 16, 2)
+                                                } else if (kind === "archive") {
+                                                    // Mod / Archive box icon (.jar / .zip)
+                                                    ctx.fillStyle = "#9D88FF"
+                                                    ctx.fillRect(3, 3, 14, 14)
+                                                    ctx.fillStyle = "#1E192E"
+                                                    ctx.fillRect(5, 5, 10, 10)
+                                                    ctx.fillStyle = "#C4B5FF"
+                                                    ctx.fillRect(9, 5, 2, 2)
+                                                    ctx.fillRect(9, 8, 2, 2)
+                                                    ctx.fillRect(8, 11, 4, 3)
+                                                } else if (kind === "image") {
+                                                    // Image frame with hills & sun
+                                                    ctx.strokeStyle = "#4EE88E"
+                                                    ctx.lineWidth = 1.6
+                                                    ctx.strokeRect(2.5, 3.5, 15, 13)
+                                                    ctx.fillStyle = "#4EE88E"
+                                                    ctx.fillRect(5, 6, 2.5, 2.5)
+                                                    ctx.beginPath()
+                                                    ctx.moveTo(4, 15)
+                                                    ctx.lineTo(8.5, 10)
+                                                    ctx.lineTo(11.5, 13)
+                                                    ctx.lineTo(14, 10.5)
+                                                    ctx.lineTo(16.5, 15)
+                                                    ctx.closePath()
+                                                    ctx.fill()
+                                                } else if (kind === "text") {
+                                                    // Editable text / config document with lines
+                                                    ctx.strokeStyle = "#90B4F8"
+                                                    ctx.lineWidth = 1.5
+                                                    ctx.beginPath()
+                                                    ctx.moveTo(4, 2.5); ctx.lineTo(12, 2.5); ctx.lineTo(16, 6.5)
+                                                    ctx.lineTo(16, 17.5); ctx.lineTo(4, 17.5); ctx.closePath()
+                                                    ctx.stroke()
+                                                    ctx.fillStyle = "#90B4F8"
+                                                    ctx.fillRect(6.5, 9, 7, 1.5)
+                                                    ctx.fillRect(6.5, 12, 7, 1.5)
+                                                    ctx.fillRect(6.5, 14.5, 4.5, 1.5)
+                                                } else {
+                                                    // Generic binary/file document
+                                                    ctx.strokeStyle = "#9AA2B5"
+                                                    ctx.lineWidth = 1.5
+                                                    ctx.beginPath()
+                                                    ctx.moveTo(4, 2.5); ctx.lineTo(12, 2.5); ctx.lineTo(16, 6.5)
+                                                    ctx.lineTo(16, 17.5); ctx.lineTo(4, 17.5); ctx.closePath()
+                                                    ctx.stroke()
+                                                    ctx.fillStyle = "#9AA2B5"
+                                                    ctx.fillRect(11.5, 3, 1.5, 4)
+                                                    ctx.fillRect(11.5, 5.5, 4, 1.5)
+                                                }
+                                            }
                                         }
                                     }
 
                                     Text {
                                         text: modelData.name
-                                        color: modelData.isDir ? "#FFD0A3" : "#F4F5F8"
+                                        color: modelData.isDir ? "#FFD4A3" : "#F4F5F8"
                                         font.family: blaze.monoFontFamily
-                                        font.pixelSize: 12
+                                        font.pixelSize: 13
                                         font.weight: modelData.isDir ? Font.Bold : Font.Medium
                                         elide: Text.ElideRight
                                         Layout.fillWidth: true
-
-                                        MouseArea {
-                                            anchors.fill: parent
-                                            cursorShape: (modelData.isDir || modelData.isEditable) ? Qt.PointingHandCursor : Qt.ArrowCursor
-                                            onClicked: {
-                                                if (modelData.isDir) {
-                                                    blaze.navigateFiles(modelData.relPath)
-                                                } else if (modelData.isEditable) {
-                                                    var r = blaze.readInstanceTextFile(modelData.relPath)
-                                                    if (r.ok) {
-                                                        inlineFileEditor.text = r.content
-                                                        homeRoot.editingFileRelPath = modelData.relPath
-                                                    }
-                                                }
-                                            }
-                                        }
                                     }
 
                                     Text {
@@ -1159,41 +1527,26 @@ Rectangle {
                                     }
 
                                     Text {
-                                        text: modelData.sizeLabel
+                                        text: modelData.isDir ? "Folder" : modelData.sizeLabel
                                         color: "#9AA2B5"
                                         font.family: blaze.monoFontFamily
                                         font.pixelSize: 11
-                                        Layout.preferredWidth: 72
+                                        Layout.preferredWidth: 74
                                         horizontalAlignment: Text.AlignRight
                                     }
 
+                                    // Collapsed Row Three-Dot Action Menu (Rename, Open in Explorer, Move, Copy, Delete)
                                     TactileButton {
-                                        visible: modelData.isDir || modelData.isEditable
-                                        text: modelData.isDir ? "Open" : "Edit"
+                                        id: rowDotsBtn
+                                        text: ""
+                                        iconKind: "dots"
                                         variant: "ghost"
-                                        fontSize: 10
-                                        implicitWidth: 68
-                                        implicitHeight: 28
-                                        onClicked: {
-                                            if (modelData.isDir) {
-                                                blaze.navigateFiles(modelData.relPath)
-                                            } else {
-                                                var r = blaze.readInstanceTextFile(modelData.relPath)
-                                                if (r.ok) {
-                                                    inlineFileEditor.text = r.content
-                                                    homeRoot.editingFileRelPath = modelData.relPath
-                                                }
-                                            }
-                                        }
-                                    }
-
-                                    TactileButton {
-                                        text: "Delete"
-                                        variant: "danger"
-                                        fontSize: 10
-                                        implicitWidth: 72
-                                        implicitHeight: 28
-                                        onClicked: blaze.deleteInstancePath(modelData.name)
+                                        implicitWidth: 34
+                                        implicitHeight: 34
+                                        ToolTip.visible: isHovered
+                                        ToolTip.delay: 250
+                                        ToolTip.text: "File actions"
+                                        onClicked: homeRoot.openFileItemMenu(rowDotsBtn, modelData)
                                     }
                                 }
                             }
@@ -1201,9 +1554,11 @@ Rectangle {
                     }
 
                     Text {
-                        visible: blaze.instanceFiles.length === 0
+                        visible: parent.filteredFiles.length === 0
                         anchors.centerIn: parent
-                        text: "This folder is currently empty."
+                        text: homeRoot.filesSearchQuery.trim().length > 0
+                              ? ("No files or folders match '" + homeRoot.filesSearchQuery.trim() + "'.")
+                              : "This folder is currently empty."
                         color: "#8E96AA"
                         font.family: blaze.pixelFontFamily
                         font.pixelSize: 12
@@ -1359,6 +1714,184 @@ Rectangle {
             }
 
             Item { implicitHeight: 20 }
+        }
+    }
+
+    // Shared File/Folder Row Action Popup (1. Rename, 2. Open in File Explorer, 3. Move, 4. Copy, 5. Delete)
+    Popup {
+        id: fileItemMenu
+        parent: Overlay.overlay
+        width: 226
+        padding: 6
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+
+        background: Rectangle {
+            color: "#050608"
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: 2
+                color: "#141720"
+                border.color: "#343B50"
+                border.width: 1
+            }
+        }
+
+        contentItem: ColumnLayout {
+            spacing: 2
+
+            MenuRowItem {
+                label: "Rename"
+                onTriggered: {
+                    fileItemMenu.close()
+                    homeRoot.openRenamePopup(homeRoot.menuTargetName)
+                }
+            }
+            MenuRowItem {
+                label: "Open in File Explorer"
+                onTriggered: {
+                    fileItemMenu.close()
+                    blaze.revealInstancePath(homeRoot.menuTargetName)
+                }
+            }
+            MenuRowItem {
+                label: "Move"
+                onTriggered: {
+                    fileItemMenu.close()
+                    homeRoot.fileClipMode = "move"
+                    homeRoot.fileClipRelPath = homeRoot.menuTargetRelPath
+                    homeRoot.fileClipName = homeRoot.menuTargetName
+                }
+            }
+            MenuRowItem {
+                label: "Copy"
+                onTriggered: {
+                    fileItemMenu.close()
+                    homeRoot.fileClipMode = "copy"
+                    homeRoot.fileClipRelPath = homeRoot.menuTargetRelPath
+                    homeRoot.fileClipName = homeRoot.menuTargetName
+                }
+            }
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 1
+                color: "#262B3A"
+                Layout.topMargin: 2
+                Layout.bottomMargin: 2
+            }
+            MenuRowItem {
+                visible: !homeRoot.menuConfirmingDelete
+                label: "Delete"
+                dangerItem: true
+                onTriggered: homeRoot.menuConfirmingDelete = true
+            }
+            MenuRowItem {
+                visible: homeRoot.menuConfirmingDelete
+                label: "Confirm Delete?"
+                dangerItem: true
+                onTriggered: {
+                    homeRoot.menuConfirmingDelete = false
+                    fileItemMenu.close()
+                    blaze.deleteInstancePath(homeRoot.menuTargetName)
+                }
+            }
+        }
+    }
+
+    // Rename File / Folder Popup Modal
+    Popup {
+        id: renameFilePopup
+        anchors.centerIn: Overlay.overlay
+        width: 440
+        padding: 20
+        modal: true
+        focus: true
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+
+        Overlay.modal: Rectangle { color: "#C8050608" }
+        background: Rectangle {
+            color: "#050608"
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: 2
+                color: "#161922"
+                border.color: "#343B50"
+                border.width: 1
+            }
+        }
+
+        contentItem: ColumnLayout {
+            spacing: 14
+
+            RowLayout {
+                Layout.fillWidth: true
+                Text {
+                    text: "Rename Item"
+                    color: "#F4F5F8"
+                    font.family: blaze.pixelFontFamily
+                    font.pixelSize: 15
+                    Layout.fillWidth: true
+                }
+                TactileButton {
+                    text: ""
+                    iconKind: "close"
+                    variant: "ghost"
+                    implicitWidth: 32
+                    implicitHeight: 32
+                    ToolTip.visible: isHovered
+                    ToolTip.delay: 250
+                    ToolTip.text: "Close"
+                    onClicked: renameFilePopup.close()
+                }
+            }
+
+            Text {
+                text: "NEW NAME"
+                color: "#9AA2B5"
+                font.family: blaze.pixelFontFamily
+                font.pixelSize: 10
+            }
+
+            TextField {
+                id: renameInputField
+                Layout.fillWidth: true
+                implicitHeight: 40
+                color: "#F4F5F8"
+                font.family: blaze.monoFontFamily
+                font.pixelSize: 13
+                leftPadding: 12
+                onAccepted: {
+                    if (text.trim().length > 0 && text.trim() !== homeRoot.renamingOldName) {
+                        blaze.renameInstancePath(homeRoot.renamingOldName, text.trim())
+                        renameFilePopup.close()
+                    }
+                }
+                background: OreFieldBg { focused: renameInputField.activeFocus }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 10
+                Item { Layout.fillWidth: true }
+                TactileButton {
+                    text: "Cancel"
+                    variant: "ghost"
+                    fontSize: 11
+                    implicitHeight: 38
+                    onClicked: renameFilePopup.close()
+                }
+                TactileButton {
+                    text: "Rename"
+                    variant: "primary"
+                    fontSize: 11
+                    implicitWidth: 124
+                    implicitHeight: 38
+                    enabledButton: renameInputField.text.trim().length > 0 && renameInputField.text.trim() !== homeRoot.renamingOldName
+                    onClicked: {
+                        blaze.renameInstancePath(homeRoot.renamingOldName, renameInputField.text.trim())
+                        renameFilePopup.close()
+                    }
+                }
+            }
         }
     }
 }

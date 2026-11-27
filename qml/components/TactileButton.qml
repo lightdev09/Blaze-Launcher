@@ -12,7 +12,7 @@ Item {
     property int cornerRadius: 0
     property bool pixelFont: true
     property bool showPlayTriangle: false
-    // Optional iconKind: "", "gear", "dots", "plus", "folder", "close"
+    // Optional iconKind: "", "gear", "dots", "plus", "folder", "close", "arrow_up", "arrow_left"
     property string iconKind: ""
     property bool enabledButton: true
     signal clicked()
@@ -223,6 +223,16 @@ Item {
                     ctx.fillRect(7, 7, 2, 2)
                     ctx.fillRect(5, 9, 2, 2);   ctx.fillRect(9, 9, 2, 2)
                     ctx.fillRect(3, 11, 2, 2);  ctx.fillRect(11, 11, 2, 2)
+                } else if (kind === "arrow_up") {
+                    // Symmetric crisp pixel up-arrow centered inside 16x16 (2px top/bottom, 3px left/right)
+                    ctx.fillRect(7, 2, 2, 12)
+                    ctx.fillRect(5, 4, 2, 2);   ctx.fillRect(9, 4, 2, 2)
+                    ctx.fillRect(3, 6, 2, 2);   ctx.fillRect(11, 6, 2, 2)
+                } else if (kind === "arrow_left") {
+                    // Symmetric crisp pixel left-arrow centered inside 16x16 (2px left/right, 3px top/bottom)
+                    ctx.fillRect(2, 7, 12, 2)
+                    ctx.fillRect(4, 5, 2, 2);   ctx.fillRect(4, 9, 2, 2)
+                    ctx.fillRect(6, 3, 2, 2);   ctx.fillRect(6, 11, 2, 2)
                 }
             }
         }
