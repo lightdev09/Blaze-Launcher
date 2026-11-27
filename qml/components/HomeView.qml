@@ -400,11 +400,38 @@ Rectangle {
                                     Layout.fillWidth: true
                                 }
                                 Text {
-                                    text: (modelData.enabled ? "ENABLED" : "DISABLED") + "  |  " + modelData.sizeLabel
-                                    color: modelData.enabled ? "#68E394" : "#8A91A4"
+                                    text: (modelData.enabled ? "ENABLED" : "DISABLED") + "  |  " + modelData.sizeLabel +
+                                          (Boolean(modelData.hasUpdate) && (modelData.latestVersion || "").length > 0
+                                           ? ("  |  Update: " + modelData.latestVersion)
+                                           : "")
+                                    color: Boolean(modelData.hasUpdate)
+                                           ? "#FFBE5C"
+                                           : (modelData.enabled ? "#68E394" : "#8A91A4")
                                     font.family: blaze.monoFontFamily
                                     font.pixelSize: 11
+                                    elide: Text.ElideRight
+                                    Layout.fillWidth: true
                                 }
+                            }
+
+                            TactileButton {
+                                visible: Boolean(modelData.hasUpdate) && (modelData.projectId || "").length > 0
+                                text: (blaze.modsBusy && blaze.busyProjectId === modelData.projectId) ? "Updating" : "Update"
+                                variant: "amber"
+                                fontSize: 11
+                                enabledButton: !blaze.modsBusy
+                                implicitHeight: 32
+                                ToolTip.visible: isHovered
+                                ToolTip.delay: 200
+                                ToolTip.text: "Update from " + (modelData.installedVersion || "current") + " to " + (modelData.latestVersion || "latest")
+                                onClicked: blaze.installOrUpdateProject(
+                                    modelData.platform,
+                                    modelData.projectId,
+                                    ipm.hubType,
+                                    modelData.projectTitle || modelData.displayName,
+                                    modelData.slug || "",
+                                    modelData.displayName
+                                )
                             }
 
                             TactileButton {

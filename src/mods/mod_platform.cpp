@@ -8,7 +8,10 @@
 
 #include <algorithm>
 #include <cctype>
+#include <fstream>
+#include <map>
 #include <mutex>
+#include <set>
 #include <thread>
 
 namespace blaze::mods {
@@ -487,6 +490,286 @@ bool ModPlatform::SearchProjects(const std::string& platform,
     }
 }
 
+std::string ModPlatform::CategoryForProjectType(const std::string& project_type) {
+    std::string t = Lower(project_type);
+    if (t == "resourcepack" || t == "resourcepacks") return "resourcepacks";
+    if (t == "shader" || t == "shaders" || t == "shaderpacks") return "shaderpacks";
+    return "mods";
+}
+
+std::string ModPlatform::ProjectTypeForCategory(const std::string& category) {
+    std::string c = Lower(category);
+    if (c == "resourcepacks" || c == "resourcepack") return "resourcepack";
+    if (c == "shaderpacks" || c == "shaders" || c == "shader") return "shader";
+    return "mod";
+}
+
+namespace {
+
+std::string StripDisabledSuffix(const std::string& fname) {
+    static const std::string kDis = ".disabled";
+    if (fname.size() > kDis.size() && fname.compare(fname.size() - kDis.size(), kDis.size(), kDis) == 0) {
+        return fname.substr(0, fname.size() - kDis.size());
+    }
+    return fname;
+}
+
+std::filesystem::path ContentManifestPath(const std::filesystem::path& instance_game_dir) {
+    auto parent = instance_game_dir.parent_path();
+    return (parent.empty() ? instance_game_dir : parent) / "blaze-content.json";
+}
+
+bool ContentFileExistsOnDisk(const std::filesystem::path& game_dir,
+                             const std::string& category,
+                             const std::string& base_name,
+                             std::filesystem::path* out_actual_path = nullptr) {
+    if (base_name.empty()) return false;
+    auto folder = game_dir / category;
+    std::error_code ec;
+    auto p1 = folder / base_name;
+    if (std::filesystem::exists(p1, ec) && std::filesystem::is_regular_file(p1, ec)) {
+        if (out_actual_path) *out_actual_path = p1;
+        return true;
+    }
+    auto p2 = folder / (base_name + ".disabled");
+    if (std::filesystem::exists(p2, ec) && std::filesystem::is_regular_file(p2, ec)) {
+        if (out_actual_path) *out_actual_path = p2;
+        return true;
+    }
+    return false;
+}
+
+} // namespace
+
+std::vector<InstalledContentMeta> ModPlatform::LoadContentManifest(const std::filesystem::path& instance_game_dir) {
+    std::vector<InstalledContentMeta> out;
+    auto mf_path = ContentManifestPath(instance_game_dir);
+    std::ifstream ifs(mf_path, std::ios::binary);
+    if (!ifs) return out;
+
+    try {
+        auto j = json::parse(ifs);
+        if (!j.contains("items") || !j["items"].is_array()) return out;
+        for (const auto& it : j["items"]) {
+            InstalledContentMeta m;
+            m.category = it.value("category", "mods");
+            m.platform = Lower(it.value("platform", ""));
+            m.project_id = it.value("project_id", "");
+            m.slug = it.value("slug", "");
+            m.title = it.value("title", "");
+            m.version_id = it.value("version_id", "");
+            m.version_number = it.value("version_number", "");
+            m.file_name = StripDisabledSuffix(it.value("file_name", ""));
+            m.sha1 = Lower(it.value("sha1", ""));
+            m.installed_loader = Lower(it.value("installed_loader", ""));
+            if (!m.file_name.empty() && ContentFileExistsOnDisk(instance_game_dir, m.category, m.file_name)) {
+                out.push_back(std::move(m));
+            }
+        }
+    } catch (...) {
+    }
+    return out;
+}
+
+void ModPlatform::SaveContentManifest(const std::filesystem::path& instance_game_dir,
+                                      const std::vector<InstalledContentMeta>& entries) {
+    auto mf_path = ContentManifestPath(instance_game_dir);
+    std::error_code ec;
+    std::filesystem::create_directories(mf_path.parent_path(), ec);
+
+    json arr = json::array();
+    for (const auto& m : entries) {
+        if (m.file_name.empty()) continue;
+        arr.push_back({
+            {"category", m.category},
+            {"platform", m.platform},
+            {"project_id", m.project_id},
+            {"slug", m.slug},
+            {"title", m.title},
+            {"version_id", m.version_id},
+            {"version_number", m.version_number},
+            {"file_name", StripDisabledSuffix(m.file_name)},
+            {"sha1", Lower(m.sha1)},
+            {"installed_loader", Lower(m.installed_loader)},
+        });
+    }
+    json root = {{"schema", 1}, {"items", arr}};
+    std::ofstream ofs(mf_path, std::ios::binary | std::ios::trunc);
+    if (ofs) {
+        ofs << root.dump(2);
+    }
+}
+
+void ModPlatform::SyncAndCheckInstalledContent(const std::filesystem::path& instance_game_dir,
+                                               const std::string& mc_version,
+                                               const std::string& loader,
+                                               const std::string& cf_api_key,
+                                               std::vector<InstalledContentMeta>& in_out_entries) {
+    // 1. Load persisted manifest and merge any existing runtime metadata
+    auto manifest_entries = LoadContentManifest(instance_game_dir);
+    if (!in_out_entries.empty()) {
+        for (const auto& e : in_out_entries) {
+            if (!ContentFileExistsOnDisk(instance_game_dir, e.category, e.file_name)) continue;
+            auto it = std::find_if(manifest_entries.begin(), manifest_entries.end(), [&](const InstalledContentMeta& m) {
+                return m.category == e.category && Lower(m.file_name) == Lower(e.file_name);
+            });
+            if (it == manifest_entries.end()) {
+                manifest_entries.push_back(e);
+            } else {
+                if (it->project_id.empty() && !e.project_id.empty()) *it = e;
+            }
+        }
+    }
+
+    // 2. Scan mods/, resourcepacks/, shaderpacks/ on disk and ensure SHA-1 for every file
+    static const char* kCategories[] = {"mods", "resourcepacks", "shaderpacks"};
+    std::error_code ec;
+    for (const char* cat : kCategories) {
+        auto dir = instance_game_dir / cat;
+        if (!std::filesystem::exists(dir, ec) || !std::filesystem::is_directory(dir, ec)) continue;
+        for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+            if (!entry.is_regular_file(ec)) continue;
+            std::string raw_name = entry.path().filename().string();
+            if (raw_name.empty() || raw_name[0] == '.') continue;
+            std::string base_name = StripDisabledSuffix(raw_name);
+            auto it = std::find_if(manifest_entries.begin(), manifest_entries.end(), [&](const InstalledContentMeta& m) {
+                return m.category == cat && Lower(m.file_name) == Lower(base_name);
+            });
+            if (it == manifest_entries.end()) {
+                InstalledContentMeta m;
+                m.category = cat;
+                m.file_name = base_name;
+                if (auto h = crypto::Sha1FileHex(entry.path())) {
+                    m.sha1 = Lower(*h);
+                }
+                manifest_entries.push_back(std::move(m));
+            } else if (it->sha1.empty()) {
+                if (auto h = crypto::Sha1FileHex(entry.path())) {
+                    it->sha1 = Lower(*h);
+                }
+            }
+        }
+    }
+
+    // 3. Identify unknown files via Modrinth batch SHA-1 lookup (POST /v2/version_files)
+    json unknown_hashes = json::array();
+    std::map<std::string, size_t> hash_to_idx;
+    for (size_t i = 0; i < manifest_entries.size(); ++i) {
+        auto& m = manifest_entries[i];
+        m.has_update = false;
+        m.latest_version_id.clear();
+        m.latest_version_number.clear();
+        if (!m.sha1.empty()) {
+            hash_to_idx[m.sha1] = i;
+            if (m.project_id.empty()) {
+                unknown_hashes.push_back(m.sha1);
+            }
+        }
+    }
+
+    if (!unknown_hashes.empty()) {
+        json body = {{"hashes", unknown_hashes}, {"algorithm", "sha1"}};
+        auto resp = http::Client::PostJson("https://api.modrinth.com/v2/version_files", body.dump());
+        if (resp.Ok()) {
+            try {
+                auto j = json::parse(resp.body);
+                if (j.is_object()) {
+                    for (auto& [hkey, ver_obj] : j.items()) {
+                        auto it = hash_to_idx.find(Lower(hkey));
+                        if (it == hash_to_idx.end() || !ver_obj.is_object()) continue;
+                        auto& m = manifest_entries[it->second];
+                        m.platform = "modrinth";
+                        m.project_id = ver_obj.value("project_id", "");
+                        m.version_id = ver_obj.value("id", "");
+                        m.version_number = ver_obj.value("version_number", "");
+                        if (ver_obj.contains("loaders") && ver_obj["loaders"].is_array() && !ver_obj["loaders"].empty()) {
+                            m.installed_loader = Lower(ver_obj["loaders"][0].get<std::string>());
+                        }
+                    }
+                }
+            } catch (...) {
+            }
+        }
+    }
+
+    // 4. Batch check for updates via Modrinth POST /v2/version_files/update grouped by (category, loader)
+    if (!mc_version.empty() && mc_version != "-" && mc_version != "Any") {
+        struct UpdateGroup {
+            std::vector<std::string> hashes;
+            std::vector<std::string> loaders;
+        };
+        std::map<std::string, UpdateGroup> groups;
+
+        const std::string inst_ldr_low = Lower(loader);
+        for (const auto& m : manifest_entries) {
+            if (m.platform != "modrinth" || m.sha1.empty() || m.project_id.empty()) continue;
+            if (m.category == "mods") {
+                std::string eff_ldr = (inst_ldr_low != "vanilla" && !inst_ldr_low.empty())
+                                          ? inst_ldr_low
+                                          : (!m.installed_loader.empty() ? m.installed_loader : "fabric");
+                auto& g = groups["mods:" + eff_ldr];
+                if (g.loaders.empty()) g.loaders = {eff_ldr};
+                g.hashes.push_back(m.sha1);
+            } else if (m.category == "resourcepacks") {
+                auto& g = groups["resourcepacks"];
+                if (g.loaders.empty()) g.loaders = {"minecraft"};
+                g.hashes.push_back(m.sha1);
+            } else if (m.category == "shaderpacks") {
+                auto& g = groups["shaderpacks"];
+                if (g.loaders.empty()) g.loaders = {"iris", "optifine", "canvas"};
+                g.hashes.push_back(m.sha1);
+            }
+        }
+
+        for (const auto& [gkey, grp] : groups) {
+            if (grp.hashes.empty()) continue;
+            json body = {
+                {"hashes", grp.hashes},
+                {"algorithm", "sha1"},
+                {"loaders", grp.loaders},
+                {"game_versions", json::array({mc_version})},
+            };
+            auto resp = http::Client::PostJson("https://api.modrinth.com/v2/version_files/update", body.dump());
+            if (!resp.Ok()) continue;
+            try {
+                auto j = json::parse(resp.body);
+                if (!j.is_object()) continue;
+                for (auto& [hkey, latest_obj] : j.items()) {
+                    auto it = hash_to_idx.find(Lower(hkey));
+                    if (it == hash_to_idx.end() || !latest_obj.is_object()) continue;
+                    auto& m = manifest_entries[it->second];
+                    std::string lat_id = latest_obj.value("id", "");
+                    std::string lat_num = latest_obj.value("version_number", "");
+                    if (!lat_id.empty()) {
+                        m.latest_version_id = lat_id;
+                        m.latest_version_number = lat_num;
+                        m.has_update = (!m.version_id.empty() && lat_id != m.version_id);
+                    }
+                }
+            } catch (...) {
+            }
+        }
+    }
+
+    // 5. Check CurseForge tracked items for updates when API key is configured
+    if (!cf_api_key.empty() && !mc_version.empty() && mc_version != "-") {
+        for (auto& m : manifest_entries) {
+            if (m.platform != "curseforge" || m.project_id.empty()) continue;
+            std::string dummy_url, dummy_fn, dummy_err, latest_vid, latest_vnum;
+            if (SelectCurseForgeFile(m.project_id, ProjectTypeForCategory(m.category), mc_version, loader, cf_api_key,
+                                     dummy_url, dummy_fn, dummy_err, "", &latest_vid, &latest_vnum)) {
+                m.latest_version_id = latest_vid;
+                m.latest_version_number = latest_vnum;
+                m.has_update = (!m.version_id.empty() && !latest_vid.empty() && latest_vid != m.version_id);
+            }
+        }
+    }
+
+    // Persist clean manifest (only tracked/hashed entries still on disk)
+    SaveContentManifest(instance_game_dir, manifest_entries);
+    in_out_entries = std::move(manifest_entries);
+}
+
 bool ModPlatform::InstallProjectToInstance(const std::string& platform,
                                            const std::string& project_id,
                                            const std::string& project_type,
@@ -495,12 +778,18 @@ bool ModPlatform::InstallProjectToInstance(const std::string& platform,
                                            const std::string& loader,
                                            const std::string& cf_api_key,
                                            std::string& out_installed_filename,
-                                           std::string& out_error) {
+                                           std::string& out_error,
+                                           InstalledContentMeta* out_meta,
+                                           const std::string& old_file_to_replace) {
     std::string dl_url;
     std::string file_name;
+    std::string resolved_vid;
+    std::string resolved_vnum;
     bool ok = (Lower(platform) == "curseforge")
-                  ? SelectCurseForgeFile(project_id, project_type, mc_version, loader, cf_api_key, dl_url, file_name, out_error)
-                  : SelectModrinthVersionFile(project_id, project_type, mc_version, loader, dl_url, file_name, out_error);
+                  ? SelectCurseForgeFile(project_id, project_type, mc_version, loader, cf_api_key,
+                                         dl_url, file_name, out_error, "", &resolved_vid, &resolved_vnum)
+                  : SelectModrinthVersionFile(project_id, project_type, mc_version, loader,
+                                              dl_url, file_name, out_error, "", &resolved_vid, &resolved_vnum);
     if (!ok) return false;
 
     auto target_folder = SubfolderForProjectType(instance_game_dir, project_type);
@@ -511,6 +800,30 @@ bool ModPlatform::InstallProjectToInstance(const std::string& platform,
     if (!http::Client::DownloadFile(dl_url, dest_path, out_error)) {
         return false;
     }
+
+    // If updating an existing file with a different filename, remove the old version cleanly
+    const std::string clean_old = StripDisabledSuffix(old_file_to_replace);
+    if (!clean_old.empty() && Lower(clean_old) != Lower(file_name)) {
+        std::filesystem::remove(target_folder / clean_old, ec);
+        std::filesystem::remove(target_folder / (clean_old + ".disabled"), ec);
+    }
+
+    if (out_meta) {
+        out_meta->category = CategoryForProjectType(project_type);
+        out_meta->platform = Lower(platform);
+        out_meta->project_id = project_id;
+        out_meta->version_id = resolved_vid;
+        out_meta->version_number = resolved_vnum;
+        out_meta->file_name = file_name;
+        out_meta->installed_loader = Lower(loader);
+        out_meta->has_update = false;
+        out_meta->latest_version_id = resolved_vid;
+        out_meta->latest_version_number = resolved_vnum;
+        if (auto h = crypto::Sha1FileHex(dest_path)) {
+            out_meta->sha1 = Lower(*h);
+        }
+    }
+
     out_installed_filename = file_name;
     return true;
 }

@@ -6,13 +6,13 @@ Item {
     id: root
 
     property string text: "Play"
-    // Variants: "primary" (Blaze Molten Ember), "emerald" (Launch/Online), "amber", "danger", "ghost", "link"
+    // Variants: "primary" (Blaze Molten Ember), "emerald" (Launch/Online), "amber", "danger", "ghost", "installed", "link"
     property string variant: "primary"
     property int fontSize: 12
     property int cornerRadius: 0
     property bool pixelFont: true
     property bool showPlayTriangle: false
-    // Optional iconKind: "", "gear", "dots", "plus", "folder", "close", "arrow_up", "arrow_left"
+    // Optional iconKind: "", "gear", "dots", "plus", "folder", "close", "arrow_up", "arrow_left", "check"
     property string iconKind: ""
     property bool enabledButton: true
     signal clicked()
@@ -32,45 +32,50 @@ Item {
     readonly property int activePressOffset: isPressed ? 2 : 0
 
     readonly property color faceColor: {
-        if (variant === "primary") return isHovered ? "#F27322" : "#DF6214"
-        if (variant === "emerald") return isHovered ? "#28BE56" : "#1FA347"
-        if (variant === "amber")   return isHovered ? "#EB9621" : "#D68213"
-        if (variant === "danger")  return isHovered ? "#DF3E4B" : "#C62D39"
-        if (variant === "link")    return "transparent"
+        if (variant === "primary")   return isHovered ? "#F27322" : "#DF6214"
+        if (variant === "emerald")   return isHovered ? "#28BE56" : "#1FA347"
+        if (variant === "amber")     return isHovered ? "#EB9621" : "#D68213"
+        if (variant === "danger")    return isHovered ? "#DF3E4B" : "#C62D39"
+        if (variant === "installed") return "#13291B"
+        if (variant === "link")      return "transparent"
         return isHovered ? "#242937" : "#1A1E28"
     }
 
     readonly property color topBevelColor: {
-        if (variant === "primary") return isHovered ? "#FFB87D" : "#FFA057"
-        if (variant === "emerald") return isHovered ? "#7EF2A0" : "#5CE083"
-        if (variant === "amber")   return "#FFCA70"
-        if (variant === "danger")  return "#FF828C"
+        if (variant === "primary")   return isHovered ? "#FFB87D" : "#FFA057"
+        if (variant === "emerald")   return isHovered ? "#7EF2A0" : "#5CE083"
+        if (variant === "amber")     return "#FFCA70"
+        if (variant === "danger")    return "#FF828C"
+        if (variant === "installed") return "#286640"
         return isHovered ? "#3D455C" : "#2D3345"
     }
 
     readonly property color sideHighlightColor: {
-        if (variant === "primary") return "#44FFFFFF"
-        if (variant === "emerald") return "#3AFFFFFF"
-        if (variant === "amber")   return "#38FFFFFF"
-        if (variant === "danger")  return "#38FFFFFF"
+        if (variant === "primary")   return "#44FFFFFF"
+        if (variant === "emerald")   return "#3AFFFFFF"
+        if (variant === "amber")     return "#38FFFFFF"
+        if (variant === "danger")    return "#38FFFFFF"
+        if (variant === "installed") return "#214F33"
         return isHovered ? "#32394D" : "#252A3A"
     }
 
     readonly property color lipColor: {
-        if (variant === "primary") return "#7D3005"
-        if (variant === "emerald") return "#0E5C26"
-        if (variant === "amber")   return "#784405"
-        if (variant === "danger")  return "#6E131B"
+        if (variant === "primary")   return "#7D3005"
+        if (variant === "emerald")   return "#0E5C26"
+        if (variant === "amber")     return "#784405"
+        if (variant === "danger")    return "#6E131B"
+        if (variant === "installed") return "#0A170F"
         return "#0B0D12"
     }
 
     readonly property color contentFg: {
-        if (isLink) return isHovered ? "#FF9B42" : "#B8BFCE"
-        if (variant === "ghost") return isHovered ? "#FFFFFF" : "#E4E7F0"
+        if (isLink)                  return isHovered ? "#FF9B42" : "#B8BFCE"
+        if (variant === "installed") return "#68E89A"
+        if (variant === "ghost")     return isHovered ? "#FFFFFF" : "#E4E7F0"
         return "#FFFFFF"
     }
 
-    opacity: enabledButton ? 1.0 : 0.45
+    opacity: (enabledButton || variant === "installed") ? 1.0 : 0.45
 
     // Outer 2px solid black OreUI / Horizon voxel frame
     Rectangle {
@@ -233,6 +238,13 @@ Item {
                     ctx.fillRect(2, 7, 12, 2)
                     ctx.fillRect(4, 5, 2, 2);   ctx.fillRect(4, 9, 2, 2)
                     ctx.fillRect(6, 3, 2, 2);   ctx.fillRect(6, 11, 2, 2)
+                } else if (kind === "check") {
+                    // Symmetric crisp pixel checkmark centered inside 16x16
+                    ctx.fillRect(3, 8, 2, 2)
+                    ctx.fillRect(5, 10, 2, 2)
+                    ctx.fillRect(7, 8, 2, 2)
+                    ctx.fillRect(9, 6, 2, 2)
+                    ctx.fillRect(11, 4, 2, 2)
                 }
             }
         }

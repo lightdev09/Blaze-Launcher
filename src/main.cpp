@@ -200,6 +200,24 @@ int main(int argc, char* argv[]) {
             QTimer::singleShot(cursor_ms, root_win, [root_win, capture_dir]() {
                 root_win->grabWindow().save(capture_dir + QStringLiteral("/image_crop_modal.png"), "PNG");
             });
+            cursor_ms += 150;
+            QTimer::singleShot(cursor_ms, root_win, [root_win]() {
+                if (auto* md = root_win->findChild<QObject*>(QStringLiteral("instanceDetailModal"))) {
+                    QMetaObject::invokeMethod(md, "close");
+                }
+                if (auto* crop = root_win->findChild<QObject*>(QStringLiteral("imageCropModal"))) {
+                    QMetaObject::invokeMethod(crop, "close");
+                }
+                root_win->setProperty("activeTab", QStringLiteral("home"));
+                root_win->setProperty("browsingInstanceContent", true);
+                if (auto* icb = root_win->findChild<QObject*>(QStringLiteral("instanceContentBrowser"))) {
+                    QMetaObject::invokeMethod(icb, "openForSelected", Q_ARG(QVariant, QStringLiteral("mod")));
+                }
+            });
+            cursor_ms += 2500;
+            QTimer::singleShot(cursor_ms, root_win, [root_win, capture_dir]() {
+                root_win->grabWindow().save(capture_dir + QStringLiteral("/instance_content_browser.png"), "PNG");
+            });
 
             QTimer::singleShot(cursor_ms + 250, &app, &QCoreApplication::quit);
         }

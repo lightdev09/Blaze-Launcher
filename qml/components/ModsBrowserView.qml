@@ -23,8 +23,11 @@ Rectangle {
     }
 
     onVisibleChanged: {
-        if (visible && blaze.modSearchResults.length === 0 && !blaze.modsBusy) {
-            triggerSearch()
+        if (visible) {
+            blaze.checkInstalledContentUpdates()
+            if (blaze.modSearchResults.length === 0 && !blaze.modsBusy) {
+                triggerSearch()
+            }
         }
     }
 
@@ -327,11 +330,19 @@ Rectangle {
                 height: 88
                 color: "#050608"
 
+                readonly property bool isModpackRow: modelData.projectType === "modpack"
+                readonly property string itemState: isModpackRow ? "none" : (modelData.installState || "none")
+                readonly property bool isThisBusy: blaze.modsBusy && blaze.busyProjectId === modelData.projectId
+
                 Rectangle {
                     anchors.fill: parent
                     anchors.margins: 2
                     color: rowHover.containsMouse ? "#1D212E" : "#161922"
-                    border.color: rowHover.containsMouse ? "#3B435B" : "#272C3D"
+                    border.color: itemState === "update"
+                                  ? "#B87822"
+                                  : (itemState === "installed"
+                                     ? "#255939"
+                                     : (rowHover.containsMouse ? "#3B435B" : "#272C3D"))
                     border.width: 1
                     Behavior on color { ColorAnimation { duration: 100 } }
                 }
@@ -435,21 +446,42 @@ Rectangle {
                     }
 
                     TactileButton {
-                        text: modelData.projectType === "modpack" ? "Install Pack" : "Install"
-                        variant: modelData.projectType === "modpack" ? "emerald" : "primary"
+                        text: {
+                            if (parent.parent.isModpackRow) return "Install Pack"
+                            if (parent.parent.isThisBusy) return parent.parent.itemState === "update" ? "Updating" : "Installing"
+                            if (parent.parent.itemState === "installed") return "Installed"
+                            if (parent.parent.itemState === "update") return "Update"
+                            return "Install"
+                        }
+                        iconKind: (!parent.parent.isModpackRow && !parent.parent.isThisBusy && parent.parent.itemState === "installed") ? "check" : ""
+                        variant: {
+                            if (parent.parent.isModpackRow) return "emerald"
+                            if (parent.parent.isThisBusy) return "ghost"
+                            if (parent.parent.itemState === "installed") return "installed"
+                            if (parent.parent.itemState === "update") return "amber"
+                            return "primary"
+                        }
                         fontSize: 11
-                        enabledButton: !blaze.modsBusy
-                        implicitWidth: modelData.projectType === "modpack" ? 136 : 104
+                        enabledButton: !blaze.modsBusy && (parent.parent.isModpackRow || parent.parent.itemState !== "installed")
+                        implicitWidth: parent.parent.isModpackRow ? 136 : 124
                         implicitHeight: 38
+                        ToolTip.visible: isHovered && !parent.parent.isModpackRow &&
+                                         (parent.parent.itemState === "update" || parent.parent.itemState === "installed")
+                        ToolTip.delay: 200
+                        ToolTip.text: parent.parent.itemState === "update"
+                                      ? ("Update available: " + (modelData.installedVersion || "current") + " -> " + (modelData.latestVersion || "latest"))
+                                      : ("Already installed in '" + blaze.selectedName + "' (" + (modelData.installedVersion || modelData.installedFileName || "latest") + ")")
                         onClicked: {
-                            if (modelData.projectType === "modpack") {
+                            if (parent.parent.isModpackRow) {
                                 blaze.installModpackFromHub(modelData.platform, modelData.projectId, "")
                             } else {
-                                blaze.installProjectToSelected(
+                                blaze.installOrUpdateProject(
                                     modelData.platform,
                                     modelData.projectId,
                                     modelData.projectType,
-                                    modelData.title
+                                    modelData.title,
+                                    modelData.slug || "",
+                                    modelData.installedFileName || ""
                                 )
                             }
                         }

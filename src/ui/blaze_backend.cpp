@@ -51,6 +51,7 @@ BlazeBackend::~BlazeBackend() {
     if (launch_thread_.joinable()) launch_thread_.join();
     if (auth_thread_.joinable()) auth_thread_.join();
     if (mods_thread_.joinable()) mods_thread_.join();
+    if (content_sync_thread_.joinable()) content_sync_thread_.join();
     if (skins_thread_.joinable()) skins_thread_.join();
     if (server_thread_.joinable()) server_thread_.join();
 }
@@ -66,6 +67,7 @@ void BlazeBackend::Initialize() {
 
     RefreshSkinPreview();
     refreshWorlds();
+    LoadTrackedContentFast();
     refreshInstanceFiles();
     refreshInstanceLogs();
     emit stateChanged();
@@ -74,6 +76,7 @@ void BlazeBackend::Initialize() {
     emit serversChanged();
     emit settingsChanged();
 
+    SyncInstalledContentAsync();
     RefreshManifestAsync(true);
     rescanJava();
 }
@@ -350,7 +353,14 @@ bool DecompressGzipBytes(const std::string& raw, std::string& out_text) {
     return true;
 }
 
-QVariantList BuildContentVariantList(const std::filesystem::path& game_dir, const std::string& category) {
+std::string ToLowerAscii(std::string s) {
+    for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+
+QVariantList BuildContentVariantList(const std::filesystem::path& game_dir,
+                                     const std::string& category,
+                                     const std::vector<mods::InstalledContentMeta>& tracked) {
     QVariantList out;
     auto items = instances::InstanceContent::ListItems(game_dir, category);
     for (const auto& it : items) {
@@ -367,6 +377,29 @@ QVariantList BuildContentVariantList(const std::filesystem::path& game_dir, cons
             sz = QString::number(it.size_bytes) + " B";
         }
         m["sizeLabel"] = sz;
+
+        bool has_upd = false;
+        QString plat_q, pid_q, slug_q, title_q, cur_ver_q, lat_ver_q;
+        const std::string low_disp = ToLowerAscii(it.display_name);
+        for (const auto& tm : tracked) {
+            if (tm.category == category && ToLowerAscii(tm.file_name) == low_disp) {
+                has_upd = tm.has_update;
+                plat_q = QString::fromStdString(tm.platform);
+                pid_q = QString::fromStdString(tm.project_id);
+                slug_q = QString::fromStdString(tm.slug);
+                title_q = QString::fromStdString(tm.title.empty() ? it.display_name : tm.title);
+                cur_ver_q = QString::fromStdString(tm.version_number);
+                lat_ver_q = QString::fromStdString(tm.latest_version_number);
+                break;
+            }
+        }
+        m["hasUpdate"] = has_upd;
+        m["platform"] = plat_q;
+        m["projectId"] = pid_q;
+        m["slug"] = slug_q;
+        m["projectTitle"] = title_q;
+        m["installedVersion"] = cur_ver_q;
+        m["latestVersion"] = lat_ver_q;
         out.append(m);
     }
     return out;
@@ -376,23 +409,67 @@ QVariantList BuildContentVariantList(const std::filesystem::path& game_dir, cons
 
 QVariantList BlazeBackend::instanceMods() const {
     if (const auto* s = instances_.SelectedInstance()) {
-        return BuildContentVariantList(instances_.InstanceGameDir(*s), "mods");
+        return BuildContentVariantList(instances_.InstanceGameDir(*s), "mods", tracked_content_);
     }
     return {};
 }
 
 QVariantList BlazeBackend::instanceResourcePacks() const {
     if (const auto* s = instances_.SelectedInstance()) {
-        return BuildContentVariantList(instances_.InstanceGameDir(*s), "resourcepacks");
+        return BuildContentVariantList(instances_.InstanceGameDir(*s), "resourcepacks", tracked_content_);
     }
     return {};
 }
 
 QVariantList BlazeBackend::instanceShaderPacks() const {
     if (const auto* s = instances_.SelectedInstance()) {
-        return BuildContentVariantList(instances_.InstanceGameDir(*s), "shaderpacks");
+        return BuildContentVariantList(instances_.InstanceGameDir(*s), "shaderpacks", tracked_content_);
     }
     return {};
+}
+
+QVariantList BlazeBackend::modSearchResults() const {
+    QVariantList enriched;
+    enriched.reserve(mod_search_results_.size());
+    for (const QVariant& item_v : mod_search_results_) {
+        QVariantMap m = item_v.toMap();
+        const QString pt = m.value("projectType").toString().toLower();
+        QString state = QStringLiteral("none");
+        QString inst_ver;
+        QString lat_ver;
+        QString inst_file;
+
+        if (pt != QStringLiteral("modpack")) {
+            const std::string cat = mods::ModPlatform::CategoryForProjectType(pt.toStdString());
+            const std::string plat = ToLowerAscii(m.value("platform").toString().toStdString());
+            const std::string pid = m.value("projectId").toString().toStdString();
+            const std::string slug = ToLowerAscii(m.value("slug").toString().toStdString());
+
+            for (const auto& tm : tracked_content_) {
+                if (tm.category != cat) continue;
+                bool matched = false;
+                if (!tm.project_id.empty() && tm.platform == plat && tm.project_id == pid) {
+                    matched = true;
+                } else if (!slug.empty() && !tm.slug.empty() && ToLowerAscii(tm.slug) == slug) {
+                    matched = true;
+                }
+                if (matched) {
+                    state = tm.has_update ? QStringLiteral("update") : QStringLiteral("installed");
+                    inst_ver = QString::fromStdString(tm.version_number);
+                    lat_ver = QString::fromStdString(tm.latest_version_number);
+                    inst_file = QString::fromStdString(tm.file_name);
+                    break;
+                }
+            }
+        }
+
+        m["installState"] = state;
+        m["installedVersion"] = inst_ver;
+        m["latestVersion"] = lat_ver;
+        m["installedFileName"] = inst_file;
+        enriched.append(m);
+    }
+    return enriched;
 }
 
 QString BlazeBackend::accountName() const {
@@ -797,15 +874,86 @@ void BlazeBackend::refreshVersions() {
     RefreshManifestAsync(true);
 }
 
+void BlazeBackend::LoadTrackedContentFast() {
+    const auto* sel = instances_.SelectedInstance();
+    if (!sel) {
+        tracked_content_.clear();
+        tracked_content_instance_id_.clear();
+        return;
+    }
+    const auto game_dir = instances_.InstanceGameDir(*sel);
+    auto disk_entries = mods::ModPlatform::LoadContentManifest(game_dir);
+
+    // Preserve in-memory update check flags when re-reading the same instance
+    if (tracked_content_instance_id_ == sel->id) {
+        for (auto& d : disk_entries) {
+            for (const auto& prev : tracked_content_) {
+                if (prev.category == d.category && ToLowerAscii(prev.file_name) == ToLowerAscii(d.file_name)) {
+                    d.has_update = prev.has_update;
+                    d.latest_version_id = prev.latest_version_id;
+                    d.latest_version_number = prev.latest_version_number;
+                    break;
+                }
+            }
+        }
+    }
+    tracked_content_ = std::move(disk_entries);
+    tracked_content_instance_id_ = sel->id;
+}
+
+void BlazeBackend::SyncInstalledContentAsync() {
+    const auto* sel = instances_.SelectedInstance();
+    if (!sel) return;
+
+    ++content_sync_gen_;
+    if (content_sync_in_flight_) {
+        pending_content_resync_ = true;
+        return;
+    }
+    if (content_sync_thread_.joinable()) content_sync_thread_.join();
+
+    content_sync_in_flight_ = true;
+    emit contentChanged();
+
+    const uint64_t gen = content_sync_gen_;
+    const std::string inst_id = sel->id;
+    const std::filesystem::path game_dir = instances_.InstanceGameDir(*sel);
+    const std::string mc_ver = sel->mc_version;
+    const std::string ldr = sel->loader;
+    const std::string cf_key = instances_.Config().cf_api_key;
+    auto seed_entries = (tracked_content_instance_id_ == inst_id) ? tracked_content_ : std::vector<mods::InstalledContentMeta>{};
+
+    content_sync_thread_ = std::thread([this, gen, inst_id, game_dir, mc_ver, ldr, cf_key, seed_entries]() mutable {
+        mods::ModPlatform::SyncAndCheckInstalledContent(game_dir, mc_ver, ldr, cf_key, seed_entries);
+        QMetaObject::invokeMethod(this, [this, gen, inst_id, synced = std::move(seed_entries)]() mutable {
+            content_sync_in_flight_ = false;
+            const auto* cur = instances_.SelectedInstance();
+            if (cur && cur->id == inst_id && gen == content_sync_gen_) {
+                tracked_content_ = std::move(synced);
+                tracked_content_instance_id_ = inst_id;
+            }
+            emit contentChanged();
+            emit modsChanged();
+            if (pending_content_resync_) {
+                pending_content_resync_ = false;
+                SyncInstalledContentAsync();
+            }
+        }, Qt::QueuedConnection);
+    });
+}
+
 void BlazeBackend::selectInstance(const QString& id) {
     instances_.SetSelectedInstanceId(id.toStdString());
     current_files_subpath_.clear();
     modpack_versions_.clear();
     emit modpackVersionsChanged();
+    LoadTrackedContentFast();
     refreshInstanceFiles();
     refreshInstanceLogs();
     emit stateChanged();
     emit contentChanged();
+    emit modsChanged();
+    SyncInstalledContentAsync();
 }
 
 void BlazeBackend::playSelected() {
@@ -994,7 +1142,14 @@ void BlazeBackend::openInstanceSubfolder(const QString& subfolder) {
 }
 
 void BlazeBackend::refreshInstanceContent() {
+    LoadTrackedContentFast();
     emit contentChanged();
+    emit modsChanged();
+}
+
+void BlazeBackend::checkInstalledContentUpdates() {
+    LoadTrackedContentFast();
+    SyncInstalledContentAsync();
 }
 
 void BlazeBackend::toggleContentItem(const QString& category, const QString& fileName) {
@@ -1017,7 +1172,10 @@ void BlazeBackend::deleteContentItem(const QString& category, const QString& fil
     if (instances::InstanceContent::DeleteItem(
             instances_.InstanceGameDir(*inst), category.toStdString(), fileName.toStdString(), err)) {
         AppendLog("[BLAZE] Deleted " + category.toStdString() + "/" + fileName.toStdString());
+        LoadTrackedContentFast();
+        mods::ModPlatform::SaveContentManifest(instances_.InstanceGameDir(*inst), tracked_content_);
         emit contentChanged();
+        emit modsChanged();
     } else {
         error_banner_ = QString::fromStdString(err);
         emit stateChanged();
@@ -1037,8 +1195,10 @@ void BlazeBackend::importLocalContentFile(const QString& category, const QString
             instances_.InstanceGameDir(*inst), category.toStdString(), src, err)) {
         AppendLog("[BLAZE] Imported " + src.filename().string() + " into " + category.toStdString());
         notice_banner_ = QString::fromStdString("Added " + src.filename().string() + " to " + category.toStdString() + ".");
+        LoadTrackedContentFast();
         emit contentChanged();
         emit stateChanged();
+        SyncInstalledContentAsync();
     } else {
         error_banner_ = QString::fromStdString(err);
         emit stateChanged();
@@ -1128,10 +1288,14 @@ void BlazeBackend::saveInstanceSettings(const QVariantMap& cfg) {
         notice_banner_ = QString("Reverted '%1' from %2 to Vanilla and deleted %3 mod(s).")
                              .arg(QString::fromStdString(inst->name), old_loader_q)
                              .arg(removed_mod_count);
+        LoadTrackedContentFast();
+        mods::ModPlatform::SaveContentManifest(instances_.InstanceGameDir(*inst), tracked_content_);
         emit contentChanged();
+        emit modsChanged();
         refreshInstanceFiles();
     } else {
         notice_banner_ = QString::fromStdString("Saved settings for '" + inst->name + "'.");
+        SyncInstalledContentAsync();
     }
     emit stateChanged();
 }
@@ -2056,6 +2220,15 @@ void BlazeBackend::installProjectToSelected(const QString& platform,
                                             const QString& projectId,
                                             const QString& projectType,
                                             const QString& title) {
+    installOrUpdateProject(platform, projectId, projectType, title, QString(), QString());
+}
+
+void BlazeBackend::installOrUpdateProject(const QString& platform,
+                                          const QString& projectId,
+                                          const QString& projectType,
+                                          const QString& title,
+                                          const QString& slug,
+                                          const QString& oldFileName) {
     if (mods_busy_) return;
     const auto* sel = instances_.SelectedInstance();
     if (!sel) {
@@ -2065,14 +2238,34 @@ void BlazeBackend::installProjectToSelected(const QString& platform,
     }
 
     if (mods_thread_.joinable()) mods_thread_.join();
+
+    const std::string plat = ToLowerAscii(platform.toStdString());
+    const std::string pid = projectId.toStdString();
+    const std::string pt = projectType.toStdString();
+    const std::string cat = mods::ModPlatform::CategoryForProjectType(pt);
+    const std::string slug_str = slug.toStdString();
+
+    std::string replace_file = oldFileName.toStdString();
+    if (replace_file.empty()) {
+        for (const auto& tm : tracked_content_) {
+            if (tm.category == cat && tm.platform == plat && tm.project_id == pid) {
+                replace_file = tm.file_name;
+                break;
+            }
+        }
+    }
+    const bool is_update = !replace_file.empty();
+
     mods_busy_ = true;
+    busy_project_id_ = projectId;
     mods_error_.clear();
-    mods_status_ = QString("Installing '%1' into %2...").arg(title, QString::fromStdString(sel->name));
+    mods_status_ = QString("%1 '%2' in %3...")
+                       .arg(is_update ? QStringLiteral("Updating") : QStringLiteral("Installing"),
+                            title,
+                            QString::fromStdString(sel->name));
     emit modsChanged();
 
-    std::string plat = platform.toStdString();
-    std::string pid = projectId.toStdString();
-    std::string pt = projectType.toStdString();
+    std::string inst_id = sel->id;
     std::string inst_name = sel->name;
     std::string ver = sel->mc_version;
     std::string ldr = sel->loader;
@@ -2080,19 +2273,48 @@ void BlazeBackend::installProjectToSelected(const QString& platform,
     std::string cf_key = instances_.Config().cf_api_key;
     std::string item_title = title.toStdString();
 
-    mods_thread_ = std::thread([this, plat, pid, pt, inst_name, ver, ldr, game_dir, cf_key, item_title]() {
+    mods_thread_ = std::thread([this, inst_id, plat, pid, pt, cat, slug_str, replace_file, is_update,
+                                inst_name, ver, ldr, game_dir, cf_key, item_title]() {
         std::string installed_file;
         std::string err;
+        mods::InstalledContentMeta meta;
         bool ok = mods::ModPlatform::InstallProjectToInstance(
-            plat, pid, pt, game_dir, ver, ldr, cf_key, installed_file, err);
+            plat, pid, pt, game_dir, ver, ldr, cf_key, installed_file, err, &meta, replace_file);
+        if (ok) {
+            meta.slug = slug_str;
+            meta.title = item_title;
+        }
 
-        QMetaObject::invokeMethod(this, [this, ok, installed_file, inst_name, item_title, err]() {
+        QMetaObject::invokeMethod(this, [this, ok, inst_id, game_dir, cat, plat, pid, replace_file,
+                                         is_update, installed_file, inst_name, item_title, meta, err]() {
             mods_busy_ = false;
+            busy_project_id_.clear();
             if (ok) {
+                // Persist into blaze-content.json and live tracked_content_
+                auto entries = (tracked_content_instance_id_ == inst_id)
+                                   ? tracked_content_
+                                   : mods::ModPlatform::LoadContentManifest(game_dir);
+                entries.erase(
+                    std::remove_if(entries.begin(), entries.end(), [&](const mods::InstalledContentMeta& e) {
+                        if (e.category != cat) return false;
+                        if (!e.project_id.empty() && e.platform == plat && e.project_id == pid) return true;
+                        if (!replace_file.empty() && ToLowerAscii(e.file_name) == ToLowerAscii(replace_file)) return true;
+                        if (ToLowerAscii(e.file_name) == ToLowerAscii(meta.file_name)) return true;
+                        return false;
+                    }),
+                    entries.end());
+                entries.push_back(meta);
+                mods::ModPlatform::SaveContentManifest(game_dir, entries);
+                if (const auto* cur = instances_.SelectedInstance(); cur && cur->id == inst_id) {
+                    tracked_content_ = std::move(entries);
+                    tracked_content_instance_id_ = inst_id;
+                }
+
                 mods_status_ = QString::fromStdString(
-                    "Installed " + installed_file + " into '" + inst_name + "'.");
+                    (is_update ? "Updated " : "Installed ") + installed_file + " in '" + inst_name + "'.");
                 notice_banner_ = mods_status_;
-                AppendLog("[MODS] Installed '" + item_title + "' (" + installed_file + ") -> " + inst_name);
+                AppendLog(std::string(is_update ? "[MODS] Updated '" : "[MODS] Installed '") +
+                          item_title + "' (" + installed_file + ") -> " + inst_name);
                 emit contentChanged();
                 emit stateChanged();
             } else {
@@ -2859,8 +3081,10 @@ void BlazeBackend::deleteInstancePath(const QString& name) {
         error_banner_ = QString::fromStdString("Delete failed: " + ec.message());
         emit stateChanged();
     }
+    LoadTrackedContentFast();
     emit filesChanged();
     emit contentChanged();
+    emit modsChanged();
 }
 
 bool BlazeBackend::moveInstancePath(const QString& srcRelPath, const QString& destDirRelPath) {

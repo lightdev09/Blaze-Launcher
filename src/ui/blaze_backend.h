@@ -86,6 +86,8 @@ class BlazeBackend : public QObject {
 
     Q_PROPERTY(QVariantList modSearchResults READ modSearchResults NOTIFY modsChanged)
     Q_PROPERTY(bool modsBusy READ modsBusy NOTIFY modsChanged)
+    Q_PROPERTY(QString busyProjectId READ busyProjectId NOTIFY modsChanged)
+    Q_PROPERTY(bool contentSyncing READ contentSyncing NOTIFY contentChanged)
     Q_PROPERTY(QString modsStatus READ modsStatus NOTIFY modsChanged)
     Q_PROPERTY(QString modsError READ modsError NOTIFY modsChanged)
 
@@ -169,8 +171,10 @@ public:
     bool showSnapshots() const { return instances_.Config().show_snapshots; }
     QString settingsNotice() const { return settings_notice_; }
 
-    QVariantList modSearchResults() const { return mod_search_results_; }
+    QVariantList modSearchResults() const;
     bool modsBusy() const { return mods_busy_; }
+    QString busyProjectId() const { return busy_project_id_; }
+    bool contentSyncing() const { return content_sync_in_flight_; }
     QString modsStatus() const { return mods_status_; }
     QString modsError() const { return mods_error_; }
 
@@ -213,6 +217,7 @@ public:
     Q_INVOKABLE void openInstanceSubfolder(const QString& subfolder);
 
     Q_INVOKABLE void refreshInstanceContent();
+    Q_INVOKABLE void checkInstalledContentUpdates();
     Q_INVOKABLE void toggleContentItem(const QString& category, const QString& fileName);
     Q_INVOKABLE void deleteContentItem(const QString& category, const QString& fileName);
     Q_INVOKABLE void importLocalContentFile(const QString& category, const QString& fileUrlOrPath);
@@ -251,6 +256,12 @@ public:
                                               const QString& projectId,
                                               const QString& projectType,
                                               const QString& title);
+    Q_INVOKABLE void installOrUpdateProject(const QString& platform,
+                                            const QString& projectId,
+                                            const QString& projectType,
+                                            const QString& title,
+                                            const QString& slug,
+                                            const QString& oldFileName);
     Q_INVOKABLE void installModpackFromHub(const QString& platform,
                                            const QString& projectId,
                                            const QString& mcVersionFilter);
@@ -322,6 +333,8 @@ private:
     void AppendLog(const std::string& line);
     void AppendServerLog(const std::string& line);
     void RefreshSkinPreview();
+    void LoadTrackedContentFast();
+    void SyncInstalledContentAsync();
     void LoadSelectedInstanceLogContent();
     void RefreshManifestAsync(bool force_online);
     void StartLaunchWorkflow(const std::string& instance_id,
@@ -347,6 +360,7 @@ private:
     std::thread launch_thread_;
     std::thread auth_thread_;
     std::thread mods_thread_;
+    std::thread content_sync_thread_;
     std::thread skins_thread_;
     std::thread server_thread_;
 
@@ -386,7 +400,13 @@ private:
     QStringList instance_log_lines_;
     QVariantList modpack_versions_;
     QVariantList mod_search_results_;
+    std::vector<mods::InstalledContentMeta> tracked_content_;
+    std::string tracked_content_instance_id_;
+    uint64_t content_sync_gen_ = 0;
+    bool content_sync_in_flight_ = false;
+    bool pending_content_resync_ = false;
     bool mods_busy_ = false;
+    QString busy_project_id_;
     QString mods_status_;
     QString mods_error_;
     QStringList logs_;

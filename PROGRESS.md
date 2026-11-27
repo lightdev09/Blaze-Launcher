@@ -97,6 +97,15 @@ Start-Process -FilePath ".\build\BlazeLauncher.exe" -ArgumentList @("--capture-u
   - Added Modrinth-style `.minecraft` **Files** manager: Up-arrow icon button (`arrow_up`), directory search bar, clickable breadcrumb path bar below the search bar, collapsed toolbar `[ ... ]` menu (`New Folder`, `Import File`, `Open in File Explorer`, `Refresh`), visual file/folder icons (`dir`, `archive`, `image`, `text`, `file`), taller `54px` rows, inline text/config editor, and per-row `[ ... ]` action menu (`Rename`, `Open in File Explorer` with Windows `/select`, `Move`, `Copy` with auto-dedup paste, and `Delete` with `weakly_canonical` sandbox bounds).
   - Added per-instance **Logs** viewer (`logs/*.log`, `miniz` `.log.gz` decompression, `crash-reports/*.txt`, line filter, copy, and live session log view).
 
+### [DONE] Phase K — Per-Instance Installed Content Tracking, Update Detection & Dedicated Instance Content Browser
+- **SHA-1 Content Identification & Update Checker (`src/mods/mod_platform.*`, `src/ui/blaze_backend.*`):**
+  - Persists per-instance content metadata in `<instance_dir>/blaze-content.json` for `mods`, `resourcepacks`, and `shaderpacks`.
+  - Computes SHA-1 digests for untracked/pre-existing files on disk (including manually dropped `.jar`/`.zip` files), batch-identifies them via Modrinth `POST /v2/version_files`, and batch-checks newer compatible releases via Modrinth `POST /v2/version_files/update` (plus CurseForge latest file lookup when configured) on a non-blocking background thread.
+  - Enriches both search results (`installState`: `none` / `installed` / `update`) and `HomeView` installed rows (`hasUpdate`, `installedVersion`, `latestVersion`) live; clicking **`Update`** downloads the latest compatible version, deletes the old file cleanly, and flips the item to **`✓ Installed`**.
+- **Dedicated Instance Content Browser (`qml/components/InstanceContentBrowserView.qml`, `qml/Main.qml`, `qml/components/TactileButton.qml`):**
+  - Clicking `+ Browse Hub` / `+ Add Content` inside an instance now opens a dedicated instance-scoped browser (staying inside the `Home` instance context with a `[ <- ]` Back button, instance logo & version/loader pill, and **ONLY `Mods`, `Resource Packs`, `Shaders` — no `Modpacks` tab**).
+  - Global Discover Hub (`ModsBrowserView.qml`) keeps `Modpacks`, `TARGET INSTANCE`, and `Import .mrpack` while also displaying live **`✓ Installed`** / **`Update`** states for the selected target instance.
+
 ---
 
 ## Source Tree Map (For Future Agents)

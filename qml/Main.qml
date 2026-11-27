@@ -16,10 +16,11 @@ ApplicationWindow {
     flags: Qt.Window | Qt.FramelessWindowHint
 
     property string activeTab: "home"
+    property bool browsingInstanceContent: false
     readonly property bool isMaximized: win.visibility === Window.Maximized
 
     readonly property string pageTitle: {
-        if (activeTab === "home")     return "LIBRARY & INSTANCES"
+        if (activeTab === "home")     return browsingInstanceContent ? "ADD INSTANCE CONTENT" : "LIBRARY & INSTANCES"
         if (activeTab === "mods")     return "DISCOVER CONTENT"
         if (activeTab === "skins")    return "SKIN & CAPE SELECTOR"
         if (activeTab === "worlds")   return "SINGLEPLAYER WORLDS"
@@ -167,6 +168,7 @@ ApplicationWindow {
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
             onClicked: {
+                win.browsingInstanceContent = false
                 win.activeTab = rbtn.tabId
                 if (rbtn.tabId === "worlds") blaze.refreshWorlds()
             }
@@ -626,6 +628,7 @@ ApplicationWindow {
                                 cursorShape: Qt.PointingHandCursor
                                 onClicked: {
                                     blaze.selectInstance(modelData.id)
+                                    win.browsingInstanceContent = false
                                     win.activeTab = "home"
                                 }
                                 onDoubleClicked: blaze.playInstance(modelData.id)
@@ -820,19 +823,29 @@ ApplicationWindow {
                             id: homeView
                             objectName: "homeView"
                             anchors.fill: parent
-                            visible: win.activeTab === "home"
+                            visible: win.activeTab === "home" && !win.browsingInstanceContent
                             onRequestNewInstance: newInstanceModal.open()
                             onRequestOpenTab: function(tabId) {
+                                win.browsingInstanceContent = false
                                 win.activeTab = tabId
                                 if (tabId === "worlds") blaze.refreshWorlds()
                             }
                             onRequestBrowseHub: function(projectType) {
-                                win.activeTab = "mods"
-                                modsHub.openWithType(projectType)
+                                win.activeTab = "home"
+                                win.browsingInstanceContent = true
+                                instanceContentBrowser.openForSelected(projectType)
                             }
                             onRequestInstanceSettings: function(sec) {
                                 instanceDetailModal.openSection(sec)
                             }
+                        }
+
+                        InstanceContentBrowserView {
+                            id: instanceContentBrowser
+                            objectName: "instanceContentBrowser"
+                            anchors.fill: parent
+                            visible: win.activeTab === "home" && win.browsingInstanceContent
+                            onRequestBackToInstance: win.browsingInstanceContent = false
                         }
 
                         ModsBrowserView {
@@ -886,8 +899,9 @@ ApplicationWindow {
         id: instanceDetailModal
         objectName: "instanceDetailModal"
         onBrowseHubRequested: function(projectType) {
-            win.activeTab = "mods"
-            modsHub.openWithType(projectType)
+            win.activeTab = "home"
+            win.browsingInstanceContent = true
+            instanceContentBrowser.openForSelected(projectType)
         }
     }
 }
