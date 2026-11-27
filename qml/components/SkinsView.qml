@@ -65,7 +65,6 @@ Rectangle {
                 font.weight: Font.Normal
                 font.hintingPreference: Font.PreferFullHinting
                 Layout.alignment: Qt.AlignVCenter
-                topPadding: 1
             }
         }
 
@@ -160,7 +159,6 @@ Rectangle {
                     font.family: blaze.pixelFontFamily
                     font.pixelSize: 10
                     font.hintingPreference: Font.PreferFullHinting
-                    topPadding: 1
                     elide: Text.ElideRight
                     width: parent.width - 14
                     horizontalAlignment: Text.AlignHCenter
@@ -304,7 +302,6 @@ Rectangle {
                     font.family: blaze.pixelFontFamily
                     font.pixelSize: 13
                     font.hintingPreference: Font.PreferFullHinting
-                    topPadding: 1
                     elide: Text.ElideRight
                     width: Math.min(238, implicitWidth)
                     horizontalAlignment: Text.AlignHCenter

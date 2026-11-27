@@ -318,7 +318,6 @@ ApplicationWindow {
                         font.family: blaze.pixelFontFamily
                         font.pixelSize: 16
                         font.hintingPreference: Font.PreferFullHinting
-                        topPadding: 1
                     }
                 }
 
@@ -330,7 +329,6 @@ ApplicationWindow {
                     font.family: blaze.pixelFontFamily
                     font.pixelSize: 10
                     font.hintingPreference: Font.PreferFullHinting
-                    topPadding: 1
                 }
 
                 // Draggable Window Space
@@ -451,7 +449,6 @@ ApplicationWindow {
                                 font.family: blaze.pixelFontFamily
                                 font.pixelSize: 11
                                 font.hintingPreference: Font.PreferFullHinting
-                                topPadding: 1
                                 elide: Text.ElideRight
                                 Layout.fillWidth: true
                             }

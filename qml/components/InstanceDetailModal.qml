@@ -197,7 +197,6 @@ Popup {
                 color: msb.activeSec ? "#FFB36B" : (msbMouse.containsMouse ? "#FFFFFF" : "#A6AEBF")
                 font.family: blaze.pixelFontFamily
                 font.pixelSize: 11
-                topPadding: 1
             }
         }
 

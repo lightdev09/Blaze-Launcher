@@ -72,7 +72,6 @@ Rectangle {
             font.pixelSize: 11
             font.weight: Font.Normal
             font.hintingPreference: Font.PreferFullHinting
-            topPadding: 1
         }
 
         MouseArea {

@@ -95,7 +95,6 @@ Rectangle {
                     font.weight: Font.Normal
                     font.hintingPreference: Font.PreferFullHinting
                     Layout.alignment: Qt.AlignVCenter
-                    topPadding: 1
                 }
 
                 Rectangle {
@@ -180,7 +179,6 @@ Rectangle {
             font.family: blaze.pixelFontFamily
             font.pixelSize: 10
             font.hintingPreference: Font.PreferFullHinting
-            topPadding: 1
         }
 
         MouseArea {
@@ -569,7 +567,6 @@ Rectangle {
                                         color: "#F0F2F7"
                                         font.family: blaze.pixelFontFamily
                                         font.pixelSize: 10
-                                        topPadding: 1
                                     }
                                 }
                             }
@@ -592,7 +589,6 @@ Rectangle {
                                     color: "#FFB36B"
                                     font.family: blaze.pixelFontFamily
                                     font.pixelSize: 10
-                                    topPadding: 1
                                 }
                             }
 
@@ -1125,7 +1121,6 @@ Rectangle {
                                             color: modelData.isDir ? "#FFB067" : "#9AA2B5"
                                             font.family: blaze.pixelFontFamily
                                             font.pixelSize: 9
-                                            topPadding: 1
                                         }
                                     }
 

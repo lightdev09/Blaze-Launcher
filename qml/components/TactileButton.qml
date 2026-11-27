@@ -230,8 +230,6 @@ Item {
             font.weight: root.pixelFont ? Font.Normal : Font.DemiBold
             font.hintingPreference: Font.PreferFullHinting
             Layout.alignment: Qt.AlignVCenter
-            // Compensate the +0.5 pixel row descender reserve in Mojang's ascii.png so cap-height sits dead-center
-            topPadding: (root.pixelFont && !root.isLink) ? 1 : 0
         }
     }
 
