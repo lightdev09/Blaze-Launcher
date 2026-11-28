@@ -334,12 +334,12 @@ ApplicationWindow {
                     }
 
                     Text {
-                        text: "BLAZE"
+                        text: "BLAZE LAUNCHER"
                         color: "#F6F7FA"
                         font.family: blaze.monoFontFamily
-                        font.pixelSize: 17
+                        font.pixelSize: 16
                         font.weight: Font.Bold
-                        font.letterSpacing: 1.4
+                        font.letterSpacing: 1.2
                         Layout.alignment: Qt.AlignVCenter
                     }
                 }
