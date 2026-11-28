@@ -2,6 +2,8 @@
 #include "core/paths.h"
 
 #include <array>
+#include <chrono>
+#include <condition_variable>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -279,6 +281,54 @@ bool RunCaptureOutput(const std::filesystem::path& executable,
 #else
     return false;
 #endif
+}
+
+bool RunProcessSync(const std::filesystem::path& executable,
+                    const std::vector<std::string>& args,
+                    const std::filesystem::path& working_dir,
+                    LogCallback on_log,
+                    const std::atomic<bool>& cancel_flag,
+                    int& out_exit_code,
+                    std::string& out_error) {
+    out_exit_code = -1;
+    ProcessRunner runner;
+    std::mutex mtx;
+    std::condition_variable cv;
+    bool done = false;
+    int code = -1;
+
+    if (!runner.Start(
+            executable,
+            args,
+            working_dir,
+            std::move(on_log),
+            [&](int ec) {
+                {
+                    std::lock_guard<std::mutex> lk(mtx);
+                    code = ec;
+                    done = true;
+                }
+                cv.notify_all();
+            },
+            out_error)) {
+        return false;
+    }
+
+    std::unique_lock<std::mutex> lk(mtx);
+    while (!done) {
+        if (cancel_flag.load()) {
+            lk.unlock();
+            runner.Stop();
+            lk.lock();
+            cv.wait_for(lk, std::chrono::seconds(3), [&]() { return done; });
+            out_error = "Operation cancelled.";
+            return false;
+        }
+        cv.wait_for(lk, std::chrono::milliseconds(100), [&]() { return done; });
+    }
+
+    out_exit_code = code;
+    return true;
 }
 
 bool RunShellCommand(const std::string& command_line,

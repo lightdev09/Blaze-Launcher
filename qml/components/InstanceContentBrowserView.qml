@@ -14,7 +14,62 @@ Rectangle {
     property string activeType: "mod"
     property bool filterToInstance: true
     property string activeSort: "downloads"
+    property string activeEnvironment: ""
+    property var selectedCategories: []
+    property bool showCategoriesTray: false
     property int currentPage: 1
+
+    readonly property var environmentFilterOptions: [
+        { label: "Any Side",    value: "" },
+        { label: "Client",      value: "client" },
+        { label: "Server",      value: "server" },
+        { label: "Client Only", value: "client_only" },
+        { label: "Server Only", value: "server_only" }
+    ]
+
+    readonly property var categoryTagsForType: {
+        if (activeType === "resourcepack") {
+            return [
+                { label: "Vanilla-Like", value: "vanilla-like" },
+                { label: "Realistic",    value: "realistic" },
+                { label: "Simplistic",   value: "simplistic" },
+                { label: "Medieval",     value: "medieval" },
+                { label: "Themed",       value: "themed" },
+                { label: "Modded",       value: "modded" },
+                { label: "Animated",     value: "animated" },
+                { label: "Utility",      value: "utility" },
+                { label: "Decoration",   value: "decoration" }
+            ]
+        }
+        if (activeType === "shader") {
+            return [
+                { label: "Realistic",      value: "realistic" },
+                { label: "Semi-Realistic", value: "semi-realistic" },
+                { label: "Vanilla-Like",   value: "vanilla-like" },
+                { label: "Fantasy",        value: "fantasy" },
+                { label: "Cartoon",        value: "cartoon" },
+                { label: "Atmosphere",     value: "atmosphere" },
+                { label: "Bloom",          value: "bloom" },
+                { label: "PBR",            value: "pbr" },
+                { label: "Path-Tracing",   value: "path-tracing" }
+            ]
+        }
+        return [
+            { label: "Optimization",   value: "optimization" },
+            { label: "Technology",     value: "technology" },
+            { label: "Magic",          value: "magic" },
+            { label: "Adventure",      value: "adventure" },
+            { label: "Worldgen",       value: "worldgen" },
+            { label: "Storage",        value: "storage" },
+            { label: "Mobs",           value: "mobs" },
+            { label: "Decoration",     value: "decoration" },
+            { label: "Equipment",      value: "equipment" },
+            { label: "Food",           value: "food" },
+            { label: "Library",        value: "library" },
+            { label: "Utility",        value: "utility" },
+            { label: "Transportation", value: "transportation" }
+        ]
+    }
 
     readonly property var modrinthSortOptions: [
         { label: "Downloads", value: "downloads" },
@@ -41,7 +96,26 @@ Rectangle {
 
         searchField.text = ""
         filterToInstance = true
+        activeEnvironment = ""
+        selectedCategories = []
+        showCategoriesTray = false
         blaze.checkInstalledContentUpdates()
+        triggerSearch(1)
+    }
+
+    function switchType(pt) {
+        if (root.activeType === pt) return
+        root.activeType = pt
+        root.selectedCategories = []
+        triggerSearch(1)
+    }
+
+    function toggleCategoryTag(tagVal) {
+        var next = root.selectedCategories.slice()
+        var idx = next.indexOf(tagVal)
+        if (idx >= 0) next.splice(idx, 1)
+        else next.push(tagVal)
+        root.selectedCategories = next
         triggerSearch(1)
     }
 
@@ -57,7 +131,8 @@ Rectangle {
         root.currentPage = targetPage
         var ver = root.filterToInstance ? blaze.selectedVersion : ""
         var ldr = (root.filterToInstance && root.activeType === "mod") ? blaze.selectedLoader : ""
-        blaze.searchMods(root.activePlatform, searchField.text, root.activeType, ver, ldr, root.activeSort, targetPage)
+        var effEnv = (root.activePlatform === "modrinth" && root.activeType === "mod") ? root.activeEnvironment : ""
+        blaze.searchMods(root.activePlatform, searchField.text, root.activeType, ver, ldr, root.activeSort, targetPage, root.selectedCategories, effEnv)
         resultsList.positionViewAtBeginning()
     }
 
@@ -229,20 +304,57 @@ Rectangle {
             FilterChip {
                 label: "Mods"
                 activeChip: root.activeType === "mod"
-                onPicked: { root.activeType = "mod"; root.triggerSearch(1) }
+                onPicked: root.switchType("mod")
             }
             FilterChip {
                 label: "Resource Packs"
                 activeChip: root.activeType === "resourcepack"
-                onPicked: { root.activeType = "resourcepack"; root.triggerSearch(1) }
+                onPicked: root.switchType("resourcepack")
             }
             FilterChip {
                 label: "Shaders"
                 activeChip: root.activeType === "shader"
-                onPicked: { root.activeType = "shader"; root.triggerSearch(1) }
+                onPicked: root.switchType("shader")
+            }
+
+            Rectangle { Layout.preferredWidth: 2; Layout.preferredHeight: 22; color: "#252A38"; Layout.leftMargin: 4; Layout.rightMargin: 4 }
+
+            FilterChip {
+                label: root.selectedCategories.length > 0
+                       ? ("Tags (" + root.selectedCategories.length + ")")
+                       : "Tags"
+                activeChip: root.showCategoriesTray || root.selectedCategories.length > 0
+                onPicked: root.showCategoriesTray = !root.showCategoriesTray
             }
 
             Item { Layout.fillWidth: true }
+
+            OreComboBox {
+                visible: root.activeType === "mod" && root.activePlatform === "modrinth"
+                Layout.preferredWidth: 146
+                implicitHeight: 36
+                label: "SIDE"
+                model: root.environmentFilterOptions
+                textRole: "label"
+                displayValue: {
+                    for (var i = 0; i < root.environmentFilterOptions.length; ++i) {
+                        if (root.environmentFilterOptions[i].value === root.activeEnvironment) return root.environmentFilterOptions[i].label
+                    }
+                    return "Any Side"
+                }
+                currentIndex: {
+                    for (var i = 0; i < root.environmentFilterOptions.length; ++i) {
+                        if (root.environmentFilterOptions[i].value === root.activeEnvironment) return i
+                    }
+                    return 0
+                }
+                onActivated: function(index) {
+                    if (index >= 0 && index < root.environmentFilterOptions.length) {
+                        root.activeEnvironment = root.environmentFilterOptions[index].value
+                        root.triggerSearch(1)
+                    }
+                }
+            }
 
             CheckBox {
                 id: matchInstCheck
@@ -358,6 +470,68 @@ Rectangle {
             }
         }
 
+        // Collapsible Category Tag Chips Tray
+        Rectangle {
+            visible: root.showCategoriesTray || root.selectedCategories.length > 0
+            Layout.fillWidth: true
+            implicitHeight: instCatFlow.implicitHeight + 18
+            color: "#050608"
+
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: 2
+                color: "#12151E"
+                border.color: "#262C3D"
+                border.width: 1
+            }
+
+            Flow {
+                id: instCatFlow
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.margins: 9
+                spacing: 6
+
+                Repeater {
+                    model: root.categoryTagsForType
+                    delegate: Rectangle {
+                        id: instTagPill
+                        readonly property bool isSel: root.selectedCategories.indexOf(modelData.value) >= 0
+                        implicitWidth: instTagLbl.implicitWidth + 16
+                        implicitHeight: 26
+                        color: "#050608"
+
+                        Rectangle {
+                            anchors.fill: parent
+                            anchors.margins: 1
+                            color: instTagPill.isSel ? blaze.accentTint : (instTagMouse.containsMouse ? "#1E2332" : "#171B26")
+                            border.width: 1
+                            border.color: instTagPill.isSel ? blaze.accentBright : (instTagMouse.containsMouse ? "#3D4660" : "#2A3042")
+                        }
+
+                        Text {
+                            id: instTagLbl
+                            anchors.centerIn: parent
+                            text: modelData.label
+                            color: instTagPill.isSel ? "#FFB067" : (instTagMouse.containsMouse ? "#FFFFFF" : "#AEB6C8")
+                            font.family: blaze.monoFontFamily
+                            font.pixelSize: 10
+                            font.weight: instTagPill.isSel ? Font.Bold : Font.Normal
+                        }
+
+                        MouseArea {
+                            id: instTagMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.toggleCategoryTag(modelData.value)
+                        }
+                    }
+                }
+            }
+        }
+
         // Loader Notice if Instance is Vanilla and browsing Mods
         Rectangle {
             visible: root.activeType === "mod" && blaze.selectedLoader === "Vanilla"
@@ -379,7 +553,7 @@ Rectangle {
                 anchors.rightMargin: 14
                 spacing: 10
                 Text {
-                    text: "'" + blaze.selectedName + "' is currently set to Vanilla. Enable Fabric to run mods."
+                    text: "'" + blaze.selectedName + "' is currently Vanilla. Switch to Fabric, Quilt, Forge, or NeoForge to run mods."
                     color: "#FFD8B0"
                     font.family: "Segoe UI"
                     font.pixelSize: 12

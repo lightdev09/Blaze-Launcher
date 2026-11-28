@@ -230,6 +230,7 @@ Rectangle {
 
                                 readonly property bool isRun: Boolean(modelData.running)
                                 readonly property bool hasCustom: Boolean(modelData.hasCustomIcon)
+                                readonly property bool hasMpUpd: Boolean(modelData.hasModpackUpdate)
 
                                 // Subtle Blaze OreUI hover / highlight plate
                                 Rectangle {
@@ -304,6 +305,27 @@ Rectangle {
                                             border.color: "#050608"
                                             border.width: 2
                                         }
+
+                                        // Modpack Update Available corner badge
+                                        Rectangle {
+                                            visible: instTile.hasMpUpd
+                                            anchors.right: parent.right
+                                            anchors.top: parent.top
+                                            width: mpUpdTileTxt.implicitWidth + 10
+                                            height: 17
+                                            color: "#D98314"
+                                            border.color: "#050608"
+                                            border.width: 2
+                                            Text {
+                                                id: mpUpdTileTxt
+                                                anchors.centerIn: parent
+                                                text: "UPD"
+                                                color: "#FFFFFF"
+                                                font.family: blaze.monoFontFamily
+                                                font.pixelSize: 8
+                                                font.weight: Font.Bold
+                                            }
+                                        }
                                     }
 
                                     // Instance Name (centered under squared icon, wraps cleanly up to 2 lines)
@@ -345,7 +367,8 @@ Rectangle {
                                 ToolTip.visible: tileMouse.containsMouse
                                 ToolTip.delay: 300
                                 ToolTip.text: (modelData.name || "") + " (" + (modelData.loader || "Vanilla") + " " +
-                                              (modelData.mcVersion || "") + " | " + (modelData.playTime || "0m played") + ")"
+                                              (modelData.mcVersion || "") + " | " + (modelData.playTime || "0m played") + ")" +
+                                              (instTile.hasMpUpd ? (" — Modpack update available: " + (modelData.modpackLatestVersion || "new version")) : "")
                             }
                         }
                     }

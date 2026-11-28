@@ -52,6 +52,10 @@ struct VersionDetails {
     // Evaluated argument lists ready for ${placeholder} substitution
     std::vector<std::string> jvm_args;
     std::vector<std::string> game_args;
+
+    // Modern Forge (1.13+) and NeoForge load a processor-patched client JAR from libraries/
+    // rather than placing the unpatched vanilla versions/<id>/<id>.jar directly on -cp.
+    bool exclude_client_jar_from_cp = false;
 };
 
 class ManifestService {

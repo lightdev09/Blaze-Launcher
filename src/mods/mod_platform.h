@@ -193,7 +193,9 @@ public:
                                const std::string& sort_by = "",
                                int page = 1,
                                int page_size = 20,
-                               int* out_total_hits = nullptr);
+                               int* out_total_hits = nullptr,
+                               const std::vector<std::string>& categories = {},
+                               const std::string& environment = "");
 
     static bool FetchProjectDetails(const std::string& platform,
                                     const std::string& project_id,

@@ -171,12 +171,22 @@ bool GameDownloader::PrepareVersion(const VersionDetails& details,
         }
     }
 
-    // Build core files batch (client JAR + libraries + native JARs)
+    // Build core files batch (client JAR + downloadable libraries + native JARs)
     std::vector<DownloadItem> core_items;
     core_items.reserve(1 + details.libraries.size() + details.natives.size());
-    core_items.push_back(details.client_jar);
-    for (const auto& lib : details.libraries) core_items.push_back(lib);
-    for (const auto& nat : details.natives) core_items.push_back(nat.file);
+    if (!details.client_jar.url.empty()) {
+        core_items.push_back(details.client_jar);
+    }
+    for (const auto& lib : details.libraries) {
+        if (!lib.url.empty()) {
+            core_items.push_back(lib);
+        }
+    }
+    for (const auto& nat : details.natives) {
+        if (!nat.file.url.empty()) {
+            core_items.push_back(nat.file);
+        }
+    }
 
     const int grand_total = static_cast<int>(core_items.size() + asset_items.size());
 

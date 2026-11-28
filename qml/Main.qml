@@ -624,6 +624,7 @@ ApplicationWindow {
 
                             readonly property bool isSel: Boolean(modelData.selected) && win.activeTab === "home" && win.viewingInstancePage && !win.viewingProjectDetail
                             readonly property bool isRun: Boolean(modelData.running)
+                            readonly property bool hasMpUpd: Boolean(modelData.hasModpackUpdate)
 
                             // Left active indicator bar for selected instance
                             Rectangle {
@@ -676,6 +677,17 @@ ApplicationWindow {
                                     border.color: "#050608"
                                     border.width: 2
                                 }
+
+                                Rectangle {
+                                    visible: railDel.hasMpUpd
+                                    anchors.right: parent.right
+                                    anchors.top: parent.top
+                                    width: 10
+                                    height: 10
+                                    color: "#F09B24"
+                                    border.color: "#050608"
+                                    border.width: 2
+                                }
                             }
 
                             MouseArea {
@@ -695,7 +707,8 @@ ApplicationWindow {
 
                             ToolTip.visible: instRailMouse.containsMouse
                             ToolTip.delay: 200
-                            ToolTip.text: modelData.name + " (" + modelData.loader + " " + modelData.mcVersion + ")"
+                            ToolTip.text: modelData.name + " (" + modelData.loader + " " + modelData.mcVersion + ")" +
+                                          (railDel.hasMpUpd ? (" — Update available: " + (modelData.modpackLatestVersion || "new version")) : "")
                         }
                     }
 

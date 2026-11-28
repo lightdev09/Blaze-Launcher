@@ -993,9 +993,9 @@ Popup {
 
                         Text { text: "MOD LOADER"; color: "#9AA2B5"; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
                         RowLayout {
-                            spacing: 8
+                            spacing: 6
                             Repeater {
-                                model: ["Vanilla", "Fabric", "Quilt"]
+                                model: ["Vanilla", "Fabric", "Quilt", "Forge", "NeoForge"]
                                 delegate: TactileButton {
                                     readonly property bool isCrossLoaderLocked: modal.isModpackLocked ||
                                         (modal.isCurrentlyModded && modelData !== "Vanilla" && modelData !== modal.savedLoader)
@@ -1142,6 +1142,66 @@ Popup {
                                 color: "#D0D6E5"
                                 font.family: blaze.monoFontFamily
                                 font.pixelSize: 12
+                            }
+
+                            Rectangle {
+                                visible: Boolean(blaze.selectedInstanceConfig.hasModpackUpdate)
+                                Layout.fillWidth: true
+                                implicitHeight: mpUpdRow.implicitHeight + 18
+                                color: "#050608"
+                                Rectangle {
+                                    anchors.fill: parent
+                                    anchors.margins: 2
+                                    color: "#291D0F"
+                                    border.color: "#E0972E"
+                                    border.width: 1
+                                    Rectangle {
+                                        anchors.left: parent.left
+                                        anchors.top: parent.top
+                                        anchors.bottom: parent.bottom
+                                        width: 3
+                                        color: "#FFB94D"
+                                    }
+                                }
+                                RowLayout {
+                                    id: mpUpdRow
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 14
+                                    anchors.rightMargin: 12
+                                    anchors.topMargin: 9
+                                    anchors.bottomMargin: 9
+                                    spacing: 10
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 2
+                                        Text {
+                                            text: "MODPACK UPDATE AVAILABLE"
+                                            color: "#FFD180"
+                                            font.family: blaze.pixelFontFamily
+                                            font.pixelSize: 10
+                                        }
+                                        Text {
+                                            text: "New release " + (blaze.selectedInstanceConfig.modpackLatestVersion || "latest") +
+                                                  " is available. Worlds, settings, and added mods are preserved."
+                                            color: "#E8D5BA"
+                                            font.family: "Segoe UI"
+                                            font.pixelSize: 12
+                                            wrapMode: Text.WordWrap
+                                            Layout.fillWidth: true
+                                        }
+                                    }
+                                    TactileButton {
+                                        text: "Update Now"
+                                        variant: "amber"
+                                        fontSize: 10
+                                        enabledButton: !blaze.isBusy && !blaze.isRunning && !blaze.modsBusy
+                                        implicitHeight: 34
+                                        onClicked: {
+                                            blaze.reinstallOrSwitchModpack(blaze.selectedInstanceConfig.modpackLatestVersionId || "")
+                                            modal.close()
+                                        }
+                                    }
+                                }
                             }
 
                             RowLayout {

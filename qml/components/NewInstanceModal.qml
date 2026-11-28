@@ -6,7 +6,7 @@ import QtQuick.Dialogs
 Popup {
     id: modal
     anchors.centerIn: Overlay.overlay
-    width: 560
+    width: 600
     modal: true
     focus: true
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
@@ -25,6 +25,7 @@ Popup {
     }
 
     property string selectedLoaderOpt: "Vanilla"
+    property string selectedLoaderVersionOpt: ""
     property string selectedGroupOpt: "Vanilla"
     property bool userChangedGroup: false
     property bool creatingGroupInline: false
@@ -36,16 +37,45 @@ Popup {
         if (idx >= 0) groupCombo.currentIndex = idx
     }
 
+    function refreshLoaderVersions() {
+        if (!modal.opened || modal.createMode !== "custom") return
+        selectedLoaderVersionOpt = ""
+        if (selectedLoaderOpt === "Vanilla") {
+            blaze.fetchLoaderVersions("Vanilla", "")
+            return
+        }
+        var mcVer = versionCombo.currentText || ""
+        if (mcVer.length > 0) {
+            blaze.fetchLoaderVersions(selectedLoaderOpt, mcVer)
+        }
+    }
+
+    Connections {
+        target: blaze
+        function onLoaderVersionsChanged() {
+            if (!modal.opened) return
+            var list = blaze.availableLoaderVersions
+            if (list && list.length > 0) {
+                modal.selectedLoaderVersionOpt = list[0]
+                loaderVerCombo.currentIndex = 0
+            } else {
+                modal.selectedLoaderVersionOpt = ""
+            }
+        }
+    }
+
     onSelectedLoaderOptChanged: {
         if (!userChangedGroup) {
             selectedGroupOpt = (selectedLoaderOpt === "Vanilla") ? "Vanilla" : "Ungrouped"
             syncGroupCombo()
         }
+        refreshLoaderVersions()
     }
 
     onOpened: {
         nameField.text = "New Adventure"
         selectedLoaderOpt = "Vanilla"
+        selectedLoaderVersionOpt = ""
         selectedGroupOpt = "Vanilla"
         userChangedGroup = false
         creatingGroupInline = false
@@ -54,6 +84,7 @@ Popup {
         ramSlider.value = blaze.defaultRamMb
         if (versionCombo.count > 0) versionCombo.currentIndex = 0
         syncGroupCombo()
+        blaze.fetchLoaderVersions("Vanilla", "")
     }
 
     FileDialog {
@@ -151,10 +182,12 @@ Popup {
 
             Text { text: "MOD LOADER"; color: "#9AA2B5"; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
             RowLayout {
-                Layout.fillWidth: true; spacing: 8
-                OptionBtn { label: "Vanilla"; activeOpt: modal.selectedLoaderOpt === "Vanilla"; onChosen: modal.selectedLoaderOpt = "Vanilla" }
-                OptionBtn { label: "Fabric";  activeOpt: modal.selectedLoaderOpt === "Fabric";  onChosen: modal.selectedLoaderOpt = "Fabric" }
-                OptionBtn { label: "Quilt";   activeOpt: modal.selectedLoaderOpt === "Quilt";   onChosen: modal.selectedLoaderOpt = "Quilt" }
+                Layout.fillWidth: true; spacing: 6
+                OptionBtn { label: "Vanilla";  activeOpt: modal.selectedLoaderOpt === "Vanilla";  onChosen: modal.selectedLoaderOpt = "Vanilla" }
+                OptionBtn { label: "Fabric";   activeOpt: modal.selectedLoaderOpt === "Fabric";   onChosen: modal.selectedLoaderOpt = "Fabric" }
+                OptionBtn { label: "Quilt";    activeOpt: modal.selectedLoaderOpt === "Quilt";    onChosen: modal.selectedLoaderOpt = "Quilt" }
+                OptionBtn { label: "Forge";    activeOpt: modal.selectedLoaderOpt === "Forge";    onChosen: modal.selectedLoaderOpt = "Forge" }
+                OptionBtn { label: "NeoForge"; activeOpt: modal.selectedLoaderOpt === "NeoForge"; onChosen: modal.selectedLoaderOpt = "NeoForge" }
             }
 
             OreComboBox {
@@ -163,6 +196,85 @@ Popup {
                 implicitHeight: 46
                 label: "MINECRAFT VERSION"
                 model: blaze.versionOptions
+                onActivated: modal.refreshLoaderVersions()
+            }
+
+            // Live Loader Version Picker (Fabric / Quilt / Forge / NeoForge)
+            Item {
+                visible: modal.selectedLoaderOpt !== "Vanilla"
+                Layout.fillWidth: true
+                implicitHeight: loaderVerCol.implicitHeight
+
+                ColumnLayout {
+                    id: loaderVerCol
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    spacing: 6
+
+                    Rectangle {
+                        visible: blaze.loaderVersionsBusy
+                        Layout.fillWidth: true
+                        implicitHeight: 46
+                        color: "#050608"
+                        Rectangle {
+                            anchors.fill: parent; anchors.margins: 2
+                            color: "#0E1016"; border.color: "#292F40"; border.width: 1
+                        }
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 12
+                            anchors.rightMargin: 12
+                            spacing: 10
+                            BlazeSpinner { size: 18; running: blaze.loaderVersionsBusy }
+                            Text {
+                                text: "Loading " + modal.selectedLoaderOpt + " versions for MC " + (versionCombo.currentText || "") + "..."
+                                color: "#9AA2B5"
+                                font.family: blaze.monoFontFamily
+                                font.pixelSize: 11
+                                elide: Text.ElideRight
+                                Layout.fillWidth: true
+                            }
+                        }
+                    }
+
+                    OreComboBox {
+                        id: loaderVerCombo
+                        visible: !blaze.loaderVersionsBusy && blaze.availableLoaderVersions.length > 0
+                        Layout.fillWidth: true
+                        implicitHeight: 46
+                        label: modal.selectedLoaderOpt.toUpperCase() + " LOADER VERSION"
+                        model: blaze.availableLoaderVersions
+                        displayValue: modal.selectedLoaderVersionOpt.length > 0
+                                      ? modal.selectedLoaderVersionOpt
+                                      : (blaze.availableLoaderVersions.length > 0 ? blaze.availableLoaderVersions[0] : "Latest (Auto)")
+                        onActivated: function(idx) {
+                            if (idx >= 0 && idx < blaze.availableLoaderVersions.length) {
+                                modal.selectedLoaderVersionOpt = blaze.availableLoaderVersions[idx]
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        visible: !blaze.loaderVersionsBusy && blaze.loaderVersionsError.length > 0
+                        Layout.fillWidth: true
+                        implicitHeight: ldrErrTxt.implicitHeight + 16
+                        color: "#050608"
+                        Rectangle {
+                            anchors.fill: parent; anchors.margins: 2
+                            color: "#261810"; border.color: "#B87822"; border.width: 1
+                        }
+                        Text {
+                            id: ldrErrTxt
+                            anchors.fill: parent
+                            anchors.margins: 8
+                            text: blaze.loaderVersionsError
+                            color: "#FFD29E"
+                            font.family: "Segoe UI"
+                            font.pixelSize: 12
+                            wrapMode: Text.WordWrap
+                        }
+                    }
+                }
             }
 
             RowLayout {
@@ -276,8 +388,16 @@ Popup {
                 TactileButton { text: "Cancel"; variant: "ghost"; fontSize: 11; onClicked: modal.close() }
                 TactileButton {
                     text: "Create Instance"; variant: "emerald"; fontSize: 11; implicitWidth: 172
+                    enabledButton: modal.selectedLoaderOpt === "Vanilla" || (!blaze.loaderVersionsBusy && blaze.loaderVersionsError.length === 0)
                     onClicked: {
-                        blaze.createCustomInstance(nameField.text, versionCombo.currentText, modal.selectedLoaderOpt, Math.round(ramSlider.value), modal.selectedGroupOpt)
+                        blaze.createCustomInstance(
+                            nameField.text,
+                            versionCombo.currentText,
+                            modal.selectedLoaderOpt,
+                            Math.round(ramSlider.value),
+                            modal.selectedGroupOpt,
+                            modal.selectedLoaderOpt === "Vanilla" ? "" : modal.selectedLoaderVersionOpt
+                        )
                         modal.close()
                     }
                 }

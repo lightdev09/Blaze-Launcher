@@ -314,6 +314,73 @@ Rectangle {
         }
     }
 
+    // Reusable Beveled OreUI Voxel Checkbox (supports checked + indeterminate dash)
+    component PackCheckBox: Rectangle {
+        id: pcb
+        property bool checked: false
+        property bool partial: false
+        property string tipText: ""
+        signal toggled()
+
+        implicitWidth: 20
+        implicitHeight: 20
+        color: "#050608"
+
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: 2
+            color: (pcb.checked || pcb.partial)
+                   ? blaze.accentColor
+                   : (pcbMouse.containsMouse ? "#1F2536" : "#12151E")
+            border.width: 1
+            border.color: (pcb.checked || pcb.partial)
+                          ? blaze.accentSoft
+                          : (pcbMouse.containsMouse ? "#495470" : "#31384C")
+            Behavior on color { ColorAnimation { duration: 100 } }
+            Behavior on border.color { ColorAnimation { duration: 100 } }
+
+            Canvas {
+                visible: pcb.checked || pcb.partial
+                anchors.centerIn: parent
+                width: 10
+                height: 8
+                property bool isChk: pcb.checked
+                property bool isPart: pcb.partial
+                onIsChkChanged: requestPaint()
+                onIsPartChanged: requestPaint()
+                onPaint: {
+                    var ctx = getContext("2d")
+                    ctx.clearRect(0, 0, width, height)
+                    ctx.fillStyle = "#FFFFFF"
+                    if (isChk) {
+                        ctx.fillRect(0, 4, 2, 2)
+                        ctx.fillRect(2, 6, 2, 2)
+                        ctx.fillRect(4, 4, 2, 2)
+                        ctx.fillRect(6, 2, 2, 2)
+                        ctx.fillRect(8, 0, 2, 2)
+                    } else if (isPart) {
+                        ctx.fillRect(1, 3, 8, 2)
+                    }
+                }
+            }
+        }
+
+        MouseArea {
+            id: pcbMouse
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: function(mouse) {
+                mouse.accepted = true
+                pcb.toggled()
+            }
+        }
+
+        ToolTip.visible: pcb.tipText.length > 0 && pcbMouse.containsMouse
+        ToolTip.delay: 250
+        ToolTip.text: pcb.tipText
+    }
+
     // Reusable Inline Content Manager (Mods / Resource Packs / Shaders)
     // Uses an in-place ListModel sync so toggling one switch animates smoothly with ZERO flicker on sibling rows!
     component InlinePackManager: ColumnLayout {
@@ -326,18 +393,88 @@ Rectangle {
         property string sourceFilter: "all"
         property int modpackCount: 0
         property int customCount: 0
+        property int updatableCount: 0
+        property var selectedMap: ({})
+        property int selectedCount: 0
+        property int selectedUpdatableCount: 0
+        property int selectedRemovableCount: 0
+        property bool confirmingBulkDelete: false
+        property string lastInstId: ""
         readonly property string categoryLabel: category === "resourcepacks"
                                                 ? "resource packs"
                                                 : (category === "shaderpacks" ? "shaders" : "mods")
-        spacing: 12
+        spacing: 10
 
         ListModel { id: packListModel }
+
+        function recomputeSelectionStats() {
+            var cnt = 0
+            var updCnt = 0
+            var remCnt = 0
+            for (var i = 0; i < packListModel.count; ++i) {
+                var row = packListModel.get(i)
+                if (ipm.selectedMap[row.displayName]) {
+                    ++cnt
+                    var locked = blaze.selectedModpackLocked && Boolean(row.fromModpack)
+                    if (!locked) {
+                        ++remCnt
+                        if (row.hasUpdate && row.projectId.length > 0) ++updCnt
+                    }
+                }
+            }
+            ipm.selectedCount = cnt
+            ipm.selectedUpdatableCount = updCnt
+            ipm.selectedRemovableCount = remCnt
+            if (cnt === 0) ipm.confirmingBulkDelete = false
+        }
+
+        function toggleSelected(displayName) {
+            var next = Object.assign({}, ipm.selectedMap)
+            if (next[displayName]) delete next[displayName]
+            else next[displayName] = true
+            ipm.selectedMap = next
+            ipm.confirmingBulkDelete = false
+            ipm.recomputeSelectionStats()
+        }
+
+        function toggleSelectAllVisible() {
+            var next = {}
+            if (packListModel.count > 0 && ipm.selectedCount < packListModel.count) {
+                for (var i = 0; i < packListModel.count; ++i) {
+                    next[packListModel.get(i).displayName] = true
+                }
+            }
+            ipm.selectedMap = next
+            ipm.confirmingBulkDelete = false
+            ipm.recomputeSelectionStats()
+        }
+
+        function clearSelection() {
+            ipm.selectedMap = ({})
+            ipm.confirmingBulkDelete = false
+            ipm.recomputeSelectionStats()
+        }
+
+        function selectedFileNamesList() {
+            var out = []
+            for (var i = 0; i < packListModel.count; ++i) {
+                var row = packListModel.get(i)
+                if (ipm.selectedMap[row.displayName]) {
+                    out.push(row.fileName)
+                }
+            }
+            return out
+        }
 
         Connections {
             target: blaze
             function onStateChanged() {
                 if (!blaze.selectedIsModpack && ipm.sourceFilter !== "all") {
                     ipm.sourceFilter = "all"
+                }
+                if (blaze.selectedId !== ipm.lastInstId) {
+                    ipm.lastInstId = blaze.selectedId
+                    ipm.clearSelection()
                 }
             }
         }
@@ -356,6 +493,7 @@ Rectangle {
             var src = ipm.itemsList || []
             var mpCnt = 0
             var custCnt = 0
+            var updCnt = 0
             var effFilter = blaze.selectedIsModpack ? ipm.sourceFilter : "all"
             var filtered = []
             for (var i = 0; i < src.length; ++i) {
@@ -363,6 +501,9 @@ Rectangle {
                 var isMp = Boolean(it.fromModpack)
                 if (isMp) ++mpCnt
                 else ++custCnt
+                if (Boolean(it.hasUpdate) && (it.projectId || "").length > 0 && !(blaze.selectedModpackLocked && isMp)) {
+                    ++updCnt
+                }
 
                 if (effFilter === "modpack" && !isMp) continue
                 if (effFilter === "custom" && isMp) continue
@@ -392,6 +533,7 @@ Rectangle {
             }
             ipm.modpackCount = mpCnt
             ipm.customCount = custCnt
+            ipm.updatableCount = updCnt
 
             // In-place update when row keys match -> preserves every delegate & prevents sibling flicker!
             var sameOrder = (packListModel.count === filtered.length)
@@ -423,6 +565,7 @@ Rectangle {
                     if (cur.installedVersion !== nxt.installedVersion) packListModel.setProperty(k, "installedVersion", nxt.installedVersion)
                     if (cur.latestVersion !== nxt.latestVersion) packListModel.setProperty(k, "latestVersion", nxt.latestVersion)
                 }
+                ipm.recomputeSelectionStats()
                 return
             }
 
@@ -430,6 +573,7 @@ Rectangle {
             for (var m = 0; m < filtered.length; ++m) {
                 packListModel.append(filtered[m])
             }
+            ipm.recomputeSelectionStats()
         }
 
         onItemsListChanged: syncPackModel()
@@ -439,6 +583,17 @@ Rectangle {
         RowLayout {
             Layout.fillWidth: true
             spacing: 10
+
+            PackCheckBox {
+                visible: packListModel.count > 0
+                Layout.alignment: Qt.AlignVCenter
+                checked: packListModel.count > 0 && ipm.selectedCount === packListModel.count
+                partial: ipm.selectedCount > 0 && ipm.selectedCount < packListModel.count
+                tipText: (packListModel.count > 0 && ipm.selectedCount === packListModel.count)
+                         ? "Deselect all visible"
+                         : "Select all visible (" + packListModel.count + ")"
+                onToggled: ipm.toggleSelectAllVisible()
+            }
 
             TextField {
                 id: localFilter
@@ -483,6 +638,19 @@ Rectangle {
                     active: ipm.sourceFilter === "custom"
                     onPicked: ipm.setSourceFilter("custom")
                 }
+            }
+
+            TactileButton {
+                visible: ipm.updatableCount > 0
+                text: blaze.modsBusy ? "Updating..." : ("Update All (" + ipm.updatableCount + ")")
+                variant: "amber"
+                fontSize: 11
+                enabledButton: !blaze.modsBusy
+                implicitHeight: 38
+                ToolTip.visible: isHovered
+                ToolTip.delay: 200
+                ToolTip.text: "Update all " + ipm.updatableCount + " outdated " + ipm.categoryLabel + " in one click"
+                onClicked: blaze.updateAllContent(ipm.category)
             }
 
             TactileButton {
@@ -563,6 +731,105 @@ Rectangle {
             }
         }
 
+        // Bulk Multi-Select Actions Bar (visible whenever 1+ items are checked)
+        Rectangle {
+            visible: ipm.selectedCount > 0
+            Layout.fillWidth: true
+            implicitHeight: 46
+            color: "#050608"
+
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: 2
+                color: blaze.accentTint
+                border.color: blaze.accentBorderMuted
+                border.width: 1
+
+                Rectangle {
+                    anchors.left: parent.left
+                    anchors.top: parent.top
+                    anchors.bottom: parent.bottom
+                    width: 3
+                    color: blaze.accentBright
+                }
+            }
+
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 16
+                anchors.rightMargin: 12
+                spacing: 8
+
+                Text {
+                    text: ipm.selectedCount + (ipm.selectedCount === 1 ? " SELECTED" : " SELECTED")
+                    color: "#FFFFFF"
+                    font.family: blaze.pixelFontFamily
+                    font.pixelSize: 10
+                }
+
+                TactileButton {
+                    text: "Clear"
+                    variant: "link"
+                    fontSize: 10
+                    onClicked: ipm.clearSelection()
+                }
+
+                Item { Layout.fillWidth: true }
+
+                TactileButton {
+                    text: "Enable"
+                    variant: "emerald"
+                    fontSize: 10
+                    implicitHeight: 30
+                    onClicked: blaze.bulkSetContentEnabled(ipm.category, ipm.selectedFileNamesList(), true)
+                }
+
+                TactileButton {
+                    text: "Disable"
+                    variant: "ghost"
+                    fontSize: 10
+                    implicitHeight: 30
+                    onClicked: blaze.bulkSetContentEnabled(ipm.category, ipm.selectedFileNamesList(), false)
+                }
+
+                TactileButton {
+                    visible: ipm.selectedUpdatableCount > 0
+                    text: "Update (" + ipm.selectedUpdatableCount + ")"
+                    variant: "amber"
+                    fontSize: 10
+                    enabledButton: !blaze.modsBusy
+                    implicitHeight: 30
+                    onClicked: blaze.bulkUpdateContent(ipm.category, ipm.selectedFileNamesList())
+                }
+
+                TactileButton {
+                    visible: !ipm.confirmingBulkDelete
+                    text: "Remove"
+                    variant: "danger"
+                    fontSize: 10
+                    enabledButton: ipm.selectedRemovableCount > 0
+                    implicitHeight: 30
+                    ToolTip.visible: isHovered && ipm.selectedRemovableCount === 0
+                    ToolTip.delay: 200
+                    ToolTip.text: "All selected items are managed by this modpack. Enable 'Edit modpack as instance' in Settings to remove them."
+                    onClicked: ipm.confirmingBulkDelete = true
+                }
+
+                TactileButton {
+                    visible: ipm.confirmingBulkDelete
+                    text: "Confirm Remove (" + ipm.selectedRemovableCount + ")?"
+                    variant: "danger"
+                    fontSize: 10
+                    implicitHeight: 30
+                    onClicked: {
+                        var files = ipm.selectedFileNamesList()
+                        ipm.clearSelection()
+                        blaze.bulkDeleteContent(ipm.category, files)
+                    }
+                }
+            }
+        }
+
         // Sharp OreUI Drop Zone + Virtualized Items ListView (Zero-Freeze on 100+ Modpacks!)
         Rectangle {
             Layout.fillWidth: true
@@ -610,6 +877,7 @@ Rectangle {
                 delegate: Rectangle {
                     id: packRow
                     readonly property bool itemManagedLocked: blaze.selectedModpackLocked && Boolean(model.fromModpack)
+                    readonly property bool isRowSelected: Boolean(ipm.selectedMap[model.displayName])
                     width: packListView.width - (packListView.ScrollBar.vertical.visible ? 10 : 0)
                     height: 62
                     color: "#050608"
@@ -635,11 +903,15 @@ Rectangle {
                         Rectangle {
                             anchors.fill: parent
                             anchors.margins: 2
-                            color: pRowHover.hovered ? "#202534" : "#1B1F2B"
+                            color: packRow.isRowSelected
+                                   ? blaze.accentTint
+                                   : (pRowHover.hovered ? "#202534" : "#1B1F2B")
                             border.width: 1
-                            border.color: model.hasUpdate
-                                          ? "#B87822"
-                                          : (pRowHover.hovered ? "#3C455E" : (model.enabled ? "#2F3649" : "#222634"))
+                            border.color: packRow.isRowSelected
+                                          ? blaze.accentBright
+                                          : (model.hasUpdate
+                                             ? "#B87822"
+                                             : (pRowHover.hovered ? "#3C455E" : (model.enabled ? "#2F3649" : "#222634")))
                             Behavior on color { ColorAnimation { duration: 110 } }
                             Behavior on border.color { ColorAnimation { duration: 120 } }
                         }
@@ -648,7 +920,13 @@ Rectangle {
                             anchors.fill: parent
                             anchors.leftMargin: 12
                             anchors.rightMargin: 12
-                            spacing: 14
+                            spacing: 12
+
+                            PackCheckBox {
+                                Layout.alignment: Qt.AlignVCenter
+                                checked: packRow.isRowSelected
+                                onToggled: ipm.toggleSelected(model.displayName)
+                            }
 
                             // Left: Mod / Resource Pack / Shader Icon Thumbnail
                             Rectangle {
@@ -1196,6 +1474,21 @@ Rectangle {
                                     font.pixelSize: 11
                                     font.weight: Font.Bold
                                 }
+                            }
+
+                            // Clickable Modpack Update Notification Pill (visible when a newer modpack release exists)
+                            TactileButton {
+                                visible: blaze.selectedHasModpackUpdate && !blaze.isBusy && !blaze.isRunning
+                                text: "UPDATE: " + (blaze.selectedModpackLatestVersionName.length > 0 ? blaze.selectedModpackLatestVersionName : "NEW")
+                                variant: "amber"
+                                fontSize: 10
+                                enabledButton: !blaze.modsBusy
+                                implicitHeight: 28
+                                ToolTip.visible: isHovered
+                                ToolTip.delay: 200
+                                ToolTip.text: "Update modpack to " + (blaze.selectedModpackLatestVersionName || "latest version") +
+                                              " (preserves worlds, settings, and your added mods)"
+                                onClicked: blaze.reinstallOrSwitchModpack(blaze.selectedModpackLatestVersionId)
                             }
 
                             Item { Layout.fillWidth: true }

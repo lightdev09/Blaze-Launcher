@@ -399,7 +399,7 @@ bool SelectModrinthVersionFile(const std::string& project_id,
 
     if (!arr.is_array() || arr.empty()) {
         out_error = "No compatible Modrinth release found for Minecraft " + mc_version +
-                    (Lower(project_type) == "mod" ? (" (" + loader + "). Make sure the instance uses Fabric/Quilt for mods!") : ".");
+                    (Lower(project_type) == "mod" ? (" (" + loader + "). Make sure the instance uses Fabric, Quilt, Forge, or NeoForge for mods!") : ".");
         return false;
     }
 
@@ -537,6 +537,57 @@ bool SelectCurseForgeFile(const std::string& project_id,
     }
 }
 
+int CurseForgeCategoryId(const std::string& project_type, const std::string& cat_raw) {
+    const std::string pt = Lower(project_type);
+    const std::string c = Lower(cat_raw);
+    if (pt == "modpack") {
+        if (c == "optimization") return 4481; // Small / Light
+        if (c == "technology")   return 4472;
+        if (c == "magic")        return 4473;
+        if (c == "adventure")    return 4475;
+        if (c == "exploration")  return 4476;
+        if (c == "quests")       return 4478;
+        if (c == "combat")       return 4483;
+        if (c == "multiplayer")  return 4484;
+        if (c == "vanilla-like") return 5128; // Vanilla+
+        if (c == "challenging")  return 4479; // Hardcore
+        return 0;
+    }
+    if (pt == "resourcepack") {
+        if (c == "realistic")    return 400;
+        if (c == "medieval")     return 402;
+        if (c == "modded")       return 4465;
+        if (c == "simplistic")   return 393;
+        if (c == "vanilla-like") return 403;
+        if (c == "animated")     return 404;
+        if (c == "themed")       return 401;
+        return 0;
+    }
+    if (pt == "shader") {
+        if (c == "realistic")    return 6553;
+        if (c == "fantasy")      return 6554;
+        if (c == "vanilla-like") return 6555;
+        return 0;
+    }
+    // Default: Mods (classId=6)
+    if (c == "optimization")   return 6814; // Performance
+    if (c == "technology")     return 412;
+    if (c == "magic")          return 419;
+    if (c == "adventure")      return 422;
+    if (c == "worldgen")       return 406;
+    if (c == "storage")        return 420;
+    if (c == "mobs")           return 411;
+    if (c == "decoration")     return 424;
+    if (c == "equipment")      return 434;
+    if (c == "food")           return 436;
+    if (c == "library")        return 421;
+    if (c == "utility")        return 5191;
+    if (c == "transportation") return 414;
+    if (c == "social")         return 435;
+    if (c == "economy")        return 6945;
+    return 0;
+}
+
 } // namespace
 
 bool ModPlatform::SearchProjects(const std::string& platform,
@@ -550,7 +601,9 @@ bool ModPlatform::SearchProjects(const std::string& platform,
                                  const std::string& sort_by,
                                  int page,
                                  int page_size,
-                                 int* out_total_hits) {
+                                 int* out_total_hits,
+                                 const std::vector<std::string>& categories,
+                                 const std::string& environment) {
     out_hits.clear();
     if (out_total_hits) *out_total_hits = 0;
 
@@ -608,6 +661,20 @@ bool ModPlatform::SearchProjects(const std::string& platform,
         if (lt > 0) {
             url += "&modLoaderType=" + std::to_string(lt);
         }
+        std::vector<int> cf_cat_ids;
+        for (const auto& cat : categories) {
+            int cid = CurseForgeCategoryId(pt, cat);
+            if (cid > 0 && std::find(cf_cat_ids.begin(), cf_cat_ids.end(), cid) == cf_cat_ids.end()) {
+                cf_cat_ids.push_back(cid);
+            }
+        }
+        if (cf_cat_ids.size() == 1) {
+            url += "&categoryId=" + std::to_string(cf_cat_ids[0]);
+        } else if (cf_cat_ids.size() > 1) {
+            json cid_arr = json::array();
+            for (int cid : cf_cat_ids) cid_arr.push_back(cid);
+            url += "&categoryIds=" + http::Client::UrlEncode(cid_arr.dump());
+        }
 
         auto resp = http::Client::Get(url, {{"x-api-key", cf_api_key}, {"Accept", "application/json"}});
         if (!resp.Ok()) {
@@ -659,6 +726,24 @@ bool ModPlatform::SearchProjects(const std::string& platform,
     std::string l = Lower(loader);
     if ((pt == "mod" || pt == "modpack") && !l.empty() && l != "vanilla" && l != "any") {
         facets.push_back(json::array({"categories:" + l}));
+    }
+    for (const auto& cat : categories) {
+        std::string c = Lower(cat);
+        if (!c.empty() && c != "any") {
+            facets.push_back(json::array({"categories:" + c}));
+        }
+    }
+    std::string env = Lower(environment);
+    if (env == "client") {
+        facets.push_back(json::array({"client_side:required", "client_side:optional"}));
+    } else if (env == "server") {
+        facets.push_back(json::array({"server_side:required", "server_side:optional"}));
+    } else if (env == "client_only") {
+        facets.push_back(json::array({"client_side:required", "client_side:optional"}));
+        facets.push_back(json::array({"server_side:unsupported"}));
+    } else if (env == "server_only") {
+        facets.push_back(json::array({"server_side:required", "server_side:optional"}));
+        facets.push_back(json::array({"client_side:unsupported"}));
     }
 
     std::string mr_index = "downloads";

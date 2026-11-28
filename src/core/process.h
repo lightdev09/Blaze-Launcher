@@ -48,6 +48,16 @@ bool RunCaptureOutput(const std::filesystem::path& executable,
                       std::string& out_output,
                       int& out_exit_code);
 
+// Run a potentially long-running process synchronously (e.g. Forge/NeoForge installer processors),
+// streaming stdout/stderr to on_log and respecting cancel_flag.
+bool RunProcessSync(const std::filesystem::path& executable,
+                    const std::vector<std::string>& args,
+                    const std::filesystem::path& working_dir,
+                    LogCallback on_log,
+                    const std::atomic<bool>& cancel_flag,
+                    int& out_exit_code,
+                    std::string& out_error);
+
 // Execute a custom shell command (pre-launch / post-exit hook) via cmd.exe /C in working_dir
 bool RunShellCommand(const std::string& command_line,
                      const std::filesystem::path& working_dir,

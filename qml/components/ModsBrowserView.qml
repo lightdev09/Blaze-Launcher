@@ -13,7 +13,98 @@ Rectangle {
     property string activePlatform: "modrinth"
     property string activeType: "mod"
     property string activeSort: "downloads"
+    property string activeMcVersion: ""
+    property string activeLoader: ""
+    property string activeEnvironment: ""
+    property var selectedCategories: []
+    property bool showCategoriesTray: false
     property int currentPage: 1
+
+    readonly property int activeFilterCount:
+        (activeMcVersion.length > 0 ? 1 : 0) +
+        ((activeType === "mod" || activeType === "modpack") && activeLoader.length > 0 ? 1 : 0) +
+        (activePlatform === "modrinth" && (activeType === "mod" || activeType === "modpack") && activeEnvironment.length > 0 ? 1 : 0) +
+        selectedCategories.length
+
+    readonly property var mcVersionFilterOptions: ["Any Version"].concat(blaze.versionOptions)
+
+    readonly property var loaderFilterOptions: [
+        { label: "Any Loader", value: "" },
+        { label: "Fabric",     value: "fabric" },
+        { label: "NeoForge",   value: "neoforge" },
+        { label: "Forge",      value: "forge" },
+        { label: "Quilt",      value: "quilt" }
+    ]
+
+    readonly property var environmentFilterOptions: [
+        { label: "Any Side",    value: "" },
+        { label: "Client",      value: "client" },
+        { label: "Server",      value: "server" },
+        { label: "Client Only", value: "client_only" },
+        { label: "Server Only", value: "server_only" }
+    ]
+
+    readonly property var categoryTagsForType: {
+        if (activeType === "modpack") {
+            return [
+                { label: "Optimization", value: "optimization" },
+                { label: "Technology",   value: "technology" },
+                { label: "Magic",        value: "magic" },
+                { label: "Adventure",    value: "adventure" },
+                { label: "Exploration",  value: "exploration" },
+                { label: "Quests",       value: "quests" },
+                { label: "Combat",       value: "combat" },
+                { label: "Multiplayer",  value: "multiplayer" },
+                { label: "Vanilla+",     value: "vanilla-like" },
+                { label: "Challenging",  value: "challenging" }
+            ]
+        }
+        if (activeType === "resourcepack") {
+            return [
+                { label: "Vanilla-Like", value: "vanilla-like" },
+                { label: "Realistic",    value: "realistic" },
+                { label: "Simplistic",   value: "simplistic" },
+                { label: "Medieval",     value: "medieval" },
+                { label: "Themed",       value: "themed" },
+                { label: "Modded",       value: "modded" },
+                { label: "Animated",     value: "animated" },
+                { label: "Utility",      value: "utility" },
+                { label: "Decoration",   value: "decoration" },
+                { label: "Combat",       value: "combat" }
+            ]
+        }
+        if (activeType === "shader") {
+            return [
+                { label: "Realistic",      value: "realistic" },
+                { label: "Semi-Realistic", value: "semi-realistic" },
+                { label: "Vanilla-Like",   value: "vanilla-like" },
+                { label: "Fantasy",        value: "fantasy" },
+                { label: "Cartoon",        value: "cartoon" },
+                { label: "Atmosphere",     value: "atmosphere" },
+                { label: "Bloom",          value: "bloom" },
+                { label: "PBR",            value: "pbr" },
+                { label: "Path-Tracing",   value: "path-tracing" },
+                { label: "Shadows",        value: "shadows" }
+            ]
+        }
+        return [
+            { label: "Optimization",   value: "optimization" },
+            { label: "Technology",     value: "technology" },
+            { label: "Magic",          value: "magic" },
+            { label: "Adventure",      value: "adventure" },
+            { label: "Worldgen",       value: "worldgen" },
+            { label: "Storage",        value: "storage" },
+            { label: "Mobs",           value: "mobs" },
+            { label: "Decoration",     value: "decoration" },
+            { label: "Equipment",      value: "equipment" },
+            { label: "Food",           value: "food" },
+            { label: "Library",        value: "library" },
+            { label: "Utility",        value: "utility" },
+            { label: "Transportation", value: "transportation" },
+            { label: "Social",         value: "social" },
+            { label: "Economy",        value: "economy" }
+        ]
+    }
 
     readonly property var modrinthSortOptions: [
         { label: "Downloads", value: "downloads" },
@@ -34,7 +125,17 @@ Rectangle {
     readonly property var sortOptions: activePlatform === "curseforge" ? curseforgeSortOptions : modrinthSortOptions
 
     function openWithType(pt) {
-        activeType = pt
+        if (activeType !== pt) {
+            activeType = pt
+            selectedCategories = []
+        }
+        triggerSearch(1)
+    }
+
+    function switchType(pt) {
+        if (root.activeType === pt) return
+        root.activeType = pt
+        root.selectedCategories = []
         triggerSearch(1)
     }
 
@@ -45,10 +146,30 @@ Rectangle {
         triggerSearch(1)
     }
 
+    function toggleCategoryTag(tagVal) {
+        var next = root.selectedCategories.slice()
+        var idx = next.indexOf(tagVal)
+        if (idx >= 0) next.splice(idx, 1)
+        else next.push(tagVal)
+        root.selectedCategories = next
+        triggerSearch(1)
+    }
+
+    function resetFilters() {
+        root.activeMcVersion = ""
+        root.activeLoader = ""
+        root.activeEnvironment = ""
+        root.selectedCategories = []
+        triggerSearch(1)
+    }
+
     function triggerSearch(page) {
         var targetPage = (page !== undefined && page >= 1) ? page : 1
         root.currentPage = targetPage
-        blaze.searchMods(root.activePlatform, searchField.text, root.activeType, "", "", root.activeSort, targetPage)
+        var effLoader = (root.activeType === "mod" || root.activeType === "modpack") ? root.activeLoader : ""
+        var effEnv = (root.activePlatform === "modrinth" && (root.activeType === "mod" || root.activeType === "modpack"))
+                     ? root.activeEnvironment : ""
+        blaze.searchMods(root.activePlatform, searchField.text, root.activeType, root.activeMcVersion, effLoader, root.activeSort, targetPage, root.selectedCategories, effEnv)
         resultsList.positionViewAtBeginning()
     }
 
@@ -177,22 +298,22 @@ Rectangle {
             FilterChip {
                 label: "Mods"
                 activeChip: root.activeType === "mod"
-                onPicked: { root.activeType = "mod"; root.triggerSearch(1) }
+                onPicked: root.switchType("mod")
             }
             FilterChip {
                 label: "Modpacks"
                 activeChip: root.activeType === "modpack"
-                onPicked: { root.activeType = "modpack"; root.triggerSearch(1) }
+                onPicked: root.switchType("modpack")
             }
             FilterChip {
                 label: "Resource Packs"
                 activeChip: root.activeType === "resourcepack"
-                onPicked: { root.activeType = "resourcepack"; root.triggerSearch(1) }
+                onPicked: root.switchType("resourcepack")
             }
             FilterChip {
                 label: "Shaders"
                 activeChip: root.activeType === "shader"
-                onPicked: { root.activeType = "shader"; root.triggerSearch(1) }
+                onPicked: root.switchType("shader")
             }
 
             Item { Layout.fillWidth: true }
@@ -265,6 +386,175 @@ Rectangle {
                 implicitWidth: 120
                 implicitHeight: 46
                 onClicked: root.triggerSearch(1)
+            }
+        }
+
+        // Rich Discover Filters Row (MC Version, Loader, Side/Environment, Category Tags, Reset)
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 8
+
+            OreComboBox {
+                id: verFilterCombo
+                Layout.preferredWidth: 176
+                implicitHeight: 40
+                label: "MC VERSION"
+                model: root.mcVersionFilterOptions
+                displayValue: root.activeMcVersion.length > 0 ? root.activeMcVersion : "Any Version"
+                currentIndex: {
+                    if (root.activeMcVersion.length === 0) return 0
+                    var idx = root.mcVersionFilterOptions.indexOf(root.activeMcVersion)
+                    return idx >= 0 ? idx : 0
+                }
+                onActivated: function(index) {
+                    root.activeMcVersion = (index <= 0) ? "" : root.mcVersionFilterOptions[index]
+                    root.triggerSearch(1)
+                }
+            }
+
+            OreComboBox {
+                id: ldrFilterCombo
+                visible: root.activeType === "mod" || root.activeType === "modpack"
+                Layout.preferredWidth: 162
+                implicitHeight: 40
+                label: "LOADER"
+                model: root.loaderFilterOptions
+                textRole: "label"
+                displayValue: {
+                    for (var i = 0; i < root.loaderFilterOptions.length; ++i) {
+                        if (root.loaderFilterOptions[i].value === root.activeLoader) return root.loaderFilterOptions[i].label
+                    }
+                    return "Any Loader"
+                }
+                currentIndex: {
+                    for (var i = 0; i < root.loaderFilterOptions.length; ++i) {
+                        if (root.loaderFilterOptions[i].value === root.activeLoader) return i
+                    }
+                    return 0
+                }
+                onActivated: function(index) {
+                    if (index >= 0 && index < root.loaderFilterOptions.length) {
+                        root.activeLoader = root.loaderFilterOptions[index].value
+                        root.triggerSearch(1)
+                    }
+                }
+            }
+
+            OreComboBox {
+                id: envFilterCombo
+                visible: root.activeType === "mod" || root.activeType === "modpack"
+                enabled: root.activePlatform === "modrinth"
+                opacity: enabled ? 1.0 : 0.52
+                Layout.preferredWidth: 160
+                implicitHeight: 40
+                label: "ENVIRONMENT"
+                model: root.environmentFilterOptions
+                textRole: "label"
+                displayValue: {
+                    if (root.activePlatform !== "modrinth") return "Modrinth Only"
+                    for (var i = 0; i < root.environmentFilterOptions.length; ++i) {
+                        if (root.environmentFilterOptions[i].value === root.activeEnvironment) return root.environmentFilterOptions[i].label
+                    }
+                    return "Any Side"
+                }
+                currentIndex: {
+                    for (var i = 0; i < root.environmentFilterOptions.length; ++i) {
+                        if (root.environmentFilterOptions[i].value === root.activeEnvironment) return i
+                    }
+                    return 0
+                }
+                ToolTip.visible: hovered && !enabled
+                ToolTip.delay: 200
+                ToolTip.text: "Client/Server environment filtering is supported on Modrinth."
+                onActivated: function(index) {
+                    if (index >= 0 && index < root.environmentFilterOptions.length) {
+                        root.activeEnvironment = root.environmentFilterOptions[index].value
+                        root.triggerSearch(1)
+                    }
+                }
+            }
+
+            FilterChip {
+                implicitHeight: 40
+                label: root.selectedCategories.length > 0
+                       ? ("Categories (" + root.selectedCategories.length + ")")
+                       : (root.showCategoriesTray ? "Hide Tags" : "Categories")
+                activeChip: root.showCategoriesTray || root.selectedCategories.length > 0
+                onPicked: root.showCategoriesTray = !root.showCategoriesTray
+            }
+
+            Item { Layout.fillWidth: true }
+
+            TactileButton {
+                visible: root.activeFilterCount > 0
+                text: "Reset (" + root.activeFilterCount + ")"
+                variant: "ghost"
+                fontSize: 10
+                implicitHeight: 38
+                onClicked: root.resetFilters()
+            }
+        }
+
+        // Collapsible Category Tag Chips Tray
+        Rectangle {
+            visible: root.showCategoriesTray || root.selectedCategories.length > 0
+            Layout.fillWidth: true
+            implicitHeight: catTagFlow.implicitHeight + 18
+            color: "#050608"
+
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: 2
+                color: "#12151E"
+                border.color: "#262C3D"
+                border.width: 1
+            }
+
+            Flow {
+                id: catTagFlow
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.margins: 9
+                spacing: 6
+
+                Repeater {
+                    model: root.categoryTagsForType
+                    delegate: Rectangle {
+                        id: tagPill
+                        readonly property bool isSel: root.selectedCategories.indexOf(modelData.value) >= 0
+                        implicitWidth: tagLbl.implicitWidth + 18
+                        implicitHeight: 28
+                        color: "#050608"
+
+                        Rectangle {
+                            anchors.fill: parent
+                            anchors.margins: 1
+                            color: tagPill.isSel ? blaze.accentTint : (tagMouse.containsMouse ? "#1E2332" : "#171B26")
+                            border.width: 1
+                            border.color: tagPill.isSel ? blaze.accentBright : (tagMouse.containsMouse ? "#3D4660" : "#2A3042")
+                            Behavior on color { ColorAnimation { duration: 90 } }
+                        }
+
+                        Text {
+                            id: tagLbl
+                            anchors.centerIn: parent
+                            text: modelData.label
+                            color: tagPill.isSel ? "#FFB067" : (tagMouse.containsMouse ? "#FFFFFF" : "#AEB6C8")
+                            font.family: blaze.monoFontFamily
+                            font.pixelSize: 11
+                            font.weight: tagPill.isSel ? Font.Bold : Font.Normal
+                        }
+
+                        MouseArea {
+                            id: tagMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.toggleCategoryTag(modelData.value)
+                        }
+                    }
+                }
             }
         }
 

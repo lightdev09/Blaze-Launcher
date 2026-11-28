@@ -617,7 +617,9 @@ bool InstanceManager::BuildLaunchCommand(const Instance& inst,
             add_cp(lib.path);
         }
     }
-    add_cp(details.client_jar.path);
+    if (!details.exclude_client_jar_from_cp && std::filesystem::exists(details.client_jar.path, ec)) {
+        add_cp(details.client_jar.path);
+    }
 
     std::map<std::string, std::string> vars = {
         {"natives_directory", natives_dir.string()},

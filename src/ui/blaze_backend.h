@@ -17,7 +17,9 @@
 #include <QVariantList>
 
 #include <atomic>
+#include <set>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 namespace blaze::ui {
@@ -42,6 +44,10 @@ class BlazeBackend : public QObject {
     Q_PROPERTY(bool selectedModpackLocked READ selectedModpackLocked NOTIFY stateChanged)
     Q_PROPERTY(QString selectedModpackVersionId READ selectedModpackVersionId NOTIFY stateChanged)
     Q_PROPERTY(QString selectedModpackVersionName READ selectedModpackVersionName NOTIFY stateChanged)
+    Q_PROPERTY(bool selectedHasModpackUpdate READ selectedHasModpackUpdate NOTIFY stateChanged)
+    Q_PROPERTY(QString selectedModpackLatestVersionId READ selectedModpackLatestVersionId NOTIFY stateChanged)
+    Q_PROPERTY(QString selectedModpackLatestVersionName READ selectedModpackLatestVersionName NOTIFY stateChanged)
+    Q_PROPERTY(int modpackUpdatesCount READ modpackUpdatesCount NOTIFY stateChanged)
     Q_PROPERTY(QVariantMap selectedInstanceConfig READ selectedInstanceConfig NOTIFY stateChanged)
     Q_PROPERTY(QVariantList instanceMods READ instanceMods NOTIFY contentChanged)
     Q_PROPERTY(QVariantList instanceResourcePacks READ instanceResourcePacks NOTIFY contentChanged)
@@ -53,6 +59,9 @@ class BlazeBackend : public QObject {
     Q_PROPERTY(QStringList instanceLogLines READ instanceLogLines NOTIFY instanceLogsChanged)
     Q_PROPERTY(QVariantList modpackVersions READ modpackVersions NOTIFY modpackVersionsChanged)
     Q_PROPERTY(bool modpackVersionsBusy READ modpackVersionsBusy NOTIFY modpackVersionsChanged)
+    Q_PROPERTY(QStringList availableLoaderVersions READ availableLoaderVersions NOTIFY loaderVersionsChanged)
+    Q_PROPERTY(bool loaderVersionsBusy READ loaderVersionsBusy NOTIFY loaderVersionsChanged)
+    Q_PROPERTY(QString loaderVersionsError READ loaderVersionsError NOTIFY loaderVersionsChanged)
     Q_PROPERTY(QString pixelFontFamily READ pixelFontFamily CONSTANT)
     Q_PROPERTY(QString monoFontFamily READ monoFontFamily CONSTANT)
 
@@ -165,6 +174,10 @@ public:
     bool selectedModpackLocked() const;
     QString selectedModpackVersionId() const;
     QString selectedModpackVersionName() const;
+    bool selectedHasModpackUpdate() const;
+    QString selectedModpackLatestVersionId() const;
+    QString selectedModpackLatestVersionName() const;
+    int modpackUpdatesCount() const;
     QVariantMap selectedInstanceConfig() const;
     QVariantList instanceMods() const;
     QVariantList instanceResourcePacks() const;
@@ -176,6 +189,9 @@ public:
     QStringList instanceLogLines() const { return instance_log_lines_; }
     QVariantList modpackVersions() const { return modpack_versions_; }
     bool modpackVersionsBusy() const { return modpack_versions_busy_; }
+    QStringList availableLoaderVersions() const { return available_loader_versions_; }
+    bool loaderVersionsBusy() const { return loader_versions_busy_; }
+    QString loaderVersionsError() const { return loader_versions_error_; }
     QString pixelFontFamily() const { return pixel_font_family_; }
     QString monoFontFamily() const { return mono_font_family_; }
 
@@ -278,7 +294,9 @@ public:
                                           const QString& mcVersion,
                                           const QString& loader,
                                           int ramMb,
-                                          const QString& group = QString());
+                                          const QString& group = QString(),
+                                          const QString& loaderVersion = QString());
+    Q_INVOKABLE void fetchLoaderVersions(const QString& loader, const QString& mcVersion);
     Q_INVOKABLE bool createInstanceGroup(const QString& name);
     Q_INVOKABLE bool renameInstanceGroup(const QString& oldName, const QString& newName);
     Q_INVOKABLE bool deleteInstanceGroup(const QString& name);
@@ -297,6 +315,10 @@ public:
     Q_INVOKABLE void checkInstalledContentUpdates();
     Q_INVOKABLE void toggleContentItem(const QString& category, const QString& fileName);
     Q_INVOKABLE void deleteContentItem(const QString& category, const QString& fileName);
+    Q_INVOKABLE void bulkSetContentEnabled(const QString& category, const QStringList& fileNames, bool enable);
+    Q_INVOKABLE void bulkDeleteContent(const QString& category, const QStringList& fileNames);
+    Q_INVOKABLE void updateAllContent(const QString& category = QString());
+    Q_INVOKABLE void bulkUpdateContent(const QString& category, const QStringList& fileNames);
     Q_INVOKABLE void importLocalContentFile(const QString& category, const QString& fileUrlOrPath);
     Q_INVOKABLE void saveInstanceSettings(const QVariantMap& cfg);
     Q_INVOKABLE QString prepareCropPreviewUrl(const QString& fileUrlOrPath);
@@ -331,7 +353,9 @@ public:
                                 const QString& mcVersion,
                                 const QString& loader,
                                 const QString& sortBy = QString(),
-                                int page = 1);
+                                int page = 1,
+                                const QStringList& categories = QStringList(),
+                                const QString& environment = QString());
     Q_INVOKABLE QVariantList getInstancesForInstall(const QString& platform,
                                                     const QString& projectId,
                                                     const QString& projectType) const;
@@ -440,6 +464,7 @@ signals:
     void filesChanged();
     void instanceLogsChanged();
     void modpackVersionsChanged();
+    void loaderVersionsChanged();
     void worldsChanged();
     void authChanged();
     void skinsChanged();
@@ -481,6 +506,9 @@ private:
     void RebuildContentCache();
     void SyncInstalledContentAsync();
     void BackfillModpackIconsAsync();
+    void CheckAllModpackUpdatesAsync();
+    void StartBatchContentUpdate(const std::string& category_filter,
+                                 const std::set<std::string>& only_files_lower);
     void LoadSelectedInstanceLogContent();
     void RefreshManifestAsync(bool force_online);
     void StartLaunchWorkflow(const std::string& instance_id,
@@ -508,6 +536,8 @@ private:
     std::thread mods_thread_;
     std::thread search_thread_;
     std::thread modpack_versions_thread_;
+    std::thread modpack_update_check_thread_;
+    std::thread loader_versions_thread_;
     std::thread details_thread_;
     std::thread version_changelog_thread_;
     std::thread content_sync_thread_;
@@ -553,6 +583,27 @@ private:
     uint64_t modpack_versions_gen_ = 0;
     bool modpack_versions_busy_ = false;
     bool pending_modpack_versions_refresh_ = false;
+
+    struct ModpackUpdateInfo {
+        bool has_update = false;
+        std::string latest_version_id;
+        std::string latest_version_name;
+        std::string latest_mc_version;
+    };
+    std::unordered_map<std::string, ModpackUpdateInfo> modpack_updates_;
+
+    struct PendingLoaderVerReq {
+        QString loader;
+        QString mc_version;
+    };
+    QStringList available_loader_versions_;
+    QString loader_versions_error_;
+    uint64_t loader_versions_gen_ = 0;
+    bool loader_versions_busy_ = false;
+    bool has_pending_loader_versions_ = false;
+    PendingLoaderVerReq pending_loader_versions_;
+    void StartFetchLoaderVersions(const PendingLoaderVerReq& req);
+
     QVariantList mod_search_results_;
     struct PendingSearchReq {
         QString platform;
@@ -562,6 +613,8 @@ private:
         QString loader;
         QString sort_by;
         int page = 1;
+        QStringList categories;
+        QString environment;
     };
     uint64_t search_gen_ = 0;
     bool search_in_flight_ = false;
