@@ -394,6 +394,7 @@ Rectangle {
         property int modpackCount: 0
         property int customCount: 0
         property int updatableCount: 0
+        property bool selectionMode: false
         property var selectedMap: ({})
         property int selectedCount: 0
         property int selectedUpdatableCount: 0
@@ -455,6 +456,11 @@ Rectangle {
             ipm.recomputeSelectionStats()
         }
 
+        function exitSelectionMode() {
+            ipm.selectionMode = false
+            ipm.clearSelection()
+        }
+
         function selectedFileNamesList() {
             var out = []
             for (var i = 0; i < packListModel.count; ++i) {
@@ -474,7 +480,7 @@ Rectangle {
                 }
                 if (blaze.selectedId !== ipm.lastInstId) {
                     ipm.lastInstId = blaze.selectedId
-                    ipm.clearSelection()
+                    ipm.exitSelectionMode()
                 }
             }
         }
@@ -577,7 +583,10 @@ Rectangle {
         }
 
         onItemsListChanged: syncPackModel()
-        onVisibleChanged: if (visible) syncPackModel()
+        onVisibleChanged: {
+            if (visible) syncPackModel()
+            else exitSelectionMode()
+        }
         Component.onCompleted: if (visible) syncPackModel()
 
         RowLayout {
@@ -585,7 +594,7 @@ Rectangle {
             spacing: 10
 
             PackCheckBox {
-                visible: packListModel.count > 0
+                visible: ipm.selectionMode && packListModel.count > 0
                 Layout.alignment: Qt.AlignVCenter
                 checked: packListModel.count > 0 && ipm.selectedCount === packListModel.count
                 partial: ipm.selectedCount > 0 && ipm.selectedCount < packListModel.count
@@ -711,6 +720,16 @@ Rectangle {
                         spacing: 2
 
                         MenuRowItem {
+                            visible: ipm.itemsList.length > 0
+                            label: ipm.selectionMode ? "Exit selection mode" : "Select items"
+                            onTriggered: {
+                                packMorePopup.close()
+                                if (ipm.selectionMode) ipm.exitSelectionMode()
+                                else ipm.selectionMode = true
+                            }
+                        }
+
+                        MenuRowItem {
                             label: ipm.category === "mods" ? "Add local .jar..." : "Add local .zip..."
                             onTriggered: {
                                 packMorePopup.close()
@@ -731,9 +750,9 @@ Rectangle {
             }
         }
 
-        // Bulk Multi-Select Actions Bar (visible whenever 1+ items are checked)
+        // Bulk Multi-Select Actions Bar (visible when "Select items" is active from the three-dots menu)
         Rectangle {
-            visible: ipm.selectedCount > 0
+            visible: ipm.selectionMode
             Layout.fillWidth: true
             implicitHeight: 46
             color: "#050608"
@@ -761,17 +780,18 @@ Rectangle {
                 spacing: 8
 
                 Text {
-                    text: ipm.selectedCount + (ipm.selectedCount === 1 ? " SELECTED" : " SELECTED")
+                    text: ipm.selectedCount + " SELECTED"
                     color: "#FFFFFF"
                     font.family: blaze.pixelFontFamily
                     font.pixelSize: 10
                 }
 
                 TactileButton {
-                    text: "Clear"
+                    visible: packListModel.count > 0
+                    text: (ipm.selectedCount === packListModel.count && packListModel.count > 0) ? "Deselect All" : "Select All"
                     variant: "link"
                     fontSize: 10
-                    onClicked: ipm.clearSelection()
+                    onClicked: ipm.toggleSelectAllVisible()
                 }
 
                 Item { Layout.fillWidth: true }
@@ -780,6 +800,7 @@ Rectangle {
                     text: "Enable"
                     variant: "emerald"
                     fontSize: 10
+                    enabledButton: ipm.selectedCount > 0
                     implicitHeight: 30
                     onClicked: blaze.bulkSetContentEnabled(ipm.category, ipm.selectedFileNamesList(), true)
                 }
@@ -788,6 +809,7 @@ Rectangle {
                     text: "Disable"
                     variant: "ghost"
                     fontSize: 10
+                    enabledButton: ipm.selectedCount > 0
                     implicitHeight: 30
                     onClicked: blaze.bulkSetContentEnabled(ipm.category, ipm.selectedFileNamesList(), false)
                 }
@@ -809,7 +831,7 @@ Rectangle {
                     fontSize: 10
                     enabledButton: ipm.selectedRemovableCount > 0
                     implicitHeight: 30
-                    ToolTip.visible: isHovered && ipm.selectedRemovableCount === 0
+                    ToolTip.visible: isHovered && ipm.selectedCount > 0 && ipm.selectedRemovableCount === 0
                     ToolTip.delay: 200
                     ToolTip.text: "All selected items are managed by this modpack. Enable 'Edit modpack as instance' in Settings to remove them."
                     onClicked: ipm.confirmingBulkDelete = true
@@ -826,6 +848,14 @@ Rectangle {
                         ipm.clearSelection()
                         blaze.bulkDeleteContent(ipm.category, files)
                     }
+                }
+
+                TactileButton {
+                    text: "Done"
+                    variant: "ghost"
+                    fontSize: 10
+                    implicitHeight: 30
+                    onClicked: ipm.exitSelectionMode()
                 }
             }
         }
@@ -877,7 +907,7 @@ Rectangle {
                 delegate: Rectangle {
                     id: packRow
                     readonly property bool itemManagedLocked: blaze.selectedModpackLocked && Boolean(model.fromModpack)
-                    readonly property bool isRowSelected: Boolean(ipm.selectedMap[model.displayName])
+                    readonly property bool isRowSelected: ipm.selectionMode && Boolean(ipm.selectedMap[model.displayName])
                     width: packListView.width - (packListView.ScrollBar.vertical.visible ? 10 : 0)
                     height: 62
                     color: "#050608"
@@ -886,8 +916,12 @@ Rectangle {
 
                         MouseArea {
                             anchors.fill: parent
-                            cursorShape: model.projectId.length > 0 ? Qt.PointingHandCursor : Qt.ArrowCursor
+                            cursorShape: (ipm.selectionMode || model.projectId.length > 0) ? Qt.PointingHandCursor : Qt.ArrowCursor
                             onClicked: {
+                                if (ipm.selectionMode) {
+                                    ipm.toggleSelected(model.displayName)
+                                    return
+                                }
                                 if (model.projectId.length > 0) {
                                     homeRoot.requestOpenProject(
                                         model.platform.length > 0 ? model.platform : "modrinth",
@@ -923,6 +957,7 @@ Rectangle {
                             spacing: 12
 
                             PackCheckBox {
+                                visible: ipm.selectionMode
                                 Layout.alignment: Qt.AlignVCenter
                                 checked: packRow.isRowSelected
                                 onToggled: ipm.toggleSelected(model.displayName)
