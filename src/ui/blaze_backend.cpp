@@ -3022,7 +3022,7 @@ namespace {
 
 QColor ParseAccentBase(const std::string& raw) {
     QColor c(QString::fromStdString(raw));
-    if (!c.isValid()) c = QColor(QStringLiteral("#D75102"));
+    if (!c.isValid()) c = QColor(QStringLiteral("#DC4E02"));
     return c;
 }
 

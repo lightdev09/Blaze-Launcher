@@ -237,7 +237,7 @@ void InstanceManager::Load() {
             } else {
                 config_.dependency_install_policy = "ask";
             }
-            std::string acc_hex = TrimAscii(cj.value("accent_color", "#D75102"));
+            std::string acc_hex = TrimAscii(cj.value("accent_color", "#DC4E02"));
             bool valid_hex = (acc_hex.size() == 7 && acc_hex[0] == '#');
             for (size_t i = 1; valid_hex && i < 7; ++i) {
                 valid_hex = std::isxdigit(static_cast<unsigned char>(acc_hex[i])) != 0;
@@ -248,7 +248,7 @@ void InstanceManager::Load() {
                 }
                 config_.accent_color = acc_hex;
             } else {
-                config_.accent_color = "#D75102";
+                config_.accent_color = "#DC4E02";
             }
         } catch (...) {}
     }

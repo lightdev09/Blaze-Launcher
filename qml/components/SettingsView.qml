@@ -12,7 +12,7 @@ Rectangle {
         "Never install dependencies automatically"
     ]
     readonly property var accentPresets: [
-        { name: "Blaze Ember",  hex: "#D75102" },
+        { name: "Blaze Ember",  hex: "#DC4E02" },
         { name: "Molten Amber", hex: "#DF6214" },
         { name: "Solar Gold",   hex: "#D4940A" },
         { name: "Emerald",      hex: "#1FA347" },
@@ -231,7 +231,7 @@ Rectangle {
                             id: customHexField
                             Layout.preferredWidth: 148
                             implicitHeight: 34
-                            placeholderText: "#D75102"
+                            placeholderText: "#DC4E02"
                             placeholderTextColor: "#656C7E"
                             color: "#F4F5F8"
                             font.family: blaze.monoFontFamily
@@ -258,8 +258,8 @@ Rectangle {
                             implicitWidth: 82
                             implicitHeight: 34
                             onClicked: {
-                                blaze.setAccentColor("#D75102")
-                                customHexField.text = "#D75102"
+                                blaze.setAccentColor("#DC4E02")
+                                customHexField.text = "#DC4E02"
                             }
                         }
 
