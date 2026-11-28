@@ -82,6 +82,7 @@ class BlazeBackend : public QObject {
     Q_PROPERTY(int defaultRamMb READ defaultRamMb NOTIFY settingsChanged)
     Q_PROPERTY(QString customJavaPath READ customJavaPath NOTIFY settingsChanged)
     Q_PROPERTY(bool showSnapshots READ showSnapshots NOTIFY settingsChanged)
+    Q_PROPERTY(QString dependencyInstallPolicy READ dependencyInstallPolicy NOTIFY settingsChanged)
     Q_PROPERTY(QString settingsNotice READ settingsNotice NOTIFY settingsChanged)
 
     Q_PROPERTY(QVariantList modSearchResults READ modSearchResults NOTIFY modsChanged)
@@ -176,6 +177,7 @@ public:
     int defaultRamMb() const { return instances_.Config().default_ram_mb; }
     QString customJavaPath() const { return QString::fromStdString(instances_.Config().custom_java_path); }
     bool showSnapshots() const { return instances_.Config().show_snapshots; }
+    QString dependencyInstallPolicy() const { return QString::fromStdString(instances_.Config().dependency_install_policy); }
     QString settingsNotice() const { return settings_notice_; }
 
     QVariantList modSearchResults() const;
@@ -271,6 +273,21 @@ public:
                                 const QString& projectType,
                                 const QString& mcVersion,
                                 const QString& loader);
+    Q_INVOKABLE QVariantList getInstancesForInstall(const QString& platform,
+                                                    const QString& projectId,
+                                                    const QString& projectType) const;
+    Q_INVOKABLE void installProjectToInstance(const QString& instanceId,
+                                              const QString& platform,
+                                              const QString& projectId,
+                                              const QString& projectType,
+                                              const QString& versionId,
+                                              const QString& title,
+                                              const QString& slug,
+                                              const QString& oldFileName = QString(),
+                                              const QString& iconUrl = QString());
+    Q_INVOKABLE void confirmPendingInstall(bool installDependencies, bool rememberChoice);
+    Q_INVOKABLE void cancelPendingInstall();
+    Q_INVOKABLE void setDependencyInstallPolicy(const QString& policy);
     Q_INVOKABLE void installProjectToSelected(const QString& platform,
                                               const QString& projectId,
                                               const QString& projectType,
@@ -319,7 +336,8 @@ public:
                                   const QString& cfApiKey,
                                   int ramMb,
                                   const QString& customJava,
-                                  bool showSnapshots);
+                                  bool showSnapshots,
+                                  const QString& dependencyPolicy = QString());
     Q_INVOKABLE void rescanJava();
     Q_INVOKABLE void refreshVersions();
     Q_INVOKABLE void openDataDir();
@@ -361,8 +379,28 @@ signals:
     void serverLogsChanged();
     void requestAuthModal();
     void authSucceeded();
+    void dependencyPromptReady(const QVariantMap& promptData);
 
 private:
+    struct PendingInstallJob {
+        bool valid = false;
+        std::string instance_id;
+        std::string instance_name;
+        std::string mc_version;
+        std::string loader;
+        std::filesystem::path game_dir;
+        std::string platform;
+        std::string project_id;
+        std::string project_type;
+        std::string version_id;
+        std::string title;
+        std::string slug;
+        std::string old_file_name;
+        std::string icon_url;
+        std::vector<mods::MissingDependencyInfo> missing_deps;
+    };
+
+    void ExecuteInstallJob(const PendingInstallJob& job, bool include_deps);
     void AppendLog(const std::string& line);
     void AppendServerLog(const std::string& line);
     void RefreshSkinPreview();
@@ -457,6 +495,7 @@ private:
     bool details_in_flight_ = false;
     bool has_pending_details_ = false;
     PendingDetailsReq pending_details_;
+    PendingInstallJob pending_install_job_;
     bool project_details_busy_ = false;
     QString project_details_error_;
     QStringList logs_;

@@ -2703,6 +2703,376 @@ void BlazeBackend::searchMods(const QString& platform,
     });
 }
 
+QVariantList BlazeBackend::getInstancesForInstall(const QString& platform,
+                                                  const QString& projectId,
+                                                  const QString& projectType) const {
+    QVariantList out;
+    const std::string pt = ToLowerAscii(projectType.trimmed().toStdString());
+    const bool modded_only = (pt == "mod" || pt == "shader");
+    const std::string plat = ToLowerAscii(platform.isEmpty() ? "modrinth" : platform.toStdString());
+    const std::string pid = projectId.trimmed().toStdString();
+    const std::string cat = mods::ModPlatform::CategoryForProjectType(pt);
+    const auto* sel = instances_.SelectedInstance();
+    std::error_code ec;
+
+    for (const auto& inst : instances_.Instances()) {
+        const std::string ldr_low = ToLowerAscii(inst.loader);
+        const bool is_vanilla = ldr_low.empty() || ldr_low == "vanilla";
+        if (modded_only && is_vanilla) continue;
+
+        const bool has_icon = !inst.icon_path.empty() && std::filesystem::exists(inst.icon_path, ec);
+        QString state = QStringLiteral("none");
+        QString inst_ver;
+        QString inst_file;
+
+        const auto entries = (tracked_content_instance_id_ == inst.id)
+                                 ? tracked_content_
+                                 : mods::ModPlatform::LoadContentManifest(instances_.InstanceGameDir(inst));
+        for (const auto& tm : entries) {
+            if (tm.category != cat) continue;
+            if (!tm.project_id.empty() && ToLowerAscii(tm.platform) == plat && tm.project_id == pid) {
+                state = tm.has_update ? QStringLiteral("update") : QStringLiteral("installed");
+                inst_ver = QString::fromStdString(tm.version_number);
+                inst_file = QString::fromStdString(tm.file_name);
+                break;
+            }
+        }
+
+        QVariantMap m;
+        m["id"] = QString::fromStdString(inst.id);
+        m["name"] = QString::fromStdString(inst.name);
+        m["mcVersion"] = QString::fromStdString(inst.mc_version);
+        m["loader"] = QString::fromStdString(inst.loader.empty() ? "Vanilla" : inst.loader);
+        m["group"] = QString::fromStdString(
+            inst.group.empty() ? instances::InstanceManager::DefaultGroupForInstance(inst) : inst.group);
+        m["hasCustomIcon"] = has_icon;
+        m["iconUrl"] = has_icon
+                           ? QUrl::fromLocalFile(QString::fromStdString(inst.icon_path)).toString()
+                           : DefaultMcIconQmlUrl();
+        m["selected"] = (sel && sel->id == inst.id);
+        m["installState"] = state;
+        m["installedVersion"] = inst_ver;
+        m["installedFileName"] = inst_file;
+        out.append(m);
+    }
+    return out;
+}
+
+void BlazeBackend::setDependencyInstallPolicy(const QString& policy) {
+    std::string p = ToLowerAscii(policy.trimmed().toStdString());
+    if (p != "ask" && p != "always" && p != "never") p = "ask";
+    instances_.Config().dependency_install_policy = p;
+    instances_.SaveConfig();
+    emit settingsChanged();
+}
+
+void BlazeBackend::ExecuteInstallJob(const PendingInstallJob& job, bool include_deps) {
+    if (!job.valid || mods_busy_) return;
+    if (mods_thread_.joinable()) mods_thread_.join();
+
+    mods_busy_ = true;
+    busy_project_id_ = QString::fromStdString(job.project_id);
+    busy_version_id_ = QString::fromStdString(job.version_id);
+    mods_error_.clear();
+    const bool is_update = !job.old_file_name.empty();
+    mods_status_ = QString("%1 '%2' in %3...")
+                       .arg(is_update ? QStringLiteral("Updating") : QStringLiteral("Installing"),
+                            QString::fromStdString(job.title),
+                            QString::fromStdString(job.instance_name));
+    emit modsChanged();
+
+    std::string cf_key = instances_.Config().cf_api_key;
+    mods_thread_ = std::thread([this, job, include_deps, cf_key, is_update]() {
+        std::vector<mods::InstalledContentMeta> newly_installed;
+        std::vector<std::string> dep_titles_installed;
+        std::string installed_file;
+        std::string err;
+
+        // 1. Install the primary project
+        mods::InstalledContentMeta main_meta;
+        bool ok = mods::ModPlatform::InstallProjectToInstance(
+            job.platform,
+            job.project_id,
+            job.project_type,
+            job.game_dir,
+            job.mc_version,
+            job.loader,
+            cf_key,
+            installed_file,
+            err,
+            &main_meta,
+            job.old_file_name,
+            job.version_id);
+        if (ok) {
+            main_meta.slug = job.slug;
+            main_meta.title = job.title;
+            main_meta.icon_url = job.icon_url;
+            newly_installed.push_back(main_meta);
+
+            // 2. Optionally install all missing required dependencies
+            if (include_deps && !job.missing_deps.empty()) {
+                for (const auto& dep : job.missing_deps) {
+                    QString dep_q = QString::fromStdString(dep.title);
+                    QMetaObject::invokeMethod(this, [this, dep_q, iname = QString::fromStdString(job.instance_name)]() {
+                        mods_status_ = QString("Installing dependency '%1' into %2...").arg(dep_q, iname);
+                        emit modsChanged();
+                    }, Qt::QueuedConnection);
+
+                    std::string dep_file, dep_err;
+                    mods::InstalledContentMeta dep_meta;
+                    bool dok = mods::ModPlatform::InstallProjectToInstance(
+                        dep.platform,
+                        dep.project_id,
+                        dep.project_type.empty() ? "mod" : dep.project_type,
+                        job.game_dir,
+                        job.mc_version,
+                        job.loader,
+                        cf_key,
+                        dep_file,
+                        dep_err,
+                        &dep_meta,
+                        "",
+                        dep.version_id);
+                    if (!dok && !dep.version_id.empty()) {
+                        // Retry with latest compatible release if pinned dependency version_id didn't match
+                        dok = mods::ModPlatform::InstallProjectToInstance(
+                            dep.platform,
+                            dep.project_id,
+                            dep.project_type.empty() ? "mod" : dep.project_type,
+                            job.game_dir,
+                            job.mc_version,
+                            job.loader,
+                            cf_key,
+                            dep_file,
+                            dep_err,
+                            &dep_meta);
+                    }
+                    if (dok) {
+                        dep_meta.slug = dep.slug;
+                        dep_meta.title = dep.title;
+                        dep_meta.icon_url = dep.icon_url;
+                        newly_installed.push_back(std::move(dep_meta));
+                        dep_titles_installed.push_back(dep.title);
+                    } else {
+                        AppendLog("[MODS WARN] Could not auto-install required dependency '" + dep.title + "': " + dep_err);
+                    }
+                }
+            }
+        }
+
+        QMetaObject::invokeMethod(this, [this, ok, job, is_update, installed_file, newly_installed, dep_titles_installed, err]() {
+            mods_busy_ = false;
+            busy_project_id_.clear();
+            busy_version_id_.clear();
+            if (ok) {
+                auto entries = (tracked_content_instance_id_ == job.instance_id)
+                                   ? tracked_content_
+                                   : mods::ModPlatform::LoadContentManifest(job.game_dir);
+                for (const auto& nm : newly_installed) {
+                    const bool is_main = (nm.project_id == job.project_id && nm.category == mods::ModPlatform::CategoryForProjectType(job.project_type));
+                    entries.erase(
+                        std::remove_if(entries.begin(), entries.end(), [&](const mods::InstalledContentMeta& e) {
+                            if (e.category != nm.category) return false;
+                            if (!e.project_id.empty() && e.platform == nm.platform && e.project_id == nm.project_id) return true;
+                            if (is_main && !job.old_file_name.empty() && ToLowerAscii(e.file_name) == ToLowerAscii(job.old_file_name)) return true;
+                            if (ToLowerAscii(e.file_name) == ToLowerAscii(nm.file_name)) return true;
+                            return false;
+                        }),
+                        entries.end());
+                    entries.push_back(nm);
+                }
+                mods::ModPlatform::SaveContentManifest(job.game_dir, entries);
+                if (const auto* cur = instances_.SelectedInstance(); cur && cur->id == job.instance_id) {
+                    tracked_content_ = std::move(entries);
+                    tracked_content_instance_id_ = job.instance_id;
+                }
+
+                std::string summary_msg = std::string(is_update ? "Updated " : "Installed ") + job.title;
+                if (!dep_titles_installed.empty()) {
+                    summary_msg += " + " + std::to_string(dep_titles_installed.size()) +
+                                   (dep_titles_installed.size() == 1 ? " dependency (" : " dependencies (");
+                    for (size_t i = 0; i < dep_titles_installed.size() && i < 3; ++i) {
+                        if (i > 0) summary_msg += ", ";
+                        summary_msg += dep_titles_installed[i];
+                    }
+                    if (dep_titles_installed.size() > 3) summary_msg += ", ...";
+                    summary_msg += ")";
+                }
+                summary_msg += " in '" + job.instance_name + "'.";
+
+                mods_status_ = QString::fromStdString(summary_msg);
+                notice_banner_ = mods_status_;
+                AppendLog("[MODS] " + summary_msg);
+                emit contentChanged();
+                emit stateChanged();
+            } else {
+                mods_status_.clear();
+                error_banner_ = QString::fromStdString(err);
+                AppendLog("[MODS ERROR] " + err);
+                emit stateChanged();
+            }
+            emit modsChanged();
+            emit projectDetailsChanged();
+        }, Qt::QueuedConnection);
+    });
+}
+
+void BlazeBackend::installProjectToInstance(const QString& instanceId,
+                                            const QString& platform,
+                                            const QString& projectId,
+                                            const QString& projectType,
+                                            const QString& versionId,
+                                            const QString& title,
+                                            const QString& slug,
+                                            const QString& oldFileName,
+                                            const QString& iconUrl) {
+    if (mods_busy_ || projectId.trimmed().isEmpty()) return;
+
+    const std::string target_id = instanceId.trimmed().isEmpty()
+                                      ? instances_.SelectedInstanceId()
+                                      : instanceId.trimmed().toStdString();
+    const auto* inst = instances_.FindById(target_id);
+    if (!inst) {
+        error_banner_ = QStringLiteral("Create or select a target instance first.");
+        emit stateChanged();
+        return;
+    }
+
+    const std::string pt = ToLowerAscii(projectType.trimmed().isEmpty() ? "mod" : projectType.trimmed().toStdString());
+    const std::string ldr_low = ToLowerAscii(inst->loader);
+    if ((pt == "mod" || pt == "shader") && (ldr_low.empty() || ldr_low == "vanilla")) {
+        error_banner_ = QString("'%1' is a Vanilla instance. Choose a modded instance (Fabric/Quilt) to install %2s.")
+                            .arg(QString::fromStdString(inst->name), QString::fromStdString(pt));
+        emit stateChanged();
+        return;
+    }
+
+    if (mods_thread_.joinable()) mods_thread_.join();
+
+    PendingInstallJob job;
+    job.valid = true;
+    job.instance_id = inst->id;
+    job.instance_name = inst->name;
+    job.mc_version = inst->mc_version;
+    job.loader = inst->loader;
+    job.game_dir = instances_.InstanceGameDir(*inst);
+    job.platform = ToLowerAscii(platform.trimmed().isEmpty() ? "modrinth" : platform.trimmed().toStdString());
+    job.project_id = projectId.trimmed().toStdString();
+    job.project_type = pt;
+    job.version_id = versionId.trimmed().toStdString();
+    job.title = title.trimmed().isEmpty() ? job.project_id : title.trimmed().toStdString();
+    job.slug = slug.trimmed().toStdString();
+    job.old_file_name = oldFileName.trimmed().toStdString();
+    job.icon_url = iconUrl.trimmed().toStdString();
+
+    const std::string cat = mods::ModPlatform::CategoryForProjectType(pt);
+    const auto existing = (tracked_content_instance_id_ == inst->id)
+                              ? tracked_content_
+                              : mods::ModPlatform::LoadContentManifest(job.game_dir);
+    for (const auto& tm : existing) {
+        if (tm.category == cat && ToLowerAscii(tm.platform) == job.platform && tm.project_id == job.project_id) {
+            if (job.old_file_name.empty()) job.old_file_name = tm.file_name;
+            if (job.icon_url.empty() && !tm.icon_url.empty()) job.icon_url = tm.icon_url;
+            break;
+        }
+    }
+
+    const std::string dep_policy = instances_.Config().dependency_install_policy;
+    if (dep_policy == "never") {
+        ExecuteInstallJob(job, false);
+        return;
+    }
+
+    // Check missing required dependencies asynchronously first
+    mods_busy_ = true;
+    busy_project_id_ = projectId;
+    busy_version_id_ = versionId;
+    mods_error_.clear();
+    mods_status_ = QString("Checking dependencies for '%1'...").arg(QString::fromStdString(job.title));
+    emit modsChanged();
+
+    std::string cf_key = instances_.Config().cf_api_key;
+    mods_thread_ = std::thread([this, job, dep_policy, cf_key]() mutable {
+        std::vector<mods::MissingDependencyInfo> missing;
+        std::string err;
+        bool ok = mods::ModPlatform::ResolveMissingRequiredDependencies(
+            job.platform,
+            job.project_id,
+            job.project_type,
+            job.version_id,
+            job.game_dir,
+            job.mc_version,
+            job.loader,
+            cf_key,
+            missing,
+            err);
+
+        QMetaObject::invokeMethod(this, [this, ok, job = std::move(job), missing = std::move(missing), dep_policy, err]() mutable {
+            mods_busy_ = false;
+            busy_project_id_.clear();
+            busy_version_id_.clear();
+
+            if (!ok) {
+                mods_status_.clear();
+                error_banner_ = QString::fromStdString(err);
+                AppendLog("[MODS ERROR] " + err);
+                emit modsChanged();
+                emit stateChanged();
+                return;
+            }
+
+            if (missing.empty()) {
+                ExecuteInstallJob(job, false);
+                return;
+            }
+
+            job.missing_deps = std::move(missing);
+            if (dep_policy == "always") {
+                ExecuteInstallJob(job, true);
+                return;
+            }
+
+            // Policy is "ask" -> prompt the user with the rich dependency list & Remember checkbox
+            pending_install_job_ = std::move(job);
+            mods_status_.clear();
+            emit modsChanged();
+
+            QVariantMap prompt;
+            prompt["projectTitle"] = QString::fromStdString(pending_install_job_.title);
+            prompt["projectType"] = QString::fromStdString(pending_install_job_.project_type);
+            prompt["instanceName"] = QString::fromStdString(pending_install_job_.instance_name);
+            prompt["mcVersion"] = QString::fromStdString(pending_install_job_.mc_version);
+            prompt["loader"] = QString::fromStdString(pending_install_job_.loader);
+            QVariantList dlist;
+            for (const auto& d : pending_install_job_.missing_deps) {
+                QVariantMap dm;
+                dm["projectId"] = QString::fromStdString(d.project_id);
+                dm["title"] = QString::fromStdString(d.title);
+                dm["summary"] = QString::fromStdString(d.summary);
+                dm["projectType"] = QString::fromStdString(d.project_type);
+                dm["iconKey"] = EncodeModIconKey(d.icon_url, false);
+                dlist.append(dm);
+            }
+            prompt["dependencies"] = dlist;
+            emit dependencyPromptReady(prompt);
+        }, Qt::QueuedConnection);
+    });
+}
+
+void BlazeBackend::confirmPendingInstall(bool installDependencies, bool rememberChoice) {
+    if (rememberChoice) {
+        setDependencyInstallPolicy(installDependencies ? QStringLiteral("always") : QStringLiteral("never"));
+    }
+    if (!pending_install_job_.valid) return;
+    PendingInstallJob job = std::move(pending_install_job_);
+    pending_install_job_ = PendingInstallJob{};
+    ExecuteInstallJob(job, installDependencies);
+}
+
+void BlazeBackend::cancelPendingInstall() {
+    pending_install_job_ = PendingInstallJob{};
+}
+
 void BlazeBackend::installProjectToSelected(const QString& platform,
                                             const QString& projectId,
                                             const QString& projectType,
@@ -2717,105 +3087,7 @@ void BlazeBackend::installOrUpdateProject(const QString& platform,
                                           const QString& slug,
                                           const QString& oldFileName,
                                           const QString& iconUrl) {
-    if (mods_busy_) return;
-    const auto* sel = instances_.SelectedInstance();
-    if (!sel) {
-        mods_error_ = QStringLiteral("Create or select a target instance first.");
-        emit modsChanged();
-        return;
-    }
-
-    if (mods_thread_.joinable()) mods_thread_.join();
-
-    const std::string plat = ToLowerAscii(platform.toStdString());
-    const std::string pid = projectId.toStdString();
-    const std::string pt = projectType.toStdString();
-    const std::string cat = mods::ModPlatform::CategoryForProjectType(pt);
-    const std::string slug_str = slug.toStdString();
-    std::string icon_url_str = iconUrl.trimmed().toStdString();
-
-    std::string replace_file = oldFileName.toStdString();
-    for (const auto& tm : tracked_content_) {
-        if (tm.category == cat && tm.platform == plat && tm.project_id == pid) {
-            if (replace_file.empty()) replace_file = tm.file_name;
-            if (icon_url_str.empty() && !tm.icon_url.empty()) icon_url_str = tm.icon_url;
-            break;
-        }
-    }
-    const bool is_update = !replace_file.empty();
-
-    mods_busy_ = true;
-    busy_project_id_ = projectId;
-    mods_error_.clear();
-    mods_status_ = QString("%1 '%2' in %3...")
-                       .arg(is_update ? QStringLiteral("Updating") : QStringLiteral("Installing"),
-                            title,
-                            QString::fromStdString(sel->name));
-    emit modsChanged();
-
-    std::string inst_id = sel->id;
-    std::string inst_name = sel->name;
-    std::string ver = sel->mc_version;
-    std::string ldr = sel->loader;
-    std::filesystem::path game_dir = instances_.InstanceGameDir(*sel);
-    std::string cf_key = instances_.Config().cf_api_key;
-    std::string item_title = title.toStdString();
-
-    mods_thread_ = std::thread([this, inst_id, plat, pid, pt, cat, slug_str, icon_url_str, replace_file, is_update,
-                                inst_name, ver, ldr, game_dir, cf_key, item_title]() {
-        std::string installed_file;
-        std::string err;
-        mods::InstalledContentMeta meta;
-        bool ok = mods::ModPlatform::InstallProjectToInstance(
-            plat, pid, pt, game_dir, ver, ldr, cf_key, installed_file, err, &meta, replace_file);
-        if (ok) {
-            meta.slug = slug_str;
-            meta.title = item_title;
-            meta.icon_url = icon_url_str;
-        }
-
-        QMetaObject::invokeMethod(this, [this, ok, inst_id, game_dir, cat, plat, pid, replace_file,
-                                         is_update, installed_file, inst_name, item_title, meta, err]() {
-            mods_busy_ = false;
-            busy_project_id_.clear();
-            if (ok) {
-                // Persist into blaze-content.json and live tracked_content_
-                auto entries = (tracked_content_instance_id_ == inst_id)
-                                   ? tracked_content_
-                                   : mods::ModPlatform::LoadContentManifest(game_dir);
-                entries.erase(
-                    std::remove_if(entries.begin(), entries.end(), [&](const mods::InstalledContentMeta& e) {
-                        if (e.category != cat) return false;
-                        if (!e.project_id.empty() && e.platform == plat && e.project_id == pid) return true;
-                        if (!replace_file.empty() && ToLowerAscii(e.file_name) == ToLowerAscii(replace_file)) return true;
-                        if (ToLowerAscii(e.file_name) == ToLowerAscii(meta.file_name)) return true;
-                        return false;
-                    }),
-                    entries.end());
-                entries.push_back(meta);
-                mods::ModPlatform::SaveContentManifest(game_dir, entries);
-                if (const auto* cur = instances_.SelectedInstance(); cur && cur->id == inst_id) {
-                    tracked_content_ = std::move(entries);
-                    tracked_content_instance_id_ = inst_id;
-                }
-
-                mods_status_ = QString::fromStdString(
-                    (is_update ? "Updated " : "Installed ") + installed_file + " in '" + inst_name + "'.");
-                notice_banner_ = mods_status_;
-                AppendLog(std::string(is_update ? "[MODS] Updated '" : "[MODS] Installed '") +
-                          item_title + "' (" + installed_file + ") -> " + inst_name);
-                emit contentChanged();
-                emit stateChanged();
-            } else {
-                mods_status_.clear();
-                error_banner_ = QString::fromStdString(err);
-                AppendLog("[MODS ERROR] " + err);
-                emit stateChanged();
-            }
-            emit modsChanged();
-            emit projectDetailsChanged();
-        }, Qt::QueuedConnection);
-    });
+    installProjectToInstance(selectedId(), platform, projectId, projectType, QString(), title, slug, oldFileName, iconUrl);
 }
 
 void BlazeBackend::installModpackFromHub(const QString& platform,
@@ -3077,96 +3349,7 @@ void BlazeBackend::installSpecificProjectVersion(const QString& platform,
         return;
     }
 
-    const auto* sel = instances_.SelectedInstance();
-    if (!sel) {
-        error_banner_ = QStringLiteral("Create or select a target instance first.");
-        emit stateChanged();
-        return;
-    }
-
-    if (mods_thread_.joinable()) mods_thread_.join();
-
-    const std::string cat = mods::ModPlatform::CategoryForProjectType(pt);
-    const std::string slug_str = slug.toStdString();
-    std::string icon_url_str = iconUrl.trimmed().toStdString();
-    std::string replace_file;
-    for (const auto& tm : tracked_content_) {
-        if (tm.category == cat && tm.platform == plat && tm.project_id == pid) {
-            replace_file = tm.file_name;
-            if (icon_url_str.empty() && !tm.icon_url.empty()) icon_url_str = tm.icon_url;
-            break;
-        }
-    }
-
-    mods_busy_ = true;
-    busy_project_id_ = projectId;
-    busy_version_id_ = versionId;
-    mods_error_.clear();
-    mods_status_ = QString("Installing '%1' into %2...").arg(title, QString::fromStdString(sel->name));
-    emit modsChanged();
-
-    std::string inst_id = sel->id;
-    std::string inst_name = sel->name;
-    std::string ver = sel->mc_version;
-    std::string ldr = sel->loader;
-    std::filesystem::path game_dir = instances_.InstanceGameDir(*sel);
-    std::string cf_key = instances_.Config().cf_api_key;
-    std::string item_title = title.toStdString();
-
-    mods_thread_ = std::thread([this, inst_id, plat, pid, pt, vid, cat, slug_str, icon_url_str, replace_file,
-                                inst_name, ver, ldr, game_dir, cf_key, item_title]() {
-        std::string installed_file;
-        std::string err;
-        mods::InstalledContentMeta meta;
-        bool ok = mods::ModPlatform::InstallProjectToInstance(
-            plat, pid, pt, game_dir, ver, ldr, cf_key, installed_file, err, &meta, replace_file, vid);
-        if (ok) {
-            meta.slug = slug_str;
-            meta.title = item_title;
-            meta.icon_url = icon_url_str;
-        }
-
-        QMetaObject::invokeMethod(this, [this, ok, inst_id, game_dir, cat, plat, pid, replace_file,
-                                         installed_file, inst_name, item_title, meta, err]() {
-            mods_busy_ = false;
-            busy_project_id_.clear();
-            busy_version_id_.clear();
-            if (ok) {
-                auto entries = (tracked_content_instance_id_ == inst_id)
-                                   ? tracked_content_
-                                   : mods::ModPlatform::LoadContentManifest(game_dir);
-                entries.erase(
-                    std::remove_if(entries.begin(), entries.end(), [&](const mods::InstalledContentMeta& e) {
-                        if (e.category != cat) return false;
-                        if (!e.project_id.empty() && e.platform == plat && e.project_id == pid) return true;
-                        if (!replace_file.empty() && ToLowerAscii(e.file_name) == ToLowerAscii(replace_file)) return true;
-                        if (ToLowerAscii(e.file_name) == ToLowerAscii(meta.file_name)) return true;
-                        return false;
-                    }),
-                    entries.end());
-                entries.push_back(meta);
-                mods::ModPlatform::SaveContentManifest(game_dir, entries);
-                if (const auto* cur = instances_.SelectedInstance(); cur && cur->id == inst_id) {
-                    tracked_content_ = std::move(entries);
-                    tracked_content_instance_id_ = inst_id;
-                }
-
-                mods_status_ = QString::fromStdString(
-                    "Installed " + installed_file + " in '" + inst_name + "'.");
-                notice_banner_ = mods_status_;
-                AppendLog("[MODS] Installed specific version of '" + item_title + "' (" + installed_file + ") -> " + inst_name);
-                emit contentChanged();
-                emit stateChanged();
-            } else {
-                mods_status_.clear();
-                error_banner_ = QString::fromStdString(err);
-                AppendLog("[MODS ERROR] " + err);
-                emit stateChanged();
-            }
-            emit modsChanged();
-            emit projectDetailsChanged();
-        }, Qt::QueuedConnection);
-    });
+    installProjectToInstance(selectedId(), platform, projectId, projectType, versionId, title, slug, QString(), iconUrl);
 }
 
 void BlazeBackend::importModpackFile(const QString& fileUrlOrPath) {
@@ -3241,12 +3424,19 @@ void BlazeBackend::saveSettings(const QString& clientId,
                                 const QString& cfApiKey,
                                 int ramMb,
                                 const QString& customJava,
-                                bool showSnapshots) {
+                                bool showSnapshots,
+                                const QString& dependencyPolicy) {
     instances_.Config().ms_client_id = clientId.trimmed().toStdString();
     instances_.Config().cf_api_key = cfApiKey.trimmed().toStdString();
     instances_.Config().default_ram_mb = std::clamp(ramMb, 1024, 32768);
     instances_.Config().custom_java_path = customJava.trimmed().toStdString();
     instances_.Config().show_snapshots = showSnapshots;
+    if (!dependencyPolicy.trimmed().isEmpty()) {
+        std::string dp = ToLowerAscii(dependencyPolicy.trimmed().toStdString());
+        if (dp == "ask" || dp == "always" || dp == "never") {
+            instances_.Config().dependency_install_policy = dp;
+        }
+    }
     instances_.SaveConfig();
     settings_notice_ = QStringLiteral("Settings saved.");
     emit settingsChanged();

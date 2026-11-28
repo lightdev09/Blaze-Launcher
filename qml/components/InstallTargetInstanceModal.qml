@@ -1,0 +1,332 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+Popup {
+    id: modal
+    anchors.centerIn: Overlay.overlay
+    width: 540
+    padding: 20
+    modal: true
+    focus: true
+    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+
+    signal requestCreateInstance()
+
+    property string targetPlatform: "modrinth"
+    property string targetProjectId: ""
+    property string targetProjectType: "mod"
+    property string targetVersionId: ""
+    property string targetTitle: ""
+    property string targetSlug: ""
+    property string targetIconKey: ""
+    property string targetIconUrl: ""
+    property var eligibleInstances: []
+
+    readonly property bool moddedOnly: targetProjectType === "mod" || targetProjectType === "shader"
+
+    function openForProject(platform, projectId, projectType, versionId, title, slug, iconKey, iconUrl) {
+        targetPlatform = platform || "modrinth"
+        targetProjectId = projectId || ""
+        targetProjectType = (projectType || "mod").toLowerCase()
+        targetVersionId = versionId || ""
+        targetTitle = title || ""
+        targetSlug = slug || ""
+        targetIconKey = iconKey || ""
+        targetIconUrl = iconUrl || ""
+        eligibleInstances = blaze.getInstancesForInstall(targetPlatform, targetProjectId, targetProjectType)
+        modal.open()
+    }
+
+    enter: Transition {
+        ParallelAnimation {
+            NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 140; easing.type: Easing.OutCubic }
+            NumberAnimation { property: "scale"; from: 0.96; to: 1.0; duration: 160; easing.type: Easing.OutCubic }
+        }
+    }
+    exit: Transition {
+        ParallelAnimation {
+            NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 95; easing.type: Easing.InQuad }
+            NumberAnimation { property: "scale"; from: 1.0; to: 0.97; duration: 95; easing.type: Easing.InQuad }
+        }
+    }
+
+    Overlay.modal: Rectangle { color: "#C8050608" }
+    background: Rectangle {
+        color: "#050608"
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: 2
+            color: "#161922"
+            border.color: "#343B50"
+            border.width: 1
+        }
+    }
+
+    contentItem: ColumnLayout {
+        spacing: 14
+
+        // Header: Project Icon + Title + Close X
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 12
+
+            Rectangle {
+                Layout.preferredWidth: 42
+                Layout.preferredHeight: 42
+                color: "#050608"
+                Rectangle {
+                    anchors.fill: parent
+                    anchors.margins: 2
+                    color: "#1E2332"
+                    border.color: "#363E56"
+                    border.width: 1
+                    clip: true
+                    Image {
+                        id: hdrProjImg
+                        anchors.fill: parent
+                        source: modal.targetIconKey.length > 0 ? ("image://modicon/" + modal.targetIconKey) : ""
+                        asynchronous: true
+                        smooth: true
+                        fillMode: Image.PreserveAspectCrop
+                        visible: status === Image.Ready
+                    }
+                    Text {
+                        visible: hdrProjImg.status !== Image.Ready
+                        anchors.centerIn: parent
+                        text: (modal.targetTitle || "MC").substring(0, 2).toUpperCase()
+                        color: "#FF9F4A"
+                        font.family: blaze.pixelFontFamily
+                        font.pixelSize: 12
+                    }
+                }
+            }
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 2
+                Text {
+                    text: "Install to Instance"
+                    color: "#F4F5F8"
+                    font.family: blaze.pixelFontFamily
+                    font.pixelSize: 15
+                    Layout.fillWidth: true
+                }
+                Text {
+                    text: "Choose which instance should receive '" + modal.targetTitle + "'"
+                    color: "#969EB2"
+                    font.family: "Segoe UI"
+                    font.pixelSize: 12
+                    elide: Text.ElideRight
+                    Layout.fillWidth: true
+                }
+            }
+
+            TactileButton {
+                text: ""
+                iconKind: "close"
+                variant: "ghost"
+                implicitWidth: 34
+                implicitHeight: 34
+                ToolTip.visible: isHovered
+                ToolTip.delay: 300
+                ToolTip.text: "Close"
+                onClicked: modal.close()
+            }
+        }
+
+        // Eligibility Info Strip
+        Rectangle {
+            Layout.fillWidth: true
+            implicitHeight: 34
+            color: "#0E1017"
+            border.color: "#252B3C"
+            border.width: 1
+
+            Text {
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.leftMargin: 12
+                anchors.rightMargin: 12
+                text: modal.moddedOnly
+                      ? "Showing modded instances only (Vanilla instances cannot run mods or shaders)."
+                      : "Resource packs can be installed into any modded or Vanilla instance."
+                color: "#9EA6BA"
+                font.family: blaze.monoFontFamily
+                font.pixelSize: 10
+                elide: Text.ElideRight
+            }
+        }
+
+        // Eligible Instances List
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.preferredHeight: modal.eligibleInstances.length > 0
+                                    ? Math.min(340, modal.eligibleInstances.length * 70 + 16)
+                                    : 148
+            color: "#050608"
+
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: 2
+                color: "#0E1016"
+                border.color: "#262C3C"
+                border.width: 1
+            }
+
+            ListView {
+                id: instPickList
+                visible: modal.eligibleInstances.length > 0
+                anchors.fill: parent
+                anchors.margins: 8
+                spacing: 6
+                clip: true
+                model: modal.eligibleInstances
+
+                delegate: Rectangle {
+                    width: instPickList.width
+                    height: 64
+                    color: "#050608"
+
+                    readonly property bool pinnedVer: modal.targetVersionId.length > 0
+                    readonly property string st: pinnedVer ? "none" : (modelData.installState || "none")
+
+                    Rectangle {
+                        anchors.fill: parent
+                        anchors.margins: 2
+                        color: pickRowHover.hovered ? "#1E2433" : "#151924"
+                        border.width: 1
+                        border.color: st === "update"
+                                      ? "#B87822"
+                                      : (st === "installed"
+                                         ? "#255939"
+                                         : (pickRowHover.hovered ? "#FF8A24" : "#272D3E"))
+                        Behavior on color { ColorAnimation { duration: 100 } }
+                    }
+
+                    HoverHandler { id: pickRowHover }
+
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 12
+                        anchors.rightMargin: 12
+                        spacing: 12
+
+                        Rectangle {
+                            Layout.preferredWidth: 40
+                            Layout.preferredHeight: 40
+                            color: "#050608"
+                            Rectangle {
+                                anchors.fill: parent
+                                anchors.margins: 2
+                                color: "#1A1F2C"
+                                border.color: "#323A50"
+                                border.width: 1
+                                clip: true
+                                Image {
+                                    anchors.centerIn: parent
+                                    width: Boolean(modelData.hasCustomIcon) ? (parent.width - 2) : 28
+                                    height: Boolean(modelData.hasCustomIcon) ? (parent.height - 2) : 28
+                                    source: modelData.iconUrl || "qrc:/qt/qml/BlazeLauncher/assets/icons/default_mc_icon.png"
+                                    fillMode: Boolean(modelData.hasCustomIcon) ? Image.PreserveAspectCrop : Image.PreserveAspectFit
+                                    smooth: true
+                                }
+                            }
+                        }
+
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 2
+                            Text {
+                                text: modelData.name || "Instance"
+                                color: "#F4F5F8"
+                                font.family: blaze.pixelFontFamily
+                                font.pixelSize: 12
+                                elide: Text.ElideRight
+                                Layout.fillWidth: true
+                            }
+                            Text {
+                                text: (modelData.loader || "Vanilla") + " " + (modelData.mcVersion || "") +
+                                      "  |  " + (modelData.group || "Ungrouped") +
+                                      (st === "installed" && (modelData.installedVersion || "").length > 0
+                                       ? ("  |  " + modelData.installedVersion)
+                                       : "")
+                                color: "#8B93A8"
+                                font.family: blaze.monoFontFamily
+                                font.pixelSize: 10
+                                elide: Text.ElideRight
+                                Layout.fillWidth: true
+                            }
+                        }
+
+                        TactileButton {
+                            text: st === "installed" ? "Installed" : (st === "update" ? "Update" : "Install")
+                            iconKind: st === "installed" ? "check" : ""
+                            variant: st === "installed" ? "installed" : (st === "update" ? "amber" : "primary")
+                            fontSize: 10
+                            enabledButton: !blaze.modsBusy && st !== "installed"
+                            implicitWidth: 108
+                            implicitHeight: 34
+                            onClicked: {
+                                blaze.installProjectToInstance(
+                                    modelData.id,
+                                    modal.targetPlatform,
+                                    modal.targetProjectId,
+                                    modal.targetProjectType,
+                                    modal.targetVersionId,
+                                    modal.targetTitle,
+                                    modal.targetSlug,
+                                    modelData.installedFileName || "",
+                                    modal.targetIconUrl
+                                )
+                                modal.close()
+                            }
+                        }
+                    }
+                }
+
+                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+            }
+
+            // Empty State when no modded instances exist
+            ColumnLayout {
+                visible: modal.eligibleInstances.length === 0
+                anchors.centerIn: parent
+                width: parent.width - 36
+                spacing: 8
+
+                Text {
+                    Layout.alignment: Qt.AlignHCenter
+                    text: modal.moddedOnly ? "No modded instances available" : "No instances available"
+                    color: "#ECEFF6"
+                    font.family: blaze.pixelFontFamily
+                    font.pixelSize: 12
+                }
+                Text {
+                    Layout.fillWidth: true
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.WordWrap
+                    text: modal.moddedOnly
+                          ? "Create a Fabric or Quilt instance first to install mods and shaders."
+                          : "Create an instance first to install content."
+                    color: "#8A92A6"
+                    font.family: "Segoe UI"
+                    font.pixelSize: 12
+                }
+                TactileButton {
+                    Layout.alignment: Qt.AlignHCenter
+                    text: "New Instance"
+                    iconKind: "plus"
+                    variant: "emerald"
+                    fontSize: 11
+                    implicitHeight: 34
+                    onClicked: {
+                        modal.close()
+                        modal.requestCreateInstance()
+                    }
+                }
+            }
+        }
+    }
+}

@@ -18,12 +18,16 @@ ApplicationWindow {
     property string activeTab: "home"
     property bool viewingInstancePage: false
     property bool browsingInstanceContent: false
+    property bool projectDetailScopedToInstance: true
     property var projectNavStack: []
     readonly property bool viewingProjectDetail: projectNavStack.length > 0
     readonly property bool isMaximized: win.visibility === Window.Maximized
 
-    function openProjectDetail(platform, projectId, title, iconKey, projectType) {
+    function openProjectDetail(platform, projectId, title, iconKey, projectType, scopedToInstance) {
         if (!projectId || projectId.length === 0) return
+        if (scopedToInstance !== undefined) {
+            projectDetailScopedToInstance = Boolean(scopedToInstance)
+        }
         var next = projectNavStack.slice()
         next.push({
             platform: platform || "modrinth",
@@ -52,6 +56,10 @@ ApplicationWindow {
         stageFade.restart()
     }
 
+    function clearProjectDetail() {
+        projectNavStack = []
+    }
+
     readonly property string pageTitle: {
         if (viewingProjectDetail)     return "PROJECT DETAILS"
         if (activeTab === "home") {
@@ -72,6 +80,9 @@ ApplicationWindow {
         target: blaze
         function onRequestAuthModal() {
             authModal.open()
+        }
+        function onDependencyPromptReady(promptData) {
+            dependencyPromptModal.openWithData(promptData)
         }
     }
 
@@ -887,6 +898,7 @@ ApplicationWindow {
                             objectName: "homeDashboard"
                             anchors.fill: parent
                             visible: !win.viewingProjectDetail && win.activeTab === "home" && !win.viewingInstancePage && !win.browsingInstanceContent
+                            onRequestNewInstance: newInstanceModal.open()
                             onRequestOpenInstance: function(instanceId) {
                                 blaze.selectInstance(instanceId)
                                 win.browsingInstanceContent = false
@@ -920,7 +932,7 @@ ApplicationWindow {
                                 instanceDetailModal.openSection(sec)
                             }
                             onRequestOpenProject: function(platform, projectId, title, iconKey, projectType) {
-                                win.openProjectDetail(platform, projectId, title, iconKey, projectType)
+                                win.openProjectDetail(platform, projectId, title, iconKey, projectType, true)
                             }
                         }
 
@@ -934,7 +946,7 @@ ApplicationWindow {
                                 win.viewingInstancePage = true
                             }
                             onRequestOpenProject: function(platform, projectId, title, iconKey, projectType) {
-                                win.openProjectDetail(platform, projectId, title, iconKey, projectType)
+                                win.openProjectDetail(platform, projectId, title, iconKey, projectType, true)
                             }
                         }
 
@@ -943,7 +955,10 @@ ApplicationWindow {
                             anchors.fill: parent
                             visible: !win.viewingProjectDetail && win.activeTab === "mods"
                             onRequestOpenProject: function(platform, projectId, title, iconKey, projectType) {
-                                win.openProjectDetail(platform, projectId, title, iconKey, projectType)
+                                win.openProjectDetail(platform, projectId, title, iconKey, projectType, false)
+                            }
+                            onRequestPickInstanceInstall: function(platform, projectId, projectType, title, slug, iconKey, iconUrl) {
+                                installTargetModal.openForProject(platform, projectId, projectType, "", title, slug, iconKey, iconUrl)
                             }
                         }
 
@@ -952,9 +967,13 @@ ApplicationWindow {
                             objectName: "projectDetailView"
                             anchors.fill: parent
                             visible: win.viewingProjectDetail
+                            scopedToInstance: win.projectDetailScopedToInstance
                             onRequestBack: win.closeOrPopProjectDetail()
                             onRequestOpenProject: function(platform, projectId, title, iconKey, projectType) {
-                                win.openProjectDetail(platform, projectId, title, iconKey, projectType)
+                                win.openProjectDetail(platform, projectId, title, iconKey, projectType, win.projectDetailScopedToInstance)
+                            }
+                            onRequestPickInstanceInstall: function(platform, projectId, projectType, versionId, title, slug, iconKey, iconUrl) {
+                                installTargetModal.openForProject(platform, projectId, projectType, versionId, title, slug, iconKey, iconUrl)
                             }
                         }
 
@@ -1011,5 +1030,14 @@ ApplicationWindow {
             win.browsingInstanceContent = true
             instanceContentBrowser.openForSelected(projectType)
         }
+    }
+    InstallTargetInstanceModal {
+        id: installTargetModal
+        objectName: "installTargetModal"
+        onRequestCreateInstance: newInstanceModal.open()
+    }
+    DependencyPromptModal {
+        id: dependencyPromptModal
+        objectName: "dependencyPromptModal"
     }
 }

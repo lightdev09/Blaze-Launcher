@@ -231,6 +231,12 @@ void InstanceManager::Load() {
             config_.default_ram_mb = std::clamp(cj.value("default_ram_mb", 4096), 1024, 32768);
             config_.custom_java_path = cj.value("custom_java_path", "");
             config_.show_snapshots = cj.value("show_snapshots", false);
+            std::string dep_pol = LowerAscii(TrimAscii(cj.value("dependency_install_policy", "ask")));
+            if (dep_pol == "always" || dep_pol == "never" || dep_pol == "ask") {
+                config_.dependency_install_policy = dep_pol;
+            } else {
+                config_.dependency_install_policy = "ask";
+            }
         } catch (...) {}
     }
 
@@ -313,7 +319,8 @@ void InstanceManager::SaveConfig() const {
         {"cf_api_key", config_.cf_api_key},
         {"default_ram_mb", config_.default_ram_mb},
         {"custom_java_path", config_.custom_java_path},
-        {"show_snapshots", config_.show_snapshots}
+        {"show_snapshots", config_.show_snapshots},
+        {"dependency_install_policy", config_.dependency_install_policy}
     };
     std::ofstream ofs(paths::ConfigFile(), std::ios::trunc);
     if (ofs) ofs << cj.dump(2);

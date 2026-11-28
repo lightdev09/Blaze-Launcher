@@ -5,12 +5,35 @@ import QtQuick.Layouts
 Rectangle {
     color: "#111318"
 
+    readonly property var depPolicyKeys: ["ask", "always", "never"]
+    readonly property var depPolicyLabels: [
+        "Ask every time when missing dependencies are found",
+        "Always install required dependencies automatically",
+        "Never install dependencies automatically"
+    ]
+    property string selectedDepPolicy: blaze.dependencyInstallPolicy || "ask"
+
+    function syncDepCombo() {
+        var idx = depPolicyKeys.indexOf(selectedDepPolicy)
+        depPolicyCombo.currentIndex = idx >= 0 ? idx : 0
+    }
+
+    Connections {
+        target: blaze
+        function onSettingsChanged() {
+            selectedDepPolicy = blaze.dependencyInstallPolicy || "ask"
+            syncDepCombo()
+        }
+    }
+
     Component.onCompleted: {
         clientIdField.text = blaze.msClientId
         cfKeyField.text = blaze.cfApiKey
         defaultRamSlider.value = blaze.defaultRamMb
         javaPathField.text = blaze.customJavaPath
         snapshotsCheck.checked = blaze.showSnapshots
+        selectedDepPolicy = blaze.dependencyInstallPolicy || "ask"
+        syncDepCombo()
     }
 
     component OreFieldBg: Rectangle {
@@ -168,6 +191,19 @@ Rectangle {
                         }
                         contentItem: Text { text: snapshotsCheck.text; color: "#D6DCE8"; font.family: "Segoe UI"; font.pixelSize: 12; leftPadding: snapshotsCheck.indicator.width + 8; verticalAlignment: Text.AlignVCenter }
                     }
+
+                    OreComboBox {
+                        id: depPolicyCombo
+                        Layout.fillWidth: true
+                        implicitHeight: 46
+                        label: "REQUIRED MOD DEPENDENCIES"
+                        model: depPolicyLabels
+                        onActivated: function(idx) {
+                            if (idx >= 0 && idx < depPolicyKeys.length) {
+                                selectedDepPolicy = depPolicyKeys[idx]
+                            }
+                        }
+                    }
                 }
             }
 
@@ -271,7 +307,7 @@ Rectangle {
                     fontSize: 12
                     implicitWidth: 168
                     implicitHeight: 42
-                    onClicked: blaze.saveSettings(clientIdField.text, cfKeyField.text, Math.round(defaultRamSlider.value), javaPathField.text, snapshotsCheck.checked)
+                    onClicked: blaze.saveSettings(clientIdField.text, cfKeyField.text, Math.round(defaultRamSlider.value), javaPathField.text, snapshotsCheck.checked, selectedDepPolicy)
                 }
             }
 

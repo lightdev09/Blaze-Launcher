@@ -7,6 +7,7 @@ Rectangle {
     color: "#111318"
 
     signal requestOpenInstance(string instanceId)
+    signal requestNewInstance()
 
     // Track collapsed group names cleanly in memory
     property var collapsedGroups: ({})
@@ -57,7 +58,7 @@ Rectangle {
             y: 20
             spacing: 22
 
-            // Minimal right-aligned New Group button row (no Prism toolbar clutter)
+            // Minimal right-aligned New Instance button row (no Prism toolbar clutter)
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 10
@@ -65,12 +66,12 @@ Rectangle {
                 Item { Layout.fillWidth: true }
 
                 TactileButton {
-                    text: "New Group"
+                    text: "New Instance"
                     iconKind: "plus"
-                    variant: "ghost"
+                    variant: "primary"
                     fontSize: 10
-                    implicitHeight: 32
-                    onClicked: homeDash.openCreateGroupDialog()
+                    implicitHeight: 34
+                    onClicked: homeDash.requestNewInstance()
                 }
             }
 
@@ -380,8 +381,7 @@ Rectangle {
     // =========================================================================
     Popup {
         id: groupModal
-        parent: Overlay.overlay
-        anchors.centerIn: parent
+        anchors.centerIn: Overlay.overlay
         width: 420
         padding: 20
         modal: true

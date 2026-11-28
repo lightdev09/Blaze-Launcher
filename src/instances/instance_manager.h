@@ -17,6 +17,7 @@ struct LauncherConfig {
     int default_ram_mb = 4096;
     std::string custom_java_path;
     bool show_snapshots = false;
+    std::string dependency_install_policy = "ask"; // "ask", "always", "never"
 };
 
 struct Instance {

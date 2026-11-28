@@ -8,10 +8,10 @@ Rectangle {
     color: "#111318"
 
     signal requestOpenProject(string platform, string projectId, string title, string iconKey, string projectType)
+    signal requestPickInstanceInstall(string platform, string projectId, string projectType, string title, string slug, string iconKey, string iconUrl)
 
     property string activePlatform: "modrinth"
     property string activeType: "mod"
-    property bool filterToInstance: true
 
     function openWithType(pt) {
         activeType = pt
@@ -19,14 +19,11 @@ Rectangle {
     }
 
     function triggerSearch() {
-        var ver = (root.filterToInstance && root.activeType !== "modpack") ? blaze.selectedVersion : ""
-        var ldr = (root.filterToInstance && root.activeType === "mod") ? blaze.selectedLoader : ""
-        blaze.searchMods(root.activePlatform, searchField.text, root.activeType, ver, ldr)
+        blaze.searchMods(root.activePlatform, searchField.text, root.activeType, "", "")
     }
 
     onVisibleChanged: {
         if (visible) {
-            blaze.checkInstalledContentUpdates()
             if (blaze.modSearchResults.length === 0 && !blaze.modsBusy) {
                 triggerSearch()
             }
@@ -93,7 +90,7 @@ Rectangle {
         anchors.margins: 24
         spacing: 14
 
-        // Top Header + Stacked OreComboBox Target Selector
+        // Top Header (Worry-free discovery — pick target instance when clicking Install)
         RowLayout {
             Layout.fillWidth: true
             spacing: 12
@@ -111,7 +108,7 @@ Rectangle {
                 Text {
                     text: root.activeType === "modpack"
                           ? "Install any Modrinth or CurseForge modpack directly as a ready-to-play instance."
-                          : ("Installing into: " + blaze.selectedName + " (" + blaze.selectedLoader + " " + blaze.selectedVersion + ")")
+                          : "Explore mods, modpacks, resource packs, and shaders freely — choose an instance when you click Install."
                     color: "#969EB2"
                     font.family: "Segoe UI"
                     font.pixelSize: 13
@@ -120,33 +117,11 @@ Rectangle {
                 }
             }
 
-            OreComboBox {
-                id: targetInstCombo
-                visible: root.activeType !== "modpack"
-                Layout.preferredWidth: 236
-                implicitHeight: 46
-                label: "TARGET INSTANCE"
-                displayValue: blaze.selectedName
-                model: blaze.instances
-                textRole: "name"
-                currentIndex: {
-                    for (var i = 0; i < blaze.instances.length; ++i)
-                        if (blaze.instances[i].selected) return i
-                    return 0
-                }
-                onActivated: function(idx) {
-                    if (idx >= 0 && idx < blaze.instances.length) {
-                        blaze.selectInstance(blaze.instances[idx].id)
-                        root.triggerSearch()
-                    }
-                }
-            }
-
             TactileButton {
                 text: "Import .mrpack"
                 variant: "ghost"
                 fontSize: 11
-                implicitHeight: 46
+                implicitHeight: 42
                 onClicked: localPackDialog.open()
             }
         }
@@ -191,49 +166,6 @@ Rectangle {
             }
 
             Item { Layout.fillWidth: true }
-
-            CheckBox {
-                id: matchInstCheck
-                visible: root.activeType !== "modpack"
-                checked: root.filterToInstance
-                text: "MC " + blaze.selectedVersion
-                onCheckedChanged: {
-                    root.filterToInstance = checked
-                    root.triggerSearch()
-                }
-                indicator: Rectangle {
-                    implicitWidth: 20
-                    implicitHeight: 20
-                    y: parent.height / 2 - height / 2
-                    color: "#050608"
-                    Rectangle {
-                        anchors.fill: parent
-                        anchors.margins: 2
-                        color: matchInstCheck.checked ? "#DF6214" : "#141720"
-                        border.color: matchInstCheck.checked ? "#FFA45C" : "#343B4E"
-                        border.width: 1
-                        Canvas {
-                            visible: matchInstCheck.checked
-                            anchors.centerIn: parent
-                            width: 10; height: 8
-                            onPaint: {
-                                var ctx = getContext("2d")
-                                ctx.fillStyle = "#FFFFFF"
-                                ctx.fillRect(0, 4, 2, 2); ctx.fillRect(2, 6, 2, 2)
-                                ctx.fillRect(4, 4, 2, 2); ctx.fillRect(6, 2, 2, 2); ctx.fillRect(8, 0, 2, 2)
-                            }
-                        }
-                    }
-                }
-                contentItem: Text {
-                    text: matchInstCheck.text
-                    color: "#D0D6E5"
-                    font.family: blaze.monoFontFamily
-                    font.pixelSize: 12
-                    leftPadding: matchInstCheck.indicator.width + 8
-                    verticalAlignment: Text.AlignVCenter
-                }
-            }
         }
 
         // Search Input Bar
@@ -276,48 +208,6 @@ Rectangle {
             }
         }
 
-        // Loader Notice if Target Instance is Vanilla
-        Rectangle {
-            visible: root.activeType === "mod" && blaze.selectedLoader === "Vanilla"
-            Layout.fillWidth: true
-            implicitHeight: 44
-            color: "#050608"
-
-            Rectangle {
-                anchors.fill: parent
-                anchors.margins: 2
-                color: "#251A10"
-                border.color: "#E08224"
-                border.width: 1
-            }
-
-            RowLayout {
-                anchors.fill: parent
-                anchors.leftMargin: 16
-                anchors.rightMargin: 14
-                spacing: 10
-                Text {
-                    text: "'" + blaze.selectedName + "' is currently set to Vanilla. Enable Fabric to run mods."
-                    color: "#FFD8B0"
-                    font.family: "Segoe UI"
-                    font.pixelSize: 12
-                    font.weight: Font.DemiBold
-                    elide: Text.ElideRight
-                    Layout.fillWidth: true
-                }
-                TactileButton {
-                    text: "Switch to Fabric"
-                    variant: "primary"
-                    fontSize: 11
-                    implicitHeight: 30
-                    onClicked: {
-                        blaze.setInstanceLoader(blaze.selectedId, "Fabric", "")
-                        root.triggerSearch()
-                    }
-                }
-            }
-        }
-
         // Mod & Modpack Results List (with native WIC WebP + PNG/SVG ModIconProvider!)
         ListView {
             id: resultsList
@@ -333,18 +223,13 @@ Rectangle {
                 color: "#050608"
 
                 readonly property bool isModpackRow: modelData.projectType === "modpack"
-                readonly property string itemState: isModpackRow ? "none" : (modelData.installState || "none")
                 readonly property bool isThisBusy: blaze.modsBusy && blaze.busyProjectId === modelData.projectId
 
                 Rectangle {
                     anchors.fill: parent
                     anchors.margins: 2
                     color: rowHover.containsMouse ? "#1D212E" : "#161922"
-                    border.color: itemState === "update"
-                                  ? "#B87822"
-                                  : (itemState === "installed"
-                                     ? "#255939"
-                                     : (rowHover.containsMouse ? "#3B435B" : "#272C3D"))
+                    border.color: rowHover.containsMouse ? "#3B435B" : "#272C3D"
                     border.width: 1
                     Behavior on color { ColorAnimation { duration: 100 } }
                 }
@@ -461,41 +346,30 @@ Rectangle {
 
                     TactileButton {
                         text: {
-                            if (parent.parent.isModpackRow) return "Install Pack"
-                            if (parent.parent.isThisBusy) return parent.parent.itemState === "update" ? "Updating" : "Installing"
-                            if (parent.parent.itemState === "installed") return "Installed"
-                            if (parent.parent.itemState === "update") return "Update"
+                            if (parent.parent.isModpackRow) return parent.parent.isThisBusy ? "Installing" : "Install Pack"
+                            if (parent.parent.isThisBusy) return "Installing"
                             return "Install"
                         }
-                        iconKind: (!parent.parent.isModpackRow && !parent.parent.isThisBusy && parent.parent.itemState === "installed") ? "check" : ""
                         variant: {
                             if (parent.parent.isModpackRow) return "emerald"
                             if (parent.parent.isThisBusy) return "ghost"
-                            if (parent.parent.itemState === "installed") return "installed"
-                            if (parent.parent.itemState === "update") return "amber"
                             return "primary"
                         }
                         fontSize: 11
-                        enabledButton: !blaze.modsBusy && (parent.parent.isModpackRow || parent.parent.itemState !== "installed")
-                        implicitWidth: parent.parent.isModpackRow ? 136 : 124
+                        enabledButton: !blaze.modsBusy
+                        implicitWidth: parent.parent.isModpackRow ? 136 : 120
                         implicitHeight: 38
-                        ToolTip.visible: isHovered && !parent.parent.isModpackRow &&
-                                         (parent.parent.itemState === "update" || parent.parent.itemState === "installed")
-                        ToolTip.delay: 200
-                        ToolTip.text: parent.parent.itemState === "update"
-                                      ? ("Update available: " + (modelData.installedVersion || "current") + " -> " + (modelData.latestVersion || "latest"))
-                                      : ("Already installed in '" + blaze.selectedName + "' (" + (modelData.installedVersion || modelData.installedFileName || "latest") + ")")
                         onClicked: {
                             if (parent.parent.isModpackRow) {
                                 blaze.installModpackFromHub(modelData.platform, modelData.projectId, "")
                             } else {
-                                blaze.installOrUpdateProject(
-                                    modelData.platform,
-                                    modelData.projectId,
-                                    modelData.projectType,
-                                    modelData.title,
+                                root.requestPickInstanceInstall(
+                                    modelData.platform || "modrinth",
+                                    modelData.projectId || "",
+                                    modelData.projectType || "mod",
+                                    modelData.title || "",
                                     modelData.slug || "",
-                                    modelData.installedFileName || "",
+                                    modelData.iconKey || "",
                                     modelData.iconUrl || ""
                                 )
                             }

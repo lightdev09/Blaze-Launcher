@@ -17,6 +17,10 @@
 #include <QTimer>
 #include <QUrl>
 
+#include <functional>
+#include <memory>
+#include <vector>
+
 int main(int argc, char* argv[]) {
     QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
 
@@ -90,23 +94,29 @@ int main(int argc, char* argv[]) {
     engine.load(main_url);
 
     // Optional automated UI visual verification mode (--capture-ui <dir>)
+    // Executes each step strictly sequentially so animations/network settles never race or invert.
     if (!capture_dir.isEmpty() && !engine.rootObjects().isEmpty()) {
         auto* root_win = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
         if (root_win) {
             QDir().mkpath(capture_dir);
-            static const QStringList kTabs = {
-                QStringLiteral("home"),
-                QStringLiteral("skins"),
-                QStringLiteral("mods"),
-                QStringLiteral("worlds"),
-                QStringLiteral("servers"),
-                QStringLiteral("settings")
+            struct CaptureStep {
+                int delay_ms = 0;
+                std::function<void()> fn;
             };
-            int cursor_ms = 900;
+            auto steps = std::make_shared<std::vector<CaptureStep>>();
+            auto add_step = [steps](int delay_ms, std::function<void()> fn) {
+                steps->push_back({delay_ms, std::move(fn)});
+            };
+            auto add_shot = [&add_step, root_win, capture_dir](int delay_ms, const QString& filename) {
+                add_step(delay_ms, [root_win, capture_dir, filename]() {
+                    root_win->grabWindow().save(capture_dir + QStringLiteral("/") + filename, "PNG");
+                });
+            };
+
             if (test_skin_switch) {
-                QTimer::singleShot(300, &backend, [&backend]() { backend.equipPresetSkin(QStringLiteral("alex")); });
-                QTimer::singleShot(520, &backend, [&backend]() { backend.equipPresetSkin(QStringLiteral("steve")); });
-                QTimer::singleShot(740, &backend, [&backend]() {
+                add_step(300, [&backend]() { backend.equipPresetSkin(QStringLiteral("alex")); });
+                add_step(220, [&backend]() { backend.equipPresetSkin(QStringLiteral("steve")); });
+                add_step(220, [&backend]() {
                     const QVariantList w = backend.skinWardrobe();
                     if (!w.isEmpty()) {
                         const QVariantMap first = w.first().toMap();
@@ -115,25 +125,26 @@ int main(int argc, char* argv[]) {
                     }
                     backend.clearNotice();
                 });
-                cursor_ms = 1050;
-            }
-            for (int idx = 0; idx < kTabs.size(); ++idx) {
-                QString tab = kTabs[idx];
-                const int settle_ms = (tab == QStringLiteral("mods")) ? 2500 : 450;
-                QTimer::singleShot(cursor_ms, root_win, [root_win, tab]() {
-                    root_win->setProperty("activeTab", tab);
-                });
-                cursor_ms += settle_ms;
-                QTimer::singleShot(cursor_ms, root_win, [root_win, capture_dir, tab]() {
-                    QImage shot = root_win->grabWindow();
-                    shot.save(capture_dir + QStringLiteral("/") + tab + QStringLiteral(".png"), "PNG");
-                });
-                cursor_ms += 120;
             }
 
-            // Capture full Instance Info view, Files, Logs, Instance Settings Modal, and New Instance Modal
+            static const QStringList kTabs = {
+                QStringLiteral("home"),
+                QStringLiteral("skins"),
+                QStringLiteral("mods"),
+                QStringLiteral("worlds"),
+                QStringLiteral("servers"),
+                QStringLiteral("settings")
+            };
+            for (int idx = 0; idx < kTabs.size(); ++idx) {
+                QString tab = kTabs[idx];
+                add_step(idx == 0 ? 700 : 120, [root_win, tab]() {
+                    root_win->setProperty("activeTab", tab);
+                });
+                add_shot(tab == QStringLiteral("mods") ? 2200 : 380, tab + QStringLiteral(".png"));
+            }
+
             const QString orig_sel = backend.selectedId();
-            QTimer::singleShot(cursor_ms, root_win, [root_win, &backend]() {
+            add_step(120, [root_win, &backend]() {
                 root_win->setProperty("activeTab", QStringLiteral("home"));
                 root_win->setProperty("viewingInstancePage", true);
                 if (auto* hv = root_win->findChild<QObject*>(QStringLiteral("homeView"))) {
@@ -141,33 +152,24 @@ int main(int argc, char* argv[]) {
                     hv->setProperty("activeSubTab", QStringLiteral("mods"));
                 }
             });
-            cursor_ms += 400;
-            QTimer::singleShot(cursor_ms, root_win, [root_win, capture_dir]() {
-                root_win->grabWindow().save(capture_dir + QStringLiteral("/home_instance.png"), "PNG");
-            });
-            cursor_ms += 120;
-            QTimer::singleShot(cursor_ms, root_win, [root_win]() {
+            add_shot(380, QStringLiteral("home_instance.png"));
+
+            add_step(120, [root_win]() {
                 if (auto* hv = root_win->findChild<QObject*>(QStringLiteral("homeView"))) {
                     hv->setProperty("activeSubTab", QStringLiteral("files"));
                 }
             });
-            cursor_ms += 400;
-            QTimer::singleShot(cursor_ms, root_win, [root_win, capture_dir]() {
-                root_win->grabWindow().save(capture_dir + QStringLiteral("/home_files.png"), "PNG");
-            });
-            cursor_ms += 120;
-            QTimer::singleShot(cursor_ms, root_win, [root_win, &backend]() {
+            add_shot(350, QStringLiteral("home_files.png"));
+
+            add_step(120, [root_win, &backend]() {
                 if (auto* hv = root_win->findChild<QObject*>(QStringLiteral("homeView"))) {
                     backend.refreshInstanceLogs();
                     hv->setProperty("activeSubTab", QStringLiteral("logs"));
                 }
             });
-            cursor_ms += 400;
-            QTimer::singleShot(cursor_ms, root_win, [root_win, capture_dir]() {
-                root_win->grabWindow().save(capture_dir + QStringLiteral("/home_logs.png"), "PNG");
-            });
-            cursor_ms += 120;
-            QTimer::singleShot(cursor_ms, root_win, [root_win, &backend, orig_sel]() {
+            add_shot(350, QStringLiteral("home_logs.png"));
+
+            add_step(120, [root_win, &backend, orig_sel]() {
                 if (!orig_sel.isEmpty()) backend.selectInstance(orig_sel);
                 if (auto* hv = root_win->findChild<QObject*>(QStringLiteral("homeView"))) {
                     hv->setProperty("activeSubTab", QStringLiteral("mods"));
@@ -176,12 +178,9 @@ int main(int argc, char* argv[]) {
                     QMetaObject::invokeMethod(md, "openSection", Q_ARG(QVariant, QStringLiteral("general")));
                 }
             });
-            cursor_ms += 400;
-            QTimer::singleShot(cursor_ms, root_win, [root_win, capture_dir]() {
-                root_win->grabWindow().save(capture_dir + QStringLiteral("/home_settings_modal.png"), "PNG");
-            });
-            cursor_ms += 150;
-            QTimer::singleShot(cursor_ms, root_win, [root_win]() {
+            add_shot(380, QStringLiteral("home_settings_modal.png"));
+
+            add_step(120, [root_win]() {
                 if (auto* md = root_win->findChild<QObject*>(QStringLiteral("instanceDetailModal"))) {
                     QMetaObject::invokeMethod(md, "close");
                 }
@@ -190,12 +189,9 @@ int main(int argc, char* argv[]) {
                     QMetaObject::invokeMethod(nim, "open");
                 }
             });
-            cursor_ms += 400;
-            QTimer::singleShot(cursor_ms, root_win, [root_win, capture_dir]() {
-                root_win->grabWindow().save(capture_dir + QStringLiteral("/new_instance_modal.png"), "PNG");
-            });
-            cursor_ms += 150;
-            QTimer::singleShot(cursor_ms, root_win, [root_win]() {
+            add_shot(380, QStringLiteral("new_instance_modal.png"));
+
+            add_step(120, [root_win]() {
                 if (auto* nim = root_win->findChild<QObject*>(QStringLiteral("newInstanceModal"))) {
                     QMetaObject::invokeMethod(nim, "close");
                 }
@@ -205,37 +201,11 @@ int main(int argc, char* argv[]) {
                     md->setProperty("editLoader", QStringLiteral("Vanilla"));
                 }
             });
-            cursor_ms += 350;
-            QTimer::singleShot(cursor_ms, root_win, [root_win, capture_dir]() {
-                root_win->grabWindow().save(capture_dir + QStringLiteral("/home_settings_installation.png"), "PNG");
-            });
-            cursor_ms += 150;
-            QTimer::singleShot(cursor_ms, root_win, [root_win, &backend]() {
-                if (auto* md = root_win->findChild<QObject*>(QStringLiteral("instanceDetailModal"))) {
-                    QString src = backend.selectedBannerUrl();
-                    QString mode = QStringLiteral("banner");
-                    if (src.isEmpty()) {
-                        src = backend.selectedIconUrl();
-                        mode = QStringLiteral("icon");
-                    }
-                    if (!src.isEmpty()) {
-                        QMetaObject::invokeMethod(md, "openCropPreview",
-                                                  Q_ARG(QVariant, mode),
-                                                  Q_ARG(QVariant, src));
-                    }
-                }
-            });
-            cursor_ms += 400;
-            QTimer::singleShot(cursor_ms, root_win, [root_win, capture_dir]() {
-                root_win->grabWindow().save(capture_dir + QStringLiteral("/image_crop_modal.png"), "PNG");
-            });
-            cursor_ms += 150;
-            QTimer::singleShot(cursor_ms, root_win, [root_win]() {
+            add_shot(350, QStringLiteral("home_settings_installation.png"));
+
+            add_step(120, [root_win]() {
                 if (auto* md = root_win->findChild<QObject*>(QStringLiteral("instanceDetailModal"))) {
                     QMetaObject::invokeMethod(md, "close");
-                }
-                if (auto* crop = root_win->findChild<QObject*>(QStringLiteral("imageCropModal"))) {
-                    QMetaObject::invokeMethod(crop, "close");
                 }
                 root_win->setProperty("activeTab", QStringLiteral("home"));
                 root_win->setProperty("browsingInstanceContent", true);
@@ -243,68 +213,106 @@ int main(int argc, char* argv[]) {
                     QMetaObject::invokeMethod(icb, "openForSelected", Q_ARG(QVariant, QStringLiteral("mod")));
                 }
             });
-            cursor_ms += 2500;
-            QTimer::singleShot(cursor_ms, root_win, [root_win, capture_dir]() {
-                root_win->grabWindow().save(capture_dir + QStringLiteral("/instance_content_browser.png"), "PNG");
-            });
+            add_shot(2200, QStringLiteral("instance_content_browser.png"));
 
-            // Also capture Modrinth-parity Project Detail View (Description, Gallery, Versions)
-            cursor_ms += 150;
-            QTimer::singleShot(cursor_ms, root_win, [root_win]() {
+            add_step(120, [root_win]() {
                 QMetaObject::invokeMethod(root_win, "openProjectDetail",
                                           Q_ARG(QVariant, QStringLiteral("modrinth")),
                                           Q_ARG(QVariant, QStringLiteral("AANobbMI")),
                                           Q_ARG(QVariant, QStringLiteral("Sodium")),
                                           Q_ARG(QVariant, QString()),
-                                          Q_ARG(QVariant, QStringLiteral("mod")));
+                                          Q_ARG(QVariant, QStringLiteral("mod")),
+                                          Q_ARG(QVariant, true));
             });
-            cursor_ms += 3200;
-            QTimer::singleShot(cursor_ms, root_win, [root_win, capture_dir]() {
-                root_win->grabWindow().save(capture_dir + QStringLiteral("/project_detail.png"), "PNG");
-            });
-            cursor_ms += 150;
-            QTimer::singleShot(cursor_ms, root_win, [root_win]() {
+            add_shot(2800, QStringLiteral("project_detail.png"));
+
+            add_step(120, [root_win]() {
                 if (auto* pdv = root_win->findChild<QObject*>(QStringLiteral("projectDetailView"))) {
                     pdv->setProperty("activeTab", QStringLiteral("gallery"));
                 }
             });
-            cursor_ms += 2200;
-            QTimer::singleShot(cursor_ms, root_win, [root_win, capture_dir]() {
-                root_win->grabWindow().save(capture_dir + QStringLiteral("/project_detail_gallery.png"), "PNG");
-            });
-            cursor_ms += 150;
-            QTimer::singleShot(cursor_ms, root_win, [root_win]() {
+            add_shot(1800, QStringLiteral("project_detail_gallery.png"));
+
+            add_step(120, [root_win]() {
                 if (auto* pdv = root_win->findChild<QObject*>(QStringLiteral("projectDetailView"))) {
                     QMetaObject::invokeMethod(pdv, "openLightbox", Q_ARG(QVariant, 0));
                 }
             });
-            cursor_ms += 900;
-            QTimer::singleShot(cursor_ms, root_win, [root_win, capture_dir]() {
-                root_win->grabWindow().save(capture_dir + QStringLiteral("/project_detail_lightbox.png"), "PNG");
-            });
-            cursor_ms += 150;
-            QTimer::singleShot(cursor_ms, root_win, [root_win]() {
+            add_shot(700, QStringLiteral("project_detail_lightbox.png"));
+
+            add_step(120, [root_win]() {
                 if (auto* pdv = root_win->findChild<QObject*>(QStringLiteral("projectDetailView"))) {
                     QMetaObject::invokeMethod(pdv, "resetViewState");
                     pdv->setProperty("activeTab", QStringLiteral("changelog"));
                 }
             });
-            cursor_ms += 400;
-            QTimer::singleShot(cursor_ms, root_win, [root_win, capture_dir]() {
-                root_win->grabWindow().save(capture_dir + QStringLiteral("/project_detail_changelog.png"), "PNG");
-            });
-            cursor_ms += 150;
-            QTimer::singleShot(cursor_ms, root_win, [root_win]() {
+            add_shot(380, QStringLiteral("project_detail_changelog.png"));
+
+            add_step(120, [root_win]() {
                 if (auto* pdv = root_win->findChild<QObject*>(QStringLiteral("projectDetailView"))) {
                     pdv->setProperty("activeTab", QStringLiteral("versions"));
                 }
             });
-            cursor_ms += 500;
-            QTimer::singleShot(cursor_ms, root_win, [root_win, capture_dir]() {
-                root_win->grabWindow().save(capture_dir + QStringLiteral("/project_detail_versions.png"), "PNG");
-            });
+            add_shot(450, QStringLiteral("project_detail_versions.png"));
 
-            QTimer::singleShot(cursor_ms + 250, &app, &QCoreApplication::quit);
+            // Capture Discover Target Instance Picker Modal
+            add_step(150, [root_win]() {
+                QMetaObject::invokeMethod(root_win, "clearProjectDetail");
+                root_win->setProperty("activeTab", QStringLiteral("mods"));
+                if (auto* itm = root_win->findChild<QObject*>(QStringLiteral("installTargetModal"))) {
+                    QMetaObject::invokeMethod(itm, "openForProject",
+                                              Q_ARG(QVariant, QStringLiteral("modrinth")),
+                                              Q_ARG(QVariant, QStringLiteral("YL57xq9U")),
+                                              Q_ARG(QVariant, QStringLiteral("mod")),
+                                              Q_ARG(QVariant, QString()),
+                                              Q_ARG(QVariant, QStringLiteral("Iris Shaders")),
+                                              Q_ARG(QVariant, QStringLiteral("iris")),
+                                              Q_ARG(QVariant, QString()),
+                                              Q_ARG(QVariant, QString()));
+                }
+            });
+            add_shot(450, QStringLiteral("install_target_modal.png"));
+
+            // Capture Missing Required Dependencies Prompt Modal
+            add_step(150, [root_win]() {
+                if (auto* itm = root_win->findChild<QObject*>(QStringLiteral("installTargetModal"))) {
+                    QMetaObject::invokeMethod(itm, "close");
+                }
+            });
+            add_step(200, [root_win]() {
+                if (auto* dpm = root_win->findChild<QObject*>(QStringLiteral("dependencyPromptModal"))) {
+                    QVariantMap sample;
+                    sample[QStringLiteral("projectTitle")] = QStringLiteral("Mod Menu");
+                    sample[QStringLiteral("projectType")] = QStringLiteral("mod");
+                    sample[QStringLiteral("instanceName")] = QStringLiteral("New Adventure");
+                    sample[QStringLiteral("mcVersion")] = QStringLiteral("26.3");
+                    sample[QStringLiteral("loader")] = QStringLiteral("Fabric");
+                    QVariantMap dep1;
+                    dep1[QStringLiteral("projectId")] = QStringLiteral("P7dR8mSH");
+                    dep1[QStringLiteral("title")] = QStringLiteral("Fabric API");
+                    dep1[QStringLiteral("summary")] = QStringLiteral("Lightweight and modular API providing common hooks and intercompatibility measures.");
+                    dep1[QStringLiteral("projectType")] = QStringLiteral("mod");
+                    dep1[QStringLiteral("iconKey")] = QString();
+                    QVariantList deps;
+                    deps.append(dep1);
+                    sample[QStringLiteral("dependencies")] = deps;
+                    QMetaObject::invokeMethod(dpm, "openWithData", Q_ARG(QVariant, sample));
+                }
+            });
+            add_shot(450, QStringLiteral("dependency_prompt_modal.png"));
+
+            add_step(200, [&app]() { app.quit(); });
+
+            auto run_next = std::make_shared<std::function<void(size_t)>>();
+            *run_next = [steps, run_next, root_win](size_t idx) {
+                if (idx >= steps->size()) return;
+                const auto& st = (*steps)[idx];
+                QTimer::singleShot(st.delay_ms, root_win, [steps, run_next, idx]() {
+                    (*steps)[idx].fn();
+                    (*run_next)(idx + 1);
+                });
+            };
+            (*run_next)(0);
         }
     }
 

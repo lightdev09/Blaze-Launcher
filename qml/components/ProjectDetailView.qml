@@ -8,20 +8,23 @@ Rectangle {
 
     signal requestBack()
     signal requestOpenProject(string platform, string projectId, string title, string iconKey, string projectType)
+    signal requestPickInstanceInstall(string platform, string projectId, string projectType, string versionId, string title, string slug, string iconKey, string iconUrl)
 
+    property bool scopedToInstance: true
     property string activeTab: "description"
     property string channelFilter: "all"
     property string loaderFilter: "all"
     property bool compatibleOnly: false
     property string versionSearch: ""
     property bool showAllGameVersions: false
+    property int versionsLimit: 25
     property string expandedVersionId: ""
     property int lightboxIndex: 0
     property bool copiedIdFlash: false
 
     readonly property var d: blaze.projectDetails || ({})
     readonly property bool isModpack: (d.projectType || "") === "modpack"
-    readonly property string installState: isModpack ? "none" : (d.installState || "none")
+    readonly property string installState: (isModpack || !scopedToInstance) ? "none" : (d.installState || "none")
     readonly property bool isProjectBusy: blaze.modsBusy && blaze.busyProjectId === (d.projectId || "")
     readonly property var galleryList: d.gallery || []
     readonly property var versionsList: d.versions || []
@@ -68,6 +71,7 @@ Rectangle {
         compatibleOnly = false
         versionSearch = ""
         showAllGameVersions = false
+        versionsLimit = 25
         expandedVersionId = ""
         copiedIdFlash = false
         lightboxPopup.close()
@@ -443,7 +447,7 @@ Rectangle {
 
                                 // Installed Version Badge when present in selected instance
                                 Rectangle {
-                                    visible: (root.d.installedVersion || "").length > 0
+                                    visible: root.scopedToInstance && (root.d.installedVersion || "").length > 0
                                     color: "#050608"
                                     implicitWidth: instVerTxt.implicitWidth + 16
                                     implicitHeight: 22
@@ -572,6 +576,17 @@ Rectangle {
                                 onClicked: {
                                     if (root.isModpack) {
                                         blaze.installModpackFromHub(root.d.platform || "modrinth", root.d.projectId || "", "")
+                                    } else if (!root.scopedToInstance) {
+                                        root.requestPickInstanceInstall(
+                                            root.d.platform || "modrinth",
+                                            root.d.projectId || "",
+                                            root.d.projectType || "mod",
+                                            "",
+                                            root.d.title || "",
+                                            root.d.slug || "",
+                                            root.d.iconKey || "",
+                                            root.d.iconUrl || ""
+                                        )
                                     } else {
                                         blaze.installOrUpdateProject(
                                             root.d.platform || "modrinth",
@@ -618,7 +633,9 @@ Rectangle {
 
                 Text {
                     visible: !root.isModpack
-                    text: "Target: " + blaze.selectedName + " (" + blaze.selectedLoader + " " + blaze.selectedVersion + ")"
+                    text: root.scopedToInstance
+                          ? ("Target: " + blaze.selectedName + " (" + blaze.selectedLoader + " " + blaze.selectedVersion + ")")
+                          : "Choose an instance when installing"
                     color: "#8890A4"
                     font.family: blaze.monoFontFamily
                     font.pixelSize: 11
@@ -1217,9 +1234,9 @@ Rectangle {
                             font.pixelSize: 11
                         }
 
-                        // Filtered Version Rows
+                        // Filtered Version Rows (lazy-capped for instant tab switching)
                         Repeater {
-                            model: Math.min(root.filteredVersions.length, 60)
+                            model: Math.min(root.filteredVersions.length, root.versionsLimit)
                             delegate: Rectangle {
                                 id: verCard
                                 readonly property var v: root.filteredVersions[index]
@@ -1347,28 +1364,43 @@ Rectangle {
                                         TactileButton {
                                             text: {
                                                 if (verCard.isThisBusy) return "Installing"
-                                                if (v.isInstalled) return "Installed"
+                                                if (root.scopedToInstance && v.isInstalled) return "Installed"
                                                 return root.isModpack ? "Install Pack" : "Install"
                                             }
-                                            iconKind: (!verCard.isThisBusy && v.isInstalled) ? "check" : ""
+                                            iconKind: (!verCard.isThisBusy && root.scopedToInstance && v.isInstalled) ? "check" : ""
                                             variant: {
                                                 if (verCard.isThisBusy) return "ghost"
-                                                if (v.isInstalled) return "installed"
+                                                if (root.scopedToInstance && v.isInstalled) return "installed"
                                                 return root.isModpack ? "emerald" : "primary"
                                             }
                                             fontSize: 10
-                                            enabledButton: !blaze.modsBusy && !v.isInstalled
+                                            enabledButton: !blaze.modsBusy && !(root.scopedToInstance && v.isInstalled)
                                             implicitWidth: root.isModpack ? 116 : 104
                                             implicitHeight: 32
-                                            onClicked: blaze.installSpecificProjectVersion(
-                                                root.d.platform || "modrinth",
-                                                root.d.projectId || "",
-                                                root.d.projectType || "mod",
-                                                v.versionId || "",
-                                                root.d.title || "",
-                                                root.d.slug || "",
-                                                root.d.iconUrl || ""
-                                            )
+                                            onClicked: {
+                                                if (!root.isModpack && !root.scopedToInstance) {
+                                                    root.requestPickInstanceInstall(
+                                                        root.d.platform || "modrinth",
+                                                        root.d.projectId || "",
+                                                        root.d.projectType || "mod",
+                                                        v.versionId || "",
+                                                        root.d.title || "",
+                                                        root.d.slug || "",
+                                                        root.d.iconKey || "",
+                                                        root.d.iconUrl || ""
+                                                    )
+                                                } else {
+                                                    blaze.installSpecificProjectVersion(
+                                                        root.d.platform || "modrinth",
+                                                        root.d.projectId || "",
+                                                        root.d.projectType || "mod",
+                                                        v.versionId || "",
+                                                        root.d.title || "",
+                                                        root.d.slug || "",
+                                                        root.d.iconUrl || ""
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
 
@@ -1400,6 +1432,16 @@ Rectangle {
                                     }
                                 }
                             }
+                        }
+
+                        TactileButton {
+                            visible: root.filteredVersions.length > root.versionsLimit
+                            Layout.alignment: Qt.AlignHCenter
+                            text: "Show More Versions (" + root.versionsLimit + " / " + root.filteredVersions.length + ")"
+                            variant: "ghost"
+                            fontSize: 10
+                            implicitHeight: 34
+                            onClicked: root.versionsLimit += 30
                         }
 
                         Rectangle {
@@ -1980,21 +2022,21 @@ Rectangle {
             }
         }
 
-        Keys.onLeftPressed: {
-            if (root.galleryList.length > 1) {
-                root.lightboxIndex = (root.lightboxIndex - 1 + root.galleryList.length) % root.galleryList.length
-            }
-        }
-        Keys.onRightPressed: {
-            if (root.galleryList.length > 1) {
-                root.lightboxIndex = (root.lightboxIndex + 1) % root.galleryList.length
-            }
-        }
-
         ColumnLayout {
             anchors.fill: parent
             anchors.margins: 16
             spacing: 12
+            focus: lightboxPopup.opened
+            Keys.onLeftPressed: {
+                if (root.galleryList.length > 1) {
+                    root.lightboxIndex = (root.lightboxIndex - 1 + root.galleryList.length) % root.galleryList.length
+                }
+            }
+            Keys.onRightPressed: {
+                if (root.galleryList.length > 1) {
+                    root.lightboxIndex = (root.lightboxIndex + 1) % root.galleryList.length
+                }
+            }
 
             RowLayout {
                 Layout.fillWidth: true

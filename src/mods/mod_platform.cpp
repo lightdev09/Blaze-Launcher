@@ -184,7 +184,38 @@ bool SelectModrinthVersionFile(const std::string& project_id,
                                std::string& out_error,
                                const std::string& specific_version_id = "",
                                std::string* out_version_id = nullptr,
-                               std::string* out_version_number = nullptr) {
+                               std::string* out_version_number = nullptr,
+                               std::vector<std::pair<std::string, std::string>>* out_required_deps = nullptr) {
+    auto extract_mr_deps = [&](const json& ver) {
+        if (!out_required_deps) return;
+        out_required_deps->clear();
+        if (!ver.contains("dependencies") || !ver["dependencies"].is_array()) return;
+        for (const auto& d : ver["dependencies"]) {
+            if (!d.is_object()) continue;
+            std::string dtype = (d.contains("dependency_type") && d["dependency_type"].is_string())
+                                    ? Lower(d["dependency_type"].get<std::string>()) : "";
+            if (dtype != "required") continue;
+            std::string dpid = (d.contains("project_id") && d["project_id"].is_string())
+                                   ? d["project_id"].get<std::string>() : "";
+            std::string dvid = (d.contains("version_id") && d["version_id"].is_string())
+                                   ? d["version_id"].get<std::string>() : "";
+            if (dpid.empty() && !dvid.empty()) {
+                auto dv = http::Client::Get("https://api.modrinth.com/v2/version/" + http::Client::UrlEncode(dvid));
+                if (dv.Ok()) {
+                    try {
+                        auto dvj = json::parse(dv.body);
+                        if (dvj.contains("project_id") && dvj["project_id"].is_string()) {
+                            dpid = dvj["project_id"].get<std::string>();
+                        }
+                    } catch (...) {}
+                }
+            }
+            if (!dpid.empty()) {
+                out_required_deps->push_back({dpid, dvid});
+            }
+        }
+    };
+
     if (!specific_version_id.empty()) {
         auto vresp = http::Client::Get("https://api.modrinth.com/v2/version/" + http::Client::UrlEncode(specific_version_id));
         if (!vresp.Ok()) {
@@ -205,6 +236,7 @@ bool SelectModrinthVersionFile(const std::string& project_id,
             out_filename = chosen->value("filename", "");
             if (out_version_id) *out_version_id = ver.value("id", specific_version_id);
             if (out_version_number) *out_version_number = ver.value("version_number", "");
+            extract_mr_deps(ver);
             return !out_url.empty() && !out_filename.empty();
         } catch (const std::exception& e) {
             out_error = std::string("Invalid Modrinth version JSON: ") + e.what();
@@ -274,6 +306,7 @@ bool SelectModrinthVersionFile(const std::string& project_id,
     out_filename = chosen->value("filename", "");
     if (out_version_id) *out_version_id = ver.value("id", "");
     if (out_version_number) *out_version_number = ver.value("version_number", "");
+    extract_mr_deps(ver);
     if (out_url.empty() || out_filename.empty()) {
         out_error = "Modrinth file entry missing download URL.";
         return false;
@@ -301,7 +334,22 @@ bool SelectCurseForgeFile(const std::string& project_id,
                           std::string& out_error,
                           const std::string& specific_version_id = "",
                           std::string* out_version_id = nullptr,
-                          std::string* out_version_number = nullptr) {
+                          std::string* out_version_number = nullptr,
+                          std::vector<std::pair<std::string, std::string>>* out_required_deps = nullptr) {
+    auto extract_cf_deps = [&](const json& f) {
+        if (!out_required_deps) return;
+        out_required_deps->clear();
+        if (!f.contains("dependencies") || !f["dependencies"].is_array()) return;
+        for (const auto& d : f["dependencies"]) {
+            if (!d.is_object()) continue;
+            // CurseForge relationType 3 = RequiredDependency
+            if (d.value("relationType", 0) == 3) {
+                int mid = d.value("modId", 0);
+                if (mid > 0) out_required_deps->push_back({std::to_string(mid), ""});
+            }
+        }
+    };
+
     if (cf_api_key.empty()) {
         out_error = "CurseForge requires an API key. Paste your CurseForge Eternal API key in Settings, or switch platform to Modrinth.";
         return false;
@@ -324,6 +372,7 @@ bool SelectCurseForgeFile(const std::string& project_id,
             if (out_url.empty()) out_url = BuildForgeCdnFallbackUrl(fid, out_filename);
             if (out_version_id) *out_version_id = std::to_string(fid);
             if (out_version_number) *out_version_number = f.value("displayName", out_filename);
+            extract_cf_deps(f);
             return !out_url.empty() && !out_filename.empty();
         } catch (const std::exception& e) {
             out_error = std::string("Invalid CurseForge file JSON: ") + e.what();
@@ -361,6 +410,7 @@ bool SelectCurseForgeFile(const std::string& project_id,
         }
         if (out_version_id) *out_version_id = std::to_string(fid);
         if (out_version_number) *out_version_number = f.value("displayName", out_filename);
+        extract_cf_deps(f);
         if (out_url.empty() || out_filename.empty()) {
             out_error = "This CurseForge project disallows third-party launcher downloads.";
             return false;
@@ -810,6 +860,201 @@ void ModPlatform::SyncAndCheckInstalledContent(const std::filesystem::path& inst
     // Persist clean manifest (only tracked/hashed entries still on disk)
     SaveContentManifest(instance_game_dir, manifest_entries);
     in_out_entries = std::move(manifest_entries);
+}
+
+bool ModPlatform::ResolveMissingRequiredDependencies(const std::string& platform,
+                                                     const std::string& project_id,
+                                                     const std::string& project_type,
+                                                     const std::string& specific_version_id,
+                                                     const std::filesystem::path& instance_game_dir,
+                                                     const std::string& mc_version,
+                                                     const std::string& loader,
+                                                     const std::string& cf_api_key,
+                                                     std::vector<MissingDependencyInfo>& out_missing,
+                                                     std::string& out_error) {
+    out_missing.clear();
+    const std::string plat = Lower(platform.empty() ? "modrinth" : platform);
+    const std::string pt = Lower(project_type.empty() ? "mod" : project_type);
+
+    // 1. Gather already-installed project IDs for this instance (including quick SHA-1 lookup for untracked Modrinth files)
+    auto installed = LoadContentManifest(instance_game_dir);
+    if (plat == "modrinth") {
+        std::set<std::string> tracked_files;
+        for (const auto& e : installed) {
+            tracked_files.insert(e.category + "/" + Lower(e.file_name));
+        }
+        json untracked_hashes = json::array();
+        static const char* kCats[] = {"mods", "resourcepacks", "shaderpacks"};
+        std::error_code ec;
+        for (const char* cat : kCats) {
+            auto dir = instance_game_dir / cat;
+            if (!std::filesystem::exists(dir, ec) || !std::filesystem::is_directory(dir, ec)) continue;
+            for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+                if (!entry.is_regular_file(ec)) continue;
+                std::string raw_fn = entry.path().filename().string();
+                if (raw_fn.empty() || raw_fn[0] == '.') continue;
+                std::string base_fn = StripDisabledSuffix(raw_fn);
+                if (tracked_files.count(std::string(cat) + "/" + Lower(base_fn))) continue;
+                if (auto h = crypto::Sha1FileHex(entry.path())) {
+                    untracked_hashes.push_back(Lower(*h));
+                }
+            }
+        }
+        if (!untracked_hashes.empty()) {
+            json req = {{"hashes", untracked_hashes}, {"algorithm", "sha1"}};
+            auto hresp = http::Client::PostJson("https://api.modrinth.com/v2/version_files", req.dump());
+            if (hresp.Ok()) {
+                try {
+                    auto j = json::parse(hresp.body);
+                    if (j.is_object()) {
+                        for (auto& [k, vo] : j.items()) {
+                            if (vo.is_object() && vo.contains("project_id") && vo["project_id"].is_string()) {
+                                InstalledContentMeta tmp;
+                                tmp.platform = "modrinth";
+                                tmp.project_id = vo["project_id"].get<std::string>();
+                                installed.push_back(std::move(tmp));
+                            }
+                        }
+                    }
+                } catch (...) {}
+            }
+        }
+    }
+
+    std::set<std::string> installed_pids;
+    for (const auto& e : installed) {
+        if (Lower(e.platform) == plat && !e.project_id.empty()) {
+            installed_pids.insert(e.project_id);
+        }
+    }
+
+    // 2. BFS required dependencies (depth 0 = root, depth 1 = direct, depth 2 = transitive)
+    struct Node {
+        std::string pid;
+        std::string vid;
+        std::string ptype;
+        int depth = 0;
+    };
+    std::vector<Node> queue;
+    queue.push_back({project_id, specific_version_id, pt, 0});
+    std::set<std::string> visited;
+    visited.insert(project_id);
+
+    std::vector<std::pair<std::string, std::string>> missing_order;
+    std::set<std::string> missing_seen;
+
+    size_t q_idx = 0;
+    while (q_idx < queue.size() && missing_order.size() < 12) {
+        Node cur = queue[q_idx++];
+        std::string dl_url, fname, err;
+        std::vector<std::pair<std::string, std::string>> req_deps;
+
+        bool ok = (plat == "curseforge")
+                      ? SelectCurseForgeFile(cur.pid, cur.ptype, mc_version, loader, cf_api_key,
+                                             dl_url, fname, err, cur.vid, nullptr, nullptr, &req_deps)
+                      : SelectModrinthVersionFile(cur.pid, cur.ptype, mc_version, loader,
+                                                  dl_url, fname, err, cur.vid, nullptr, nullptr, &req_deps);
+        if (!ok) {
+            if (cur.depth == 0) {
+                out_error = err;
+                return false;
+            }
+            continue;
+        }
+
+        for (const auto& [dpid, dvid] : req_deps) {
+            if (dpid.empty() || visited.count(dpid)) continue;
+            visited.insert(dpid);
+            if (installed_pids.count(dpid)) continue;
+            if (missing_seen.insert(dpid).second) {
+                missing_order.push_back({dpid, dvid});
+            }
+            if (cur.depth < 2 && missing_order.size() < 12) {
+                queue.push_back({dpid, dvid, "mod", cur.depth + 1});
+            }
+        }
+    }
+
+    if (missing_order.empty()) return true;
+
+    // 3. Batch-fetch rich metadata (title, icon, summary, project_type) for all missing required dependencies
+    std::map<std::string, MissingDependencyInfo> info_by_pid;
+    for (const auto& [dpid, dvid] : missing_order) {
+        MissingDependencyInfo mi;
+        mi.platform = plat;
+        mi.project_id = dpid;
+        mi.version_id = dvid;
+        mi.title = dpid;
+        mi.project_type = "mod";
+        info_by_pid[dpid] = std::move(mi);
+    }
+
+    if (plat == "curseforge") {
+        if (!cf_api_key.empty()) {
+            json ids = json::array();
+            for (const auto& [dpid, _] : missing_order) {
+                try { ids.push_back(std::stoi(dpid)); } catch (...) {}
+            }
+            if (!ids.empty()) {
+                json req = {{"modIds", ids}};
+                auto resp = http::Client::PostJson("https://api.curseforge.com/v1/mods", req.dump(), {{"x-api-key", cf_api_key}});
+                if (resp.Ok()) {
+                    try {
+                        auto j = json::parse(resp.body);
+                        if (j.contains("data") && j["data"].is_array()) {
+                            for (const auto& d : j["data"]) {
+                                std::string pid_str = std::to_string(d.value("id", 0));
+                                auto it = info_by_pid.find(pid_str);
+                                if (it == info_by_pid.end()) continue;
+                                it->second.title = d.value("name", pid_str);
+                                it->second.slug = d.value("slug", "");
+                                it->second.summary = d.value("summary", "");
+                                if (d.contains("logo") && d["logo"].is_object() && d["logo"].contains("thumbnailUrl") && d["logo"]["thumbnailUrl"].is_string()) {
+                                    it->second.icon_url = d["logo"]["thumbnailUrl"].get<std::string>();
+                                }
+                                int cid = d.value("classId", 6);
+                                if (cid == 12) it->second.project_type = "resourcepack";
+                                else if (cid == 6552) it->second.project_type = "shader";
+                                else it->second.project_type = "mod";
+                            }
+                        }
+                    } catch (...) {}
+                }
+            }
+        }
+    } else {
+        json ids = json::array();
+        for (const auto& [dpid, _] : missing_order) ids.push_back(dpid);
+        std::string url = "https://api.modrinth.com/v2/projects?ids=" + http::Client::UrlEncode(ids.dump());
+        auto resp = http::Client::Get(url);
+        if (resp.Ok()) {
+            try {
+                auto arr = json::parse(resp.body);
+                if (arr.is_array()) {
+                    for (const auto& p : arr) {
+                        std::string pid_str = (p.contains("id") && p["id"].is_string()) ? p["id"].get<std::string>() : "";
+                        auto it = info_by_pid.find(pid_str);
+                        if (it == info_by_pid.end()) continue;
+                        if (p.contains("title") && p["title"].is_string()) it->second.title = p["title"].get<std::string>();
+                        if (p.contains("slug") && p["slug"].is_string()) it->second.slug = p["slug"].get<std::string>();
+                        if (p.contains("description") && p["description"].is_string()) it->second.summary = p["description"].get<std::string>();
+                        if (p.contains("icon_url") && p["icon_url"].is_string()) it->second.icon_url = p["icon_url"].get<std::string>();
+                        if (p.contains("project_type") && p["project_type"].is_string()) {
+                            std::string dpt = Lower(p["project_type"].get<std::string>());
+                            if (dpt == "mod" || dpt == "resourcepack" || dpt == "shader") {
+                                it->second.project_type = dpt;
+                            }
+                        }
+                    }
+                }
+            } catch (...) {}
+        }
+    }
+
+    for (const auto& [dpid, _] : missing_order) {
+        out_missing.push_back(std::move(info_by_pid[dpid]));
+    }
+    return true;
 }
 
 bool ModPlatform::InstallProjectToInstance(const std::string& platform,

@@ -134,6 +134,19 @@ Start-Process -FilePath ".\build\BlazeLauncher.exe" -ArgumentList @("--capture-u
 - **Group Selection During Creation & Settings (`qml/components/NewInstanceModal.qml`, `qml/components/InstanceDetailModal.qml`):**
   - Added `INSTANCE GROUP` `OreComboBox` + inline `[ + ]` custom group creator to `NewInstanceModal` (auto-switching between `Vanilla` and `Ungrouped` as loader changes until overridden) and `InstanceDetailModal` -> `General` Settings.
 
+### [DONE] Phase O — Home Quick-Create Button, Worry-Free Discover Instance Picker & Automatic Dependency Resolver
+- **Home Quick-Create (`qml/components/HomeDashboardView.qml`, `qml/Main.qml`):**
+  - Replaced the Home page `+ New Group` action with `+ New Instance` (`variant: "primary"`) opening `NewInstanceModal` directly (custom groups remain creatable inline inside New Instance and Instance Settings, with Rename/Delete on custom group headers).
+- **Worry-Free Discover & Target Instance Picker (`qml/components/ModsBrowserView.qml`, `qml/components/ProjectDetailView.qml`, `qml/components/InstallTargetInstanceModal.qml`, `src/ui/blaze_backend.*`):**
+  - Removed the pinned `TARGET INSTANCE` dropdown, `MC <ver>` filter checkbox, and Vanilla warning banner from Discover Content so users browse Modrinth/CurseForge freely.
+  - Clicking **Install** on a mod, shader, or resource pack in Discover (or inside `ProjectDetailView` opened from Discover) opens `InstallTargetInstanceModal` via `getInstancesForInstall(...)` — filtering strictly to modded instances for mods & shaders (allowing all instances for resource packs) and displaying live per-instance `Installed` / `Update` / `Install` states. Modpacks continue creating a new instance directly.
+- **Automatic Missing Required Dependency Detection & Remembered Choice (`src/mods/mod_platform.*`, `src/instances/instance_manager.*`, `src/ui/blaze_backend.*`, `qml/components/DependencyPromptModal.qml`, `qml/components/SettingsView.qml`):**
+  - Added `ModPlatform::ResolveMissingRequiredDependencies(...)` (supporting both Modrinth v2 and CurseForge v1, including transitive required dependencies up to depth 2 and SHA-1 identification of untracked files so already-installed dependencies are never re-prompted).
+  - Routed every mod/shader/resourcepack install (from Discover, Instance Content Browser, Home Update, and ProjectDetailView) through a unified dependency-aware pipeline (`installProjectToInstance(...)`).
+  - Added `DependencyPromptModal.qml` listing missing required dependencies with icons/summaries, **`Skip Dependencies`** / **`Install All (+N)`** actions, and a **`Remember my choice (don't ask again)`** checkbox persisted as `dependency_install_policy` (`"ask"` / `"always"` / `"never"`) in `config.json` and configurable anytime under **Launcher Settings -> `REQUIRED MOD DEPENDENCIES`**.
+- **Performance & Harness Polish (`qml/components/ProjectDetailView.qml`, `src/main.cpp`):**
+  - Added lazy-capped version rendering (`25` initial rows + `Show More Versions`) eliminating the 1s freeze when opening large `Versions` tabs, fixed lightbox `Keys` attachment onto `ColumnLayout`, and upgraded `--capture-ui` to sequential step execution.
+
 ---
 
 ## Source Tree Map (For Future Agents)

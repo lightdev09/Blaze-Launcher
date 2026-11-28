@@ -103,6 +103,17 @@ struct ProjectLinkInfo {
     std::string url;
 };
 
+struct MissingDependencyInfo {
+    std::string platform;     // "modrinth" or "curseforge"
+    std::string project_id;
+    std::string version_id;   // optional pinned version_id
+    std::string slug;
+    std::string title;
+    std::string summary;
+    std::string icon_url;
+    std::string project_type; // "mod", "resourcepack", "shader"
+};
+
 struct ProjectFullDetails {
     std::string platform;
     std::string project_id;
@@ -173,6 +184,17 @@ public:
                                      const std::string& cf_api_key,
                                      std::vector<ModpackVersionInfo>& out_versions,
                                      std::string& out_error);
+
+    static bool ResolveMissingRequiredDependencies(const std::string& platform,
+                                                   const std::string& project_id,
+                                                   const std::string& project_type,
+                                                   const std::string& specific_version_id,
+                                                   const std::filesystem::path& instance_game_dir,
+                                                   const std::string& mc_version,
+                                                   const std::string& loader,
+                                                   const std::string& cf_api_key,
+                                                   std::vector<MissingDependencyInfo>& out_missing,
+                                                   std::string& out_error);
 
     static bool InstallProjectToInstance(const std::string& platform,
                                          const std::string& project_id,
