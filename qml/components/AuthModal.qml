@@ -144,7 +144,16 @@ Popup {
                 ColumnLayout {
                     visible: blaze.authInProgress
                     Layout.fillWidth: true; spacing: 8
-                    Text { text: blaze.authStatus; color: "#D6DCE8"; font.family: "Segoe UI"; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 10
+                        BlazeSpinner {
+                            size: 30
+                            running: blaze.authInProgress
+                            Layout.alignment: Qt.AlignVCenter
+                        }
+                        Text { text: blaze.authStatus; color: "#D6DCE8"; font.family: "Segoe UI"; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+                    }
                     Rectangle {
                         visible: blaze.authUserCode.length > 0
                         Layout.fillWidth: true; implicitHeight: 74; color: "#050608"

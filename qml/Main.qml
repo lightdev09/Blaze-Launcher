@@ -406,19 +406,21 @@ ApplicationWindow {
                         anchors.rightMargin: 12
                         spacing: 8
 
+                        BlazeSpinner {
+                            visible: topActivityPill.taskBusy
+                            size: 20
+                            running: topActivityPill.taskBusy
+                            Layout.alignment: Qt.AlignVCenter
+                        }
+
                         Rectangle {
+                            visible: !topActivityPill.taskBusy
                             Layout.preferredWidth: 8
                             Layout.preferredHeight: 8
                             Layout.alignment: Qt.AlignVCenter
                             color: (blaze.isRunning || blaze.serverRunning)
                                    ? "#2AE86E"
-                                   : (topActivityPill.taskBusy ? blaze.accentBright : "#5A6072")
-                            SequentialAnimation on opacity {
-                                running: topActivityPill.taskBusy
-                                loops: Animation.Infinite
-                                NumberAnimation { from: 1.0; to: 0.35; duration: 600; easing.type: Easing.InOutSine }
-                                NumberAnimation { from: 0.35; to: 1.0; duration: 600; easing.type: Easing.InOutSine }
-                            }
+                                   : "#5A6072"
                         }
 
                         Text {
@@ -1060,40 +1062,53 @@ ApplicationWindow {
 
                             RowLayout {
                                 Layout.fillWidth: true
-                                spacing: 8
+                                spacing: 10
 
-                                Rectangle {
-                                    Layout.preferredWidth: 8
-                                    Layout.preferredHeight: 8
+                                BlazeSpinner {
+                                    size: 32
+                                    running: downloadProgressDock.activeNow
                                     Layout.alignment: Qt.AlignVCenter
-                                    color: blaze.accentBright
-                                    SequentialAnimation on opacity {
-                                        running: downloadProgressDock.activeNow
-                                        loops: Animation.Infinite
-                                        NumberAnimation { from: 1.0; to: 0.3; duration: 550; easing.type: Easing.InOutSine }
-                                        NumberAnimation { from: 0.3; to: 1.0; duration: 550; easing.type: Easing.InOutSine }
-                                    }
                                 }
 
-                                Text {
-                                    text: downloadProgressDock.taskTitle.toUpperCase()
-                                    color: "#F6F7FA"
-                                    font.family: blaze.pixelFontFamily
-                                    font.pixelSize: 11
-                                    elide: Text.ElideRight
+                                ColumnLayout {
                                     Layout.fillWidth: true
-                                }
+                                    spacing: 2
 
-                                Text {
-                                    text: downloadProgressDock.taskPercent >= 0 ? (downloadProgressDock.taskPercent + "%") : "..."
-                                    color: blaze.accentSoft
-                                    font.family: blaze.monoFontFamily
-                                    font.pixelSize: 12
-                                    font.weight: Font.Bold
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 8
+
+                                        Text {
+                                            text: downloadProgressDock.taskTitle.toUpperCase()
+                                            color: "#F6F7FA"
+                                            font.family: blaze.pixelFontFamily
+                                            font.pixelSize: 11
+                                            elide: Text.ElideRight
+                                            Layout.fillWidth: true
+                                        }
+
+                                        Text {
+                                            text: downloadProgressDock.taskPercent >= 0 ? (downloadProgressDock.taskPercent + "%") : "..."
+                                            color: blaze.accentSoft
+                                            font.family: blaze.monoFontFamily
+                                            font.pixelSize: 12
+                                            font.weight: Font.Bold
+                                        }
+                                    }
+
+                                    Text {
+                                        text: downloadProgressDock.taskDetail.length > 0 ? downloadProgressDock.taskDetail : "Working..."
+                                        color: "#B8C1D6"
+                                        font.family: blaze.monoFontFamily
+                                        font.pixelSize: 11
+                                        elide: Text.ElideMiddle
+                                        Layout.fillWidth: true
+                                    }
                                 }
 
                                 TactileButton {
                                     visible: !downloadProgressDock.previewActive
+                                    Layout.alignment: Qt.AlignTop
                                     text: ""
                                     iconKind: "close"
                                     variant: "ghost"
@@ -1104,15 +1119,6 @@ ApplicationWindow {
                                     ToolTip.text: "Cancel"
                                     onClicked: blaze.cancelActiveDownload()
                                 }
-                            }
-
-                            Text {
-                                text: downloadProgressDock.taskDetail.length > 0 ? downloadProgressDock.taskDetail : "Working..."
-                                color: "#B8C1D6"
-                                font.family: blaze.monoFontFamily
-                                font.pixelSize: 11
-                                elide: Text.ElideMiddle
-                                Layout.fillWidth: true
                             }
 
                             // Crisp Beveled OreUI Progress Track

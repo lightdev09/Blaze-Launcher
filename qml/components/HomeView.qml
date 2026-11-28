@@ -917,9 +917,15 @@ Rectangle {
                                     id: runRow
                                     anchors.centerIn: parent
                                     spacing: 8
+                                    BlazeSpinner {
+                                        visible: blaze.isBusy && !blaze.isRunning
+                                        size: 18
+                                        running: blaze.isBusy && !blaze.isRunning
+                                    }
                                     Rectangle {
+                                        visible: blaze.isRunning
                                         width: 8; height: 8
-                                        color: blaze.isRunning ? "#2AE86E" : blaze.accentBright
+                                        color: "#2AE86E"
                                     }
                                     Text {
                                         text: blaze.isRunning ? "PLAYING NOW" : "PREPARING"

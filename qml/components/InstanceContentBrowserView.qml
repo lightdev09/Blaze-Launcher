@@ -524,7 +524,14 @@ Rectangle {
                 visible: blaze.modSearchResults.length === 0
                 anchors.centerIn: parent
                 width: Math.min(480, parent.width - 40)
-                spacing: 6
+                spacing: 10
+
+                BlazeSpinner {
+                    visible: blaze.modsBusy
+                    Layout.alignment: Qt.AlignHCenter
+                    size: 52
+                    running: blaze.modsBusy
+                }
 
                 Text {
                     Layout.alignment: Qt.AlignHCenter

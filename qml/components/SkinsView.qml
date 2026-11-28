@@ -521,6 +521,17 @@ Rectangle {
                             onToggled: root.capesExpanded = !root.capesExpanded
                         }
                         Item { Layout.fillWidth: true }
+                        RowLayout {
+                            visible: blaze.skinsBusy
+                            spacing: 6
+                            BlazeSpinner { size: 22; running: blaze.skinsBusy }
+                            Text {
+                                text: "Syncing..."
+                                color: blaze.accentSoft
+                                font.family: blaze.monoFontFamily
+                                font.pixelSize: 11
+                            }
+                        }
                         TactileButton {
                             text: "Sync Mojang Capes"
                             variant: "ghost"

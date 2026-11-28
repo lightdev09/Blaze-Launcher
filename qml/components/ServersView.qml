@@ -271,20 +271,28 @@ RowLayout {
                             }
                             Rectangle {
                                 color: "#050608"
-                                implicitWidth: stLbl.implicitWidth + 16
-                                implicitHeight: 24
+                                implicitWidth: srvStatusRow.implicitWidth + 16
+                                implicitHeight: 26
                                 Rectangle {
                                     anchors.fill: parent; anchors.margins: 2
-                                    color: blaze.serverRunning ? "#11291A" : "#222634"
-                                    border.color: blaze.serverRunning ? "#29D66B" : "#32384C"
+                                    color: blaze.serverRunning ? "#11291A" : (blaze.serverBusy ? blaze.accentTint : "#222634")
+                                    border.color: blaze.serverRunning ? "#29D66B" : (blaze.serverBusy ? blaze.accentBright : "#32384C")
                                     border.width: 1
-                                    Text {
-                                        id: stLbl
+                                    RowLayout {
+                                        id: srvStatusRow
                                         anchors.centerIn: parent
-                                        text: blaze.serverRunning ? "ONLINE" : (blaze.serverBusy ? "PREPARING" : "OFFLINE")
-                                        color: blaze.serverRunning ? "#6BF2A0" : "#AEB5C6"
-                                        font.family: blaze.pixelFontFamily
-                                        font.pixelSize: 9
+                                        spacing: 6
+                                        BlazeSpinner {
+                                            visible: blaze.serverBusy
+                                            size: 16
+                                            running: blaze.serverBusy
+                                        }
+                                        Text {
+                                            text: blaze.serverRunning ? "ONLINE" : (blaze.serverBusy ? "PREPARING" : "OFFLINE")
+                                            color: blaze.serverRunning ? "#6BF2A0" : (blaze.serverBusy ? blaze.accentSoft : "#AEB5C6")
+                                            font.family: blaze.pixelFontFamily
+                                            font.pixelSize: 9
+                                        }
                                     }
                                 }
                             }

@@ -662,6 +662,14 @@ Rectangle {
                     anchors.leftMargin: 14
                     anchors.rightMargin: 14
                     spacing: 10
+
+                    BlazeSpinner {
+                        visible: blaze.projectDetailsBusy && blaze.projectDetailsError.length === 0
+                        size: 24
+                        running: blaze.projectDetailsBusy
+                        Layout.alignment: Qt.AlignVCenter
+                    }
+
                     Text {
                         text: blaze.projectDetailsError.length > 0
                               ? blaze.projectDetailsError
@@ -883,13 +891,24 @@ Rectangle {
                                                 fillMode: Image.PreserveAspectCrop
                                             }
 
-                                            Text {
+                                            ColumnLayout {
                                                 visible: galThumbImg.status === Image.Loading
                                                 anchors.centerIn: parent
-                                                text: "Loading screenshot..."
-                                                color: "#7E869B"
-                                                font.family: blaze.monoFontFamily
-                                                font.pixelSize: 11
+                                                spacing: 6
+
+                                                BlazeSpinner {
+                                                    Layout.alignment: Qt.AlignHCenter
+                                                    size: 34
+                                                    running: galThumbImg.status === Image.Loading
+                                                }
+
+                                                Text {
+                                                    Layout.alignment: Qt.AlignHCenter
+                                                    text: "Loading screenshot..."
+                                                    color: "#7E869B"
+                                                    font.family: blaze.monoFontFamily
+                                                    font.pixelSize: 11
+                                                }
                                             }
 
                                             // Featured Badge
@@ -977,12 +996,22 @@ Rectangle {
                                 color: "#151822"
                                 border.color: "#262C3C"
                                 border.width: 1
-                                Text {
+                                ColumnLayout {
                                     anchors.centerIn: parent
-                                    text: blaze.projectDetailsBusy ? "Loading gallery..." : "This project does not have gallery screenshots."
-                                    color: "#8A92A6"
-                                    font.family: "Segoe UI"
-                                    font.pixelSize: 13
+                                    spacing: 10
+                                    BlazeSpinner {
+                                        visible: blaze.projectDetailsBusy
+                                        Layout.alignment: Qt.AlignHCenter
+                                        size: 42
+                                        running: blaze.projectDetailsBusy
+                                    }
+                                    Text {
+                                        Layout.alignment: Qt.AlignHCenter
+                                        text: blaze.projectDetailsBusy ? "Loading gallery..." : "This project does not have gallery screenshots."
+                                        color: "#8A92A6"
+                                        font.family: "Segoe UI"
+                                        font.pixelSize: 13
+                                    }
                                 }
                             }
                         }
@@ -1092,12 +1121,22 @@ Rectangle {
                                 color: "#151822"
                                 border.color: "#262C3C"
                                 border.width: 1
-                                Text {
+                                ColumnLayout {
                                     anchors.centerIn: parent
-                                    text: blaze.projectDetailsBusy ? "Loading release changelogs..." : "No release changelogs published for this project."
-                                    color: "#8A92A6"
-                                    font.family: "Segoe UI"
-                                    font.pixelSize: 13
+                                    spacing: 10
+                                    BlazeSpinner {
+                                        visible: blaze.projectDetailsBusy
+                                        Layout.alignment: Qt.AlignHCenter
+                                        size: 42
+                                        running: blaze.projectDetailsBusy
+                                    }
+                                    Text {
+                                        Layout.alignment: Qt.AlignHCenter
+                                        text: blaze.projectDetailsBusy ? "Loading release changelogs..." : "No release changelogs published for this project."
+                                        color: "#8A92A6"
+                                        font.family: "Segoe UI"
+                                        font.pixelSize: 13
+                                    }
                                 }
                             }
                         }
@@ -1455,12 +1494,22 @@ Rectangle {
                                 color: "#151822"
                                 border.color: "#262C3C"
                                 border.width: 1
-                                Text {
+                                ColumnLayout {
                                     anchors.centerIn: parent
-                                    text: blaze.projectDetailsBusy ? "Loading versions..." : "No versions match your active filters."
-                                    color: "#8A92A6"
-                                    font.family: "Segoe UI"
-                                    font.pixelSize: 13
+                                    spacing: 10
+                                    BlazeSpinner {
+                                        visible: blaze.projectDetailsBusy
+                                        Layout.alignment: Qt.AlignHCenter
+                                        size: 42
+                                        running: blaze.projectDetailsBusy
+                                    }
+                                    Text {
+                                        Layout.alignment: Qt.AlignHCenter
+                                        text: blaze.projectDetailsBusy ? "Loading versions..." : "No versions match your active filters."
+                                        color: "#8A92A6"
+                                        font.family: "Segoe UI"
+                                        font.pixelSize: 13
+                                    }
                                 }
                             }
                         }
@@ -2091,13 +2140,24 @@ Rectangle {
                     fillMode: Image.PreserveAspectFit
                 }
 
-                Text {
+                ColumnLayout {
                     visible: fullImg.status === Image.Loading
                     anchors.centerIn: parent
-                    text: "Loading full resolution image..."
-                    color: "#8890A4"
-                    font.family: blaze.monoFontFamily
-                    font.pixelSize: 12
+                    spacing: 10
+
+                    BlazeSpinner {
+                        Layout.alignment: Qt.AlignHCenter
+                        size: 54
+                        running: fullImg.status === Image.Loading
+                    }
+
+                    Text {
+                        Layout.alignment: Qt.AlignHCenter
+                        text: "Loading full resolution image..."
+                        color: "#8890A4"
+                        font.family: blaze.monoFontFamily
+                        font.pixelSize: 12
+                    }
                 }
 
                 TactileButton {
