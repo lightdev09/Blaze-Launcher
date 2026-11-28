@@ -12,20 +12,50 @@ Rectangle {
 
     property string activePlatform: "modrinth"
     property string activeType: "mod"
+    property string activeSort: "downloads"
+    property int currentPage: 1
+
+    readonly property var modrinthSortOptions: [
+        { label: "Downloads", value: "downloads" },
+        { label: "Relevance", value: "relevance" },
+        { label: "Release Date", value: "newest" }
+    ]
+
+    readonly property var curseforgeSortOptions: [
+        { label: "Popularity", value: "popularity" },
+        { label: "Featured", value: "featured" },
+        { label: "Total Downloads", value: "downloads" },
+        { label: "Last Updated", value: "updated" },
+        { label: "Release Date", value: "newest" },
+        { label: "Name (A-Z)", value: "name" },
+        { label: "Author (A-Z)", value: "author" }
+    ]
+
+    readonly property var sortOptions: activePlatform === "curseforge" ? curseforgeSortOptions : modrinthSortOptions
 
     function openWithType(pt) {
         activeType = pt
-        triggerSearch()
+        triggerSearch(1)
     }
 
-    function triggerSearch() {
-        blaze.searchMods(root.activePlatform, searchField.text, root.activeType, "", "")
+    function switchPlatform(plat) {
+        if (root.activePlatform === plat) return
+        root.activePlatform = plat
+        root.activeSort = (plat === "curseforge") ? "popularity" : "downloads"
+        triggerSearch(1)
+    }
+
+    function triggerSearch(page) {
+        var targetPage = (page !== undefined && page >= 1) ? page : 1
+        root.currentPage = targetPage
+        blaze.searchMods(root.activePlatform, searchField.text, root.activeType, "", "", root.activeSort, targetPage)
+        resultsList.positionViewAtBeginning()
     }
 
     onVisibleChanged: {
         if (visible) {
-            if (blaze.modSearchResults.length === 0 && !blaze.modsBusy) {
-                triggerSearch()
+            if (blaze.modSearchResults.length === 0 && !blaze.searchBusy) {
+                triggerSearch(1)
             }
         }
     }
@@ -134,12 +164,12 @@ Rectangle {
             FilterChip {
                 label: "Modrinth"
                 activeChip: root.activePlatform === "modrinth"
-                onPicked: { root.activePlatform = "modrinth"; root.triggerSearch() }
+                onPicked: root.switchPlatform("modrinth")
             }
             FilterChip {
                 label: "CurseForge"
                 activeChip: root.activePlatform === "curseforge"
-                onPicked: { root.activePlatform = "curseforge"; root.triggerSearch() }
+                onPicked: root.switchPlatform("curseforge")
             }
 
             Rectangle { width: 2; height: 22; color: "#252A38"; Layout.leftMargin: 4; Layout.rightMargin: 4 }
@@ -147,28 +177,28 @@ Rectangle {
             FilterChip {
                 label: "Mods"
                 activeChip: root.activeType === "mod"
-                onPicked: { root.activeType = "mod"; root.triggerSearch() }
+                onPicked: { root.activeType = "mod"; root.triggerSearch(1) }
             }
             FilterChip {
                 label: "Modpacks"
                 activeChip: root.activeType === "modpack"
-                onPicked: { root.activeType = "modpack"; root.triggerSearch() }
+                onPicked: { root.activeType = "modpack"; root.triggerSearch(1) }
             }
             FilterChip {
                 label: "Resource Packs"
                 activeChip: root.activeType === "resourcepack"
-                onPicked: { root.activeType = "resourcepack"; root.triggerSearch() }
+                onPicked: { root.activeType = "resourcepack"; root.triggerSearch(1) }
             }
             FilterChip {
                 label: "Shaders"
                 activeChip: root.activeType === "shader"
-                onPicked: { root.activeType = "shader"; root.triggerSearch() }
+                onPicked: { root.activeType = "shader"; root.triggerSearch(1) }
             }
 
             Item { Layout.fillWidth: true }
         }
 
-        // Search Input Bar
+        // Search Input + Sort Bar
         RowLayout {
             Layout.fillWidth: true
             spacing: 10
@@ -176,7 +206,7 @@ Rectangle {
             TextField {
                 id: searchField
                 Layout.fillWidth: true
-                implicitHeight: 42
+                implicitHeight: 46
                 placeholderText: "Search " + (root.activePlatform === "modrinth" ? "Modrinth" : "CurseForge") +
                                  " (Sodium, Iris, Complementary, Cobblemon, JEI)..."
                 placeholderTextColor: "#666D80"
@@ -184,7 +214,7 @@ Rectangle {
                 font.family: blaze.monoFontFamily
                 font.pixelSize: 13
                 leftPadding: 14
-                onAccepted: root.triggerSearch()
+                onAccepted: root.triggerSearch(1)
                 background: Rectangle {
                     color: "#050608"
                     Rectangle {
@@ -197,14 +227,44 @@ Rectangle {
                 }
             }
 
+            OreComboBox {
+                id: sortCombo
+                Layout.preferredWidth: 196
+                implicitHeight: 46
+                label: "SORT BY"
+                model: root.sortOptions
+                textRole: "label"
+                displayValue: {
+                    var opts = root.sortOptions
+                    for (var i = 0; i < opts.length; ++i) {
+                        if (opts[i].value === root.activeSort) return opts[i].label
+                    }
+                    return opts.length > 0 ? opts[0].label : ""
+                }
+                currentIndex: {
+                    var opts = root.sortOptions
+                    for (var i = 0; i < opts.length; ++i) {
+                        if (opts[i].value === root.activeSort) return i
+                    }
+                    return 0
+                }
+                onActivated: function(index) {
+                    var opts = root.sortOptions
+                    if (index >= 0 && index < opts.length) {
+                        root.activeSort = opts[index].value
+                        root.triggerSearch(1)
+                    }
+                }
+            }
+
             TactileButton {
-                text: blaze.modsBusy ? "Searching" : "Search"
+                text: blaze.searchBusy ? "Searching" : "Search"
                 variant: "primary"
                 fontSize: 12
-                enabledButton: !blaze.modsBusy
-                implicitWidth: 128
-                implicitHeight: 42
-                onClicked: root.triggerSearch()
+                enabledButton: !blaze.searchBusy
+                implicitWidth: 120
+                implicitHeight: 46
+                onClicked: root.triggerSearch(1)
             }
         }
 
@@ -387,15 +447,15 @@ Rectangle {
                 spacing: 10
 
                 BlazeSpinner {
-                    visible: blaze.modsBusy
+                    visible: blaze.searchBusy
                     Layout.alignment: Qt.AlignHCenter
                     size: 52
-                    running: blaze.modsBusy
+                    running: blaze.searchBusy
                 }
 
                 Text {
                     Layout.alignment: Qt.AlignHCenter
-                    text: blaze.modsBusy
+                    text: blaze.searchBusy
                           ? "Loading projects..."
                           : (blaze.modsError.length > 0 ? "Configuration Notice" : "No matching projects")
                     color: "#F4F5F8"
@@ -408,12 +468,54 @@ Rectangle {
                     wrapMode: Text.WordWrap
                     text: blaze.modsError.length > 0
                           ? blaze.modsError
-                          : "Try broadening your search or toggling off the version filter."
+                          : "Try broadening your search or changing filters."
                     color: "#8E95A8"
                     font.family: "Segoe UI"
                     font.pixelSize: 13
                 }
             }
+
+            // Subtle page-transition loading pill overlay when paginating existing results
+            Rectangle {
+                visible: blaze.searchBusy && blaze.modSearchResults.length > 0
+                anchors.centerIn: parent
+                width: pageLoadRow.implicitWidth + 30
+                height: 44
+                color: "#050608"
+                z: 5
+
+                Rectangle {
+                    anchors.fill: parent
+                    anchors.margins: 2
+                    color: "#EB141720"
+                    border.color: blaze.accentBright
+                    border.width: 1
+                }
+
+                RowLayout {
+                    id: pageLoadRow
+                    anchors.centerIn: parent
+                    spacing: 10
+                    BlazeSpinner { size: 24; running: visible }
+                    Text {
+                        text: "Loading page " + root.currentPage + "..."
+                        color: "#F4F5F8"
+                        font.family: blaze.monoFontFamily
+                        font.pixelSize: 12
+                    }
+                }
+            }
+        }
+
+        PaginationBar {
+            Layout.fillWidth: true
+            visible: blaze.modSearchResults.length > 0 || blaze.modsTotalPages > 1
+            currentPage: blaze.modsPage
+            totalPages: blaze.modsTotalPages
+            totalHits: blaze.modsTotalHits
+            pageSize: blaze.modsPageSize
+            busy: blaze.searchBusy
+            onPageRequested: function(page) { root.triggerSearch(page) }
         }
     }
 }

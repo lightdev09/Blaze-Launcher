@@ -285,6 +285,7 @@ void InstanceManager::Load() {
                     inst.modpack_project_id = it.value("modpack_project_id", "");
                     inst.modpack_version_id = it.value("modpack_version_id", "");
                     inst.modpack_version_name = it.value("modpack_version_name", "");
+                    inst.modpack_unlocked = it.value("modpack_unlocked", false);
                     inst.min_ram_mb = std::clamp(it.value("min_ram_mb", 512), 256, 32768);
                     inst.ram_mb = std::clamp(it.value("ram_mb", config_.default_ram_mb), 1024, 32768);
                     inst.java_path_override = it.value("java_path_override", "");
@@ -357,6 +358,7 @@ void InstanceManager::Save() const {
             {"modpack_project_id", inst.modpack_project_id},
             {"modpack_version_id", inst.modpack_version_id},
             {"modpack_version_name", inst.modpack_version_name},
+            {"modpack_unlocked", inst.modpack_unlocked},
             {"min_ram_mb", inst.min_ram_mb},
             {"ram_mb", inst.ram_mb},
             {"java_path_override", inst.java_path_override},

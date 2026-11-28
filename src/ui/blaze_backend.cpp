@@ -55,6 +55,8 @@ BlazeBackend::~BlazeBackend() {
     if (launch_thread_.joinable()) launch_thread_.join();
     if (auth_thread_.joinable()) auth_thread_.join();
     if (mods_thread_.joinable()) mods_thread_.join();
+    if (search_thread_.joinable()) search_thread_.join();
+    if (modpack_versions_thread_.joinable()) modpack_versions_thread_.join();
     if (details_thread_.joinable()) details_thread_.join();
     if (version_changelog_thread_.joinable()) version_changelog_thread_.join();
     if (content_sync_thread_.joinable()) content_sync_thread_.join();
@@ -85,6 +87,9 @@ void BlazeBackend::Initialize() {
 
     SyncInstalledContentAsync();
     BackfillModpackIconsAsync();
+    if (selectedIsModpack()) {
+        fetchSelectedModpackVersions();
+    }
     RefreshManifestAsync(true);
     rescanJava();
 }
@@ -168,6 +173,31 @@ QString BlazeBackend::selectedBannerUrl() const {
     return QString();
 }
 
+bool BlazeBackend::selectedIsModpack() const {
+    const auto* s = instances_.SelectedInstance();
+    return s && !s->modpack_project_id.empty();
+}
+
+bool BlazeBackend::selectedModpackUnlocked() const {
+    const auto* s = instances_.SelectedInstance();
+    return s && s->modpack_unlocked;
+}
+
+bool BlazeBackend::selectedModpackLocked() const {
+    const auto* s = instances_.SelectedInstance();
+    return s && !s->modpack_project_id.empty() && !s->modpack_unlocked;
+}
+
+QString BlazeBackend::selectedModpackVersionId() const {
+    if (const auto* s = instances_.SelectedInstance()) return QString::fromStdString(s->modpack_version_id);
+    return QString();
+}
+
+QString BlazeBackend::selectedModpackVersionName() const {
+    if (const auto* s = instances_.SelectedInstance()) return QString::fromStdString(s->modpack_version_name);
+    return QString();
+}
+
 QVariantMap BlazeBackend::selectedInstanceConfig() const {
     QVariantMap m;
     if (const auto* s = instances_.SelectedInstance()) {
@@ -192,6 +222,8 @@ QVariantMap BlazeBackend::selectedInstanceConfig() const {
         m["modpackVersionId"] = QString::fromStdString(s->modpack_version_id);
         m["modpackVersionName"] = QString::fromStdString(s->modpack_version_name);
         m["isModpack"] = !s->modpack_project_id.empty();
+        m["modpackUnlocked"] = s->modpack_unlocked;
+        m["modpackLocked"] = !s->modpack_project_id.empty() && !s->modpack_unlocked;
         m["minRamMb"] = s->min_ram_mb;
         m["ramMb"] = s->ram_mb;
         m["javaPathOverride"] = QString::fromStdString(s->java_path_override);
@@ -1030,6 +1062,8 @@ QVariantList BlazeBackend::instances() const {
         m["iconUrl"] = has_icon ? QUrl::fromLocalFile(QString::fromStdString(inst.icon_path)).toString() : DefaultMcIconQmlUrl();
         m["selected"] = (sel && sel->id == inst.id);
         m["running"] = (is_running_ && running_instance_id_ == QString::fromStdString(inst.id));
+        m["isModpack"] = !inst.modpack_project_id.empty();
+        m["modpackLocked"] = !inst.modpack_project_id.empty() && !inst.modpack_unlocked;
         list.append(m);
     }
     return list;
@@ -1445,6 +1479,9 @@ void BlazeBackend::selectInstance(const QString& id) {
     emit modsChanged();
     emit projectDetailsChanged();
     SyncInstalledContentAsync();
+    if (selectedIsModpack()) {
+        fetchSelectedModpackVersions();
+    }
 }
 
 void BlazeBackend::playSelected() {
@@ -1597,6 +1634,11 @@ void BlazeBackend::setInstanceLoader(const QString& id, const QString& loader, c
     if (is_busy_ || is_running_) return;
     std::string target = id.isEmpty() ? instances_.SelectedInstanceId() : id.toStdString();
     if (auto* inst = instances_.FindById(target)) {
+        if (!inst->modpack_project_id.empty() && !inst->modpack_unlocked) {
+            error_banner_ = QStringLiteral("Loader is managed by this modpack. Enable 'Edit modpack as instance' in Settings -> Installation to unlock.");
+            emit stateChanged();
+            return;
+        }
         inst->loader = loader.trimmed().isEmpty() ? "Vanilla" : loader.trimmed().toStdString();
         inst->loader_version = loaderVersion.trimmed().toStdString();
         if (inst->group == instances::InstanceManager::kGroupVanilla && inst->loader != "Vanilla") {
@@ -1606,6 +1648,25 @@ void BlazeBackend::setInstanceLoader(const QString& id, const QString& loader, c
         AppendLog("[BLAZE] Updated instance '" + inst->name + "' loader to " + inst->loader);
         notice_banner_ = QString::fromStdString("Switched '" + inst->name + "' loader to " + inst->loader + ".");
         emit stateChanged();
+    }
+}
+
+void BlazeBackend::setModpackUnlocked(bool unlocked) {
+    auto* inst = instances_.SelectedInstance();
+    if (!inst || inst->modpack_project_id.empty()) return;
+    if (inst->modpack_unlocked == unlocked) return;
+    inst->modpack_unlocked = unlocked;
+    instances_.Save();
+    AppendLog(std::string("[BLAZE] ") + (unlocked ? "Unlocked" : "Re-locked") + " modpack instance '" + inst->name + "'");
+    notice_banner_ = unlocked
+                         ? QStringLiteral("Modpack unlocked as custom instance — loader, version, and mod removal are now enabled.")
+                         : QStringLiteral("Modpack management restored — switch versions from the banner or Installation settings.");
+    error_banner_.clear();
+    emit stateChanged();
+    emit contentChanged();
+    emit modsChanged();
+    if (!unlocked) {
+        fetchSelectedModpackVersions();
     }
 }
 
@@ -1621,6 +1682,11 @@ void BlazeBackend::duplicateInstance(const QString& id) {
 
 void BlazeBackend::changeSelectedVersion(const QString& mcVersion) {
     if (is_busy_ || is_running_) return;
+    if (selectedModpackLocked()) {
+        error_banner_ = QStringLiteral("Minecraft version is managed by this modpack. Switch modpack versions or enable 'Edit modpack as instance' in Settings.");
+        emit stateChanged();
+        return;
+    }
     std::string target = instances_.SelectedInstanceId();
     if (instances_.SetInstanceVersion(target, mcVersion.trimmed().toStdString())) {
         AppendLog("[BLAZE] Switched instance version to Minecraft " + mcVersion.trimmed().toStdString());
@@ -1722,6 +1788,11 @@ void BlazeBackend::toggleContentItem(const QString& category, const QString& fil
 void BlazeBackend::deleteContentItem(const QString& category, const QString& fileName) {
     const auto* inst = instances_.SelectedInstance();
     if (!inst) return;
+    if (!inst->modpack_project_id.empty() && !inst->modpack_unlocked) {
+        error_banner_ = QStringLiteral("Removing content is disabled on a managed modpack. Use the toggle switch to disable items, or enable 'Edit modpack as instance' in Settings -> Installation.");
+        emit stateChanged();
+        return;
+    }
     std::string err;
     if (instances::InstanceContent::DeleteItem(
             instances_.InstanceGameDir(*inst), category.toStdString(), fileName.toStdString(), err)) {
@@ -1740,6 +1811,11 @@ void BlazeBackend::deleteContentItem(const QString& category, const QString& fil
 void BlazeBackend::importLocalContentFile(const QString& category, const QString& fileUrlOrPath) {
     const auto* inst = instances_.SelectedInstance();
     if (!inst || fileUrlOrPath.trimmed().isEmpty()) return;
+    if (!inst->modpack_project_id.empty() && !inst->modpack_unlocked) {
+        error_banner_ = QStringLiteral("Adding local files is disabled on a managed modpack. Enable 'Edit modpack as instance' in Settings -> Installation to unlock.");
+        emit stateChanged();
+        return;
+    }
 
     QUrl qurl(fileUrlOrPath);
     QString local_str = qurl.isLocalFile() ? qurl.toLocalFile() : fileUrlOrPath;
@@ -1764,18 +1840,22 @@ void BlazeBackend::saveInstanceSettings(const QVariantMap& cfg) {
     auto* inst = instances_.SelectedInstance();
     if (!inst) return;
 
+    const bool modpack_locked = !inst->modpack_project_id.empty() && !inst->modpack_unlocked;
+
     QString new_name = cfg.value("name").toString().trimmed();
     if (!new_name.isEmpty()) inst->name = new_name.toStdString();
 
-    QString new_ver = cfg.value("mcVersion").toString().trimmed();
-    if (!new_ver.isEmpty()) inst->mc_version = new_ver.toStdString();
+    if (!modpack_locked) {
+        QString new_ver = cfg.value("mcVersion").toString().trimmed();
+        if (!new_ver.isEmpty()) inst->mc_version = new_ver.toStdString();
+    }
 
     bool mods_cleared = false;
     int removed_mod_count = 0;
     QString old_loader_q = QString::fromStdString(inst->loader.empty() ? "Vanilla" : inst->loader);
 
     QString new_ldr = cfg.value("loader").toString().trimmed();
-    if (!new_ldr.isEmpty()) {
+    if (!modpack_locked && !new_ldr.isEmpty()) {
         const std::string cur_ldr = inst->loader.empty() ? "Vanilla" : inst->loader;
         const std::string dst_ldr = new_ldr.toStdString();
         if (cur_ldr != dst_ldr) {
@@ -1816,7 +1896,7 @@ void BlazeBackend::saveInstanceSettings(const QVariantMap& cfg) {
             }
         }
     }
-    if (cfg.contains("loaderVersion") && !mods_cleared) {
+    if (!modpack_locked && cfg.contains("loaderVersion") && !mods_cleared) {
         inst->loader_version = cfg.value("loaderVersion").toString().trimmed().toStdString();
     }
 
@@ -2735,26 +2815,56 @@ void BlazeBackend::searchMods(const QString& platform,
                               const QString& query,
                               const QString& projectType,
                               const QString& mcVersion,
-                              const QString& loader) {
-    if (mods_busy_) return;
-    if (mods_thread_.joinable()) mods_thread_.join();
+                              const QString& loader,
+                              const QString& sortBy,
+                              int page) {
+    PendingSearchReq req;
+    req.platform = platform;
+    req.query = query;
+    req.project_type = projectType;
+    req.mc_version = mcVersion;
+    req.loader = loader;
+    req.sort_by = sortBy;
+    req.page = std::max(1, page);
 
-    mods_busy_ = true;
+    ++search_gen_;
+    mods_page_ = req.page;
     mods_error_.clear();
-    mods_status_.clear();
+
+    if (search_in_flight_) {
+        pending_search_ = std::move(req);
+        has_pending_search_ = true;
+        emit modsChanged();
+        return;
+    }
+
+    StartSearchRequest(req);
+}
+
+void BlazeBackend::StartSearchRequest(const PendingSearchReq& req) {
+    if (search_thread_.joinable()) search_thread_.join();
+
+    search_in_flight_ = true;
+    mods_error_.clear();
     emit modsChanged();
 
-    std::string plat = platform.toStdString();
-    std::string q = query.trimmed().toStdString();
-    std::string pt = projectType.toStdString();
-    std::string ver = mcVersion.trimmed().toStdString();
-    std::string ldr = loader.trimmed().toStdString();
+    const uint64_t gen = search_gen_;
+    std::string plat = req.platform.toStdString();
+    std::string q = req.query.trimmed().toStdString();
+    std::string pt = req.project_type.toStdString();
+    std::string ver = req.mc_version.trimmed().toStdString();
+    std::string ldr = req.loader.trimmed().toStdString();
+    std::string sort_s = req.sort_by.trimmed().toStdString();
+    int req_page = std::max(1, req.page);
+    int page_size = modsPageSize();
     std::string cf_key = instances_.Config().EffectiveCfApiKey();
 
-    mods_thread_ = std::thread([this, plat, q, pt, ver, ldr, cf_key]() {
+    search_thread_ = std::thread([this, gen, plat, q, pt, ver, ldr, sort_s, req_page, page_size, cf_key]() {
         std::vector<mods::ModSearchHit> hits;
         std::string err;
-        bool ok = mods::ModPlatform::SearchProjects(plat, q, pt, ver, ldr, cf_key, hits, err);
+        int total_hits = 0;
+        bool ok = mods::ModPlatform::SearchProjects(
+            plat, q, pt, ver, ldr, cf_key, hits, err, sort_s, req_page, page_size, &total_hits);
 
         QVariantList qhits;
         for (const auto& h : hits) {
@@ -2784,16 +2894,29 @@ void BlazeBackend::searchMods(const QString& platform,
             qhits.append(m);
         }
 
-        QMetaObject::invokeMethod(this, [this, ok, qhits = std::move(qhits), err]() mutable {
-            mods_busy_ = false;
-            if (ok) {
-                mod_search_results_ = std::move(qhits);
-                mods_error_.clear();
-            } else {
-                mod_search_results_.clear();
-                mods_error_ = QString::fromStdString(err);
+        QMetaObject::invokeMethod(this, [this, gen, ok, qhits = std::move(qhits), total_hits, req_page, page_size, err]() mutable {
+            search_in_flight_ = false;
+            if (gen == search_gen_) {
+                if (ok) {
+                    mod_search_results_ = std::move(qhits);
+                    mods_total_hits_ = std::max(0, total_hits);
+                    mods_total_pages_ = std::max(1, (mods_total_hits_ + page_size - 1) / page_size);
+                    mods_page_ = std::clamp(req_page, 1, mods_total_pages_);
+                    mods_error_.clear();
+                } else {
+                    mod_search_results_.clear();
+                    mods_total_hits_ = 0;
+                    mods_total_pages_ = 1;
+                    mods_page_ = 1;
+                    mods_error_ = QString::fromStdString(err);
+                }
             }
             emit modsChanged();
+            if (has_pending_search_) {
+                has_pending_search_ = false;
+                PendingSearchReq next = std::move(pending_search_);
+                StartSearchRequest(next);
+            }
         }, Qt::QueuedConnection);
     });
 }
@@ -2845,6 +2968,7 @@ QVariantList BlazeBackend::getInstancesForInstall(const QString& platform,
                            ? QUrl::fromLocalFile(QString::fromStdString(inst.icon_path)).toString()
                            : DefaultMcIconQmlUrl();
         m["selected"] = (sel && sel->id == inst.id);
+        m["modpackLocked"] = !inst.modpack_project_id.empty() && !inst.modpack_unlocked;
         m["installState"] = state;
         m["installedVersion"] = inst_ver;
         m["installedFileName"] = inst_file;
@@ -3132,6 +3256,13 @@ void BlazeBackend::installProjectToInstance(const QString& instanceId,
     const auto* inst = instances_.FindById(target_id);
     if (!inst) {
         error_banner_ = QStringLiteral("Create or select a target instance first.");
+        emit stateChanged();
+        return;
+    }
+
+    if (!inst->modpack_project_id.empty() && !inst->modpack_unlocked) {
+        error_banner_ = QString("'%1' is a managed modpack. Enable 'Edit modpack as instance' in Settings -> Installation to install or update individual mods.")
+                            .arg(QString::fromStdString(inst->name));
         emit stateChanged();
         return;
     }
@@ -3458,8 +3589,11 @@ void BlazeBackend::installModpackFromHub(const QString& platform,
                     "Created modpack instance '" + display_name + "' (" + spec.loader + " " + spec.mc_version + ").");
                 notice_banner_ = mods_status_;
                 AppendLog("[MODPACK] Installed modpack '" + display_name + "' (" + spec.loader + " " + spec.mc_version + ")");
+                LoadTrackedContentFast();
                 refreshWorlds();
                 refreshInstanceFiles();
+                SyncInstalledContentAsync();
+                fetchSelectedModpackVersions();
             } else {
                 mods_status_.clear();
                 error_banner_ = QString::fromStdString(err);
@@ -4138,16 +4272,29 @@ void BlazeBackend::openServerSubfolder(const QString& subfolder) {
 
 void BlazeBackend::fetchSelectedModpackVersions() {
     const auto* inst = instances_.SelectedInstance();
-    modpack_versions_.clear();
+    if (!inst || inst->modpack_project_id.empty()) {
+        modpack_versions_.clear();
+        emit modpackVersionsChanged();
+        return;
+    }
+
+    ++modpack_versions_gen_;
+    if (modpack_versions_busy_) {
+        pending_modpack_versions_refresh_ = true;
+        return;
+    }
+    if (modpack_versions_thread_.joinable()) modpack_versions_thread_.join();
+
+    modpack_versions_busy_ = true;
     emit modpackVersionsChanged();
-    if (!inst || inst->modpack_project_id.empty() || mods_busy_) return;
 
-    if (mods_thread_.joinable()) mods_thread_.join();
-    std::string plat = inst->modpack_platform.empty() ? "modrinth" : inst->modpack_platform;
-    std::string pid = inst->modpack_project_id;
-    std::string cf_key = instances_.Config().EffectiveCfApiKey();
+    const uint64_t gen = modpack_versions_gen_;
+    const std::string inst_id = inst->id;
+    const std::string plat = inst->modpack_platform.empty() ? "modrinth" : inst->modpack_platform;
+    const std::string pid = inst->modpack_project_id;
+    const std::string cf_key = instances_.Config().EffectiveCfApiKey();
 
-    mods_thread_ = std::thread([this, plat, pid, cf_key]() {
+    modpack_versions_thread_ = std::thread([this, gen, inst_id, plat, pid, cf_key]() {
         std::vector<mods::ModpackVersionInfo> vers;
         std::string err;
         bool ok = mods::ModPlatform::FetchModpackVersions(plat, pid, cf_key, vers, err);
@@ -4156,7 +4303,7 @@ void BlazeBackend::fetchSelectedModpackVersions() {
             for (const auto& v : vers) {
                 QVariantMap m;
                 m["versionId"] = QString::fromStdString(v.version_id);
-                m["versionNumber"] = QString::fromStdString(v.version_number);
+                m["versionNumber"] = QString::fromStdString(v.version_number.empty() ? v.name : v.version_number);
                 QString label = QString::fromStdString(v.version_number.empty() ? v.name : v.version_number);
                 if (!v.mc_version.empty()) {
                     label += QString("  (MC %1%2)")
@@ -4164,12 +4311,35 @@ void BlazeBackend::fetchSelectedModpackVersions() {
                                       v.loader.empty() ? QString() : QString(" " + QString::fromStdString(v.loader)));
                 }
                 m["label"] = label;
+                m["mcVersion"] = QString::fromStdString(v.mc_version);
+                m["loader"] = QString::fromStdString(v.loader);
                 qlist.append(m);
             }
         }
-        QMetaObject::invokeMethod(this, [this, qlist = std::move(qlist)]() mutable {
-            modpack_versions_ = std::move(qlist);
+        QMetaObject::invokeMethod(this, [this, gen, inst_id, qlist = std::move(qlist)]() mutable {
+            modpack_versions_busy_ = false;
+            const auto* cur = instances_.SelectedInstance();
+            if (cur && cur->id == inst_id && gen == modpack_versions_gen_) {
+                modpack_versions_ = std::move(qlist);
+                // Backfill human-readable version name if missing on older saved instances
+                if (auto* mut = instances_.FindById(inst_id); mut && mut->modpack_version_name.empty() && !modpack_versions_.isEmpty()) {
+                    for (const QVariant& vv : modpack_versions_) {
+                        const QVariantMap vm = vv.toMap();
+                        if (!mut->modpack_version_id.empty() &&
+                            vm.value("versionId").toString().toStdString() == mut->modpack_version_id) {
+                            mut->modpack_version_name = vm.value("versionNumber").toString().toStdString();
+                            instances_.Save();
+                            emit stateChanged();
+                            break;
+                        }
+                    }
+                }
+            }
             emit modpackVersionsChanged();
+            if (pending_modpack_versions_refresh_) {
+                pending_modpack_versions_refresh_ = false;
+                fetchSelectedModpackVersions();
+            }
         }, Qt::QueuedConnection);
     });
 }
@@ -4186,9 +4356,14 @@ void BlazeBackend::reinstallOrSwitchModpack(const QString& targetVersionId) {
 
     if (mods_thread_.joinable()) mods_thread_.join();
     mods_busy_ = true;
+    download_active_ = true;
     is_busy_ = true;
-    progress_pct_ = 8;
-    status_text_ = QStringLiteral("Updating / reinstalling modpack...");
+    progress_pct_ = 4;
+    mods_progress_ = 4;
+    mods_activity_title_ = QStringLiteral("Reconfiguring Modpack");
+    mods_status_ = QStringLiteral("Preparing modpack version switch...");
+    status_text_ = QStringLiteral("Reconfiguring modpack...");
+    error_banner_.clear();
     cancel_download_.store(false);
     emit modsChanged();
     emit stateChanged();
@@ -4201,15 +4376,6 @@ void BlazeBackend::reinstallOrSwitchModpack(const QString& targetVersionId) {
     std::filesystem::path game_dir = instances_.InstanceGameDir(*sel);
 
     mods_thread_ = std::thread([this, inst_id, plat, pid, req_ver, cf_key, game_dir]() {
-        std::error_code ec;
-        if (std::filesystem::exists(game_dir / "mods", ec)) {
-            for (const auto& entry : std::filesystem::directory_iterator(game_dir / "mods", ec)) {
-                if (entry.is_regular_file(ec)) {
-                    std::filesystem::remove(entry.path(), ec);
-                }
-            }
-        }
-
         mods::InstalledModpackSpec spec;
         std::string err;
         bool ok = mods::ModPlatform::DownloadAndExtractModpack(
@@ -4220,21 +4386,30 @@ void BlazeBackend::reinstallOrSwitchModpack(const QString& targetVersionId) {
             [game_dir](const mods::InstalledModpackSpec&) { return game_dir; },
             [this](const std::string& st, int pct) {
                 QString qst = QString::fromStdString(st);
-                QMetaObject::invokeMethod(this, [this, qst, pct]() {
+                int clamped = std::clamp(pct, 0, 100);
+                QMetaObject::invokeMethod(this, [this, qst, clamped]() {
                     status_text_ = qst;
-                    progress_pct_ = std::clamp(pct, 0, 100);
+                    progress_pct_ = clamped;
+                    mods_status_ = qst;
+                    mods_progress_ = clamped;
+                    emit modsChanged();
                     emit stateChanged();
                 }, Qt::QueuedConnection);
             },
             cancel_download_,
             spec,
             err,
-            req_ver);
+            req_ver,
+            true);
 
         QMetaObject::invokeMethod(this, [this, ok, inst_id, spec, err]() {
             mods_busy_ = false;
+            download_active_ = false;
             is_busy_ = false;
             progress_pct_ = 0;
+            mods_progress_ = 0;
+            mods_activity_title_.clear();
+            mods_status_.clear();
             status_text_ = QStringLiteral("Ready to play");
             if (ok) {
                 if (auto* ptr = instances_.FindById(inst_id)) {
@@ -4245,14 +4420,23 @@ void BlazeBackend::reinstallOrSwitchModpack(const QString& targetVersionId) {
                     if (!spec.version_number.empty()) ptr->modpack_version_name = spec.version_number;
                     instances_.Save();
                 }
-                notice_banner_ = QStringLiteral("Modpack reinstalled / updated cleanly (worlds & options preserved).");
-                refreshInstanceContent();
+                QString vlabel = QString::fromStdString(!spec.version_number.empty() ? spec.version_number : spec.mc_version);
+                notice_banner_ = QString("Reconfigured modpack to %1 (%2 unchanged, %3 downloaded, %4 removed; worlds & settings preserved).")
+                                     .arg(vlabel)
+                                     .arg(spec.kept_files)
+                                     .arg(spec.downloaded_files)
+                                     .arg(spec.removed_files);
+                AppendLog("[MODPACK] " + notice_banner_.toStdString());
+                LoadTrackedContentFast();
                 refreshInstanceFiles();
+                SyncInstalledContentAsync();
             } else {
                 error_banner_ = QString::fromStdString(err);
+                AppendLog("[MODPACK ERROR] " + err);
             }
             emit modsChanged();
             emit stateChanged();
+            emit contentChanged();
             emit projectDetailsChanged();
         }, Qt::QueuedConnection);
     });

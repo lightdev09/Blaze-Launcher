@@ -37,6 +37,11 @@ class BlazeBackend : public QObject {
     Q_PROPERTY(QString selectedGameDir READ selectedGameDir NOTIFY stateChanged)
     Q_PROPERTY(QString selectedIconUrl READ selectedIconUrl NOTIFY stateChanged)
     Q_PROPERTY(QString selectedBannerUrl READ selectedBannerUrl NOTIFY stateChanged)
+    Q_PROPERTY(bool selectedIsModpack READ selectedIsModpack NOTIFY stateChanged)
+    Q_PROPERTY(bool selectedModpackUnlocked READ selectedModpackUnlocked NOTIFY stateChanged)
+    Q_PROPERTY(bool selectedModpackLocked READ selectedModpackLocked NOTIFY stateChanged)
+    Q_PROPERTY(QString selectedModpackVersionId READ selectedModpackVersionId NOTIFY stateChanged)
+    Q_PROPERTY(QString selectedModpackVersionName READ selectedModpackVersionName NOTIFY stateChanged)
     Q_PROPERTY(QVariantMap selectedInstanceConfig READ selectedInstanceConfig NOTIFY stateChanged)
     Q_PROPERTY(QVariantList instanceMods READ instanceMods NOTIFY contentChanged)
     Q_PROPERTY(QVariantList instanceResourcePacks READ instanceResourcePacks NOTIFY contentChanged)
@@ -47,6 +52,7 @@ class BlazeBackend : public QObject {
     Q_PROPERTY(QString selectedInstanceLogFile READ selectedInstanceLogFile NOTIFY instanceLogsChanged)
     Q_PROPERTY(QStringList instanceLogLines READ instanceLogLines NOTIFY instanceLogsChanged)
     Q_PROPERTY(QVariantList modpackVersions READ modpackVersions NOTIFY modpackVersionsChanged)
+    Q_PROPERTY(bool modpackVersionsBusy READ modpackVersionsBusy NOTIFY modpackVersionsChanged)
     Q_PROPERTY(QString pixelFontFamily READ pixelFontFamily CONSTANT)
     Q_PROPERTY(QString monoFontFamily READ monoFontFamily CONSTANT)
 
@@ -97,6 +103,11 @@ class BlazeBackend : public QObject {
 
     Q_PROPERTY(QVariantList modSearchResults READ modSearchResults NOTIFY modsChanged)
     Q_PROPERTY(bool modsBusy READ modsBusy NOTIFY modsChanged)
+    Q_PROPERTY(bool searchBusy READ searchBusy NOTIFY modsChanged)
+    Q_PROPERTY(int modsPage READ modsPage NOTIFY modsChanged)
+    Q_PROPERTY(int modsTotalPages READ modsTotalPages NOTIFY modsChanged)
+    Q_PROPERTY(int modsTotalHits READ modsTotalHits NOTIFY modsChanged)
+    Q_PROPERTY(int modsPageSize READ modsPageSize CONSTANT)
     Q_PROPERTY(bool downloadActive READ downloadActive NOTIFY modsChanged)
     Q_PROPERTY(int modsProgress READ modsProgress NOTIFY modsChanged)
     Q_PROPERTY(QString modsActivityTitle READ modsActivityTitle NOTIFY modsChanged)
@@ -149,6 +160,11 @@ public:
     QString selectedGameDir() const;
     QString selectedIconUrl() const;
     QString selectedBannerUrl() const;
+    bool selectedIsModpack() const;
+    bool selectedModpackUnlocked() const;
+    bool selectedModpackLocked() const;
+    QString selectedModpackVersionId() const;
+    QString selectedModpackVersionName() const;
     QVariantMap selectedInstanceConfig() const;
     QVariantList instanceMods() const;
     QVariantList instanceResourcePacks() const;
@@ -159,6 +175,7 @@ public:
     QString selectedInstanceLogFile() const { return selected_instance_log_file_; }
     QStringList instanceLogLines() const { return instance_log_lines_; }
     QVariantList modpackVersions() const { return modpack_versions_; }
+    bool modpackVersionsBusy() const { return modpack_versions_busy_; }
     QString pixelFontFamily() const { return pixel_font_family_; }
     QString monoFontFamily() const { return mono_font_family_; }
 
@@ -209,6 +226,11 @@ public:
 
     QVariantList modSearchResults() const;
     bool modsBusy() const { return mods_busy_; }
+    bool searchBusy() const { return search_in_flight_; }
+    int modsPage() const { return mods_page_; }
+    int modsTotalPages() const { return mods_total_pages_; }
+    int modsTotalHits() const { return mods_total_hits_; }
+    int modsPageSize() const { return 20; }
     bool downloadActive() const { return download_active_; }
     int modsProgress() const { return mods_progress_; }
     QString modsActivityTitle() const { return mods_activity_title_; }
@@ -285,6 +307,7 @@ public:
     Q_INVOKABLE void exportInstanceToFile(const QString& destFileUrlOrPath, bool includeSaves);
     Q_INVOKABLE void fetchSelectedModpackVersions();
     Q_INVOKABLE void reinstallOrSwitchModpack(const QString& targetVersionId);
+    Q_INVOKABLE void setModpackUnlocked(bool unlocked);
 
     Q_INVOKABLE void navigateFiles(const QString& relativeSubpath);
     Q_INVOKABLE void navigateFilesUp();
@@ -306,7 +329,9 @@ public:
                                 const QString& query,
                                 const QString& projectType,
                                 const QString& mcVersion,
-                                const QString& loader);
+                                const QString& loader,
+                                const QString& sortBy = QString(),
+                                int page = 1);
     Q_INVOKABLE QVariantList getInstancesForInstall(const QString& platform,
                                                     const QString& projectId,
                                                     const QString& projectType) const;
@@ -481,6 +506,8 @@ private:
     std::thread launch_thread_;
     std::thread auth_thread_;
     std::thread mods_thread_;
+    std::thread search_thread_;
+    std::thread modpack_versions_thread_;
     std::thread details_thread_;
     std::thread version_changelog_thread_;
     std::thread content_sync_thread_;
@@ -523,7 +550,27 @@ private:
     QString selected_instance_log_file_;
     QStringList instance_log_lines_;
     QVariantList modpack_versions_;
+    uint64_t modpack_versions_gen_ = 0;
+    bool modpack_versions_busy_ = false;
+    bool pending_modpack_versions_refresh_ = false;
     QVariantList mod_search_results_;
+    struct PendingSearchReq {
+        QString platform;
+        QString query;
+        QString project_type;
+        QString mc_version;
+        QString loader;
+        QString sort_by;
+        int page = 1;
+    };
+    uint64_t search_gen_ = 0;
+    bool search_in_flight_ = false;
+    bool has_pending_search_ = false;
+    PendingSearchReq pending_search_;
+    int mods_page_ = 1;
+    int mods_total_pages_ = 1;
+    int mods_total_hits_ = 0;
+    void StartSearchRequest(const PendingSearchReq& req);
     QVariantList cached_mods_list_;
     QVariantList cached_rpacks_list_;
     QVariantList cached_shaders_list_;

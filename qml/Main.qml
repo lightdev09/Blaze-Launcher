@@ -943,6 +943,7 @@ ApplicationWindow {
 
                         ModsBrowserView {
                             id: modsHub
+                            objectName: "modsHub"
                             anchors.fill: parent
                             visible: !win.viewingProjectDetail && win.activeTab === "mods"
                             onRequestOpenProject: function(platform, projectId, title, iconKey, projectType) {

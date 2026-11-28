@@ -143,35 +143,60 @@ int main(int argc, char* argv[]) {
                     root_win->setProperty("activeTab", tab);
                 });
                 add_shot(tab == QStringLiteral("mods") ? 2200 : (tab == QStringLiteral("home") ? 2200 : 380), tab + QStringLiteral(".png"));
+                if (tab == QStringLiteral("mods")) {
+                    add_step(120, [root_win]() {
+                        if (auto* mh = root_win->findChild<QObject*>(QStringLiteral("modsHub"))) {
+                            QMetaObject::invokeMethod(mh, "switchPlatform", Q_ARG(QVariant, QStringLiteral("curseforge")));
+                        }
+                    });
+                    add_step(2200, [root_win]() {
+                        if (auto* mh = root_win->findChild<QObject*>(QStringLiteral("modsHub"))) {
+                            QMetaObject::invokeMethod(mh, "triggerSearch", Q_ARG(QVariant, 2));
+                        }
+                    });
+                    add_shot(2400, QStringLiteral("mods_curseforge_p2.png"));
+                    add_step(120, [root_win]() {
+                        if (auto* mh = root_win->findChild<QObject*>(QStringLiteral("modsHub"))) {
+                            QMetaObject::invokeMethod(mh, "switchPlatform", Q_ARG(QVariant, QStringLiteral("modrinth")));
+                        }
+                    });
+                }
             }
 
             const QString orig_sel = backend.selectedId();
-            QString modded_inst_id = orig_sel;
+            QString modpack_inst_id = orig_sel;
+            QString custom_modded_id = orig_sel;
             {
                 const QVariantList insts = backend.instances();
-                int best_mods = -1;
+                bool found_mp = false;
+                bool found_custom = false;
                 for (const QVariant& v : insts) {
                     const QVariantMap m = v.toMap();
-                    const int mc = m.value(QStringLiteral("modsCount")).toInt();
+                    const bool is_mp = m.value(QStringLiteral("isModpack")).toBool();
                     const QString ldr = m.value(QStringLiteral("loader")).toString();
-                    if (mc > best_mods && ldr.compare(QStringLiteral("Vanilla"), Qt::CaseInsensitive) != 0) {
-                        best_mods = mc;
-                        modded_inst_id = m.value(QStringLiteral("id")).toString();
+                    const QString iid = m.value(QStringLiteral("id")).toString();
+                    if (is_mp && !found_mp) {
+                        modpack_inst_id = iid;
+                        found_mp = true;
+                    }
+                    if (!is_mp && ldr.compare(QStringLiteral("Vanilla"), Qt::CaseInsensitive) != 0 && !found_custom) {
+                        custom_modded_id = iid;
+                        found_custom = true;
                     }
                 }
             }
-            add_step(120, [root_win, &backend, modded_inst_id]() {
+            add_step(120, [root_win, &backend, modpack_inst_id]() {
                 root_win->setProperty("activeTab", QStringLiteral("home"));
                 root_win->setProperty("viewingInstancePage", true);
                 if (auto* hv = root_win->findChild<QObject*>(QStringLiteral("homeView"))) {
-                    if (!modded_inst_id.isEmpty()) backend.selectInstance(modded_inst_id);
+                    if (!modpack_inst_id.isEmpty()) backend.selectInstance(modpack_inst_id);
                     hv->setProperty("activeSubTab", QStringLiteral("mods"));
                 }
                 if (auto* sp = root_win->findChild<QObject*>(QStringLiteral("blazeSyncPill"))) {
                     sp->setProperty("previewSyncing", true);
                 }
             });
-            add_shot(2400, QStringLiteral("home_instance.png"));
+            add_shot(2800, QStringLiteral("home_instance.png"));
             add_step(80, [root_win]() {
                 if (auto* sp = root_win->findChild<QObject*>(QStringLiteral("blazeSyncPill"))) {
                     sp->setProperty("previewSyncing", false);
@@ -250,22 +275,23 @@ int main(int argc, char* argv[]) {
             });
             add_shot(380, QStringLiteral("new_instance_modal.png"));
 
-            add_step(120, [root_win]() {
+            add_step(120, [root_win, &backend, modpack_inst_id]() {
                 if (auto* nim = root_win->findChild<QObject*>(QStringLiteral("newInstanceModal"))) {
                     QMetaObject::invokeMethod(nim, "close");
                 }
+                if (!modpack_inst_id.isEmpty()) backend.selectInstance(modpack_inst_id);
                 root_win->setProperty("viewingInstancePage", true);
                 if (auto* md = root_win->findChild<QObject*>(QStringLiteral("instanceDetailModal"))) {
                     QMetaObject::invokeMethod(md, "openSection", Q_ARG(QVariant, QStringLiteral("installation")));
-                    md->setProperty("editLoader", QStringLiteral("Vanilla"));
                 }
             });
-            add_shot(350, QStringLiteral("home_settings_installation.png"));
+            add_shot(1400, QStringLiteral("home_settings_installation.png"));
 
-            add_step(120, [root_win]() {
+            add_step(120, [root_win, &backend, custom_modded_id]() {
                 if (auto* md = root_win->findChild<QObject*>(QStringLiteral("instanceDetailModal"))) {
                     QMetaObject::invokeMethod(md, "close");
                 }
+                if (!custom_modded_id.isEmpty()) backend.selectInstance(custom_modded_id);
                 root_win->setProperty("activeTab", QStringLiteral("home"));
                 root_win->setProperty("browsingInstanceContent", true);
                 if (auto* icb = root_win->findChild<QObject*>(QStringLiteral("instanceContentBrowser"))) {
@@ -274,7 +300,11 @@ int main(int argc, char* argv[]) {
             });
             add_shot(2200, QStringLiteral("instance_content_browser.png"));
 
-            add_step(120, [root_win]() {
+            add_step(120, [root_win, &backend, orig_sel]() {
+                if (auto* md = root_win->findChild<QObject*>(QStringLiteral("instanceDetailModal"))) {
+                    QMetaObject::invokeMethod(md, "close");
+                }
+                if (!orig_sel.isEmpty()) backend.selectInstance(orig_sel);
                 QMetaObject::invokeMethod(root_win, "openProjectDetail",
                                           Q_ARG(QVariant, QStringLiteral("modrinth")),
                                           Q_ARG(QVariant, QStringLiteral("AANobbMI")),

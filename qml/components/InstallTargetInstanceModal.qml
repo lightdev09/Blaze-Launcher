@@ -190,6 +190,7 @@ Popup {
                     color: "#050608"
 
                     readonly property bool pinnedVer: modal.targetVersionId.length > 0
+                    readonly property bool isLockedPack: Boolean(modelData.modpackLocked)
                     readonly property string st: pinnedVer ? "none" : (modelData.installState || "none")
 
                     Rectangle {
@@ -261,13 +262,20 @@ Popup {
                         }
 
                         TactileButton {
-                            text: st === "installed" ? "Installed" : (st === "update" ? "Update" : "Install")
-                            iconKind: st === "installed" ? "check" : ""
-                            variant: st === "installed" ? "installed" : (st === "update" ? "amber" : "primary")
+                            text: parent.parent.isLockedPack
+                                  ? "Locked"
+                                  : (st === "installed" ? "Installed" : (st === "update" ? "Update" : "Install"))
+                            iconKind: (!parent.parent.isLockedPack && st === "installed") ? "check" : ""
+                            variant: parent.parent.isLockedPack
+                                     ? "ghost"
+                                     : (st === "installed" ? "installed" : (st === "update" ? "amber" : "primary"))
                             fontSize: 10
-                            enabledButton: !blaze.modsBusy && st !== "installed"
+                            enabledButton: !blaze.modsBusy && !parent.parent.isLockedPack && st !== "installed"
                             implicitWidth: 108
                             implicitHeight: 34
+                            ToolTip.visible: isHovered && parent.parent.isLockedPack
+                            ToolTip.delay: 200
+                            ToolTip.text: "Managed modpack — enable 'Edit modpack as instance' in Settings -> Installation to unlock."
                             onClicked: {
                                 blaze.installProjectToInstance(
                                     modelData.id,

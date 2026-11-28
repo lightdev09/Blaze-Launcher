@@ -25,6 +25,66 @@ std::string Lower(std::string s) {
     return s;
 }
 
+std::string StripDisabledSuffix(const std::string& fname) {
+    static const std::string kDis = ".disabled";
+    if (fname.size() > kDis.size() && fname.compare(fname.size() - kDis.size(), kDis.size(), kDis) == 0) {
+        return fname.substr(0, fname.size() - kDis.size());
+    }
+    return fname;
+}
+
+void RecordManagedFile(const std::string& rel_slash,
+                       std::map<std::string, std::set<std::string>>& expected_by_cat) {
+    std::string r = rel_slash;
+    while (!r.empty() && r.front() == '/') r.erase(r.begin());
+    size_t sl = r.find('/');
+    if (sl == std::string::npos) return;
+    std::string top = Lower(r.substr(0, sl));
+    if (top != "mods" && top != "resourcepacks" && top != "shaderpacks") return;
+    std::string rest = r.substr(sl + 1);
+    if (rest.empty() || rest.find('/') != std::string::npos) return;
+    expected_by_cat[top].insert(Lower(StripDisabledSuffix(rest)));
+}
+
+int PruneObsoleteManagedFiles(const std::filesystem::path& game_dir,
+                              const std::map<std::string, std::set<std::string>>& expected_by_cat,
+                              const std::vector<InstalledContentMeta>& prev_manifest) {
+    std::map<std::string, std::set<std::string>> prev_tracked_by_cat;
+    for (const auto& pm : prev_manifest) {
+        prev_tracked_by_cat[Lower(pm.category)].insert(Lower(StripDisabledSuffix(pm.file_name)));
+    }
+
+    int removed = 0;
+    std::error_code ec;
+    for (const char* cat_cstr : {"mods", "resourcepacks", "shaderpacks"}) {
+        std::string cat(cat_cstr);
+        auto dir = game_dir / cat;
+        if (!std::filesystem::exists(dir, ec) || !std::filesystem::is_directory(dir, ec)) continue;
+
+        auto exp_it = expected_by_cat.find(cat);
+        const bool has_expected = (exp_it != expected_by_cat.end() && !exp_it->second.empty());
+        const bool always_prune = (cat == "mods");
+        const auto& prev_set = prev_tracked_by_cat[cat];
+
+        // If a non-mods pack folder has no target entries and had no previously tracked items, leave user files alone.
+        if (!always_prune && !has_expected && prev_set.empty()) continue;
+
+        for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+            if (!entry.is_regular_file(ec)) continue;
+            std::string fname = entry.path().filename().string();
+            std::string base_low = Lower(StripDisabledSuffix(fname));
+            if (has_expected && exp_it->second.count(base_low) > 0) continue;
+            if (!always_prune && !has_expected && prev_set.count(base_low) == 0) continue;
+
+            std::error_code rm_ec;
+            if (std::filesystem::remove(entry.path(), rm_ec) && !rm_ec) {
+                ++removed;
+            }
+        }
+    }
+    return removed;
+}
+
 int CurseForgeClassId(const std::string& project_type) {
     std::string t = Lower(project_type);
     if (t == "modpack") return 4471;
@@ -65,7 +125,9 @@ bool ReadZipEntryText(mz_zip_archive& zip, const char* entry_name, std::string& 
 bool ExtractZipPrefix(mz_zip_archive& zip,
                       const std::string& prefix,
                       const std::filesystem::path& dest_dir,
-                      std::string& out_error) {
+                      std::string& out_error,
+                      bool preserve_user_settings = false,
+                      std::map<std::string, std::set<std::string>>* out_managed_files = nullptr) {
     std::error_code ec;
     std::filesystem::create_directories(dest_dir, ec);
     const auto canonical_dest = std::filesystem::weakly_canonical(dest_dir, ec);
@@ -90,6 +152,26 @@ bool ExtractZipPrefix(mz_zip_archive& zip,
             std::filesystem::create_directories(target, ec);
             continue;
         }
+
+        if (out_managed_files) {
+            RecordManagedFile(rel, *out_managed_files);
+        }
+
+        if (preserve_user_settings) {
+            std::string rel_low = Lower(rel);
+            if ((rel_low == "options.txt" || rel_low == "servers.dat" ||
+                 rel_low == "optionsof.txt" || rel_low == "optionsshaders.txt") &&
+                std::filesystem::exists(target, ec)) {
+                continue;
+            }
+            // If user disabled an override-bundled mod/pack, write updated file back to .disabled
+            auto dis_target = target;
+            dis_target += ".disabled";
+            if (!std::filesystem::exists(target, ec) && std::filesystem::exists(dis_target, ec)) {
+                target = dis_target;
+            }
+        }
+
         std::filesystem::create_directories(target.parent_path(), ec);
         if (!mz_zip_reader_extract_to_file(&zip, i, target.string().c_str(), 0)) {
             out_error = "Failed to extract modpack override file: " + rel;
@@ -102,6 +184,8 @@ bool ExtractZipPrefix(mz_zip_archive& zip,
 struct PackDownloadTask {
     std::string url;
     std::string sha1;
+    uint64_t expected_size = 0;
+    bool preserve_disabled_dest = false;
     std::filesystem::path dest;
     std::map<std::string, std::string> headers;
 };
@@ -111,11 +195,17 @@ bool DownloadTasksParallel(const std::vector<PackDownloadTask>& tasks,
                            const std::atomic<bool>& cancel_flag,
                            int base_pct,
                            int span_pct,
-                           std::string& out_error) {
+                           std::string& out_error,
+                           int* out_kept = nullptr,
+                           int* out_downloaded = nullptr) {
+    if (out_kept) *out_kept = 0;
+    if (out_downloaded) *out_downloaded = 0;
     if (tasks.empty()) return true;
 
     std::atomic<size_t> next_idx{0};
     std::atomic<size_t> done_cnt{0};
+    std::atomic<int> kept_cnt{0};
+    std::atomic<int> dl_cnt{0};
     std::atomic<bool> failed{false};
     std::mutex err_mtx;
     std::string first_err;
@@ -133,29 +223,55 @@ bool DownloadTasksParallel(const std::vector<PackDownloadTask>& tasks,
 
                 const auto& item = tasks[i];
                 std::error_code ec;
-                bool already_ok = false;
-                if (!item.sha1.empty() && std::filesystem::exists(item.dest, ec)) {
-                    auto h = crypto::Sha1FileHex(item.dest);
-                    if (h && Lower(*h) == Lower(item.sha1)) {
-                        already_ok = true;
+
+                std::filesystem::path actual_dest = item.dest;
+                if (item.preserve_disabled_dest) {
+                    auto dis_dest = item.dest;
+                    dis_dest += ".disabled";
+                    if (!std::filesystem::exists(item.dest, ec) && std::filesystem::exists(dis_dest, ec)) {
+                        actual_dest = dis_dest;
                     }
                 }
 
-                if (!already_ok) {
+                bool already_ok = false;
+                if (std::filesystem::exists(actual_dest, ec) && std::filesystem::is_regular_file(actual_dest, ec)) {
+                    if (!item.sha1.empty()) {
+                        auto h = crypto::Sha1FileHex(actual_dest);
+                        if (h && Lower(*h) == Lower(item.sha1)) {
+                            already_ok = true;
+                        }
+                    } else if (item.expected_size > 0) {
+                        auto fsz = std::filesystem::file_size(actual_dest, ec);
+                        if (!ec && fsz == item.expected_size) {
+                            already_ok = true;
+                        }
+                    } else if (item.preserve_disabled_dest) {
+                        auto fsz = std::filesystem::file_size(actual_dest, ec);
+                        if (!ec && fsz > 0) {
+                            already_ok = true;
+                        }
+                    }
+                }
+
+                if (already_ok) {
+                    kept_cnt.fetch_add(1);
+                } else {
                     std::string dl_err;
-                    if (!http::Client::DownloadFile(item.url, item.dest, dl_err, nullptr, &cancel_flag, item.headers)) {
+                    if (!http::Client::DownloadFile(item.url, actual_dest, dl_err, nullptr, &cancel_flag, item.headers)) {
                         failed.store(true);
                         std::lock_guard<std::mutex> lk(err_mtx);
                         if (first_err.empty()) first_err = dl_err;
                         break;
                     }
+                    dl_cnt.fetch_add(1);
                 }
 
                 size_t finished = done_cnt.fetch_add(1) + 1;
                 if (on_progress) {
                     int pct = base_pct + static_cast<int>((static_cast<double>(finished) / static_cast<double>(total)) * span_pct);
                     std::string fname = item.dest.filename().string();
-                    on_progress("Downloading (" + std::to_string(finished) + "/" + std::to_string(total) + "): " + fname, pct);
+                    std::string verb = already_ok ? "Verified unchanged" : "Downloading";
+                    on_progress(verb + " (" + std::to_string(finished) + "/" + std::to_string(total) + "): " + fname, pct);
                 }
             }
         });
@@ -164,6 +280,9 @@ bool DownloadTasksParallel(const std::vector<PackDownloadTask>& tasks,
     for (auto& w : workers) {
         if (w.joinable()) w.join();
     }
+
+    if (out_kept) *out_kept = kept_cnt.load();
+    if (out_downloaded) *out_downloaded = dl_cnt.load();
 
     if (cancel_flag.load()) {
         out_error = "Modpack installation cancelled.";
@@ -432,11 +551,21 @@ bool ModPlatform::SearchProjects(const std::string& platform,
                                  const std::string& loader,
                                  const std::string& cf_api_key,
                                  std::vector<ModSearchHit>& out_hits,
-                                 std::string& out_error) {
+                                 std::string& out_error,
+                                 const std::string& sort_by,
+                                 int page,
+                                 int page_size,
+                                 int* out_total_hits) {
     out_hits.clear();
+    if (out_total_hits) *out_total_hits = 0;
+
     std::string plat = Lower(platform);
     std::string pt = Lower(project_type);
     if (pt.empty()) pt = "mod";
+    std::string sort_low = Lower(sort_by);
+    int limit = std::clamp(page_size, 5, 50);
+    int safe_page = std::max(1, page);
+    int offset = (safe_page - 1) * limit;
 
     if (plat == "curseforge") {
         if (cf_api_key.empty()) {
@@ -444,9 +573,38 @@ bool ModPlatform::SearchProjects(const std::string& platform,
             return false;
         }
 
+        // CurseForge API hard cap: index + pageSize <= 10000
+        if (offset + limit > 10000) {
+            offset = std::max(0, 10000 - limit);
+        }
+
+        // CurseForge ModsSearchSortField: 1=Featured, 2=Popularity, 3=LastUpdated, 4=Name, 5=Author, 6=TotalDownloads, 11=ReleasedDate
+        int cf_sort_field = 2; // Popularity default
+        std::string cf_sort_order = "desc";
+        if (sort_low == "featured" || sort_low == "1") {
+            cf_sort_field = 1;
+        } else if (sort_low == "popularity" || sort_low == "2" || sort_low == "relevance") {
+            cf_sort_field = 2;
+        } else if (sort_low == "updated" || sort_low == "last_updated" || sort_low == "3") {
+            cf_sort_field = 3;
+        } else if (sort_low == "name" || sort_low == "4") {
+            cf_sort_field = 4;
+            cf_sort_order = "asc";
+        } else if (sort_low == "author" || sort_low == "5") {
+            cf_sort_field = 5;
+            cf_sort_order = "asc";
+        } else if (sort_low == "downloads" || sort_low == "total_downloads" || sort_low == "6") {
+            cf_sort_field = 6;
+        } else if (sort_low == "newest" || sort_low == "released" || sort_low == "release_date" || sort_low == "11") {
+            cf_sort_field = 11;
+        }
+
         std::string url = "https://api.curseforge.com/v1/mods/search?gameId=432"
                           "&classId=" + std::to_string(CurseForgeClassId(pt)) +
-                          "&sortField=2&sortOrder=desc&pageSize=24"
+                          "&sortField=" + std::to_string(cf_sort_field) +
+                          "&sortOrder=" + cf_sort_order +
+                          "&pageSize=" + std::to_string(limit) +
+                          "&index=" + std::to_string(offset) +
                           "&searchFilter=" + http::Client::UrlEncode(query);
         if (!mc_version.empty() && mc_version != "-" && mc_version != "Any") {
             url += "&gameVersion=" + http::Client::UrlEncode(mc_version);
@@ -466,6 +624,11 @@ bool ModPlatform::SearchProjects(const std::string& platform,
 
         try {
             auto j = json::parse(resp.body);
+            if (out_total_hits && j.contains("pagination") && j["pagination"].is_object()) {
+                int raw_total = j["pagination"].value("totalCount", 0);
+                // CurseForge enforces index + pageSize <= 10000
+                *out_total_hits = std::clamp(raw_total, 0, 10000);
+            }
             if (j.contains("data") && j["data"].is_array()) {
                 for (const auto& m : j["data"]) {
                     ModSearchHit hit;
@@ -503,7 +666,20 @@ bool ModPlatform::SearchProjects(const std::string& platform,
         facets.push_back(json::array({"categories:" + l}));
     }
 
-    std::string url = "https://api.modrinth.com/v2/search?limit=24&index=relevance"
+    std::string mr_index = "downloads";
+    if (sort_low == "relevance") {
+        mr_index = "relevance";
+    } else if (sort_low == "newest" || sort_low == "release_date") {
+        mr_index = "newest";
+    } else if (sort_low == "updated") {
+        mr_index = "updated";
+    } else if (sort_low == "downloads" || sort_low.empty()) {
+        mr_index = "downloads";
+    }
+
+    std::string url = "https://api.modrinth.com/v2/search?limit=" + std::to_string(limit) +
+                      "&offset=" + std::to_string(offset) +
+                      "&index=" + mr_index +
                       "&query=" + http::Client::UrlEncode(query) +
                       "&facets=" + http::Client::UrlEncode(facets.dump());
 
@@ -517,6 +693,9 @@ bool ModPlatform::SearchProjects(const std::string& platform,
 
     try {
         auto j = json::parse(resp.body);
+        if (out_total_hits) {
+            *out_total_hits = std::max(0, j.value("total_hits", 0));
+        }
         if (j.contains("hits") && j["hits"].is_array()) {
             for (const auto& h : j["hits"]) {
                 ModSearchHit hit;
@@ -556,14 +735,6 @@ std::string ModPlatform::ProjectTypeForCategory(const std::string& category) {
 }
 
 namespace {
-
-std::string StripDisabledSuffix(const std::string& fname) {
-    static const std::string kDis = ".disabled";
-    if (fname.size() > kDis.size() && fname.compare(fname.size() - kDis.size(), kDis.size(), kDis) == 0) {
-        return fname.substr(0, fname.size() - kDis.size());
-    }
-    return fname;
-}
 
 std::filesystem::path ContentManifestPath(const std::filesystem::path& instance_game_dir) {
     auto parent = instance_game_dir.parent_path();
@@ -1884,7 +2055,8 @@ bool ModPlatform::DownloadAndExtractModpack(
     const std::atomic<bool>& cancel_flag,
     InstalledModpackSpec& out_spec,
     std::string& out_error,
-    const std::string& specific_version_id) {
+    const std::string& specific_version_id,
+    bool reconfigure_existing) {
     if (on_progress) on_progress("Resolving modpack archive...", 4);
 
     std::string dl_url;
@@ -1914,7 +2086,7 @@ bool ModPlatform::DownloadAndExtractModpack(
     }
 
     bool installed = InstallModpackArchive(
-        temp_archive, cf_api_key, std::move(create_instance_dir_fn), std::move(on_progress), cancel_flag, out_spec, out_error);
+        temp_archive, cf_api_key, std::move(create_instance_dir_fn), std::move(on_progress), cancel_flag, out_spec, out_error, reconfigure_existing);
     out_spec.version_id = resolved_vid;
     out_spec.version_number = resolved_vnum;
     std::filesystem::remove(temp_archive, ec);
@@ -1928,7 +2100,8 @@ bool ModPlatform::InstallModpackArchive(
     ModProgressCallback on_progress,
     const std::atomic<bool>& cancel_flag,
     InstalledModpackSpec& out_spec,
-    std::string& out_error) {
+    std::string& out_error,
+    bool reconfigure_existing) {
     mz_zip_archive zip{};
     const std::string archive_str = archive_path.string();
     if (!mz_zip_reader_init_file(&zip, archive_str.c_str(), 0)) {
@@ -1975,6 +2148,8 @@ bool ModPlatform::InstallModpackArchive(
 
             std::filesystem::path game_dir = create_instance_dir_fn(out_spec);
             const auto canonical_game = std::filesystem::weakly_canonical(game_dir);
+            const auto prev_manifest = reconfigure_existing ? LoadContentManifest(game_dir) : std::vector<InstalledContentMeta>{};
+            std::map<std::string, std::set<std::string>> expected_managed;
 
             std::vector<PackDownloadTask> tasks;
             if (idx.contains("files") && idx["files"].is_array()) {
@@ -1991,26 +2166,36 @@ bool ModPlatform::InstallModpackArchive(
                     auto target = std::filesystem::weakly_canonical(game_dir / rel, ec);
                     if (target.string().rfind(canonical_game.string(), 0) != 0) continue;
 
+                    RecordManagedFile(rel, expected_managed);
+
                     PackDownloadTask t;
                     t.url = f["downloads"][0].get<std::string>();
                     if (f.contains("hashes") && f["hashes"].is_object()) {
                         t.sha1 = f["hashes"].value("sha1", "");
                     }
+                    t.expected_size = f.value("fileSize", static_cast<uint64_t>(0));
+                    t.preserve_disabled_dest = reconfigure_existing;
                     t.dest = target;
                     tasks.push_back(std::move(t));
                 }
             }
 
-            if (!DownloadTasksParallel(tasks, on_progress, cancel_flag, 20, 68, out_error)) {
+            if (!DownloadTasksParallel(tasks, on_progress, cancel_flag, 20, 68, out_error,
+                                       &out_spec.kept_files, &out_spec.downloaded_files)) {
                 mz_zip_reader_end(&zip);
                 return false;
             }
 
-            if (on_progress) on_progress("Extracting modpack overrides...", 92);
-            if (!ExtractZipPrefix(zip, "overrides/", game_dir, out_error) ||
-                !ExtractZipPrefix(zip, "client-overrides/", game_dir, out_error)) {
+            if (on_progress) on_progress("Extracting modpack overrides...", 90);
+            if (!ExtractZipPrefix(zip, "overrides/", game_dir, out_error, reconfigure_existing, &expected_managed) ||
+                !ExtractZipPrefix(zip, "client-overrides/", game_dir, out_error, reconfigure_existing, &expected_managed)) {
                 mz_zip_reader_end(&zip);
                 return false;
+            }
+
+            if (reconfigure_existing) {
+                if (on_progress) on_progress("Removing obsolete mods from previous version...", 95);
+                out_spec.removed_files = PruneObsoleteManagedFiles(game_dir, expected_managed, prev_manifest);
             }
 
             mz_zip_reader_end(&zip);
@@ -2084,6 +2269,8 @@ bool ModPlatform::InstallModpackArchive(
         std::filesystem::path game_dir = create_instance_dir_fn(out_spec);
         std::error_code ec;
         std::filesystem::create_directories(game_dir / "mods", ec);
+        const auto prev_manifest = reconfigure_existing ? LoadContentManifest(game_dir) : std::vector<InstalledContentMeta>{};
+        std::map<std::string, std::set<std::string>> expected_managed;
 
         if (mj.contains("files") && mj["files"].is_array() && !mj["files"].empty()) {
             if (cf_api_key.empty()) {
@@ -2126,23 +2313,41 @@ bool ModPlatform::InstallModpackArchive(
                         subfolder = "resourcepacks";
                     }
 
+                    RecordManagedFile(subfolder + "/" + fname, expected_managed);
+
                     PackDownloadTask t;
                     t.url = durl;
+                    t.expected_size = fd.value("fileLength", static_cast<uint64_t>(0));
+                    if (fd.contains("hashes") && fd["hashes"].is_array()) {
+                        for (const auto& h : fd["hashes"]) {
+                            if (h.value("algo", 0) == 1 && h.contains("value") && h["value"].is_string()) {
+                                t.sha1 = h["value"].get<std::string>();
+                                break;
+                            }
+                        }
+                    }
+                    t.preserve_disabled_dest = reconfigure_existing;
                     t.dest = game_dir / subfolder / fname;
                     tasks.push_back(std::move(t));
                 }
             }
 
-            if (!DownloadTasksParallel(tasks, on_progress, cancel_flag, 25, 65, out_error)) {
+            if (!DownloadTasksParallel(tasks, on_progress, cancel_flag, 25, 63, out_error,
+                                       &out_spec.kept_files, &out_spec.downloaded_files)) {
                 mz_zip_reader_end(&zip);
                 return false;
             }
         }
 
-        if (on_progress) on_progress("Extracting CurseForge overrides...", 92);
-        if (!ExtractZipPrefix(zip, overrides_folder, game_dir, out_error)) {
+        if (on_progress) on_progress("Extracting CurseForge overrides...", 90);
+        if (!ExtractZipPrefix(zip, overrides_folder, game_dir, out_error, reconfigure_existing, &expected_managed)) {
             mz_zip_reader_end(&zip);
             return false;
+        }
+
+        if (reconfigure_existing) {
+            if (on_progress) on_progress("Removing obsolete mods from previous version...", 95);
+            out_spec.removed_files = PruneObsoleteManagedFiles(game_dir, expected_managed, prev_manifest);
         }
 
         mz_zip_reader_end(&zip);

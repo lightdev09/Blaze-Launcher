@@ -13,6 +13,26 @@ Rectangle {
     // Instance-scoped only: "mod", "resourcepack", "shader" (NO modpacks!)
     property string activeType: "mod"
     property bool filterToInstance: true
+    property string activeSort: "downloads"
+    property int currentPage: 1
+
+    readonly property var modrinthSortOptions: [
+        { label: "Downloads", value: "downloads" },
+        { label: "Relevance", value: "relevance" },
+        { label: "Release Date", value: "newest" }
+    ]
+
+    readonly property var curseforgeSortOptions: [
+        { label: "Popularity", value: "popularity" },
+        { label: "Featured", value: "featured" },
+        { label: "Total Downloads", value: "downloads" },
+        { label: "Last Updated", value: "updated" },
+        { label: "Release Date", value: "newest" },
+        { label: "Name (A-Z)", value: "name" },
+        { label: "Author (A-Z)", value: "author" }
+    ]
+
+    readonly property var sortOptions: activePlatform === "curseforge" ? curseforgeSortOptions : modrinthSortOptions
 
     function openForSelected(projectType) {
         if (projectType === "resourcepack" || projectType === "resourcepacks") activeType = "resourcepack"
@@ -22,13 +42,23 @@ Rectangle {
         searchField.text = ""
         filterToInstance = true
         blaze.checkInstalledContentUpdates()
-        triggerSearch()
+        triggerSearch(1)
     }
 
-    function triggerSearch() {
+    function switchPlatform(plat) {
+        if (root.activePlatform === plat) return
+        root.activePlatform = plat
+        root.activeSort = (plat === "curseforge") ? "popularity" : "downloads"
+        triggerSearch(1)
+    }
+
+    function triggerSearch(page) {
+        var targetPage = (page !== undefined && page >= 1) ? page : 1
+        root.currentPage = targetPage
         var ver = root.filterToInstance ? blaze.selectedVersion : ""
         var ldr = (root.filterToInstance && root.activeType === "mod") ? blaze.selectedLoader : ""
-        blaze.searchMods(root.activePlatform, searchField.text, root.activeType, ver, ldr)
+        blaze.searchMods(root.activePlatform, searchField.text, root.activeType, ver, ldr, root.activeSort, targetPage)
+        resultsList.positionViewAtBeginning()
     }
 
     // Beveled OreUI Filter Chip
@@ -186,12 +216,12 @@ Rectangle {
             FilterChip {
                 label: "Modrinth"
                 activeChip: root.activePlatform === "modrinth"
-                onPicked: { root.activePlatform = "modrinth"; root.triggerSearch() }
+                onPicked: root.switchPlatform("modrinth")
             }
             FilterChip {
                 label: "CurseForge"
                 activeChip: root.activePlatform === "curseforge"
-                onPicked: { root.activePlatform = "curseforge"; root.triggerSearch() }
+                onPicked: root.switchPlatform("curseforge")
             }
 
             Rectangle { Layout.preferredWidth: 2; Layout.preferredHeight: 22; color: "#252A38"; Layout.leftMargin: 4; Layout.rightMargin: 4 }
@@ -199,17 +229,17 @@ Rectangle {
             FilterChip {
                 label: "Mods"
                 activeChip: root.activeType === "mod"
-                onPicked: { root.activeType = "mod"; root.triggerSearch() }
+                onPicked: { root.activeType = "mod"; root.triggerSearch(1) }
             }
             FilterChip {
                 label: "Resource Packs"
                 activeChip: root.activeType === "resourcepack"
-                onPicked: { root.activeType = "resourcepack"; root.triggerSearch() }
+                onPicked: { root.activeType = "resourcepack"; root.triggerSearch(1) }
             }
             FilterChip {
                 label: "Shaders"
                 activeChip: root.activeType === "shader"
-                onPicked: { root.activeType = "shader"; root.triggerSearch() }
+                onPicked: { root.activeType = "shader"; root.triggerSearch(1) }
             }
 
             Item { Layout.fillWidth: true }
@@ -220,7 +250,7 @@ Rectangle {
                 text: "MC " + blaze.selectedVersion
                 onCheckedChanged: {
                     root.filterToInstance = checked
-                    root.triggerSearch()
+                    root.triggerSearch(1)
                 }
                 indicator: Rectangle {
                     implicitWidth: 20
@@ -257,7 +287,7 @@ Rectangle {
             }
         }
 
-        // Search Input Bar
+        // Search Input + Sort Bar
         RowLayout {
             Layout.fillWidth: true
             spacing: 10
@@ -265,7 +295,7 @@ Rectangle {
             TextField {
                 id: searchField
                 Layout.fillWidth: true
-                implicitHeight: 42
+                implicitHeight: 46
                 placeholderText: "Search " + (root.activePlatform === "modrinth" ? "Modrinth" : "CurseForge") +
                                  (root.activeType === "mod" ? " mods for " : (root.activeType === "resourcepack" ? " resource packs for " : " shaders for ")) +
                                  blaze.selectedName + "..."
@@ -274,7 +304,7 @@ Rectangle {
                 font.family: blaze.monoFontFamily
                 font.pixelSize: 13
                 leftPadding: 14
-                onAccepted: root.triggerSearch()
+                onAccepted: root.triggerSearch(1)
                 background: Rectangle {
                     color: "#050608"
                     Rectangle {
@@ -287,14 +317,44 @@ Rectangle {
                 }
             }
 
+            OreComboBox {
+                id: sortCombo
+                Layout.preferredWidth: 196
+                implicitHeight: 46
+                label: "SORT BY"
+                model: root.sortOptions
+                textRole: "label"
+                displayValue: {
+                    var opts = root.sortOptions
+                    for (var i = 0; i < opts.length; ++i) {
+                        if (opts[i].value === root.activeSort) return opts[i].label
+                    }
+                    return opts.length > 0 ? opts[0].label : ""
+                }
+                currentIndex: {
+                    var opts = root.sortOptions
+                    for (var i = 0; i < opts.length; ++i) {
+                        if (opts[i].value === root.activeSort) return i
+                    }
+                    return 0
+                }
+                onActivated: function(index) {
+                    var opts = root.sortOptions
+                    if (index >= 0 && index < opts.length) {
+                        root.activeSort = opts[index].value
+                        root.triggerSearch(1)
+                    }
+                }
+            }
+
             TactileButton {
-                text: blaze.modsBusy && blaze.busyProjectId.length === 0 ? "Searching" : "Search"
+                text: blaze.searchBusy ? "Searching" : "Search"
                 variant: "primary"
                 fontSize: 12
-                enabledButton: !blaze.modsBusy
-                implicitWidth: 128
-                implicitHeight: 42
-                onClicked: root.triggerSearch()
+                enabledButton: !blaze.searchBusy
+                implicitWidth: 120
+                implicitHeight: 46
+                onClicked: root.triggerSearch(1)
             }
         }
 
@@ -482,27 +542,30 @@ Rectangle {
 
                     TactileButton {
                         text: {
+                            if (blaze.selectedModpackLocked) return "Locked"
                             if (parent.parent.isThisBusy) return parent.parent.itemState === "update" ? "Updating" : "Installing"
                             if (parent.parent.itemState === "installed") return "Installed"
                             if (parent.parent.itemState === "update") return "Update"
                             return "Install"
                         }
-                        iconKind: (!parent.parent.isThisBusy && parent.parent.itemState === "installed") ? "check" : ""
+                        iconKind: (!blaze.selectedModpackLocked && !parent.parent.isThisBusy && parent.parent.itemState === "installed") ? "check" : ""
                         variant: {
-                            if (parent.parent.isThisBusy) return "ghost"
+                            if (blaze.selectedModpackLocked || parent.parent.isThisBusy) return "ghost"
                             if (parent.parent.itemState === "installed") return "installed"
                             if (parent.parent.itemState === "update") return "amber"
                             return "primary"
                         }
                         fontSize: 11
-                        enabledButton: !blaze.modsBusy && parent.parent.itemState !== "installed"
+                        enabledButton: !blaze.selectedModpackLocked && !blaze.modsBusy && parent.parent.itemState !== "installed"
                         implicitWidth: 124
                         implicitHeight: 38
-                        ToolTip.visible: isHovered && (parent.parent.itemState === "update" || parent.parent.itemState === "installed")
+                        ToolTip.visible: isHovered && (blaze.selectedModpackLocked || parent.parent.itemState === "update" || parent.parent.itemState === "installed")
                         ToolTip.delay: 200
-                        ToolTip.text: parent.parent.itemState === "update"
-                                      ? ("Update available: " + (modelData.installedVersion || "current") + " -> " + (modelData.latestVersion || "latest"))
-                                      : ("Already installed (" + (modelData.installedVersion || modelData.installedFileName || "latest") + ")")
+                        ToolTip.text: blaze.selectedModpackLocked
+                                      ? "Managed modpack — enable 'Edit modpack as instance' in Settings -> Installation to unlock."
+                                      : (parent.parent.itemState === "update"
+                                         ? ("Update available: " + (modelData.installedVersion || "current") + " -> " + (modelData.latestVersion || "latest"))
+                                         : ("Already installed (" + (modelData.installedVersion || modelData.installedFileName || "latest") + ")"))
                         onClicked: {
                             blaze.installOrUpdateProject(
                                 modelData.platform,
@@ -527,15 +590,15 @@ Rectangle {
                 spacing: 10
 
                 BlazeSpinner {
-                    visible: blaze.modsBusy
+                    visible: blaze.searchBusy
                     Layout.alignment: Qt.AlignHCenter
                     size: 52
-                    running: blaze.modsBusy
+                    running: blaze.searchBusy
                 }
 
                 Text {
                     Layout.alignment: Qt.AlignHCenter
-                    text: blaze.modsBusy
+                    text: blaze.searchBusy
                           ? "Loading projects..."
                           : (blaze.modsError.length > 0 ? "Configuration Notice" : "No matching projects")
                     color: "#F4F5F8"
@@ -554,6 +617,47 @@ Rectangle {
                     font.pixelSize: 13
                 }
             }
+
+            Rectangle {
+                visible: blaze.searchBusy && blaze.modSearchResults.length > 0
+                anchors.centerIn: parent
+                width: icbPageLoadRow.implicitWidth + 30
+                height: 44
+                color: "#050608"
+                z: 5
+
+                Rectangle {
+                    anchors.fill: parent
+                    anchors.margins: 2
+                    color: "#EB141720"
+                    border.color: blaze.accentBright
+                    border.width: 1
+                }
+
+                RowLayout {
+                    id: icbPageLoadRow
+                    anchors.centerIn: parent
+                    spacing: 10
+                    BlazeSpinner { size: 24; running: visible }
+                    Text {
+                        text: "Loading page " + root.currentPage + "..."
+                        color: "#F4F5F8"
+                        font.family: blaze.monoFontFamily
+                        font.pixelSize: 12
+                    }
+                }
+            }
+        }
+
+        PaginationBar {
+            Layout.fillWidth: true
+            visible: blaze.modSearchResults.length > 0 || blaze.modsTotalPages > 1
+            currentPage: blaze.modsPage
+            totalPages: blaze.modsTotalPages
+            totalHits: blaze.modsTotalHits
+            pageSize: blaze.modsPageSize
+            busy: blaze.searchBusy
+            onPageRequested: function(page) { root.triggerSearch(page) }
         }
     }
 }

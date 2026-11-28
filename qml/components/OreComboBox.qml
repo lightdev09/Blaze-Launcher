@@ -9,6 +9,8 @@ ComboBox {
     property string label: ""
     // Optional explicit display override (defaults to control.displayText)
     property string displayValue: ""
+    // Optional minimum popup width for wide labels (e.g. modpack versions)
+    property int popupMinWidth: 200
 
     implicitWidth: 210
     implicitHeight: label.length > 0 ? 48 : 38
@@ -156,7 +158,7 @@ ComboBox {
 
     popup: Popup {
         y: control.height + 2
-        width: Math.max(control.width, 200)
+        width: Math.max(control.width, control.popupMinWidth)
         implicitHeight: Math.min(280, contentItem.implicitHeight + 8)
         padding: 4
 

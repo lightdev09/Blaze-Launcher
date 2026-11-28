@@ -38,6 +38,9 @@ struct InstalledModpackSpec {
     std::string version_id;
     std::string version_number;
     bool is_modpack = true;
+    int kept_files = 0;
+    int downloaded_files = 0;
+    int removed_files = 0;
 };
 
 struct InstalledContentMeta {
@@ -173,7 +176,11 @@ public:
                                const std::string& loader,
                                const std::string& cf_api_key,
                                std::vector<ModSearchHit>& out_hits,
-                               std::string& out_error);
+                               std::string& out_error,
+                               const std::string& sort_by = "",
+                               int page = 1,
+                               int page_size = 20,
+                               int* out_total_hits = nullptr);
 
     static bool FetchProjectDetails(const std::string& platform,
                                     const std::string& project_id,
@@ -232,7 +239,8 @@ public:
                                           const std::atomic<bool>& cancel_flag,
                                           InstalledModpackSpec& out_spec,
                                           std::string& out_error,
-                                          const std::string& specific_version_id = "");
+                                          const std::string& specific_version_id = "",
+                                          bool reconfigure_existing = false);
 
     static bool InstallModpackArchive(const std::filesystem::path& archive_path,
                                       const std::string& cf_api_key,
@@ -240,7 +248,8 @@ public:
                                       ModProgressCallback on_progress,
                                       const std::atomic<bool>& cancel_flag,
                                       InstalledModpackSpec& out_spec,
-                                      std::string& out_error);
+                                      std::string& out_error,
+                                      bool reconfigure_existing = false);
 };
 
 } // namespace blaze::mods

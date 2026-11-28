@@ -42,6 +42,7 @@ struct Instance {
     std::string modpack_project_id;
     std::string modpack_version_id;
     std::string modpack_version_name;
+    bool modpack_unlocked = false;
     int min_ram_mb = 512;
     int ram_mb = 4096;
     std::string java_path_override;

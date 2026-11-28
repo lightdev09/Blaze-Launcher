@@ -46,8 +46,9 @@ Popup {
     readonly property string savedVersion: blaze.selectedInstanceConfig.mcVersion || ""
     readonly property bool isCurrentlyModded: savedLoader !== "Vanilla"
     readonly property bool isModpackInst: Boolean(blaze.selectedInstanceConfig.isModpack)
-    readonly property bool revertingToVanilla: isCurrentlyModded && editLoader === "Vanilla"
-    readonly property bool changingModdedVersion: isCurrentlyModded && editLoader !== "Vanilla" &&
+    readonly property bool isModpackLocked: Boolean(blaze.selectedInstanceConfig.modpackLocked)
+    readonly property bool revertingToVanilla: !isModpackLocked && isCurrentlyModded && editLoader === "Vanilla"
+    readonly property bool changingModdedVersion: !isModpackLocked && isCurrentlyModded && editLoader !== "Vanilla" &&
                                                   instVerCombo.currentText.length > 0 &&
                                                   instVerCombo.currentText !== savedVersion
 
@@ -95,7 +96,7 @@ Popup {
         jdwpPortField.text = String(c.jdwpPort || 5005)
         verboseCheck.checked = Boolean(c.verboseLogging)
 
-        if (c.isModpack) {
+        if (c.isModpack && blaze.modpackVersions.length === 0 && !blaze.modpackVersionsBusy) {
             blaze.fetchSelectedModpackVersions()
         }
     }
@@ -872,13 +873,131 @@ Popup {
                         Layout.fillWidth: true
                         spacing: 14
 
+                        // Managed Modpack Unlock Toggle Card (Modrinth-style "Edit modpack as instance")
+                        Rectangle {
+                            visible: modal.isModpackInst
+                            Layout.fillWidth: true
+                            implicitHeight: mpUnlockRow.implicitHeight + 24
+                            color: "#050608"
+
+                            Rectangle {
+                                anchors.fill: parent
+                                anchors.margins: 2
+                                color: blaze.selectedModpackUnlocked ? "#16241B" : blaze.accentTint
+                                border.color: blaze.selectedModpackUnlocked ? "#2F8A4D" : blaze.accentBorderMuted
+                                border.width: 1
+                                Behavior on color { ColorAnimation { duration: 150 } }
+                                Behavior on border.color { ColorAnimation { duration: 150 } }
+
+                                Rectangle {
+                                    anchors.left: parent.left
+                                    anchors.top: parent.top
+                                    anchors.bottom: parent.bottom
+                                    width: 3
+                                    color: blaze.selectedModpackUnlocked ? "#3EE077" : blaze.accentBright
+                                }
+                            }
+
+                            RowLayout {
+                                id: mpUnlockRow
+                                anchors.fill: parent
+                                anchors.leftMargin: 16
+                                anchors.rightMargin: 16
+                                anchors.topMargin: 12
+                                anchors.bottomMargin: 12
+                                spacing: 14
+
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 4
+
+                                    RowLayout {
+                                        spacing: 8
+                                        Text {
+                                            text: "EDIT MODPACK AS INSTANCE"
+                                            color: "#F4F5F8"
+                                            font.family: blaze.pixelFontFamily
+                                            font.pixelSize: 11
+                                        }
+                                        Rectangle {
+                                            color: blaze.selectedModpackUnlocked ? "#1C4228" : "#2A1F14"
+                                            border.color: blaze.selectedModpackUnlocked ? "#3EE077" : blaze.accentBright
+                                            border.width: 1
+                                            implicitWidth: mpStateLbl.implicitWidth + 12
+                                            implicitHeight: 18
+                                            Text {
+                                                id: mpStateLbl
+                                                anchors.centerIn: parent
+                                                text: blaze.selectedModpackUnlocked ? "UNLOCKED" : "MANAGED"
+                                                color: blaze.selectedModpackUnlocked ? "#78F5A4" : blaze.accentSoft
+                                                font.family: blaze.monoFontFamily
+                                                font.pixelSize: 9
+                                                font.weight: Font.Bold
+                                            }
+                                        }
+                                    }
+
+                                    Text {
+                                        Layout.fillWidth: true
+                                        wrapMode: Text.WordWrap
+                                        text: blaze.selectedModpackUnlocked
+                                              ? "All settings are unlocked. You can change mod loader, Minecraft version, and add or remove individual mods freely."
+                                              : "Loader, Minecraft version, and mod removal are locked while managed as a modpack. Turn this on to unlock every setting."
+                                        color: "#C4CCDE"
+                                        font.family: "Segoe UI"
+                                        font.pixelSize: 12
+                                    }
+                                }
+
+                                // Smooth OreUI Voxel Toggle Switch
+                                Rectangle {
+                                    id: unlockToggle
+                                    Layout.preferredWidth: 50
+                                    Layout.preferredHeight: 28
+                                    Layout.alignment: Qt.AlignVCenter
+                                    color: "#050608"
+
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        anchors.margins: 2
+                                        color: blaze.selectedModpackUnlocked
+                                               ? (unlockSwMouse.containsMouse ? "#25BA52" : "#1FA347")
+                                               : (unlockSwMouse.containsMouse ? "#2C3346" : "#232836")
+                                        border.width: 1
+                                        border.color: blaze.selectedModpackUnlocked ? "#5CE083" : "#3A4259"
+                                        Behavior on color { ColorAnimation { duration: 150 } }
+                                        Behavior on border.color { ColorAnimation { duration: 150 } }
+                                    }
+
+                                    Rectangle {
+                                        y: 4
+                                        width: 20
+                                        height: 20
+                                        x: blaze.selectedModpackUnlocked ? (parent.width - width - 4) : 4
+                                        color: "#FFFFFF"
+                                        border.color: "#050608"
+                                        border.width: 1
+                                        Behavior on x { NumberAnimation { duration: 170; easing.type: Easing.OutCubic } }
+                                    }
+
+                                    MouseArea {
+                                        id: unlockSwMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: blaze.setModpackUnlocked(!blaze.selectedModpackUnlocked)
+                                    }
+                                }
+                            }
+                        }
+
                         Text { text: "MOD LOADER"; color: "#9AA2B5"; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
                         RowLayout {
                             spacing: 8
                             Repeater {
                                 model: ["Vanilla", "Fabric", "Quilt"]
                                 delegate: TactileButton {
-                                    readonly property bool isCrossLoaderLocked: modal.isModpackInst ||
+                                    readonly property bool isCrossLoaderLocked: modal.isModpackLocked ||
                                         (modal.isCurrentlyModded && modelData !== "Vanilla" && modelData !== modal.savedLoader)
                                     text: modelData
                                     variant: modal.editLoader === modelData
@@ -889,8 +1008,8 @@ Popup {
                                     enabledButton: !isCrossLoaderLocked
                                     ToolTip.visible: isHovered && isCrossLoaderLocked
                                     ToolTip.delay: 200
-                                    ToolTip.text: modal.isModpackInst
-                                                  ? "Loader is managed by the installed modpack."
+                                    ToolTip.text: modal.isModpackLocked
+                                                  ? "Locked by modpack. Enable 'Edit modpack as instance' above to unlock."
                                                   : ("Cannot switch directly from " + modal.savedLoader + " to " + modelData + ". Revert to Vanilla first.")
                                     onClicked: modal.editLoader = modelData
                                 }
@@ -899,7 +1018,7 @@ Popup {
 
                         // Inline explanation when currently modded and not yet reverting
                         Text {
-                            visible: modal.isCurrentlyModded && !modal.revertingToVanilla && !modal.isModpackInst
+                            visible: modal.isCurrentlyModded && !modal.revertingToVanilla && !modal.isModpackLocked
                             Layout.fillWidth: true
                             wrapMode: Text.WordWrap
                             text: "Switching directly from " + modal.savedLoader +
@@ -963,7 +1082,7 @@ Popup {
                             id: instVerCombo
                             Layout.fillWidth: true
                             implicitHeight: 48
-                            enabled: !modal.isModpackInst
+                            enabled: !modal.isModpackLocked
                             label: "MINECRAFT VERSION"
                             model: blaze.versionOptions
                         }
@@ -1025,6 +1144,18 @@ Popup {
                                 font.pixelSize: 12
                             }
 
+                            RowLayout {
+                                visible: blaze.modpackVersionsBusy && blaze.modpackVersions.length === 0
+                                spacing: 8
+                                BlazeSpinner { size: 22; running: blaze.modpackVersionsBusy }
+                                Text {
+                                    text: "Loading available modpack versions..."
+                                    color: "#9AA2B5"
+                                    font.family: blaze.monoFontFamily
+                                    font.pixelSize: 11
+                                }
+                            }
+
                             OreComboBox {
                                 id: mpVerCombo
                                 visible: blaze.modpackVersions.length > 0
@@ -1033,6 +1164,15 @@ Popup {
                                 label: "SELECT MODPACK VERSION"
                                 model: blaze.modpackVersions
                                 textRole: "label"
+                                currentIndex: {
+                                    var vid = blaze.selectedModpackVersionId
+                                    var list = blaze.modpackVersions
+                                    if (!list || list.length === 0) return 0
+                                    for (var i = 0; i < list.length; ++i) {
+                                        if (vid.length > 0 && list[i].versionId === vid) return i
+                                    }
+                                    return 0
+                                }
                             }
 
                             RowLayout {

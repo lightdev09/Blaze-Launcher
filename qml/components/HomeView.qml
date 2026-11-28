@@ -325,6 +325,53 @@ Rectangle {
         onVisibleChanged: if (visible) syncPackModel()
         Component.onCompleted: if (visible) syncPackModel()
 
+        // Compact Managed Modpack Banner when locked (Modrinth philosophy)
+        Rectangle {
+            visible: blaze.selectedModpackLocked
+            Layout.fillWidth: true
+            implicitHeight: 40
+            color: "#050608"
+
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: 2
+                color: blaze.accentTint
+                border.color: blaze.accentBorderMuted
+                border.width: 1
+                Rectangle {
+                    anchors.left: parent.left
+                    anchors.top: parent.top
+                    anchors.bottom: parent.bottom
+                    width: 3
+                    color: blaze.accentBright
+                }
+            }
+
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 14
+                anchors.rightMargin: 10
+                spacing: 10
+
+                Text {
+                    text: "Managed modpack — toggle items freely or switch modpack version above. Enable 'Edit modpack as instance' in Settings to unlock adding/removing."
+                    color: "#DCE2F0"
+                    font.family: "Segoe UI"
+                    font.pixelSize: 12
+                    elide: Text.ElideRight
+                    Layout.fillWidth: true
+                }
+
+                TactileButton {
+                    text: "Unlock in Settings"
+                    variant: "ghost"
+                    fontSize: 10
+                    implicitHeight: 28
+                    onClicked: homeRoot.requestInstanceSettings("installation")
+                }
+            }
+        }
+
         RowLayout {
             Layout.fillWidth: true
             spacing: 10
@@ -354,7 +401,11 @@ Rectangle {
                 iconKind: "plus"
                 variant: "primary"
                 fontSize: 11
+                enabledButton: !blaze.selectedModpackLocked
                 implicitHeight: 38
+                ToolTip.visible: isHovered && blaze.selectedModpackLocked
+                ToolTip.delay: 200
+                ToolTip.text: "Enable 'Edit modpack as instance' in Settings -> Installation to add content."
                 onClicked: homeRoot.requestBrowseHub(ipm.hubType)
             }
 
@@ -362,7 +413,11 @@ Rectangle {
                 text: ipm.category === "mods" ? "Add .jar" : "Add .zip"
                 variant: "ghost"
                 fontSize: 11
+                enabledButton: !blaze.selectedModpackLocked
                 implicitHeight: 38
+                ToolTip.visible: isHovered && blaze.selectedModpackLocked
+                ToolTip.delay: 200
+                ToolTip.text: "Enable 'Edit modpack as instance' in Settings -> Installation to add local files."
                 onClicked: {
                     localDropFileDlg.targetCategory = ipm.category
                     localDropFileDlg.open()
@@ -399,7 +454,9 @@ Rectangle {
             DropArea {
                 id: dropArea
                 anchors.fill: parent
+                enabled: !blaze.selectedModpackLocked
                 onDropped: function(drop) {
+                    if (blaze.selectedModpackLocked) return
                     if (drop.hasUrls) {
                         for (var i = 0; i < drop.urls.length; ++i) {
                             blaze.importLocalContentFile(ipm.category, drop.urls[i].toString())
@@ -632,7 +689,7 @@ Rectangle {
 
                             // Right: [Update?]  [Smooth Toggle Switch]  [Remove]
                             TactileButton {
-                                visible: model.hasUpdate && model.projectId.length > 0
+                                visible: !blaze.selectedModpackLocked && model.hasUpdate && model.projectId.length > 0
                                 text: (blaze.modsBusy && blaze.busyProjectId === model.projectId) ? "Updating" : "Update"
                                 variant: "amber"
                                 fontSize: 11
@@ -728,7 +785,11 @@ Rectangle {
                                 text: "Remove"
                                 variant: "danger"
                                 fontSize: 11
+                                enabledButton: !blaze.selectedModpackLocked
                                 implicitHeight: 32
+                                ToolTip.visible: isHovered && blaze.selectedModpackLocked
+                                ToolTip.delay: 200
+                                ToolTip.text: "Removing items is disabled on a managed modpack. Use the toggle switch to disable, or enable 'Edit modpack as instance' in Settings."
                                 onClicked: blaze.deleteContentItem(ipm.category, model.fileName)
                             }
                         }
@@ -755,6 +816,7 @@ Rectangle {
                     font.pixelSize: 12
                 }
                 TactileButton {
+                    visible: !blaze.selectedModpackLocked
                     Layout.alignment: Qt.AlignHCenter
                     text: "Browse Modrinth & CurseForge"
                     iconKind: "plus"
@@ -1040,6 +1102,7 @@ Rectangle {
                                         spacing: 2
 
                                         MenuRowItem {
+                                            visible: !blaze.selectedModpackLocked
                                             label: "+ Add Content (Hub)"
                                             onTriggered: { moreActionsPopup.close(); homeRoot.requestBrowseHub("mod") }
                                         }
@@ -1184,21 +1247,63 @@ Rectangle {
                                 Layout.fillWidth: true
                             }
 
+                            BlazeSpinner {
+                                visible: blaze.selectedModpackLocked && blaze.modpackVersionsBusy && blaze.modpackVersions.length === 0
+                                size: 22
+                                running: visible
+                            }
+
                             OreComboBox {
                                 id: heroVerCombo
-                                Layout.preferredWidth: 228
+                                Layout.preferredWidth: blaze.selectedModpackLocked ? 256 : 228
+                                popupMinWidth: blaze.selectedModpackLocked ? 310 : 228
                                 implicitHeight: 48
-                                enabled: !blaze.isBusy && !blaze.isRunning
-                                label: "VERSION"
-                                displayValue: blaze.selectedLoader.toLowerCase() + "-" + blaze.selectedVersion
-                                model: blaze.versionOptions
+                                enabled: !blaze.isBusy && !blaze.isRunning && !blaze.modsBusy &&
+                                         (!blaze.selectedModpackLocked || blaze.modpackVersions.length > 0)
+                                label: blaze.selectedModpackLocked ? "MODPACK VERSION" : "VERSION"
+                                textRole: blaze.selectedModpackLocked ? "label" : ""
+                                displayValue: {
+                                    if (blaze.selectedModpackLocked) {
+                                        if (blaze.selectedModpackVersionName.length > 0)
+                                            return blaze.selectedModpackVersionName
+                                        if (blaze.modpackVersionsBusy && blaze.modpackVersions.length === 0)
+                                            return "Loading versions..."
+                                        if (blaze.modpackVersions.length > 0)
+                                            return blaze.modpackVersions[0].versionNumber || blaze.modpackVersions[0].label
+                                        return blaze.selectedVersion
+                                    }
+                                    return blaze.selectedLoader.toLowerCase() + "-" + blaze.selectedVersion
+                                }
+                                model: blaze.selectedModpackLocked ? blaze.modpackVersions : blaze.versionOptions
                                 currentIndex: {
+                                    if (blaze.selectedModpackLocked) {
+                                        var list = blaze.modpackVersions
+                                        if (!list || list.length === 0) return 0
+                                        var vid = blaze.selectedModpackVersionId
+                                        var vname = blaze.selectedModpackVersionName
+                                        for (var i = 0; i < list.length; ++i) {
+                                            if (vid.length > 0 && list[i].versionId === vid) return i
+                                        }
+                                        for (var j = 0; j < list.length; ++j) {
+                                            if (vname.length > 0 && list[j].versionNumber === vname) return j
+                                        }
+                                        return 0
+                                    }
                                     var idx = blaze.versionOptions.indexOf(blaze.selectedVersion)
                                     return idx >= 0 ? idx : 0
                                 }
                                 onActivated: function(index) {
-                                    if (index >= 0 && index < blaze.versionOptions.length)
-                                        blaze.changeSelectedVersion(blaze.versionOptions[index])
+                                    if (blaze.selectedModpackLocked) {
+                                        if (index >= 0 && index < blaze.modpackVersions.length) {
+                                            var chosen = blaze.modpackVersions[index]
+                                            if (chosen && chosen.versionId && chosen.versionId !== blaze.selectedModpackVersionId) {
+                                                blaze.reinstallOrSwitchModpack(chosen.versionId)
+                                            }
+                                        }
+                                    } else {
+                                        if (index >= 0 && index < blaze.versionOptions.length)
+                                            blaze.changeSelectedVersion(blaze.versionOptions[index])
+                                    }
                                 }
                             }
 
