@@ -144,15 +144,64 @@ int main(int argc, char* argv[]) {
             }
 
             const QString orig_sel = backend.selectedId();
-            add_step(120, [root_win, &backend]() {
+            QString modded_inst_id = orig_sel;
+            {
+                const QVariantList insts = backend.instances();
+                int best_mods = -1;
+                for (const QVariant& v : insts) {
+                    const QVariantMap m = v.toMap();
+                    const int mc = m.value(QStringLiteral("modsCount")).toInt();
+                    const QString ldr = m.value(QStringLiteral("loader")).toString();
+                    if (mc > best_mods && ldr.compare(QStringLiteral("Vanilla"), Qt::CaseInsensitive) != 0) {
+                        best_mods = mc;
+                        modded_inst_id = m.value(QStringLiteral("id")).toString();
+                    }
+                }
+            }
+            add_step(120, [root_win, &backend, modded_inst_id]() {
                 root_win->setProperty("activeTab", QStringLiteral("home"));
                 root_win->setProperty("viewingInstancePage", true);
                 if (auto* hv = root_win->findChild<QObject*>(QStringLiteral("homeView"))) {
-                    backend.selectInstance(QStringLiteral("new-adventure"));
+                    if (!modded_inst_id.isEmpty()) backend.selectInstance(modded_inst_id);
                     hv->setProperty("activeSubTab", QStringLiteral("mods"));
                 }
             });
-            add_shot(380, QStringLiteral("home_instance.png"));
+            add_shot(2400, QStringLiteral("home_instance.png"));
+
+            // Open single-version changelog modal for an installed mod (prefer Sodium if present)
+            add_step(120, [root_win, &backend]() {
+                const QVariantList mods = backend.instanceMods();
+                QVariantMap picked;
+                for (const QVariant& v : mods) {
+                    const QVariantMap m = v.toMap();
+                    if (m.value(QStringLiteral("versionId")).toString().isEmpty()) continue;
+                    if (picked.isEmpty() ||
+                        m.value(QStringLiteral("projectTitle")).toString().contains(QStringLiteral("Sodium"), Qt::CaseInsensitive)) {
+                        picked = m;
+                    }
+                }
+                if (!picked.isEmpty()) {
+                    if (auto* vcm = root_win->findChild<QObject*>(QStringLiteral("versionChangelogModal"))) {
+                        QMetaObject::invokeMethod(
+                            vcm, "openForVersion",
+                            Q_ARG(QVariant, picked.value(QStringLiteral("platform"), QStringLiteral("modrinth"))),
+                            Q_ARG(QVariant, picked.value(QStringLiteral("projectId"))),
+                            Q_ARG(QVariant, picked.value(QStringLiteral("versionId"))),
+                            Q_ARG(QVariant, picked.value(QStringLiteral("projectTitle"))),
+                            Q_ARG(QVariant, picked.value(QStringLiteral("installedVersion"))),
+                            Q_ARG(QVariant, picked.value(QStringLiteral("iconKey"))),
+                            Q_ARG(QVariant, picked.value(QStringLiteral("author"))),
+                            Q_ARG(QVariant, QStringLiteral("mod")));
+                    }
+                }
+            });
+            add_shot(1800, QStringLiteral("version_changelog_modal.png"));
+
+            add_step(120, [root_win]() {
+                if (auto* vcm = root_win->findChild<QObject*>(QStringLiteral("versionChangelogModal"))) {
+                    QMetaObject::invokeMethod(vcm, "close");
+                }
+            });
 
             add_step(120, [root_win]() {
                 if (auto* hv = root_win->findChild<QObject*>(QStringLiteral("homeView"))) {

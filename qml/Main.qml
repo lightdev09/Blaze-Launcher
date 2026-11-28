@@ -934,6 +934,9 @@ ApplicationWindow {
                             onRequestOpenProject: function(platform, projectId, title, iconKey, projectType) {
                                 win.openProjectDetail(platform, projectId, title, iconKey, projectType, true)
                             }
+                            onRequestOpenVersionChangelog: function(platform, projectId, versionId, projectTitle, versionNumber, iconKey, author, projectType) {
+                                versionChangelogModal.openForVersion(platform, projectId, versionId, projectTitle, versionNumber, iconKey, author, projectType)
+                            }
                         }
 
                         InstanceContentBrowserView {
@@ -1039,5 +1042,12 @@ ApplicationWindow {
     DependencyPromptModal {
         id: dependencyPromptModal
         objectName: "dependencyPromptModal"
+    }
+    VersionChangelogModal {
+        id: versionChangelogModal
+        objectName: "versionChangelogModal"
+        onRequestOpenFullProject: function(platform, projectId, title, iconKey, projectType) {
+            win.openProjectDetail(platform, projectId, title, iconKey, projectType, true)
+        }
     }
 }

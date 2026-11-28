@@ -97,6 +97,10 @@ class BlazeBackend : public QObject {
     Q_PROPERTY(bool projectDetailsBusy READ projectDetailsBusy NOTIFY projectDetailsChanged)
     Q_PROPERTY(QString projectDetailsError READ projectDetailsError NOTIFY projectDetailsChanged)
 
+    Q_PROPERTY(QVariantMap versionChangelog READ versionChangelog NOTIFY versionChangelogChanged)
+    Q_PROPERTY(bool versionChangelogBusy READ versionChangelogBusy NOTIFY versionChangelogChanged)
+    Q_PROPERTY(QString versionChangelogError READ versionChangelogError NOTIFY versionChangelogChanged)
+
     Q_PROPERTY(QVariantList instances READ instances NOTIFY stateChanged)
     Q_PROPERTY(QStringList instanceGroupNames READ instanceGroupNames NOTIFY stateChanged)
     Q_PROPERTY(QVariantList groupedInstances READ groupedInstances NOTIFY stateChanged)
@@ -191,6 +195,10 @@ public:
     QVariantMap projectDetails() const;
     bool projectDetailsBusy() const { return project_details_busy_; }
     QString projectDetailsError() const { return project_details_error_; }
+
+    QVariantMap versionChangelog() const { return version_changelog_; }
+    bool versionChangelogBusy() const { return version_changelog_busy_; }
+    QString versionChangelogError() const { return version_changelog_error_; }
 
     QVariantList instances() const;
     QStringList instanceGroupNames() const;
@@ -308,6 +316,14 @@ public:
                                          const QString& fallbackTitle = QString(),
                                          const QString& fallbackIconKey = QString(),
                                          const QString& fallbackType = QStringLiteral("mod"));
+    Q_INVOKABLE void fetchVersionChangelog(const QString& platform,
+                                           const QString& projectId,
+                                           const QString& versionId,
+                                           const QString& projectTitle = QString(),
+                                           const QString& versionNumber = QString(),
+                                           const QString& iconKey = QString(),
+                                           const QString& author = QString(),
+                                           const QString& projectType = QStringLiteral("mod"));
     Q_INVOKABLE void installSpecificProjectVersion(const QString& platform,
                                                    const QString& projectId,
                                                    const QString& projectType,
@@ -373,6 +389,7 @@ signals:
     void skinsChanged();
     void modsChanged();
     void projectDetailsChanged();
+    void versionChangelogChanged();
     void settingsChanged();
     void logsChanged();
     void serversChanged();
@@ -432,6 +449,7 @@ private:
     std::thread auth_thread_;
     std::thread mods_thread_;
     std::thread details_thread_;
+    std::thread version_changelog_thread_;
     std::thread content_sync_thread_;
     std::thread skins_thread_;
     std::thread server_thread_;
@@ -498,6 +516,24 @@ private:
     PendingInstallJob pending_install_job_;
     bool project_details_busy_ = false;
     QString project_details_error_;
+
+    struct PendingVersionChangelogReq {
+        QString platform;
+        QString project_id;
+        QString version_id;
+        QString project_title;
+        QString version_number;
+        QString icon_key;
+        QString author;
+        QString project_type;
+    };
+    QVariantMap version_changelog_;
+    uint64_t version_changelog_gen_ = 0;
+    bool version_changelog_in_flight_ = false;
+    bool has_pending_version_changelog_ = false;
+    PendingVersionChangelogReq pending_version_changelog_;
+    bool version_changelog_busy_ = false;
+    QString version_changelog_error_;
     QStringList logs_;
 };
 

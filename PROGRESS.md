@@ -147,6 +147,16 @@ Start-Process -FilePath ".\build\BlazeLauncher.exe" -ArgumentList @("--capture-u
 - **Performance & Harness Polish (`qml/components/ProjectDetailView.qml`, `src/main.cpp`):**
   - Added lazy-capped version rendering (`25` initial rows + `Show More Versions`) eliminating the 1s freeze when opening large `Versions` tabs, fixed lightbox `Keys` attachment onto `ColumnLayout`, and upgraded `--capture-ui` to sequential step execution.
 
+### [DONE] Phase P — Modrinth-Style Installed Mods Row Details & Clickable Version Changelog Modal
+- **Author Persistence & Batch Backfill (`src/mods/mod_platform.*`, `src/ui/blaze_backend.*`):**
+  - Added `author` persistence in `<instance_dir>/blaze-content.json` for installed mods, resource packs, and shaders.
+  - Extended `SyncAndCheckInstalledContent` to batch-resolve Modrinth primary authors via `GET /v2/teams?ids=[...]` (selecting `Owner` / `Project Lead` / lowest `ordering` member) and CurseForge authors via `POST /v1/mods`, automatically backfilling existing installations (`by tr7zw`, `by modmuss50`, `by IMS`, `by jellysquid3`, etc.).
+- **Single-Version Release Notes Fetcher (`src/mods/mod_platform.*`, `src/ui/blaze_backend.*`):**
+  - Added `ModPlatform::FetchVersionDetails(...)` fetching Modrinth `GET /v2/version/{id}` and CurseForge `GET /v1/mods/{id}/files/{fileId}` + `/changelog`, exposed asynchronously via `BlazeBackend::fetchVersionChangelog(...)` and `versionChangelog` / `versionChangelogBusy` / `versionChangelogError`.
+- **Modrinth-Style Installed Content Rows & Changelog Modal (`qml/components/HomeView.qml`, `qml/components/VersionChangelogModal.qml`, `qml/Main.qml`, `CMakeLists.txt`):**
+  - Updated installed content rows to a clean Modrinth layout: `[42x42 Icon]` | **`<name>`** / `by <author>` | clickable **`<version>`** / subtle filename | `[Update?]` `[Toggle]` `[Remove]`, preserving zero-flicker in-place `ListModel` updates and full row click to open the project page.
+  - Clicking any installed version number opens `VersionChangelogModal.qml`, displaying the exact version's release channel badge (`R` / `B` / `A`), title, author, metadata strip (`version | loader | MC version | date | size | downloads`), Markdown/HTML release notes, and an `Open Project Page` shortcut.
+
 ---
 
 ## Source Tree Map (For Future Agents)

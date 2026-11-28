@@ -14,6 +14,7 @@ Rectangle {
     signal requestBrowseHub(string projectType)
     signal requestInstanceSettings(string section)
     signal requestOpenProject(string platform, string projectId, string title, string iconKey, string projectType)
+    signal requestOpenVersionChangelog(string platform, string projectId, string versionId, string projectTitle, string versionNumber, string iconKey, string author, string projectType)
 
     // Default directly to Mods workspace (All Instances duplicate grid & Java tab removed)
     property string activeSubTab: "mods"
@@ -258,6 +259,7 @@ Rectangle {
                         fileName: String(it.fileName || ""),
                         displayName: String(it.displayName || ""),
                         projectTitle: String(it.projectTitle || ""),
+                        author: String(it.author || ""),
                         iconUrl: String(it.iconUrl || ""),
                         iconKey: String(it.iconKey || ""),
                         sizeLabel: String(it.sizeLabel || ""),
@@ -266,6 +268,7 @@ Rectangle {
                         platform: String(it.platform || ""),
                         projectId: String(it.projectId || ""),
                         slug: String(it.slug || ""),
+                        versionId: String(it.versionId || ""),
                         installedVersion: String(it.installedVersion || ""),
                         latestVersion: String(it.latestVersion || "")
                     })
@@ -289,6 +292,7 @@ Rectangle {
                     if (cur.fileName !== nxt.fileName) packListModel.setProperty(k, "fileName", nxt.fileName)
                     if (cur.enabled !== nxt.enabled) packListModel.setProperty(k, "enabled", nxt.enabled)
                     if (cur.projectTitle !== nxt.projectTitle) packListModel.setProperty(k, "projectTitle", nxt.projectTitle)
+                    if (cur.author !== nxt.author) packListModel.setProperty(k, "author", nxt.author)
                     if (cur.iconUrl !== nxt.iconUrl) packListModel.setProperty(k, "iconUrl", nxt.iconUrl)
                     if (cur.iconKey !== nxt.iconKey) packListModel.setProperty(k, "iconKey", nxt.iconKey)
                     if (cur.sizeLabel !== nxt.sizeLabel) packListModel.setProperty(k, "sizeLabel", nxt.sizeLabel)
@@ -296,6 +300,7 @@ Rectangle {
                     if (cur.platform !== nxt.platform) packListModel.setProperty(k, "platform", nxt.platform)
                     if (cur.projectId !== nxt.projectId) packListModel.setProperty(k, "projectId", nxt.projectId)
                     if (cur.slug !== nxt.slug) packListModel.setProperty(k, "slug", nxt.slug)
+                    if (cur.versionId !== nxt.versionId) packListModel.setProperty(k, "versionId", nxt.versionId)
                     if (cur.installedVersion !== nxt.installedVersion) packListModel.setProperty(k, "installedVersion", nxt.installedVersion)
                     if (cur.latestVersion !== nxt.latestVersion) packListModel.setProperty(k, "latestVersion", nxt.latestVersion)
                 }
@@ -487,40 +492,128 @@ Rectangle {
                                 }
                             }
 
-                            // Center: Mod Title & Metadata
+                            // Center-Left: Modrinth-style <Name> / by <Author>
                             ColumnLayout {
                                 Layout.fillWidth: true
+                                Layout.minimumWidth: 180
                                 Layout.alignment: Qt.AlignVCenter
                                 spacing: 3
-                                opacity: model.enabled ? 1.0 : 0.58
+                                opacity: model.enabled ? 1.0 : 0.55
                                 Behavior on opacity { NumberAnimation { duration: 160 } }
 
                                 Text {
                                     text: model.projectTitle.length > 0 ? model.projectTitle : model.displayName
-                                    color: "#F4F5F8"
+                                    color: pRowHover.hovered ? "#FFFFFF" : "#F4F5F8"
+                                    Behavior on color { ColorAnimation { duration: 100 } }
                                     font.family: blaze.pixelFontFamily
                                     font.pixelSize: 12
                                     font.hintingPreference: Font.PreferFullHinting
                                     elide: Text.ElideRight
                                     Layout.fillWidth: true
                                 }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 8
+
+                                    Text {
+                                        text: model.author.length > 0
+                                              ? ("by " + model.author)
+                                              : (model.projectId.length > 0 ? model.sizeLabel : ("Local file  |  " + model.sizeLabel))
+                                        color: "#8E97AD"
+                                        font.family: blaze.monoFontFamily
+                                        font.pixelSize: 11
+                                        elide: Text.ElideRight
+                                        Layout.maximumWidth: 260
+                                    }
+
+                                    Rectangle {
+                                        visible: !model.enabled
+                                        color: "#222634"
+                                        border.color: "#384056"
+                                        border.width: 1
+                                        implicitWidth: disLbl.implicitWidth + 10
+                                        implicitHeight: 16
+                                        Text {
+                                            id: disLbl
+                                            anchors.centerIn: parent
+                                            text: "DISABLED"
+                                            color: "#98A0B5"
+                                            font.family: blaze.monoFontFamily
+                                            font.pixelSize: 9
+                                            font.weight: Font.Bold
+                                        }
+                                    }
+
+                                    Item { Layout.fillWidth: true }
+                                }
+                            }
+
+                            // Center-Right: Modrinth-style Clickable <Version> + Subtle Filename
+                            ColumnLayout {
+                                Layout.preferredWidth: 260
+                                Layout.minimumWidth: 160
+                                Layout.maximumWidth: 280
+                                Layout.alignment: Qt.AlignVCenter
+                                spacing: 2
+                                opacity: model.enabled ? 1.0 : 0.55
+                                Behavior on opacity { NumberAnimation { duration: 160 } }
+
+                                Item {
+                                    Layout.fillWidth: true
+                                    implicitHeight: 20
+
+                                    Text {
+                                        id: verLinkTxt
+                                        anchors.left: parent.left
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: Math.min(parent.width, implicitWidth)
+                                        text: model.installedVersion.length > 0
+                                              ? model.installedVersion
+                                              : model.sizeLabel
+                                        color: (model.versionId.length > 0 && verLinkMouse.containsMouse)
+                                               ? "#FFB36B"
+                                               : (model.hasUpdate ? "#FFBE5C" : "#DCE2F0")
+                                        Behavior on color { ColorAnimation { duration: 100 } }
+                                        font.family: blaze.monoFontFamily
+                                        font.pixelSize: 11
+                                        font.weight: Font.Medium
+                                        font.underline: model.versionId.length > 0 && verLinkMouse.containsMouse
+                                        elide: Text.ElideRight
+                                    }
+
+                                    MouseArea {
+                                        id: verLinkMouse
+                                        anchors.fill: verLinkTxt
+                                        hoverEnabled: true
+                                        enabled: model.versionId.length > 0
+                                        cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                        onClicked: function(mouse) {
+                                            mouse.accepted = true
+                                            homeRoot.requestOpenVersionChangelog(
+                                                model.platform.length > 0 ? model.platform : "modrinth",
+                                                model.projectId,
+                                                model.versionId,
+                                                model.projectTitle.length > 0 ? model.projectTitle : model.displayName,
+                                                model.installedVersion,
+                                                model.iconKey || "",
+                                                model.author || "",
+                                                ipm.hubType
+                                            )
+                                        }
+                                    }
+
+                                    ToolTip.visible: model.versionId.length > 0 && verLinkMouse.containsMouse
+                                    ToolTip.delay: 220
+                                    ToolTip.text: "View changes for " + (model.installedVersion || "this version")
+                                }
+
                                 Text {
-                                    text: (model.enabled ? "ENABLED" : "DISABLED") +
-                                          (model.installedVersion.length > 0
-                                           ? ("  |  " + (/^[0-9]/.test(model.installedVersion) ? ("v" + model.installedVersion) : model.installedVersion))
-                                           : "") +
-                                          "  |  " + model.sizeLabel +
-                                          (model.projectTitle.length > 0 ? ("  |  " + model.displayName) : "") +
-                                          (model.hasUpdate && model.latestVersion.length > 0
-                                           ? ("  |  Update: " + model.latestVersion)
-                                           : "")
-                                    color: model.hasUpdate
-                                           ? "#FFBE5C"
-                                           : (model.enabled ? "#68E394" : "#8A91A4")
-                                    Behavior on color { ColorAnimation { duration: 150 } }
+                                    text: model.displayName
+                                    color: "#677086"
                                     font.family: blaze.monoFontFamily
-                                    font.pixelSize: 11
-                                    elide: Text.ElideRight
+                                    font.pixelSize: 10
+                                    elide: Text.ElideMiddle
                                     Layout.fillWidth: true
                                 }
                             }

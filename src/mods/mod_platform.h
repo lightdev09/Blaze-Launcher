@@ -46,6 +46,7 @@ struct InstalledContentMeta {
     std::string project_id;      // Modrinth project_id or CurseForge numeric modId
     std::string slug;
     std::string title;
+    std::string author;
     std::string icon_url;
     std::string version_id;      // Installed Modrinth version_id or CurseForge file_id
     std::string version_number;
@@ -77,6 +78,7 @@ struct ProjectDependencyInfo {
     std::string project_id;
     std::string slug;
     std::string title;
+    std::string author;
     std::string icon_url;
     std::string project_type;
     std::string dependency_type; // "required", "optional", "incompatible", "embedded"
@@ -177,6 +179,14 @@ public:
                                     const std::string& project_id,
                                     const std::string& cf_api_key,
                                     ProjectFullDetails& out_details,
+                                    std::string& out_error);
+
+    static bool FetchVersionDetails(const std::string& platform,
+                                    const std::string& project_id,
+                                    const std::string& version_id,
+                                    const std::string& cf_api_key,
+                                    ProjectVersionInfo& out_version,
+                                    bool& out_is_html,
                                     std::string& out_error);
 
     static bool FetchModpackVersions(const std::string& platform,

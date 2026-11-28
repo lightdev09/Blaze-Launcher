@@ -53,6 +53,7 @@ BlazeBackend::~BlazeBackend() {
     if (auth_thread_.joinable()) auth_thread_.join();
     if (mods_thread_.joinable()) mods_thread_.join();
     if (details_thread_.joinable()) details_thread_.join();
+    if (version_changelog_thread_.joinable()) version_changelog_thread_.join();
     if (content_sync_thread_.joinable()) content_sync_thread_.join();
     if (skins_thread_.joinable()) skins_thread_.join();
     if (server_thread_.joinable()) server_thread_.join();
@@ -383,7 +384,7 @@ QVariantList BuildContentVariantList(const std::filesystem::path& game_dir,
         m["sizeLabel"] = sz;
 
         bool has_upd = false;
-        QString plat_q, pid_q, slug_q, title_q, icon_url_q, icon_key_q, cur_ver_q, lat_ver_q;
+        QString plat_q, pid_q, slug_q, title_q, author_q, icon_url_q, icon_key_q, vid_q, cur_ver_q, lat_ver_q;
         const std::string low_disp = ToLowerAscii(it.display_name);
         for (const auto& tm : tracked) {
             if (tm.category == category && ToLowerAscii(tm.file_name) == low_disp) {
@@ -392,12 +393,14 @@ QVariantList BuildContentVariantList(const std::filesystem::path& game_dir,
                 pid_q = QString::fromStdString(tm.project_id);
                 slug_q = QString::fromStdString(tm.slug);
                 title_q = QString::fromStdString(tm.title);
+                author_q = QString::fromStdString(tm.author);
                 icon_url_q = QString::fromStdString(tm.icon_url);
                 if (!tm.icon_url.empty()) {
                     icon_key_q = QString::fromUtf8(
                         QByteArray::fromStdString(tm.icon_url).toBase64(
                             QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals));
                 }
+                vid_q = QString::fromStdString(tm.version_id);
                 cur_ver_q = QString::fromStdString(tm.version_number);
                 lat_ver_q = QString::fromStdString(tm.latest_version_number);
                 break;
@@ -408,8 +411,10 @@ QVariantList BuildContentVariantList(const std::filesystem::path& game_dir,
         m["projectId"] = pid_q;
         m["slug"] = slug_q;
         m["projectTitle"] = title_q;
+        m["author"] = author_q;
         m["iconUrl"] = icon_url_q;
         m["iconKey"] = icon_key_q;
+        m["versionId"] = vid_q;
         m["installedVersion"] = cur_ver_q;
         m["latestVersion"] = lat_ver_q;
         out.append(m);
@@ -2905,6 +2910,10 @@ void BlazeBackend::ExecuteInstallJob(const PendingInstallJob& job, bool include_
                 AppendLog("[MODS] " + summary_msg);
                 emit contentChanged();
                 emit stateChanged();
+                // Backfill author / update metadata smoothly for newly installed items
+                if (const auto* cur = instances_.SelectedInstance(); cur && cur->id == job.instance_id) {
+                    SyncInstalledContentAsync();
+                }
             } else {
                 mods_status_.clear();
                 error_banner_ = QString::fromStdString(err);
@@ -3250,6 +3259,117 @@ void BlazeBackend::fetchProjectDetails(const QString& platform,
                 project_details_error_ = QString::fromStdString(err);
             }
             emit projectDetailsChanged();
+        }, Qt::QueuedConnection);
+    });
+}
+
+void BlazeBackend::fetchVersionChangelog(const QString& platform,
+                                         const QString& projectId,
+                                         const QString& versionId,
+                                         const QString& projectTitle,
+                                         const QString& versionNumber,
+                                         const QString& iconKey,
+                                         const QString& author,
+                                         const QString& projectType) {
+    if (versionId.trimmed().isEmpty()) return;
+
+    ++version_changelog_gen_;
+    const uint64_t gen = version_changelog_gen_;
+
+    QVariantMap stub;
+    stub["loaded"] = false;
+    stub["platform"] = platform.isEmpty() ? QStringLiteral("modrinth") : platform.toLower();
+    stub["projectId"] = projectId.trimmed();
+    stub["projectType"] = projectType.isEmpty() ? QStringLiteral("mod") : projectType.toLower();
+    stub["versionId"] = versionId.trimmed();
+    stub["projectTitle"] = projectTitle.isEmpty() ? projectId.trimmed() : projectTitle;
+    stub["author"] = author;
+    stub["iconKey"] = iconKey;
+    stub["name"] = versionNumber;
+    stub["versionNumber"] = versionNumber;
+    stub["versionType"] = QStringLiteral("release");
+    stub["changelog"] = QString();
+    stub["isHtml"] = false;
+    stub["datePublished"] = QString();
+    stub["downloadsLabel"] = QStringLiteral("-");
+    stub["fileSizeLabel"] = QStringLiteral("-");
+    stub["fileName"] = QString();
+    stub["loadersLabel"] = QString();
+    stub["gameVersionsLabel"] = QString();
+
+    version_changelog_ = std::move(stub);
+    version_changelog_busy_ = true;
+    version_changelog_error_.clear();
+    emit versionChangelogChanged();
+
+    if (version_changelog_in_flight_) {
+        has_pending_version_changelog_ = true;
+        pending_version_changelog_ = {platform, projectId, versionId, projectTitle, versionNumber, iconKey, author, projectType};
+        return;
+    }
+
+    if (version_changelog_thread_.joinable()) version_changelog_thread_.join();
+    version_changelog_in_flight_ = true;
+
+    const std::string plat = platform.isEmpty() ? "modrinth" : platform.toLower().toStdString();
+    const std::string pid = projectId.trimmed().toStdString();
+    const std::string vid = versionId.trimmed().toStdString();
+    const std::string cf_key = instances_.Config().cf_api_key;
+    const QVariantMap base_stub = version_changelog_;
+
+    version_changelog_thread_ = std::thread([this, gen, plat, pid, vid, cf_key, base_stub]() {
+        mods::ProjectVersionInfo vi;
+        bool is_html = false;
+        std::string err;
+        bool ok = mods::ModPlatform::FetchVersionDetails(plat, pid, vid, cf_key, vi, is_html, err);
+
+        QVariantMap parsed = base_stub;
+        if (ok) {
+            parsed["loaded"] = true;
+            parsed["name"] = QString::fromStdString(vi.name.empty() ? vi.version_number : vi.name);
+            if (!vi.version_number.empty()) parsed["versionNumber"] = QString::fromStdString(vi.version_number);
+            parsed["versionType"] = QString::fromStdString(ToLowerAscii(vi.version_type));
+            parsed["changelog"] = CleanDescriptionForQt(vi.changelog, is_html);
+            parsed["isHtml"] = is_html;
+            parsed["datePublished"] = QString::fromStdString(vi.date_published);
+            parsed["downloadsLabel"] = FormatCompactNumber(vi.downloads);
+            parsed["fileSizeLabel"] = FormatBytesCompact(vi.file_size);
+            parsed["fileName"] = QString::fromStdString(vi.file_name);
+
+            QStringList vldrs;
+            for (const auto& l : vi.loaders) vldrs.append(PrettyLoaderLabel(l));
+            parsed["loadersLabel"] = vldrs.join(QStringLiteral(", "));
+
+            QStringList vgvs;
+            for (const auto& g : vi.game_versions) vgvs.append(QString::fromStdString(g));
+            if (vgvs.size() <= 4) {
+                parsed["gameVersionsLabel"] = vgvs.join(QStringLiteral(", "));
+            } else {
+                parsed["gameVersionsLabel"] = vgvs.first() + QStringLiteral(" .. ") + vgvs.last() +
+                                              QString(" (+%1)").arg(vgvs.size() - 2);
+            }
+        }
+
+        QMetaObject::invokeMethod(this, [this, gen, ok, parsed = std::move(parsed), err]() mutable {
+            version_changelog_in_flight_ = false;
+            if (has_pending_version_changelog_) {
+                auto next = pending_version_changelog_;
+                has_pending_version_changelog_ = false;
+                fetchVersionChangelog(next.platform, next.project_id, next.version_id,
+                                      next.project_title, next.version_number,
+                                      next.icon_key, next.author, next.project_type);
+                return;
+            }
+            if (gen != version_changelog_gen_) return;
+
+            version_changelog_busy_ = false;
+            if (ok) {
+                version_changelog_ = std::move(parsed);
+                version_changelog_error_.clear();
+            } else {
+                version_changelog_error_ = QString::fromStdString(err);
+            }
+            emit versionChangelogChanged();
         }, Qt::QueuedConnection);
     });
 }
