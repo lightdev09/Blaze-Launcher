@@ -1,6 +1,7 @@
 build/
 out/
 .cache/
+.agent/
 blaze_data/
 *.user
 *.suo
