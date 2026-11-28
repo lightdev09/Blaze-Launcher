@@ -53,6 +53,7 @@ class BlazeBackend : public QObject {
     Q_PROPERTY(QString accountName READ accountName NOTIFY stateChanged)
     Q_PROPERTY(QString accountType READ accountType NOTIFY stateChanged)
     Q_PROPERTY(bool hasAccount READ hasAccount NOTIFY stateChanged)
+    Q_PROPERTY(bool devOfflineEnabled READ devOfflineEnabled CONSTANT)
     Q_PROPERTY(QString activeSkinPath READ activeSkinPath NOTIFY stateChanged)
     Q_PROPERTY(QString activeCapePath READ activeCapePath NOTIFY stateChanged)
     Q_PROPERTY(QString activeCapeId READ activeCapeId NOTIFY stateChanged)
@@ -152,6 +153,7 @@ public:
     QString accountName() const;
     QString accountType() const;
     bool hasAccount() const;
+    bool devOfflineEnabled() const;
     QString activeSkinPath() const { return active_skin_path_; }
     QString activeCapePath() const { return active_cape_path_; }
     QString activeCapeId() const;

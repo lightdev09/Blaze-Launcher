@@ -2009,6 +2009,14 @@ void BlazeBackend::StartLaunchWorkflow(const std::string& instance_id,
             emit requestAuthModal();
             return;
         }
+#if !defined(BLAZE_DEV_OFFLINE) || !BLAZE_DEV_OFFLINE
+        if (!acc_ptr->is_microsoft) {
+            error_banner_ = QStringLiteral("Sign in with a Microsoft account owning Minecraft: Java Edition to play.");
+            emit stateChanged();
+            emit requestAuthModal();
+            return;
+        }
+#endif
         acc_copy = *acc_ptr;
     }
 
@@ -2405,7 +2413,16 @@ void BlazeBackend::cancelMicrosoftLogin() {
     cancel_auth_.store(true);
 }
 
+bool BlazeBackend::devOfflineEnabled() const {
+#if defined(BLAZE_DEV_OFFLINE) && BLAZE_DEV_OFFLINE
+    return true;
+#else
+    return false;
+#endif
+}
+
 void BlazeBackend::addOfflineAccount(const QString& username) {
+#if defined(BLAZE_DEV_OFFLINE) && BLAZE_DEV_OFFLINE
     auto acc = auth::MicrosoftAuth::CreateDevOfflineAccount(username.trimmed().toStdString());
     accounts_.UpsertAccount(acc, true);
     auth_error_.clear();
@@ -2414,6 +2431,11 @@ void BlazeBackend::addOfflineAccount(const QString& username) {
     emit authChanged();
     emit stateChanged();
     emit authSucceeded();
+#else
+    (void)username;
+    auth_error_ = QStringLiteral("Offline profiles are disabled in release builds. Sign in with a Microsoft account.");
+    emit authChanged();
+#endif
 }
 
 void BlazeBackend::selectAccount(const QString& id) {

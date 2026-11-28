@@ -107,7 +107,7 @@ bool MicrosoftAuth::LoginWithBrowserPkce(const std::string& client_id,
                                          Account& out_account,
                                          std::string& out_error) {
     if (client_id.empty()) {
-        out_error = "No Microsoft Azure Client ID configured. Enter your Azure Client ID in Settings (with http://localhost redirect URI enabled) or add an Offline Profile.";
+        out_error = "No Microsoft Azure Client ID configured. Enter your Azure Client ID in Settings (with http://localhost redirect URI enabled).";
         return false;
     }
 
@@ -284,7 +284,7 @@ bool MicrosoftAuth::RequestDeviceCode(const std::string& client_id,
                                       DeviceCodeSession& out_session,
                                       std::string& out_error) {
     if (client_id.empty()) {
-        out_error = "No Microsoft Azure Client ID configured. Set your Azure Client ID in Settings or add an Offline Profile.";
+        out_error = "No Microsoft Azure Client ID configured. Set your Azure Client ID in Settings.";
         return false;
     }
 

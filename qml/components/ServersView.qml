@@ -644,7 +644,7 @@ RowLayout {
                             }
                         }
 
-                        OreCheck { id: srvOnlineCheck; text: "online-mode=true (Uncheck so Offline Profiles can join locally)" }
+                        OreCheck { id: srvOnlineCheck; text: "online-mode=true (Verify player accounts with Mojang)" }
                         OreCheck { id: srvEulaCheck; text: "Accept Minecraft EULA (eula=true)" }
 
                         RowLayout {

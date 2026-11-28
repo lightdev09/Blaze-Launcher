@@ -12,6 +12,8 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+option(BLAZE_ENABLE_DEV_OFFLINE "Enable local offline test accounts (development builds only)" OFF)
+
 # Help CMake find local Qt 6.8 installation automatically if CMAKE_PREFIX_PATH wasn't passed
 if(WIN32 AND EXISTS "C:/Qt/6.8.3/mingw_64")
     list(PREPEND CMAKE_PREFIX_PATH "C:/Qt/6.8.3/mingw_64")
@@ -149,6 +151,7 @@ target_compile_definitions(BlazeLauncher PRIVATE
     NOMINMAX
     WIN32_LEAN_AND_MEAN
     BLAZE_VERSION_STRING="${PROJECT_VERSION}"
+    $<$<BOOL:${BLAZE_ENABLE_DEV_OFFLINE}>:BLAZE_DEV_OFFLINE=1>
 )
 
 if(MINGW OR CMAKE_CXX_COMPILER_ID STREQUAL "GNU")

@@ -164,13 +164,14 @@ Popup {
             }
         }
 
-        // Offline Profile
+        // Dev-only Offline Profile (compiled in only when -DBLAZE_ENABLE_DEV_OFFLINE=ON)
         Rectangle {
+            visible: blaze.devOfflineEnabled
             Layout.fillWidth: true; implicitHeight: offCol.implicitHeight + 28; color: "#050608"
             Rectangle { anchors.fill: parent; anchors.margins: 2; color: "#12151E"; border.color: "#272C3D"; border.width: 1 }
             ColumnLayout {
                 id: offCol; anchors.fill: parent; anchors.margins: 14; spacing: 8
-                Text { text: "OFFLINE PROFILE (LOCAL / SINGLEPLAYER)"; color: "#9AA2B5"; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
+                Text { text: "DEV OFFLINE PROFILE (TESTING ONLY)"; color: "#9AA2B5"; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
                 RowLayout {
                     Layout.fillWidth: true; spacing: 8
                     TextField {
