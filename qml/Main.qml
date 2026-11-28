@@ -319,61 +319,17 @@ ApplicationWindow {
                 anchors.rightMargin: 10
                 spacing: 12
 
-                // Beveled Blaze Voxel Emblem + Pixel Wordmark
+                // Blaze Launcher Brand Icon + Pixel Wordmark
                 RowLayout {
                     spacing: 10
 
-                    Rectangle {
+                    Image {
                         Layout.preferredWidth: 34
                         Layout.preferredHeight: 34
-                        color: "#050608"
-
-                        Rectangle {
-                            id: logoFace
-                            anchors.left: parent.left
-                            anchors.right: parent.right
-                            anchors.top: parent.top
-                            anchors.bottom: parent.bottom
-                            anchors.leftMargin: 2
-                            anchors.rightMargin: 2
-                            anchors.topMargin: 2
-                            anchors.bottomMargin: 5
-                            color: "#DF6214"
-
-                            Rectangle {
-                                anchors.left: parent.left
-                                anchors.right: parent.right
-                                anchors.top: parent.top
-                                height: 2
-                                color: "#FFA860"
-                            }
-
-                            Canvas {
-                                anchors.centerIn: parent
-                                width: 16
-                                height: 16
-                                onPaint: {
-                                    var ctx = getContext("2d")
-                                    ctx.clearRect(0, 0, width, height)
-                                    ctx.fillStyle = "#FFF7EB"
-                                    ctx.fillRect(6, 1, 4, 3)
-                                    ctx.fillRect(4, 4, 8, 4)
-                                    ctx.fillRect(2, 6, 12, 6)
-                                    ctx.fillRect(4, 12, 8, 3)
-                                    ctx.fillStyle = "#DF6214"
-                                    ctx.fillRect(6, 8, 4, 4)
-                                }
-                            }
-                        }
-
-                        Rectangle {
-                            anchors.left: parent.left
-                            anchors.right: parent.right
-                            anchors.bottom: parent.bottom
-                            anchors.margins: 2
-                            height: 3
-                            color: "#7D3005"
-                        }
+                        source: "qrc:/qt/qml/BlazeLauncher/assets/icons/blaze_launcher.png"
+                        fillMode: Image.PreserveAspectFit
+                        smooth: true
+                        mipmap: true
                     }
 
                     Text {

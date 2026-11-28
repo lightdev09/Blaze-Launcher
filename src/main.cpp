@@ -6,6 +6,7 @@
 #include <QDir>
 #include <QFontDatabase>
 #include <QGuiApplication>
+#include <QIcon>
 #include <QImage>
 #include <QMetaObject>
 #include <QQmlApplicationEngine>
@@ -37,6 +38,7 @@ int main(int argc, char* argv[]) {
     QGuiApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("Blaze Launcher"));
     app.setOrganizationName(QStringLiteral("BlazeLauncher"));
+    app.setWindowIcon(QIcon(QStringLiteral(":/qt/qml/BlazeLauncher/assets/icons/blaze_launcher.ico")));
 
     qmlRegisterType<blaze::ui::HeroViewportItem>("BlazeLauncher", 1, 0, "HeroViewport");
 

@@ -123,6 +123,8 @@ qt_add_qml_module(BlazeLauncher
         assets/fonts/MinecraftOfficial.ttf
         assets/fonts/JetBrainsMono-Medium.ttf
         assets/fonts/JetBrainsMono-Bold.ttf
+        assets/icons/blaze_launcher.png
+        assets/icons/blaze_launcher.ico
         assets/icons/default_mc_icon.png
         assets/icons/default_mc_icon.ico
         assets/skins/steve.png
@@ -138,6 +140,7 @@ qt_add_qml_module(BlazeLauncher
 
 target_include_directories(BlazeLauncher PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons"
 )
 
 target_compile_definitions(BlazeLauncher PRIVATE
@@ -171,6 +174,9 @@ target_link_libraries(BlazeLauncher PRIVATE
 )
 
 if(WIN32)
+    target_sources(BlazeLauncher PRIVATE
+        assets/icons/blaze_launcher.rc
+    )
     target_link_libraries(BlazeLauncher PRIVATE
         winhttp
         crypt32

@@ -7,3 +7,8 @@ blaze_data/
 .vscode/
 .idea/
 CMakeUserPresets.json
+.DS_Store
+Thumbs.db
+*.lnk
+*.log
+*.tmp
