@@ -375,7 +375,13 @@ int main(int argc, char* argv[]) {
                 if (auto* dock = root_win->findChild<QObject*>(QStringLiteral("downloadProgressDock"))) {
                     dock->setProperty("previewActive", false);
                 }
+                root_win->setProperty("activeTab", QStringLiteral("home"));
+                root_win->setProperty("viewingInstancePage", false);
+                if (auto* am = root_win->findChild<QObject*>(QStringLiteral("authModal"))) {
+                    QMetaObject::invokeMethod(am, "open");
+                }
             });
+            add_shot(380, QStringLiteral("auth_modal.png"));
 
             add_step(200, [&app]() { app.quit(); });
 

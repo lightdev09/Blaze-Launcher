@@ -120,55 +120,56 @@ Popup {
             }
         }
 
-        // Microsoft Login
+        // Single "Add Account" action -> launches Microsoft OAuth2 browser sign-in
+        TactileButton {
+            visible: !blaze.authInProgress
+            Layout.fillWidth: true
+            text: "Add Account"
+            iconKind: "plus"
+            variant: "emerald"
+            fontSize: 12
+            implicitHeight: 42
+            onClicked: blaze.startMicrosoftBrowserLogin()
+        }
+
+        // Active Microsoft Sign-In Waiting Panel (with rotating Blaze spinner)
         Rectangle {
-            Layout.fillWidth: true; implicitHeight: msCol.implicitHeight + 28; color: "#050608"
-            Rectangle { anchors.fill: parent; anchors.margins: 2; color: "#12151E"; border.color: "#272C3D"; border.width: 1 }
+            visible: blaze.authInProgress
+            Layout.fillWidth: true
+            implicitHeight: msWaitCol.implicitHeight + 28
+            color: "#050608"
+            Rectangle { anchors.fill: parent; anchors.margins: 2; color: "#12151E"; border.color: blaze.accentBright; border.width: 1 }
+
             ColumnLayout {
-                id: msCol; anchors.fill: parent; anchors.margins: 14; spacing: 10
-                Text { text: "MICROSOFT ACCOUNT (ONLINE)"; color: "#9AA2B5"; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
+                id: msWaitCol
+                anchors.fill: parent
+                anchors.margins: 14
+                spacing: 10
 
                 RowLayout {
-                    visible: !blaze.authInProgress
-                    Layout.fillWidth: true; spacing: 8
-                    TactileButton {
-                        Layout.fillWidth: true; text: "Browser Sign-In"; variant: "emerald"; fontSize: 11; implicitHeight: 40
-                        onClicked: blaze.startMicrosoftBrowserLogin()
+                    Layout.fillWidth: true
+                    spacing: 10
+                    BlazeSpinner {
+                        size: 30
+                        running: blaze.authInProgress
+                        Layout.alignment: Qt.AlignVCenter
                     }
-                    TactileButton {
-                        Layout.fillWidth: true; text: "Device Code"; variant: "primary"; fontSize: 11; implicitHeight: 40
-                        onClicked: blaze.startMicrosoftLogin()
+                    Text {
+                        text: blaze.authStatus
+                        color: "#D6DCE8"
+                        font.family: "Segoe UI"
+                        font.pixelSize: 12
+                        wrapMode: Text.WordWrap
+                        Layout.fillWidth: true
                     }
                 }
 
-                ColumnLayout {
-                    visible: blaze.authInProgress
-                    Layout.fillWidth: true; spacing: 8
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: 10
-                        BlazeSpinner {
-                            size: 30
-                            running: blaze.authInProgress
-                            Layout.alignment: Qt.AlignVCenter
-                        }
-                        Text { text: blaze.authStatus; color: "#D6DCE8"; font.family: "Segoe UI"; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true }
-                    }
-                    Rectangle {
-                        visible: blaze.authUserCode.length > 0
-                        Layout.fillWidth: true; implicitHeight: 74; color: "#050608"
-                        Rectangle { anchors.fill: parent; anchors.margins: 2; color: "#0C0E14"; border.color: blaze.accentBright; border.width: 1 }
-                        ColumnLayout {
-                            anchors.centerIn: parent; spacing: 4
-                            Text { Layout.alignment: Qt.AlignHCenter; text: "Enter code at " + blaze.authUrl; color: "#9AA1B4"; font.family: blaze.monoFontFamily; font.pixelSize: 11 }
-                            RowLayout {
-                                Layout.alignment: Qt.AlignHCenter; spacing: 12
-                                Text { text: blaze.authUserCode; color: blaze.accentSoft; font.family: blaze.monoFontFamily; font.pixelSize: 22; font.weight: Font.Bold; font.letterSpacing: 3 }
-                                TactileButton { text: "Copy"; variant: "ghost"; fontSize: 10; implicitHeight: 30; onClicked: blaze.copyToClipboard(blaze.authUserCode) }
-                            }
-                        }
-                    }
-                    TactileButton { text: "Cancel"; variant: "danger"; fontSize: 10; implicitHeight: 34; onClicked: blaze.cancelMicrosoftLogin() }
+                TactileButton {
+                    text: "Cancel"
+                    variant: "danger"
+                    fontSize: 10
+                    implicitHeight: 34
+                    onClicked: blaze.cancelMicrosoftLogin()
                 }
             }
         }

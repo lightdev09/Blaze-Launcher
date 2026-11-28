@@ -1196,7 +1196,10 @@ ApplicationWindow {
         onPressed: win.startSystemResize(Qt.RightEdge | Qt.BottomEdge)
     }
 
-    AuthModal { id: authModal }
+    AuthModal {
+        id: authModal
+        objectName: "authModal"
+    }
     NewInstanceModal {
         id: newInstanceModal
         objectName: "newInstanceModal"
