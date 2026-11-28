@@ -80,14 +80,26 @@ class BlazeBackend : public QObject {
 
     Q_PROPERTY(QString msClientId READ msClientId NOTIFY settingsChanged)
     Q_PROPERTY(QString cfApiKey READ cfApiKey NOTIFY settingsChanged)
+    Q_PROPERTY(bool hasBuiltinMsClientId READ hasBuiltinMsClientId CONSTANT)
+    Q_PROPERTY(bool hasBuiltinCfApiKey READ hasBuiltinCfApiKey CONSTANT)
     Q_PROPERTY(int defaultRamMb READ defaultRamMb NOTIFY settingsChanged)
     Q_PROPERTY(QString customJavaPath READ customJavaPath NOTIFY settingsChanged)
     Q_PROPERTY(bool showSnapshots READ showSnapshots NOTIFY settingsChanged)
     Q_PROPERTY(QString dependencyInstallPolicy READ dependencyInstallPolicy NOTIFY settingsChanged)
+    Q_PROPERTY(QString accentColor READ accentColor NOTIFY settingsChanged)
+    Q_PROPERTY(QString accentHover READ accentHover NOTIFY settingsChanged)
+    Q_PROPERTY(QString accentBright READ accentBright NOTIFY settingsChanged)
+    Q_PROPERTY(QString accentSoft READ accentSoft NOTIFY settingsChanged)
+    Q_PROPERTY(QString accentLip READ accentLip NOTIFY settingsChanged)
+    Q_PROPERTY(QString accentTint READ accentTint NOTIFY settingsChanged)
+    Q_PROPERTY(QString accentBorderMuted READ accentBorderMuted NOTIFY settingsChanged)
     Q_PROPERTY(QString settingsNotice READ settingsNotice NOTIFY settingsChanged)
 
     Q_PROPERTY(QVariantList modSearchResults READ modSearchResults NOTIFY modsChanged)
     Q_PROPERTY(bool modsBusy READ modsBusy NOTIFY modsChanged)
+    Q_PROPERTY(bool downloadActive READ downloadActive NOTIFY modsChanged)
+    Q_PROPERTY(int modsProgress READ modsProgress NOTIFY modsChanged)
+    Q_PROPERTY(QString modsActivityTitle READ modsActivityTitle NOTIFY modsChanged)
     Q_PROPERTY(QString busyProjectId READ busyProjectId NOTIFY modsChanged)
     Q_PROPERTY(QString busyVersionId READ busyVersionId NOTIFY modsChanged)
     Q_PROPERTY(bool contentSyncing READ contentSyncing NOTIFY contentChanged)
@@ -180,14 +192,26 @@ public:
 
     QString msClientId() const { return QString::fromStdString(instances_.Config().ms_client_id); }
     QString cfApiKey() const { return QString::fromStdString(instances_.Config().cf_api_key); }
+    bool hasBuiltinMsClientId() const { return blaze::build_config::kDefaultMsClientId[0] != '\0'; }
+    bool hasBuiltinCfApiKey() const { return blaze::build_config::kDefaultCfApiKey[0] != '\0'; }
     int defaultRamMb() const { return instances_.Config().default_ram_mb; }
     QString customJavaPath() const { return QString::fromStdString(instances_.Config().custom_java_path); }
     bool showSnapshots() const { return instances_.Config().show_snapshots; }
     QString dependencyInstallPolicy() const { return QString::fromStdString(instances_.Config().dependency_install_policy); }
+    QString accentColor() const;
+    QString accentHover() const;
+    QString accentBright() const;
+    QString accentSoft() const;
+    QString accentLip() const;
+    QString accentTint() const;
+    QString accentBorderMuted() const;
     QString settingsNotice() const { return settings_notice_; }
 
     QVariantList modSearchResults() const;
     bool modsBusy() const { return mods_busy_; }
+    bool downloadActive() const { return download_active_; }
+    int modsProgress() const { return mods_progress_; }
+    QString modsActivityTitle() const { return mods_activity_title_; }
     QString busyProjectId() const { return busy_project_id_; }
     QString busyVersionId() const { return busy_version_id_; }
     bool contentSyncing() const { return content_sync_in_flight_; }
@@ -298,6 +322,7 @@ public:
     Q_INVOKABLE void confirmPendingInstall(bool installDependencies, bool rememberChoice);
     Q_INVOKABLE void cancelPendingInstall();
     Q_INVOKABLE void setDependencyInstallPolicy(const QString& policy);
+    Q_INVOKABLE void setAccentColor(const QString& hexColor);
     Q_INVOKABLE void installProjectToSelected(const QString& platform,
                                               const QString& projectId,
                                               const QString& projectType,
@@ -311,7 +336,10 @@ public:
                                             const QString& iconUrl = QString());
     Q_INVOKABLE void installModpackFromHub(const QString& platform,
                                            const QString& projectId,
-                                           const QString& mcVersionFilter);
+                                           const QString& mcVersionFilter,
+                                           const QString& iconUrl = QString(),
+                                           const QString& title = QString());
+    Q_INVOKABLE void cancelActiveDownload();
     Q_INVOKABLE void importModpackFile(const QString& fileUrlOrPath);
     Q_INVOKABLE void fetchProjectDetails(const QString& platform,
                                          const QString& projectId,
@@ -425,6 +453,7 @@ private:
     void RefreshSkinPreview();
     void LoadTrackedContentFast();
     void SyncInstalledContentAsync();
+    void BackfillModpackIconsAsync();
     void LoadSelectedInstanceLogContent();
     void RefreshManifestAsync(bool force_online);
     void StartLaunchWorkflow(const std::string& instance_id,
@@ -453,6 +482,7 @@ private:
     std::thread details_thread_;
     std::thread version_changelog_thread_;
     std::thread content_sync_thread_;
+    std::thread icon_backfill_thread_;
     std::thread skins_thread_;
     std::thread server_thread_;
 
@@ -498,6 +528,9 @@ private:
     bool content_sync_in_flight_ = false;
     bool pending_content_resync_ = false;
     bool mods_busy_ = false;
+    bool download_active_ = false;
+    int mods_progress_ = 0;
+    QString mods_activity_title_;
     QString busy_project_id_;
     QString busy_version_id_;
     QString mods_status_;

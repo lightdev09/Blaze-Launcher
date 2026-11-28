@@ -218,7 +218,7 @@ Popup {
                     height: cropModal.cropH
                     color: "transparent"
                     border.width: 2
-                    border.color: "#FF8A24"
+                    border.color: blaze.accentBright
 
                     // Subtle rule-of-thirds grid lines
                     Rectangle { x: parent.width / 3; y: 2; width: 1; height: parent.height - 4; color: "#38FFFFFF" }
@@ -299,7 +299,7 @@ Popup {
                         Rectangle {
                             width: zoomSlider.visualPosition * parent.width
                             height: parent.height
-                            color: "#DF6214"
+                            color: blaze.accentColor
                         }
                     }
                 }
@@ -313,7 +313,7 @@ Popup {
                         anchors.fill: parent
                         anchors.margins: 2
                         color: "#F4F5F8"
-                        border.color: "#FF8A24"
+                        border.color: blaze.accentBright
                         border.width: 1
                     }
                 }
@@ -323,7 +323,7 @@ Popup {
                 Layout.preferredWidth: 46
                 horizontalAlignment: Text.AlignRight
                 text: cropModal.zoom.toFixed(2) + "x"
-                color: "#FFB36B"
+                color: blaze.accentSoft
                 font.family: blaze.monoFontFamily
                 font.pixelSize: 12
                 font.weight: Font.Bold

@@ -11,6 +11,16 @@ Rectangle {
         "Always install required dependencies automatically",
         "Never install dependencies automatically"
     ]
+    readonly property var accentPresets: [
+        { name: "Blaze Ember",  hex: "#D75102" },
+        { name: "Molten Amber", hex: "#DF6214" },
+        { name: "Solar Gold",   hex: "#D4940A" },
+        { name: "Emerald",      hex: "#1FA347" },
+        { name: "Diamond Cyan", hex: "#0E9AA7" },
+        { name: "Lapis Blue",   hex: "#2B6CE0" },
+        { name: "Amethyst",     hex: "#8A4FFF" },
+        { name: "Redstone",     hex: "#D1343E" }
+    ]
     property string selectedDepPolicy: blaze.dependencyInstallPolicy || "ask"
 
     function syncDepCombo() {
@@ -23,6 +33,9 @@ Rectangle {
         function onSettingsChanged() {
             selectedDepPolicy = blaze.dependencyInstallPolicy || "ask"
             syncDepCombo()
+            if (!customHexField.activeFocus) {
+                customHexField.text = blaze.accentColor
+            }
         }
     }
 
@@ -33,6 +46,7 @@ Rectangle {
         javaPathField.text = blaze.customJavaPath
         snapshotsCheck.checked = blaze.showSnapshots
         selectedDepPolicy = blaze.dependencyInstallPolicy || "ask"
+        customHexField.text = blaze.accentColor
         syncDepCombo()
     }
 
@@ -42,7 +56,7 @@ Rectangle {
         Rectangle {
             anchors.fill: parent; anchors.margins: 2
             color: "#0E1016"
-            border.color: parent.focused ? "#FF8A24" : "#292F40"
+            border.color: parent.focused ? blaze.accentBright : "#292F40"
             border.width: 1
         }
     }
@@ -97,6 +111,163 @@ Rectangle {
                 }
             }
 
+            // Appearance & Accent Color Card
+            Rectangle {
+                Layout.fillWidth: true
+                implicitHeight: appearanceCol.implicitHeight + 36
+                color: "#050608"
+                Rectangle {
+                    anchors.fill: parent; anchors.margins: 2
+                    color: "#161922"; border.color: "#282E3E"; border.width: 1
+                }
+
+                ColumnLayout {
+                    id: appearanceCol
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.margins: 18
+                    spacing: 12
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Text { text: "Appearance & Accent Color"; color: "#F4F5F8"; font.family: blaze.pixelFontFamily; font.pixelSize: 13; Layout.fillWidth: true }
+                        Rectangle {
+                            color: "#050608"
+                            implicitWidth: activeHexRow.implicitWidth + 16
+                            implicitHeight: 24
+                            Rectangle {
+                                anchors.fill: parent; anchors.margins: 2
+                                color: blaze.accentTint
+                                border.color: blaze.accentBorderMuted
+                                border.width: 1
+                            }
+                            RowLayout {
+                                id: activeHexRow
+                                anchors.centerIn: parent
+                                spacing: 6
+                                Rectangle { width: 10; height: 10; color: blaze.accentColor; border.color: "#050608"; border.width: 1 }
+                                Text { text: blaze.accentColor; color: blaze.accentSoft; font.family: blaze.monoFontFamily; font.pixelSize: 10; font.weight: Font.Bold }
+                            }
+                        }
+                    }
+
+                    Flow {
+                        Layout.fillWidth: true
+                        spacing: 8
+
+                        Repeater {
+                            model: accentPresets
+                            delegate: Rectangle {
+                                readonly property bool isSel: blaze.accentColor.toUpperCase() === modelData.hex.toUpperCase()
+                                width: 96
+                                height: 42
+                                color: "#050608"
+
+                                Rectangle {
+                                    anchors.fill: parent; anchors.margins: 2
+                                    color: isSel ? blaze.accentTint : (swHover.hovered ? "#1E2332" : "#11141C")
+                                    border.color: isSel ? blaze.accentBright : (swHover.hovered ? "#424B64" : "#272C3D")
+                                    border.width: isSel ? 2 : 1
+                                    Behavior on color { ColorAnimation { duration: 100 } }
+                                    Behavior on border.color { ColorAnimation { duration: 100 } }
+
+                                    RowLayout {
+                                        anchors.fill: parent
+                                        anchors.leftMargin: 8
+                                        anchors.rightMargin: 8
+                                        spacing: 7
+
+                                        Rectangle {
+                                            Layout.preferredWidth: 18
+                                            Layout.preferredHeight: 18
+                                            color: "#050608"
+                                            Rectangle {
+                                                anchors.fill: parent; anchors.margins: 2
+                                                color: modelData.hex
+                                            }
+                                        }
+
+                                        Text {
+                                            text: modelData.name.split(" ")[0]
+                                            color: isSel ? "#FFFFFF" : "#C8D0E0"
+                                            font.family: blaze.monoFontFamily
+                                            font.pixelSize: 10
+                                            font.weight: isSel ? Font.Bold : Font.Normal
+                                            elide: Text.ElideRight
+                                            Layout.fillWidth: true
+                                        }
+                                    }
+                                }
+
+                                HoverHandler { id: swHover }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        blaze.setAccentColor(modelData.hex)
+                                        customHexField.text = modelData.hex
+                                    }
+                                }
+                                ToolTip.visible: swHover.hovered
+                                ToolTip.delay: 250
+                                ToolTip.text: modelData.name + " (" + modelData.hex + ")"
+                            }
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+
+                        Text {
+                            text: "CUSTOM HEX"
+                            color: "#9AA2B5"
+                            font.family: blaze.pixelFontFamily
+                            font.pixelSize: 10
+                        }
+
+                        TextField {
+                            id: customHexField
+                            Layout.preferredWidth: 148
+                            implicitHeight: 34
+                            placeholderText: "#D75102"
+                            placeholderTextColor: "#656C7E"
+                            color: "#F4F5F8"
+                            font.family: blaze.monoFontFamily
+                            font.pixelSize: 12
+                            leftPadding: 10
+                            maximumLength: 7
+                            background: OreFieldBg { focused: customHexField.activeFocus }
+                            onAccepted: blaze.setAccentColor(customHexField.text)
+                        }
+
+                        TactileButton {
+                            text: "Apply"
+                            variant: "primary"
+                            fontSize: 10
+                            implicitWidth: 82
+                            implicitHeight: 34
+                            onClicked: blaze.setAccentColor(customHexField.text)
+                        }
+
+                        TactileButton {
+                            text: "Reset"
+                            variant: "ghost"
+                            fontSize: 10
+                            implicitWidth: 82
+                            implicitHeight: 34
+                            onClicked: {
+                                blaze.setAccentColor("#D75102")
+                                customHexField.text = "#D75102"
+                            }
+                        }
+
+                        Item { Layout.fillWidth: true }
+                    }
+                }
+            }
+
             // Java & Memory Beveled Card
             Rectangle {
                 Layout.fillWidth: true
@@ -120,7 +291,7 @@ Rectangle {
                     RowLayout {
                         Layout.fillWidth: true
                         Text { text: "DEFAULT MAXIMUM MEMORY (RAM)"; color: "#9AA2B5"; font.family: blaze.pixelFontFamily; font.pixelSize: 10; Layout.fillWidth: true }
-                        Text { text: Math.round(defaultRamSlider.value) + " MB"; color: "#FFA652"; font.family: blaze.monoFontFamily; font.pixelSize: 13; font.weight: Font.Bold }
+                        Text { text: Math.round(defaultRamSlider.value) + " MB"; color: blaze.accentSoft; font.family: blaze.monoFontFamily; font.pixelSize: 13; font.weight: Font.Bold }
                     }
                     Slider {
                         id: defaultRamSlider
@@ -138,7 +309,7 @@ Rectangle {
                                 Rectangle {
                                     width: defaultRamSlider.visualPosition * parent.width
                                     height: parent.height
-                                    color: "#DF6214"
+                                    color: blaze.accentColor
                                 }
                             }
                         }
@@ -149,7 +320,7 @@ Rectangle {
                             color: "#050608"
                             Rectangle {
                                 anchors.fill: parent; anchors.margins: 2
-                                color: "#F4F5F8"; border.color: "#FF8A24"; border.width: 1
+                                color: "#F4F5F8"; border.color: blaze.accentBright; border.width: 1
                             }
                         }
                     }
@@ -173,8 +344,8 @@ Rectangle {
                             color: "#050608"
                             Rectangle {
                                 anchors.fill: parent; anchors.margins: 2
-                                color: snapshotsCheck.checked ? "#DF6214" : "#141720"
-                                border.color: snapshotsCheck.checked ? "#FFA45C" : "#343B4E"
+                                color: snapshotsCheck.checked ? blaze.accentColor : "#141720"
+                                border.color: snapshotsCheck.checked ? blaze.accentSoft : "#343B4E"
                                 border.width: 1
                                 Canvas {
                                     visible: snapshotsCheck.checked
@@ -231,7 +402,9 @@ Rectangle {
                     TextField {
                         id: clientIdField
                         Layout.fillWidth: true; implicitHeight: 38
-                        placeholderText: "Azure Application (client) ID"
+                        placeholderText: blaze.hasBuiltinMsClientId
+                                         ? "Built-in Microsoft Client ID active (optional custom override)"
+                                         : "Azure Application (client) ID"
                         placeholderTextColor: "#656C7E"; color: "#F4F5F8"; font.family: blaze.monoFontFamily; font.pixelSize: 12; leftPadding: 12
                         background: OreFieldBg { focused: clientIdField.activeFocus }
                     }
@@ -241,7 +414,9 @@ Rectangle {
                         id: cfKeyField
                         Layout.fillWidth: true; implicitHeight: 38
                         echoMode: TextInput.PasswordEchoOnEdit
-                        placeholderText: "Paste CurseForge x-api-key..."
+                        placeholderText: blaze.hasBuiltinCfApiKey
+                                         ? "Built-in CurseForge API key active (optional custom override)"
+                                         : "Paste CurseForge x-api-key..."
                         placeholderTextColor: "#656C7E"; color: "#F4F5F8"; font.family: blaze.monoFontFamily; font.pixelSize: 12; leftPadding: 12
                         background: OreFieldBg { focused: cfKeyField.activeFocus }
                     }

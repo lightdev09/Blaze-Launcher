@@ -237,6 +237,19 @@ void InstanceManager::Load() {
             } else {
                 config_.dependency_install_policy = "ask";
             }
+            std::string acc_hex = TrimAscii(cj.value("accent_color", "#D75102"));
+            bool valid_hex = (acc_hex.size() == 7 && acc_hex[0] == '#');
+            for (size_t i = 1; valid_hex && i < 7; ++i) {
+                valid_hex = std::isxdigit(static_cast<unsigned char>(acc_hex[i])) != 0;
+            }
+            if (valid_hex) {
+                for (size_t i = 1; i < 7; ++i) {
+                    acc_hex[i] = static_cast<char>(std::toupper(static_cast<unsigned char>(acc_hex[i])));
+                }
+                config_.accent_color = acc_hex;
+            } else {
+                config_.accent_color = "#D75102";
+            }
         } catch (...) {}
     }
 
@@ -320,7 +333,8 @@ void InstanceManager::SaveConfig() const {
         {"default_ram_mb", config_.default_ram_mb},
         {"custom_java_path", config_.custom_java_path},
         {"show_snapshots", config_.show_snapshots},
-        {"dependency_install_policy", config_.dependency_install_policy}
+        {"dependency_install_policy", config_.dependency_install_policy},
+        {"accent_color", config_.accent_color}
     };
     std::ofstream ofs(paths::ConfigFile(), std::ios::trunc);
     if (ofs) ofs << cj.dump(2);
@@ -618,7 +632,7 @@ bool InstanceManager::BuildLaunchCommand(const Instance& inst,
         {"assets_index_name", details.asset_index_id},
         {"auth_uuid", account.uuid},
         {"auth_access_token", account.mc_access_token.empty() ? "0" : account.mc_access_token},
-        {"clientid", config_.ms_client_id.empty() ? "0" : config_.ms_client_id},
+        {"clientid", config_.EffectiveMsClientId().empty() ? "0" : config_.EffectiveMsClientId()},
         {"auth_xuid", account.xuid.empty() ? "0" : account.xuid},
         {"user_type", account.is_microsoft ? "msa" : "legacy"},
         {"version_type", "Blaze " + details.type},

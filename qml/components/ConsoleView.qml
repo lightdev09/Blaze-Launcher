@@ -51,7 +51,7 @@ Rectangle {
                     Rectangle {
                         anchors.fill: parent; anchors.margins: 2
                         color: "#0E1016"
-                        border.color: logFilter.activeFocus ? "#FF8A24" : "#292F40"
+                        border.color: logFilter.activeFocus ? blaze.accentBright : "#292F40"
                         border.width: 1
                     }
                 }
@@ -125,7 +125,7 @@ Rectangle {
                         if (modelData.indexOf("[WARN]") >= 0 || modelData.indexOf("WARN") >= 0)
                             return "#FFCA63"
                         if (modelData.indexOf("[BLAZE]") >= 0)
-                            return "#FFA652"
+                            return blaze.accentSoft
                         return "#C8CEDE"
                     }
                 }

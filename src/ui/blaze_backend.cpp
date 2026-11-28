@@ -1,4 +1,5 @@
 #include "ui/blaze_backend.h"
+#include "core/http_client.h"
 #include "core/paths.h"
 #include "core/shortcut.h"
 #include "mojang/downloader.h"
@@ -7,6 +8,7 @@
 
 #include <QBuffer>
 #include <QClipboard>
+#include <QColor>
 #include <QFile>
 #include <QGuiApplication>
 #include <QImage>
@@ -55,6 +57,7 @@ BlazeBackend::~BlazeBackend() {
     if (details_thread_.joinable()) details_thread_.join();
     if (version_changelog_thread_.joinable()) version_changelog_thread_.join();
     if (content_sync_thread_.joinable()) content_sync_thread_.join();
+    if (icon_backfill_thread_.joinable()) icon_backfill_thread_.join();
     if (skins_thread_.joinable()) skins_thread_.join();
     if (server_thread_.joinable()) server_thread_.join();
 }
@@ -80,6 +83,7 @@ void BlazeBackend::Initialize() {
     emit settingsChanged();
 
     SyncInstalledContentAsync();
+    BackfillModpackIconsAsync();
     RefreshManifestAsync(true);
     rescanJava();
 }
@@ -298,6 +302,37 @@ bool WriteMultiSizeIcoFromImage(const QImage& src, const std::filesystem::path& 
         ofs.write(b.constData(), b.size());
     }
     return ofs.good();
+}
+
+std::string DownloadAndSaveInstanceIcon(const std::string& icon_url, const std::string& instance_id) {
+    if (icon_url.empty() || instance_id.empty()) return {};
+    auto icons_dir = paths::DataDir() / "icons";
+    std::error_code ec;
+    std::filesystem::create_directories(icons_dir, ec);
+
+    auto stamp = std::chrono::duration_cast<std::chrono::milliseconds>(
+                     std::chrono::system_clock::now().time_since_epoch())
+                     .count();
+    auto tmp_dl = icons_dir / (instance_id + "_dl_" + std::to_string(stamp) + ".tmp");
+    std::string dl_err;
+    if (!http::Client::DownloadFile(icon_url, tmp_dl, dl_err)) {
+        std::filesystem::remove(tmp_dl, ec);
+        return {};
+    }
+
+    QImage img = LoadImageAnyFormat(tmp_dl);
+    std::filesystem::remove(tmp_dl, ec);
+    if (img.isNull()) return {};
+
+    QImage scaled = (img.width() > 256 || img.height() > 256)
+                        ? img.scaled(256, 256, Qt::KeepAspectRatio, Qt::SmoothTransformation)
+                        : img;
+    auto dst_png = icons_dir / (instance_id + "_icon_" + std::to_string(stamp) + ".png");
+    if (!scaled.save(QString::fromStdString(dst_png.string()), "PNG")) {
+        return {};
+    }
+    WriteMultiSizeIcoFromImage(scaled, icons_dir / (instance_id + ".ico"));
+    return dst_png.string();
 }
 
 std::filesystem::path EnsureInstanceShortcutIco(const instances::Instance& inst) {
@@ -1342,7 +1377,7 @@ void BlazeBackend::SyncInstalledContentAsync() {
     const std::filesystem::path game_dir = instances_.InstanceGameDir(*sel);
     const std::string mc_ver = sel->mc_version;
     const std::string ldr = sel->loader;
-    const std::string cf_key = instances_.Config().cf_api_key;
+    const std::string cf_key = instances_.Config().EffectiveCfApiKey();
     auto seed_entries = (tracked_content_instance_id_ == inst_id) ? tracked_content_ : std::vector<mods::InstalledContentMeta>{};
 
     content_sync_thread_ = std::thread([this, gen, inst_id, game_dir, mc_ver, ldr, cf_key, seed_entries]() mutable {
@@ -2023,7 +2058,7 @@ void BlazeBackend::StartLaunchWorkflow(const std::string& instance_id,
     if (launch_thread_.joinable()) launch_thread_.join();
 
     instances::Instance inst_copy = *inst_ptr;
-    std::string client_id = instances_.Config().ms_client_id;
+    std::string client_id = instances_.Config().EffectiveMsClientId();
     std::string custom_java = instances_.Config().custom_java_path;
     auto runtimes_copy = java_runtimes_;
     mojang::VersionManifest manifest_copy = manifest_;
@@ -2293,7 +2328,7 @@ void BlazeBackend::startMicrosoftBrowserLogin() {
     if (auth_in_progress_) return;
     if (auth_thread_.joinable()) auth_thread_.join();
 
-    std::string client_id = instances_.Config().ms_client_id;
+    std::string client_id = instances_.Config().EffectiveMsClientId();
     cancel_auth_.store(false);
     auth_in_progress_ = true;
     auth_error_.clear();
@@ -2343,7 +2378,7 @@ void BlazeBackend::startMicrosoftLogin() {
     if (auth_in_progress_) return;
     if (auth_thread_.joinable()) auth_thread_.join();
 
-    std::string client_id = instances_.Config().ms_client_id;
+    std::string client_id = instances_.Config().EffectiveMsClientId();
     cancel_auth_.store(false);
     auth_in_progress_ = true;
     auth_error_.clear();
@@ -2513,7 +2548,7 @@ void BlazeBackend::equipWardrobeSkin(const QString& pngPath, bool slim) {
     emit skinsChanged();
 
     auth::Account acc_copy = *active;
-    std::string client_id = instances_.Config().ms_client_id;
+    std::string client_id = instances_.Config().EffectiveMsClientId();
     std::filesystem::path p(paths::Utf8ToWide(pngPath.toStdString()));
 
     skins_thread_ = std::thread([this, p, slim, client_id, acc_copy]() mutable {
@@ -2599,7 +2634,7 @@ void BlazeBackend::equipCape(const QString& capeId) {
     emit skinsChanged();
 
     auth::Account acc_copy = *active;
-    std::string client_id = instances_.Config().ms_client_id;
+    std::string client_id = instances_.Config().EffectiveMsClientId();
     std::string cid = capeId.trimmed().toStdString();
 
     skins_thread_ = std::thread([this, cid, client_id, acc_copy]() mutable {
@@ -2641,7 +2676,7 @@ void BlazeBackend::refreshOwnedCapes() {
     emit skinsChanged();
 
     auth::Account acc_copy = *active;
-    std::string client_id = instances_.Config().ms_client_id;
+    std::string client_id = instances_.Config().EffectiveMsClientId();
 
     skins_thread_ = std::thread([this, client_id, acc_copy]() mutable {
         std::string err;
@@ -2681,7 +2716,7 @@ void BlazeBackend::searchMods(const QString& platform,
     std::string pt = projectType.toStdString();
     std::string ver = mcVersion.trimmed().toStdString();
     std::string ldr = loader.trimmed().toStdString();
-    std::string cf_key = instances_.Config().cf_api_key;
+    std::string cf_key = instances_.Config().EffectiveCfApiKey();
 
     mods_thread_ = std::thread([this, plat, q, pt, ver, ldr, cf_key]() {
         std::vector<mods::ModSearchHit> hits;
@@ -2793,27 +2828,111 @@ void BlazeBackend::setDependencyInstallPolicy(const QString& policy) {
     emit settingsChanged();
 }
 
+namespace {
+
+QColor ParseAccentBase(const std::string& raw) {
+    QColor c(QString::fromStdString(raw));
+    if (!c.isValid()) c = QColor(QStringLiteral("#D75102"));
+    return c;
+}
+
+QColor LerpColor(const QColor& a, const QColor& b, double t) {
+    t = std::clamp(t, 0.0, 1.0);
+    return QColor(
+        std::clamp(static_cast<int>(std::lround(a.red() + (b.red() - a.red()) * t)), 0, 255),
+        std::clamp(static_cast<int>(std::lround(a.green() + (b.green() - a.green()) * t)), 0, 255),
+        std::clamp(static_cast<int>(std::lround(a.blue() + (b.blue() - a.blue()) * t)), 0, 255));
+}
+
+} // namespace
+
+QString BlazeBackend::accentColor() const {
+    return ParseAccentBase(instances_.Config().accent_color).name(QColor::HexRgb).toUpper();
+}
+
+QString BlazeBackend::accentHover() const {
+    QColor c = ParseAccentBase(instances_.Config().accent_color);
+    int h = 0, s = 0, v = 0;
+    c.getHsv(&h, &s, &v);
+    if (h < 0) return LerpColor(c, QColor(255, 255, 255), 0.14).name(QColor::HexRgb).toUpper();
+    QColor boosted = QColor::fromHsv(h, s, std::min(255, v + 28));
+    if (v >= 235) boosted = LerpColor(c, QColor(255, 255, 255), 0.14);
+    return boosted.name(QColor::HexRgb).toUpper();
+}
+
+QString BlazeBackend::accentBright() const {
+    QColor c = ParseAccentBase(instances_.Config().accent_color);
+    int h = 0, s = 0, v = 0;
+    c.getHsv(&h, &s, &v);
+    if (h < 0) return LerpColor(c, QColor(255, 255, 255), 0.24).name(QColor::HexRgb).toUpper();
+    QColor br = QColor::fromHsv(h, std::max(0, s - 14), std::min(255, v + 44));
+    if (v >= 225) br = LerpColor(br, QColor(255, 255, 255), 0.14);
+    return br.name(QColor::HexRgb).toUpper();
+}
+
+QString BlazeBackend::accentSoft() const {
+    QColor br(accentBright());
+    return LerpColor(br, QColor(255, 255, 255), 0.40).name(QColor::HexRgb).toUpper();
+}
+
+QString BlazeBackend::accentLip() const {
+    QColor c = ParseAccentBase(instances_.Config().accent_color);
+    int h = 0, s = 0, v = 0;
+    c.getHsv(&h, &s, &v);
+    if (h < 0) return LerpColor(c, QColor(0, 0, 0), 0.48).name(QColor::HexRgb).toUpper();
+    return QColor::fromHsv(h, s, std::max(18, static_cast<int>(std::lround(v * 0.52)))).name(QColor::HexRgb).toUpper();
+}
+
+QString BlazeBackend::accentTint() const {
+    QColor c = ParseAccentBase(instances_.Config().accent_color);
+    return LerpColor(QColor(0x11, 0x14, 0x1C), c, 0.18).name(QColor::HexRgb).toUpper();
+}
+
+QString BlazeBackend::accentBorderMuted() const {
+    QColor br(accentBright());
+    return LerpColor(QColor(0x16, 0x19, 0x22), br, 0.52).name(QColor::HexRgb).toUpper();
+}
+
+void BlazeBackend::setAccentColor(const QString& hexColor) {
+    QString trimmed = hexColor.trimmed();
+    if (!trimmed.startsWith('#') && trimmed.size() == 6) {
+        trimmed.prepend('#');
+    }
+    QColor c(trimmed);
+    if (!c.isValid()) return;
+    QString normalized = c.name(QColor::HexRgb).toUpper();
+    if (instances_.Config().accent_color == normalized.toStdString()) return;
+    instances_.Config().accent_color = normalized.toStdString();
+    instances_.SaveConfig();
+    emit settingsChanged();
+}
+
 void BlazeBackend::ExecuteInstallJob(const PendingInstallJob& job, bool include_deps) {
     if (!job.valid || mods_busy_) return;
     if (mods_thread_.joinable()) mods_thread_.join();
 
     mods_busy_ = true;
+    download_active_ = true;
+    mods_progress_ = 8;
     busy_project_id_ = QString::fromStdString(job.project_id);
     busy_version_id_ = QString::fromStdString(job.version_id);
     mods_error_.clear();
     const bool is_update = !job.old_file_name.empty();
+    mods_activity_title_ = is_update ? QStringLiteral("Updating Content") : QStringLiteral("Downloading Content");
     mods_status_ = QString("%1 '%2' in %3...")
                        .arg(is_update ? QStringLiteral("Updating") : QStringLiteral("Installing"),
                             QString::fromStdString(job.title),
                             QString::fromStdString(job.instance_name));
     emit modsChanged();
 
-    std::string cf_key = instances_.Config().cf_api_key;
+    std::string cf_key = instances_.Config().EffectiveCfApiKey();
     mods_thread_ = std::thread([this, job, include_deps, cf_key, is_update]() {
         std::vector<mods::InstalledContentMeta> newly_installed;
         std::vector<std::string> dep_titles_installed;
         std::string installed_file;
         std::string err;
+
+        const size_t total_steps = 1 + (include_deps ? job.missing_deps.size() : 0);
 
         // 1. Install the primary project
         mods::InstalledContentMeta main_meta;
@@ -2836,11 +2955,21 @@ void BlazeBackend::ExecuteInstallJob(const PendingInstallJob& job, bool include_
             main_meta.icon_url = job.icon_url;
             newly_installed.push_back(main_meta);
 
+            int after_main_pct = static_cast<int>((100.0 / static_cast<double>(total_steps)));
+            QMetaObject::invokeMethod(this, [this, after_main_pct]() {
+                mods_progress_ = std::clamp(after_main_pct, 15, 95);
+                emit modsChanged();
+            }, Qt::QueuedConnection);
+
             // 2. Optionally install all missing required dependencies
             if (include_deps && !job.missing_deps.empty()) {
+                size_t step_idx = 1;
                 for (const auto& dep : job.missing_deps) {
                     QString dep_q = QString::fromStdString(dep.title);
-                    QMetaObject::invokeMethod(this, [this, dep_q, iname = QString::fromStdString(job.instance_name)]() {
+                    int step_pct = static_cast<int>((static_cast<double>(step_idx) / static_cast<double>(total_steps)) * 95.0);
+                    QMetaObject::invokeMethod(this, [this, dep_q, step_pct, iname = QString::fromStdString(job.instance_name)]() {
+                        mods_activity_title_ = QStringLiteral("Installing Dependencies");
+                        mods_progress_ = std::clamp(step_pct, 10, 95);
                         mods_status_ = QString("Installing dependency '%1' into %2...").arg(dep_q, iname);
                         emit modsChanged();
                     }, Qt::QueuedConnection);
@@ -2883,12 +3012,16 @@ void BlazeBackend::ExecuteInstallJob(const PendingInstallJob& job, bool include_
                     } else {
                         AppendLog("[MODS WARN] Could not auto-install required dependency '" + dep.title + "': " + dep_err);
                     }
+                    ++step_idx;
                 }
             }
         }
 
         QMetaObject::invokeMethod(this, [this, ok, job, is_update, installed_file, newly_installed, dep_titles_installed, err]() {
             mods_busy_ = false;
+            download_active_ = false;
+            mods_progress_ = 0;
+            mods_activity_title_.clear();
             busy_project_id_.clear();
             busy_version_id_.clear();
             if (ok) {
@@ -3016,13 +3149,16 @@ void BlazeBackend::installProjectToInstance(const QString& instanceId,
 
     // Check missing required dependencies asynchronously first
     mods_busy_ = true;
+    download_active_ = true;
+    mods_progress_ = -1;
+    mods_activity_title_ = QStringLiteral("Checking Dependencies");
     busy_project_id_ = projectId;
     busy_version_id_ = versionId;
     mods_error_.clear();
     mods_status_ = QString("Checking dependencies for '%1'...").arg(QString::fromStdString(job.title));
     emit modsChanged();
 
-    std::string cf_key = instances_.Config().cf_api_key;
+    std::string cf_key = instances_.Config().EffectiveCfApiKey();
     mods_thread_ = std::thread([this, job, dep_policy, cf_key]() mutable {
         std::vector<mods::MissingDependencyInfo> missing;
         std::string err;
@@ -3040,6 +3176,9 @@ void BlazeBackend::installProjectToInstance(const QString& instanceId,
 
         QMetaObject::invokeMethod(this, [this, ok, job = std::move(job), missing = std::move(missing), dep_policy, err]() mutable {
             mods_busy_ = false;
+            download_active_ = false;
+            mods_progress_ = 0;
+            mods_activity_title_.clear();
             busy_project_id_.clear();
             busy_version_id_.clear();
 
@@ -3121,40 +3260,111 @@ void BlazeBackend::installOrUpdateProject(const QString& platform,
     installProjectToInstance(selectedId(), platform, projectId, projectType, QString(), title, slug, oldFileName, iconUrl);
 }
 
+void BlazeBackend::cancelActiveDownload() {
+    cancel_download_.store(true);
+    if (download_active_) {
+        mods_status_ = QStringLiteral("Cancelling download...");
+        emit modsChanged();
+    }
+    if (is_busy_) {
+        status_text_ = QStringLiteral("Cancelling...");
+        emit stateChanged();
+    }
+}
+
+void BlazeBackend::BackfillModpackIconsAsync() {
+    struct BackfillTarget {
+        std::string inst_id;
+        std::string platform;
+        std::string project_id;
+    };
+    std::vector<BackfillTarget> targets;
+    std::error_code ec;
+    for (const auto& inst : instances_.Instances()) {
+        if (inst.modpack_project_id.empty()) continue;
+        if (!inst.icon_path.empty() && std::filesystem::exists(inst.icon_path, ec)) continue;
+        targets.push_back({inst.id, inst.modpack_platform.empty() ? "modrinth" : inst.modpack_platform, inst.modpack_project_id});
+    }
+    if (targets.empty()) return;
+
+    if (icon_backfill_thread_.joinable()) icon_backfill_thread_.join();
+    std::string cf_key = instances_.Config().EffectiveCfApiKey();
+    icon_backfill_thread_ = std::thread([this, targets = std::move(targets), cf_key]() {
+        std::vector<std::pair<std::string, std::string>> resolved;
+        for (const auto& t : targets) {
+            if (cancel_download_.load()) break;
+            std::string icon_url = mods::ModPlatform::FetchProjectIconUrl(t.platform, t.project_id, cf_key);
+            if (icon_url.empty()) continue;
+            std::string saved_png = DownloadAndSaveInstanceIcon(icon_url, t.inst_id);
+            if (!saved_png.empty()) {
+                resolved.emplace_back(t.inst_id, std::move(saved_png));
+            }
+        }
+        if (resolved.empty()) return;
+        QMetaObject::invokeMethod(this, [this, resolved = std::move(resolved)]() {
+            bool any_changed = false;
+            for (const auto& [iid, png_path] : resolved) {
+                if (auto* inst = instances_.FindById(iid); inst && inst->icon_path.empty()) {
+                    inst->icon_path = png_path;
+                    any_changed = true;
+                }
+            }
+            if (any_changed) {
+                instances_.Save();
+                emit stateChanged();
+            }
+        }, Qt::QueuedConnection);
+    });
+}
+
 void BlazeBackend::installModpackFromHub(const QString& platform,
                                          const QString& projectId,
-                                         const QString& mcVersionFilter) {
+                                         const QString& mcVersionFilter,
+                                         const QString& iconUrl,
+                                         const QString& title) {
     if (mods_busy_) return;
     if (mods_thread_.joinable()) mods_thread_.join();
 
     mods_busy_ = true;
+    download_active_ = true;
+    mods_progress_ = 2;
+    busy_project_id_ = projectId;
+    mods_activity_title_ = QStringLiteral("Installing Modpack");
     mods_error_.clear();
-    mods_status_ = QStringLiteral("Preparing modpack instance...");
+    mods_status_ = title.trimmed().isEmpty()
+                       ? QStringLiteral("Preparing modpack instance...")
+                       : QString("Preparing '%1'...").arg(title.trimmed());
     cancel_download_.store(false);
     emit modsChanged();
 
     std::string plat = platform.toStdString();
     std::string pid = projectId.toStdString();
     std::string vfilter = mcVersionFilter.trimmed().toStdString();
-    std::string cf_key = instances_.Config().cf_api_key;
+    std::string init_icon_url = iconUrl.trimmed().toStdString();
+    std::string preferred_title = title.trimmed().toStdString();
+    std::string cf_key = instances_.Config().EffectiveCfApiKey();
     int def_ram = instances_.Config().default_ram_mb;
 
-    mods_thread_ = std::thread([this, plat, pid, vfilter, cf_key, def_ram]() {
+    mods_thread_ = std::thread([this, plat, pid, vfilter, init_icon_url, preferred_title, cf_key, def_ram]() {
         mods::InstalledModpackSpec spec;
         std::string err;
+        std::string created_inst_id;
 
-        auto create_dir_cb = [this, def_ram, plat, pid](const mods::InstalledModpackSpec& s) -> std::filesystem::path {
+        auto create_dir_cb = [this, def_ram, plat, pid, preferred_title, &created_inst_id](const mods::InstalledModpackSpec& s) -> std::filesystem::path {
             std::filesystem::path created_dir;
+            const std::string inst_name = !preferred_title.empty() ? preferred_title : s.name;
             QMetaObject::invokeMethod(
                 this,
-                [this, s, def_ram, plat, pid, &created_dir]() {
+                [this, s, inst_name, def_ram, plat, pid, &created_dir, &created_inst_id]() {
                     auto& inst = instances_.CreateInstance(
-                        s.name, s.mc_version, std::max(def_ram, 4096), s.loader, s.loader_version,
+                        inst_name, s.mc_version, std::max(def_ram, 4096), s.loader, s.loader_version,
                         instances::InstanceManager::kGroupModpacks);
                     inst.modpack_platform = plat;
                     inst.modpack_project_id = pid;
                     instances_.Save();
+                    created_inst_id = inst.id;
                     created_dir = instances_.InstanceGameDir(inst);
+                    emit stateChanged();
                 },
                 Qt::BlockingQueuedConnection);
             return created_dir;
@@ -3166,10 +3376,11 @@ void BlazeBackend::installModpackFromHub(const QString& platform,
             vfilter,
             cf_key,
             create_dir_cb,
-            [this](const std::string& st, int /*pct*/) {
+            [this](const std::string& st, int pct) {
                 QString qst = QString::fromStdString(st);
-                QMetaObject::invokeMethod(this, [this, qst]() {
+                QMetaObject::invokeMethod(this, [this, qst, pct]() {
                     mods_status_ = qst;
+                    mods_progress_ = std::clamp(pct, 0, 96);
                     emit modsChanged();
                 }, Qt::QueuedConnection);
             },
@@ -3177,18 +3388,42 @@ void BlazeBackend::installModpackFromHub(const QString& platform,
             spec,
             err);
 
-        QMetaObject::invokeMethod(this, [this, ok, spec, err]() {
+        std::string saved_icon_png;
+        if (ok && !created_inst_id.empty()) {
+            QMetaObject::invokeMethod(this, [this]() {
+                mods_status_ = QStringLiteral("Applying modpack icon...");
+                mods_progress_ = 98;
+                emit modsChanged();
+            }, Qt::QueuedConnection);
+            std::string resolved_icon = init_icon_url.empty()
+                                            ? mods::ModPlatform::FetchProjectIconUrl(plat, pid, cf_key)
+                                            : init_icon_url;
+            if (!resolved_icon.empty()) {
+                saved_icon_png = DownloadAndSaveInstanceIcon(resolved_icon, created_inst_id);
+            }
+        }
+
+        QMetaObject::invokeMethod(this, [this, ok, spec, err, created_inst_id, saved_icon_png, preferred_title]() {
             mods_busy_ = false;
+            download_active_ = false;
+            mods_progress_ = 0;
+            mods_activity_title_.clear();
+            busy_project_id_.clear();
             if (ok) {
-                if (auto* sel = instances_.SelectedInstance()) {
-                    sel->modpack_version_id = spec.version_id;
-                    sel->modpack_version_name = spec.version_number;
+                auto* target = !created_inst_id.empty() ? instances_.FindById(created_inst_id) : instances_.SelectedInstance();
+                if (target) {
+                    target->modpack_version_id = spec.version_id;
+                    target->modpack_version_name = spec.version_number;
+                    if (!saved_icon_png.empty()) {
+                        target->icon_path = saved_icon_png;
+                    }
                     instances_.Save();
                 }
+                const std::string display_name = !preferred_title.empty() ? preferred_title : spec.name;
                 mods_status_ = QString::fromStdString(
-                    "Created modpack instance '" + spec.name + "' (" + spec.loader + " " + spec.mc_version + ").");
+                    "Created modpack instance '" + display_name + "' (" + spec.loader + " " + spec.mc_version + ").");
                 notice_banner_ = mods_status_;
-                AppendLog("[MODPACK] Installed modpack '" + spec.name + "' (" + spec.loader + " " + spec.mc_version + ")");
+                AppendLog("[MODPACK] Installed modpack '" + display_name + "' (" + spec.loader + " " + spec.mc_version + ")");
                 refreshWorlds();
                 refreshInstanceFiles();
             } else {
@@ -3254,7 +3489,7 @@ void BlazeBackend::fetchProjectDetails(const QString& platform,
 
     const std::string plat = platform.isEmpty() ? "modrinth" : platform.toLower().toStdString();
     const std::string pid = projectId.trimmed().toStdString();
-    const std::string cf_key = instances_.Config().cf_api_key;
+    const std::string cf_key = instances_.Config().EffectiveCfApiKey();
 
     details_thread_ = std::thread([this, gen, plat, pid, cf_key]() {
         mods::ProjectFullDetails details;
@@ -3336,7 +3571,7 @@ void BlazeBackend::fetchVersionChangelog(const QString& platform,
     const std::string plat = platform.isEmpty() ? "modrinth" : platform.toLower().toStdString();
     const std::string pid = projectId.trimmed().toStdString();
     const std::string vid = versionId.trimmed().toStdString();
-    const std::string cf_key = instances_.Config().cf_api_key;
+    const std::string cf_key = instances_.Config().EffectiveCfApiKey();
     const QVariantMap base_stub = version_changelog_;
 
     version_changelog_thread_ = std::thread([this, gen, plat, pid, vid, cf_key, base_stub]() {
@@ -3413,6 +3648,9 @@ void BlazeBackend::installSpecificProjectVersion(const QString& platform,
     if (pt == "modpack") {
         if (mods_thread_.joinable()) mods_thread_.join();
         mods_busy_ = true;
+        download_active_ = true;
+        mods_progress_ = 2;
+        mods_activity_title_ = QStringLiteral("Installing Modpack");
         busy_project_id_ = projectId;
         busy_version_id_ = versionId;
         mods_error_.clear();
@@ -3420,25 +3658,31 @@ void BlazeBackend::installSpecificProjectVersion(const QString& platform,
         cancel_download_.store(false);
         emit modsChanged();
 
-        std::string cf_key = instances_.Config().cf_api_key;
+        std::string cf_key = instances_.Config().EffectiveCfApiKey();
+        std::string init_icon_url = iconUrl.trimmed().toStdString();
+        std::string preferred_title = title.trimmed().toStdString();
         int def_ram = instances_.Config().default_ram_mb;
 
-        mods_thread_ = std::thread([this, plat, pid, vid, cf_key, def_ram]() {
+        mods_thread_ = std::thread([this, plat, pid, vid, init_icon_url, preferred_title, cf_key, def_ram]() {
             mods::InstalledModpackSpec spec;
             std::string err;
+            std::string created_inst_id;
 
-            auto create_dir_cb = [this, def_ram, plat, pid](const mods::InstalledModpackSpec& s) -> std::filesystem::path {
+            auto create_dir_cb = [this, def_ram, plat, pid, preferred_title, &created_inst_id](const mods::InstalledModpackSpec& s) -> std::filesystem::path {
                 std::filesystem::path created_dir;
+                const std::string inst_name = !preferred_title.empty() ? preferred_title : s.name;
                 QMetaObject::invokeMethod(
                     this,
-                    [this, s, def_ram, plat, pid, &created_dir]() {
+                    [this, s, inst_name, def_ram, plat, pid, &created_dir, &created_inst_id]() {
                         auto& inst = instances_.CreateInstance(
-                            s.name, s.mc_version, std::max(def_ram, 4096), s.loader, s.loader_version,
+                            inst_name, s.mc_version, std::max(def_ram, 4096), s.loader, s.loader_version,
                             instances::InstanceManager::kGroupModpacks);
                         inst.modpack_platform = plat;
                         inst.modpack_project_id = pid;
                         instances_.Save();
+                        created_inst_id = inst.id;
                         created_dir = instances_.InstanceGameDir(inst);
+                        emit stateChanged();
                     },
                     Qt::BlockingQueuedConnection);
                 return created_dir;
@@ -3450,10 +3694,11 @@ void BlazeBackend::installSpecificProjectVersion(const QString& platform,
                 "",
                 cf_key,
                 create_dir_cb,
-                [this](const std::string& st, int /*pct*/) {
+                [this](const std::string& st, int pct) {
                     QString qst = QString::fromStdString(st);
-                    QMetaObject::invokeMethod(this, [this, qst]() {
+                    QMetaObject::invokeMethod(this, [this, qst, pct]() {
                         mods_status_ = qst;
+                        mods_progress_ = std::clamp(pct, 0, 96);
                         emit modsChanged();
                     }, Qt::QueuedConnection);
                 },
@@ -3462,20 +3707,43 @@ void BlazeBackend::installSpecificProjectVersion(const QString& platform,
                 err,
                 vid);
 
-            QMetaObject::invokeMethod(this, [this, ok, spec, err]() {
+            std::string saved_icon_png;
+            if (ok && !created_inst_id.empty()) {
+                QMetaObject::invokeMethod(this, [this]() {
+                    mods_status_ = QStringLiteral("Applying modpack icon...");
+                    mods_progress_ = 98;
+                    emit modsChanged();
+                }, Qt::QueuedConnection);
+                std::string resolved_icon = init_icon_url.empty()
+                                                ? mods::ModPlatform::FetchProjectIconUrl(plat, pid, cf_key)
+                                                : init_icon_url;
+                if (!resolved_icon.empty()) {
+                    saved_icon_png = DownloadAndSaveInstanceIcon(resolved_icon, created_inst_id);
+                }
+            }
+
+            QMetaObject::invokeMethod(this, [this, ok, spec, err, created_inst_id, saved_icon_png, preferred_title]() {
                 mods_busy_ = false;
+                download_active_ = false;
+                mods_progress_ = 0;
+                mods_activity_title_.clear();
                 busy_project_id_.clear();
                 busy_version_id_.clear();
                 if (ok) {
-                    if (auto* sel = instances_.SelectedInstance()) {
-                        sel->modpack_version_id = spec.version_id;
-                        sel->modpack_version_name = spec.version_number;
+                    auto* target = !created_inst_id.empty() ? instances_.FindById(created_inst_id) : instances_.SelectedInstance();
+                    if (target) {
+                        target->modpack_version_id = spec.version_id;
+                        target->modpack_version_name = spec.version_number;
+                        if (!saved_icon_png.empty()) {
+                            target->icon_path = saved_icon_png;
+                        }
                         instances_.Save();
                     }
+                    const std::string display_name = !preferred_title.empty() ? preferred_title : spec.name;
                     mods_status_ = QString::fromStdString(
-                        "Created modpack instance '" + spec.name + "' (" + spec.loader + " " + spec.mc_version + ").");
+                        "Created modpack instance '" + display_name + "' (" + spec.loader + " " + spec.mc_version + ").");
                     notice_banner_ = mods_status_;
-                    AppendLog("[MODPACK] Installed modpack '" + spec.name + "' v" + spec.version_number);
+                    AppendLog("[MODPACK] Installed modpack '" + display_name + "' v" + spec.version_number);
                     refreshWorlds();
                     refreshInstanceFiles();
                 } else {
@@ -3502,12 +3770,15 @@ void BlazeBackend::importModpackFile(const QString& fileUrlOrPath) {
 
     if (mods_thread_.joinable()) mods_thread_.join();
     mods_busy_ = true;
+    download_active_ = true;
+    mods_progress_ = 4;
+    mods_activity_title_ = QStringLiteral("Importing Modpack");
     mods_error_.clear();
     mods_status_ = QString("Importing %1...").arg(QString::fromStdString(archive_path.filename().string()));
     cancel_download_.store(false);
     emit modsChanged();
 
-    std::string cf_key = instances_.Config().cf_api_key;
+    std::string cf_key = instances_.Config().EffectiveCfApiKey();
     int def_ram = instances_.Config().default_ram_mb;
 
     mods_thread_ = std::thread([this, archive_path, cf_key, def_ram]() {
@@ -3523,6 +3794,7 @@ void BlazeBackend::importModpackFile(const QString& fileUrlOrPath) {
                         s.name, s.mc_version, std::max(def_ram, 4096), s.loader, s.loader_version,
                         s.is_modpack ? instances::InstanceManager::kGroupModpacks : "");
                     created_dir = instances_.InstanceGameDir(inst);
+                    emit stateChanged();
                 },
                 Qt::BlockingQueuedConnection);
             return created_dir;
@@ -3532,10 +3804,11 @@ void BlazeBackend::importModpackFile(const QString& fileUrlOrPath) {
             archive_path,
             cf_key,
             create_dir_cb,
-            [this](const std::string& st, int /*pct*/) {
+            [this](const std::string& st, int pct) {
                 QString qst = QString::fromStdString(st);
-                QMetaObject::invokeMethod(this, [this, qst]() {
+                QMetaObject::invokeMethod(this, [this, qst, pct]() {
                     mods_status_ = qst;
+                    mods_progress_ = std::clamp(pct, 0, 100);
                     emit modsChanged();
                 }, Qt::QueuedConnection);
             },
@@ -3545,6 +3818,9 @@ void BlazeBackend::importModpackFile(const QString& fileUrlOrPath) {
 
         QMetaObject::invokeMethod(this, [this, ok, spec, err]() {
             mods_busy_ = false;
+            download_active_ = false;
+            mods_progress_ = 0;
+            mods_activity_title_.clear();
             if (ok) {
                 mods_status_ = QString::fromStdString("Imported '" + spec.name + "' (" + spec.loader + " " + spec.mc_version + ").");
                 notice_banner_ = mods_status_;
@@ -3835,7 +4111,7 @@ void BlazeBackend::fetchSelectedModpackVersions() {
     if (mods_thread_.joinable()) mods_thread_.join();
     std::string plat = inst->modpack_platform.empty() ? "modrinth" : inst->modpack_platform;
     std::string pid = inst->modpack_project_id;
-    std::string cf_key = instances_.Config().cf_api_key;
+    std::string cf_key = instances_.Config().EffectiveCfApiKey();
 
     mods_thread_ = std::thread([this, plat, pid, cf_key]() {
         std::vector<mods::ModpackVersionInfo> vers;
@@ -3887,7 +4163,7 @@ void BlazeBackend::reinstallOrSwitchModpack(const QString& targetVersionId) {
     std::string plat = sel->modpack_platform.empty() ? "modrinth" : sel->modpack_platform;
     std::string pid = sel->modpack_project_id;
     std::string req_ver = targetVersionId.trimmed().isEmpty() ? sel->modpack_version_id : targetVersionId.trimmed().toStdString();
-    std::string cf_key = instances_.Config().cf_api_key;
+    std::string cf_key = instances_.Config().EffectiveCfApiKey();
     std::filesystem::path game_dir = instances_.InstanceGameDir(*sel);
 
     mods_thread_ = std::thread([this, inst_id, plat, pid, req_ver, cf_key, game_dir]() {

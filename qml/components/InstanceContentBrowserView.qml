@@ -47,7 +47,7 @@ Rectangle {
             anchors.margins: 2
             color: chip.activeChip ? "#271A11" : (chipMouse.containsMouse ? "#1E2330" : "#151822")
             border.width: 1
-            border.color: chip.activeChip ? "#FF8A24" : (chipMouse.containsMouse ? "#384056" : "#272C3D")
+            border.color: chip.activeChip ? blaze.accentBright : (chipMouse.containsMouse ? "#384056" : "#272C3D")
 
             Rectangle {
                 visible: chip.activeChip
@@ -55,7 +55,7 @@ Rectangle {
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
                 height: 2
-                color: "#FF8A24"
+                color: blaze.accentBright
             }
         }
 
@@ -143,15 +143,15 @@ Rectangle {
                         Rectangle {
                             anchors.fill: parent
                             anchors.margins: 2
-                            color: "#261910"
-                            border.color: "#88FF8A24"
+                            color: blaze.accentTint
+                            border.color: blaze.accentBorderMuted
                             border.width: 1
                         }
                         Text {
                             id: badgeLbl
                             anchors.centerIn: parent
                             text: (blaze.selectedLoader + " " + blaze.selectedVersion).toUpperCase()
-                            color: "#FFB36B"
+                            color: blaze.accentSoft
                             font.family: blaze.pixelFontFamily
                             font.pixelSize: 9
                         }
@@ -230,8 +230,8 @@ Rectangle {
                     Rectangle {
                         anchors.fill: parent
                         anchors.margins: 2
-                        color: matchInstCheck.checked ? "#DF6214" : "#141720"
-                        border.color: matchInstCheck.checked ? "#FFA45C" : "#343B4E"
+                        color: matchInstCheck.checked ? blaze.accentColor : "#141720"
+                        border.color: matchInstCheck.checked ? blaze.accentSoft : "#343B4E"
                         border.width: 1
                         Canvas {
                             visible: matchInstCheck.checked
@@ -281,7 +281,7 @@ Rectangle {
                         anchors.fill: parent
                         anchors.margins: 2
                         color: "#0E1016"
-                        border.color: searchField.activeFocus ? "#FF8A24" : "#292F40"
+                        border.color: searchField.activeFocus ? blaze.accentBright : "#292F40"
                         border.width: 1
                     }
                 }
@@ -309,7 +309,7 @@ Rectangle {
                 anchors.fill: parent
                 anchors.margins: 2
                 color: "#251A10"
-                border.color: "#E08224"
+                border.color: blaze.accentBright
                 border.width: 1
             }
 
@@ -418,7 +418,7 @@ Rectangle {
                                 visible: modIconImg.status !== Image.Ready
                                 anchors.centerIn: parent
                                 text: (modelData.title || "MC").substring(0, 2).toUpperCase()
-                                color: "#FF9F4A"
+                                color: blaze.accentSoft
                                 font.family: blaze.pixelFontFamily
                                 font.pixelSize: 13
                             }

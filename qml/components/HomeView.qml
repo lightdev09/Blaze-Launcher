@@ -106,9 +106,9 @@ Rectangle {
             id: pillInner
             anchors.fill: parent
             anchors.margins: 2
-            color: stp.activePill ? "#261910" : (stpMouse.containsMouse ? "#1D2230" : "#151822")
+            color: stp.activePill ? blaze.accentTint : (stpMouse.containsMouse ? "#1D2230" : "#151822")
             border.width: 1
-            border.color: stp.activePill ? "#FF8A24" : (stpMouse.containsMouse ? "#384056" : "#262B3B")
+            border.color: stp.activePill ? blaze.accentBright : (stpMouse.containsMouse ? "#384056" : "#262B3B")
             Behavior on color { ColorAnimation { duration: 120 } }
             Behavior on border.color { ColorAnimation { duration: 120 } }
 
@@ -118,7 +118,7 @@ Rectangle {
                 anchors.bottom: parent.bottom
                 height: stp.activePill ? 2 : 0
                 opacity: stp.activePill ? 1.0 : 0.0
-                color: "#FF8A24"
+                color: blaze.accentBright
                 Behavior on height { NumberAnimation { duration: 130; easing.type: Easing.OutCubic } }
                 Behavior on opacity { NumberAnimation { duration: 130 } }
             }
@@ -142,9 +142,9 @@ Rectangle {
                 Rectangle {
                     visible: stp.badgeCount >= 0
                     Layout.alignment: Qt.AlignVCenter
-                    color: stp.activePill ? "#DF6214" : "#232836"
+                    color: stp.activePill ? blaze.accentColor : "#232836"
                     border.width: 1
-                    border.color: stp.activePill ? "#FFA45C" : "#32384A"
+                    border.color: stp.activePill ? blaze.accentSoft : "#32384A"
                     Behavior on color { ColorAnimation { duration: 120 } }
                     Behavior on border.color { ColorAnimation { duration: 120 } }
                     implicitWidth: Math.max(20, bTxt.implicitWidth + 10)
@@ -186,7 +186,7 @@ Rectangle {
             anchors.margins: 2
             color: "#0E1016"
             border.width: 1
-            border.color: parent.focused ? "#FF8A24" : "#282E3E"
+            border.color: parent.focused ? blaze.accentBright : "#282E3E"
         }
     }
 
@@ -199,9 +199,9 @@ Rectangle {
 
         Layout.fillWidth: true
         implicitHeight: 34
-        color: mriHover.containsMouse ? (dangerItem ? "#2B1418" : "#261910") : "#141720"
+        color: mriHover.containsMouse ? (dangerItem ? "#2B1418" : blaze.accentTint) : "#141720"
         border.width: mriHover.containsMouse ? 1 : 0
-        border.color: dangerItem ? "#C62D39" : "#77FF8A24"
+        border.color: dangerItem ? "#C62D39" : blaze.accentBorderMuted
 
         Rectangle {
             visible: mriHover.containsMouse
@@ -209,7 +209,7 @@ Rectangle {
             anchors.top: parent.top
             anchors.bottom: parent.bottom
             width: 3
-            color: mri.dangerItem ? "#FF6E7A" : "#FF8A24"
+            color: mri.dangerItem ? "#FF6E7A" : blaze.accentBright
         }
 
         Text {
@@ -380,9 +380,9 @@ Rectangle {
             Rectangle {
                 anchors.fill: parent
                 anchors.margins: 2
-                color: dropArea.containsDrag ? "#221811" : "#151821"
+                color: dropArea.containsDrag ? blaze.accentTint : "#151821"
                 border.width: 1
-                border.color: dropArea.containsDrag ? "#FF8A24" : "#262B3A"
+                border.color: dropArea.containsDrag ? blaze.accentBright : "#262B3A"
                 Behavior on color { ColorAnimation { duration: 120 } }
                 Behavior on border.color { ColorAnimation { duration: 120 } }
             }
@@ -485,7 +485,7 @@ Rectangle {
                                         visible: rowModIcon.status !== Image.Ready
                                         anchors.centerIn: parent
                                         text: (model.projectTitle.length > 0 ? model.projectTitle : model.displayName).substring(0, 2).toUpperCase()
-                                        color: "#FF9F4A"
+                                        color: blaze.accentSoft
                                         font.family: blaze.pixelFontFamily
                                         font.pixelSize: 12
                                     }
@@ -572,7 +572,7 @@ Rectangle {
                                               ? model.installedVersion
                                               : model.sizeLabel
                                         color: (model.versionId.length > 0 && verLinkMouse.containsMouse)
-                                               ? "#FFB36B"
+                                               ? blaze.accentSoft
                                                : (model.hasUpdate ? "#FFBE5C" : "#DCE2F0")
                                         Behavior on color { ColorAnimation { duration: 100 } }
                                         font.family: blaze.monoFontFamily
@@ -901,9 +901,9 @@ Rectangle {
                                 Rectangle {
                                     anchors.fill: parent
                                     anchors.margins: 2
-                                    color: blaze.isRunning ? "#11291A" : "#261910"
+                                    color: blaze.isRunning ? "#11291A" : blaze.accentTint
                                     border.width: 1
-                                    border.color: blaze.isRunning ? "#29D66B" : "#FF8A24"
+                                    border.color: blaze.isRunning ? "#29D66B" : blaze.accentBright
                                 }
                                 RowLayout {
                                     id: runRow
@@ -911,7 +911,7 @@ Rectangle {
                                     spacing: 8
                                     Rectangle {
                                         width: 8; height: 8
-                                        color: blaze.isRunning ? "#2AE86E" : "#FF9838"
+                                        color: blaze.isRunning ? "#2AE86E" : blaze.accentBright
                                     }
                                     Text {
                                         text: blaze.isRunning ? "PLAYING NOW" : "PREPARING"
@@ -929,15 +929,15 @@ Rectangle {
                                 Rectangle {
                                     anchors.fill: parent
                                     anchors.margins: 2
-                                    color: "#261910"
+                                    color: blaze.accentTint
                                     border.width: 1
-                                    border.color: "#88FF8A24"
+                                    border.color: blaze.accentBorderMuted
                                 }
                                 Text {
                                     id: ldrLbl
                                     anchors.centerIn: parent
                                     text: (blaze.selectedLoader + " " + blaze.selectedVersion).toUpperCase()
-                                    color: "#FFB36B"
+                                    color: blaze.accentSoft
                                     font.family: blaze.pixelFontFamily
                                     font.pixelSize: 10
                                 }
@@ -1144,7 +1144,7 @@ Rectangle {
                                 Rectangle {
                                     width: parent.width * (blaze.progressPercent / 100.0)
                                     height: parent.height
-                                    color: "#FF8A24"
+                                    color: blaze.accentBright
                                     Behavior on width { NumberAnimation { duration: 120 } }
                                 }
                             }
@@ -1468,7 +1468,7 @@ Rectangle {
                         // Clickable ".minecraft" Root Segment
                         Text {
                             text: ".minecraft"
-                            color: blaze.currentFilesSubpath.length === 0 ? "#F0F2F7" : (rootSegHover.containsMouse ? "#FFB36B" : "#969EB2")
+                            color: blaze.currentFilesSubpath.length === 0 ? "#F0F2F7" : (rootSegHover.containsMouse ? blaze.accentSoft : "#969EB2")
                             font.family: blaze.monoFontFamily
                             font.pixelSize: 12
                             font.weight: blaze.currentFilesSubpath.length === 0 ? Font.Bold : Font.Medium
@@ -1504,7 +1504,7 @@ Rectangle {
 
                                 Text {
                                     text: modelData
-                                    color: isLastSeg ? "#FFD0A3" : (segHover.containsMouse ? "#FFB36B" : "#969EB2")
+                                    color: isLastSeg ? "#FFD0A3" : (segHover.containsMouse ? blaze.accentSoft : "#969EB2")
                                     font.family: blaze.monoFontFamily
                                     font.pixelSize: 12
                                     font.weight: isLastSeg ? Font.Bold : Font.Medium
@@ -1533,7 +1533,7 @@ Rectangle {
 
                             Text {
                                 text: (homeRoot.fileClipMode === "move" ? "Moving: " : "Copying: ") + homeRoot.fileClipName
-                                color: "#FFB36B"
+                                color: blaze.accentSoft
                                 font.family: blaze.monoFontFamily
                                 font.pixelSize: 11
                                 elide: Text.ElideMiddle

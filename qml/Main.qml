@@ -109,7 +109,7 @@ ApplicationWindow {
             width: 3
             height: rbtn.selected ? 26 : 0
             opacity: rbtn.selected ? 1.0 : 0.0
-            color: "#FF8A24"
+            color: blaze.accentBright
             Behavior on height { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
             Behavior on opacity { NumberAnimation { duration: 130 } }
         }
@@ -124,10 +124,10 @@ ApplicationWindow {
                 anchors.fill: parent
                 anchors.margins: 2
                 color: rbtn.selected
-                       ? "#271A10"
+                       ? blaze.accentTint
                        : (rMouse.containsMouse ? "#1B202C" : "transparent")
                 border.width: (rbtn.selected || rMouse.containsMouse) ? 1 : 0
-                border.color: rbtn.selected ? "#FF8A24" : "#343C50"
+                border.color: rbtn.selected ? blaze.accentBright : "#343C50"
                 Behavior on color { ColorAnimation { duration: 110 } }
                 Behavior on border.color { ColorAnimation { duration: 110 } }
 
@@ -136,7 +136,7 @@ ApplicationWindow {
                     width: 20
                     height: 20
                     property color fg: rbtn.selected
-                                       ? "#FFA44F"
+                                       ? blaze.accentSoft
                                        : (rMouse.containsMouse ? "#F4F5F8" : "#8A92A6")
                     onFgChanged: requestPaint()
                     onPaint: {
@@ -368,8 +368,11 @@ ApplicationWindow {
 
                 // Live Process / Download Activity Box
                 Rectangle {
+                    id: topActivityPill
+                    readonly property bool taskBusy: blaze.downloadActive || blaze.isBusy || blaze.serverBusy
+                    readonly property int taskPct: blaze.downloadActive ? blaze.modsProgress : (blaze.isBusy ? blaze.progressPercent : -1)
                     Layout.preferredHeight: 36
-                    implicitWidth: Math.min(270, statusPillRow.implicitWidth + 28)
+                    implicitWidth: Math.min(310, Math.max(186, statusPillRow.implicitWidth + 28))
                     color: "#050608"
 
                     Rectangle {
@@ -377,11 +380,23 @@ ApplicationWindow {
                         anchors.margins: 2
                         color: (blaze.isRunning || blaze.serverRunning)
                                ? "#11281A"
-                               : (blaze.isBusy ? "#261A10" : "#141720")
+                               : (topActivityPill.taskBusy ? blaze.accentTint : "#141720")
                         border.width: 1
                         border.color: (blaze.isRunning || blaze.serverRunning)
                                       ? "#25B85B"
-                                      : (blaze.isBusy ? "#FF8A24" : "#262B3A")
+                                      : (topActivityPill.taskBusy ? blaze.accentBright : "#262B3A")
+                        clip: true
+
+                        // Subtle embedded bottom progress fill strip inside header pill
+                        Rectangle {
+                            visible: topActivityPill.taskBusy && topActivityPill.taskPct >= 0
+                            anchors.left: parent.left
+                            anchors.bottom: parent.bottom
+                            height: 2
+                            width: Math.max(0, Math.min(parent.width, parent.width * (topActivityPill.taskPct / 100.0)))
+                            color: blaze.accentBright
+                            Behavior on width { NumberAnimation { duration: 130; easing.type: Easing.OutCubic } }
+                        }
                     }
 
                     RowLayout {
@@ -397,12 +412,27 @@ ApplicationWindow {
                             Layout.alignment: Qt.AlignVCenter
                             color: (blaze.isRunning || blaze.serverRunning)
                                    ? "#2AE86E"
-                                   : (blaze.isBusy ? "#FF9636" : "#5A6072")
+                                   : (topActivityPill.taskBusy ? blaze.accentBright : "#5A6072")
+                            SequentialAnimation on opacity {
+                                running: topActivityPill.taskBusy
+                                loops: Animation.Infinite
+                                NumberAnimation { from: 1.0; to: 0.35; duration: 600; easing.type: Easing.InOutSine }
+                                NumberAnimation { from: 0.35; to: 1.0; duration: 600; easing.type: Easing.InOutSine }
+                            }
                         }
 
                         Text {
                             text: {
-                                if (blaze.isBusy) return blaze.statusText
+                                if (blaze.downloadActive) {
+                                    var st = blaze.modsStatus.length > 0 ? blaze.modsStatus : (blaze.modsActivityTitle || "Downloading...")
+                                    return blaze.modsProgress >= 0 ? (st + " (" + blaze.modsProgress + "%)") : st
+                                }
+                                if (blaze.isBusy) {
+                                    return blaze.progressPercent > 0
+                                           ? (blaze.statusText + " (" + blaze.progressPercent + "%)")
+                                           : blaze.statusText
+                                }
+                                if (blaze.serverBusy) return blaze.serverStatus.length > 0 ? blaze.serverStatus : "Preparing server..."
                                 if (blaze.isRunning && blaze.serverRunning) return "Client & Server running"
                                 if (blaze.isRunning) return blaze.statusText
                                 if (blaze.serverRunning) return "Server online"
@@ -410,7 +440,7 @@ ApplicationWindow {
                             }
                             color: (blaze.isRunning || blaze.serverRunning)
                                    ? "#8BF5B1"
-                                   : (blaze.isBusy ? "#FFCA99" : "#969EB2")
+                                   : (topActivityPill.taskBusy ? blaze.accentSoft : "#969EB2")
                             font.family: blaze.monoFontFamily
                             font.pixelSize: 11
                             font.weight: Font.Medium
@@ -597,7 +627,7 @@ ApplicationWindow {
                                 width: 3
                                 height: railDel.isSel ? 24 : 0
                                 opacity: railDel.isSel ? 1.0 : 0.0
-                                color: "#FF8A24"
+                                color: blaze.accentBright
                                 Behavior on height { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
                                 Behavior on opacity { NumberAnimation { duration: 130 } }
                             }
@@ -612,12 +642,12 @@ ApplicationWindow {
                                     anchors.fill: parent
                                     anchors.margins: 2
                                     color: railDel.isSel
-                                           ? "#261910"
+                                           ? blaze.accentTint
                                            : (instRailMouse.containsMouse ? "#1E2330" : "#151821")
                                     border.width: railDel.isSel ? 2 : 1
                                     border.color: railDel.isRun
                                                   ? "#2AE86E"
-                                                  : (railDel.isSel ? "#FF8A24" : (instRailMouse.containsMouse ? "#3B4359" : "#292F40"))
+                                                  : (railDel.isSel ? blaze.accentBright : (instRailMouse.containsMouse ? "#3B4359" : "#292F40"))
                                     Behavior on color { ColorAnimation { duration: 110 } }
                                     Behavior on border.color { ColorAnimation { duration: 110 } }
 
@@ -678,14 +708,14 @@ ApplicationWindow {
                                 anchors.fill: parent
                                 anchors.margins: 2
                                 color: plusMouse.containsMouse ? "#242A3A" : "#151821"
-                                border.color: plusMouse.containsMouse ? "#FF8A24" : "#292F40"
+                                border.color: plusMouse.containsMouse ? blaze.accentBright : "#292F40"
                                 border.width: 1
 
                                 Canvas {
                                     anchors.centerIn: parent
                                     width: 16
                                     height: 16
-                                    property color fg: plusMouse.containsMouse ? "#FFA44F" : "#A6AEBF"
+                                    property color fg: plusMouse.containsMouse ? blaze.accentSoft : "#A6AEBF"
                                     onFgChanged: requestPaint()
                                     onPaint: {
                                         var ctx = getContext("2d")
@@ -774,7 +804,7 @@ ApplicationWindow {
                     implicitHeight: 40
                     color: "#24180F"
 
-                    Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 2; color: "#FF8A24" }
+                    Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 2; color: blaze.accentBright }
 
                     RowLayout {
                         anchors.fill: parent
@@ -959,6 +989,191 @@ ApplicationWindow {
                         SettingsView {
                             anchors.fill: parent
                             visible: !win.viewingProjectDetail && win.activeTab === "settings"
+                        }
+                    }
+
+                    // =========================================================
+                    // GLOBAL FLOATING LIVE DOWNLOAD & TASK PROGRESS DOCK
+                    // =========================================================
+                    Rectangle {
+                        id: downloadProgressDock
+                        objectName: "downloadProgressDock"
+                        z: 60
+
+                        property bool previewActive: false
+                        property string previewTitle: "Installing Modpack"
+                        property string previewDetail: "Downloading (18/42): sodium-fabric-0.9.4.jar"
+                        property int previewPercent: 54
+
+                        readonly property bool activeNow: blaze.downloadActive || blaze.isBusy || previewActive
+                        readonly property string taskTitle: previewActive
+                                                           ? previewTitle
+                                                           : (blaze.downloadActive
+                                                              ? (blaze.modsActivityTitle.length > 0 ? blaze.modsActivityTitle : "Downloading")
+                                                              : "Preparing Minecraft")
+                        readonly property string taskDetail: previewActive
+                                                            ? previewDetail
+                                                            : (blaze.downloadActive ? blaze.modsStatus : blaze.statusText)
+                        readonly property int taskPercent: previewActive
+                                                           ? previewPercent
+                                                           : (blaze.downloadActive ? blaze.modsProgress : blaze.progressPercent)
+
+                        visible: opacity > 0.01
+                        opacity: activeNow ? 1.0 : 0.0
+                        Behavior on opacity { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+
+                        anchors.right: parent.right
+                        anchors.bottom: parent.bottom
+                        anchors.rightMargin: 20
+                        anchors.bottomMargin: activeNow ? 20 : 8
+                        Behavior on anchors.bottomMargin { NumberAnimation { duration: 170; easing.type: Easing.OutCubic } }
+
+                        width: 404
+                        height: dockCol.implicitHeight + 28
+                        color: "#050608"
+
+                        Rectangle {
+                            anchors.fill: parent
+                            anchors.margins: 2
+                            color: "#141822"
+                            border.width: 1
+                            border.color: blaze.accentBright
+
+                            Rectangle {
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.top: parent.top
+                                height: 2
+                                color: blaze.accentColor
+                            }
+                        }
+
+                        ColumnLayout {
+                            id: dockCol
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.top: parent.top
+                            anchors.leftMargin: 16
+                            anchors.rightMargin: 14
+                            anchors.topMargin: 14
+                            spacing: 8
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 8
+
+                                Rectangle {
+                                    Layout.preferredWidth: 8
+                                    Layout.preferredHeight: 8
+                                    Layout.alignment: Qt.AlignVCenter
+                                    color: blaze.accentBright
+                                    SequentialAnimation on opacity {
+                                        running: downloadProgressDock.activeNow
+                                        loops: Animation.Infinite
+                                        NumberAnimation { from: 1.0; to: 0.3; duration: 550; easing.type: Easing.InOutSine }
+                                        NumberAnimation { from: 0.3; to: 1.0; duration: 550; easing.type: Easing.InOutSine }
+                                    }
+                                }
+
+                                Text {
+                                    text: downloadProgressDock.taskTitle.toUpperCase()
+                                    color: "#F6F7FA"
+                                    font.family: blaze.pixelFontFamily
+                                    font.pixelSize: 11
+                                    elide: Text.ElideRight
+                                    Layout.fillWidth: true
+                                }
+
+                                Text {
+                                    text: downloadProgressDock.taskPercent >= 0 ? (downloadProgressDock.taskPercent + "%") : "..."
+                                    color: blaze.accentSoft
+                                    font.family: blaze.monoFontFamily
+                                    font.pixelSize: 12
+                                    font.weight: Font.Bold
+                                }
+
+                                TactileButton {
+                                    visible: !downloadProgressDock.previewActive
+                                    text: ""
+                                    iconKind: "close"
+                                    variant: "ghost"
+                                    implicitWidth: 26
+                                    implicitHeight: 26
+                                    ToolTip.visible: isHovered
+                                    ToolTip.delay: 250
+                                    ToolTip.text: "Cancel"
+                                    onClicked: blaze.cancelActiveDownload()
+                                }
+                            }
+
+                            Text {
+                                text: downloadProgressDock.taskDetail.length > 0 ? downloadProgressDock.taskDetail : "Working..."
+                                color: "#B8C1D6"
+                                font.family: blaze.monoFontFamily
+                                font.pixelSize: 11
+                                elide: Text.ElideMiddle
+                                Layout.fillWidth: true
+                            }
+
+                            // Crisp Beveled OreUI Progress Track
+                            Rectangle {
+                                id: progTrack
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 12
+                                color: "#050608"
+
+                                Rectangle {
+                                    anchors.fill: parent
+                                    anchors.margins: 2
+                                    color: "#0C0E15"
+                                    border.color: "#252B3B"
+                                    border.width: 1
+                                    clip: true
+
+                                    // Determinate fill
+                                    Rectangle {
+                                        visible: downloadProgressDock.taskPercent >= 0
+                                        anchors.left: parent.left
+                                        anchors.top: parent.top
+                                        anchors.bottom: parent.bottom
+                                        width: Math.max(0, Math.min(parent.width, parent.width * (downloadProgressDock.taskPercent / 100.0)))
+                                        color: blaze.accentColor
+                                        Behavior on width { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
+
+                                        Rectangle {
+                                            anchors.left: parent.left
+                                            anchors.right: parent.right
+                                            anchors.top: parent.top
+                                            height: 2
+                                            color: blaze.accentSoft
+                                        }
+                                    }
+
+                                    // Smooth Indeterminate Sweep when taskPercent < 0
+                                    Rectangle {
+                                        id: indetBar
+                                        visible: downloadProgressDock.taskPercent < 0
+                                        anchors.top: parent.top
+                                        anchors.bottom: parent.bottom
+                                        width: parent.width * 0.34
+                                        color: blaze.accentColor
+
+                                        Rectangle {
+                                            anchors.left: parent.left
+                                            anchors.right: parent.right
+                                            anchors.top: parent.top
+                                            height: 2
+                                            color: blaze.accentSoft
+                                        }
+
+                                        SequentialAnimation on x {
+                                            running: downloadProgressDock.activeNow && downloadProgressDock.taskPercent < 0
+                                            loops: Animation.Infinite
+                                            NumberAnimation { from: -indetBar.width; to: progTrack.width; duration: 1150; easing.type: Easing.InOutCubic }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }

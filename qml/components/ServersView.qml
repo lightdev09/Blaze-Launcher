@@ -35,7 +35,7 @@ RowLayout {
         Rectangle {
             anchors.fill: parent; anchors.margins: 2
             color: "#0E1016"
-            border.color: parent.focused ? "#FF8A24" : "#292F40"
+            border.color: parent.focused ? blaze.accentBright : "#292F40"
             border.width: 1
         }
     }
@@ -48,8 +48,8 @@ RowLayout {
             color: "#050608"
             Rectangle {
                 anchors.fill: parent; anchors.margins: 2
-                color: chk.checked ? "#DF6214" : "#141720"
-                border.color: chk.checked ? "#FFA45C" : "#343B4E"
+                color: chk.checked ? blaze.accentColor : "#141720"
+                border.color: chk.checked ? blaze.accentSoft : "#343B4E"
                 border.width: 1
                 Canvas {
                     visible: chk.checked
@@ -124,9 +124,9 @@ RowLayout {
                     Rectangle {
                         anchors.fill: parent
                         anchors.margins: 2
-                        color: parent.isSel ? "#221811" : (srvMouse.containsMouse ? "#1B202C" : "#141720")
+                        color: parent.isSel ? blaze.accentTint : (srvMouse.containsMouse ? "#1B202C" : "#141720")
                         border.width: parent.isSel ? 2 : 1
-                        border.color: parent.isRun ? "#2AE86E" : (parent.isSel ? "#FF8A24" : "#262B3A")
+                        border.color: parent.isRun ? "#2AE86E" : (parent.isSel ? blaze.accentBright : "#262B3A")
                     }
 
                     RowLayout {
@@ -141,7 +141,7 @@ RowLayout {
                             Rectangle {
                                 anchors.fill: parent; anchors.margins: 2
                                 color: isRun ? "#122B1B" : "#261A10"
-                                border.color: isRun ? "#29D66B" : "#77FF8A24"
+                                border.color: isRun ? "#29D66B" : blaze.accentBorderMuted
                                 border.width: 1
                                 Text {
                                     anchors.centerIn: parent
@@ -623,7 +623,7 @@ RowLayout {
                         RowLayout {
                             Layout.fillWidth: true
                             Text { text: "SERVER MEMORY"; color: "#9AA2B5"; font.family: blaze.pixelFontFamily; font.pixelSize: 10; Layout.fillWidth: true }
-                            Text { text: Math.round(srvRamSlider.value) + " MB"; color: "#FFA652"; font.family: blaze.monoFontFamily; font.weight: Font.Bold }
+                            Text { text: Math.round(srvRamSlider.value) + " MB"; color: blaze.accentSoft; font.family: blaze.monoFontFamily; font.weight: Font.Bold }
                         }
                         Slider {
                             id: srvRamSlider; Layout.fillWidth: true; from: 1024; to: 16384; stepSize: 512
@@ -633,14 +633,14 @@ RowLayout {
                                 width: srvRamSlider.availableWidth; height: 10; color: "#050608"
                                 Rectangle {
                                     anchors.fill: parent; anchors.margins: 2; color: "#0E1016"
-                                    Rectangle { width: srvRamSlider.visualPosition * parent.width; height: parent.height; color: "#DF6214" }
+                                    Rectangle { width: srvRamSlider.visualPosition * parent.width; height: parent.height; color: blaze.accentColor }
                                 }
                             }
                             handle: Rectangle {
                                 x: srvRamSlider.leftPadding + srvRamSlider.visualPosition * (srvRamSlider.availableWidth - width)
                                 y: srvRamSlider.topPadding + srvRamSlider.availableHeight / 2 - height / 2
                                 implicitWidth: 14; implicitHeight: 22; color: "#050608"
-                                Rectangle { anchors.fill: parent; anchors.margins: 2; color: "#F4F5F8"; border.color: "#FF8A24"; border.width: 1 }
+                                Rectangle { anchors.fill: parent; anchors.margins: 2; color: "#F4F5F8"; border.color: blaze.accentBright; border.width: 1 }
                             }
                         }
 
@@ -768,7 +768,7 @@ RowLayout {
             RowLayout {
                 Layout.fillWidth: true
                 Text { text: "SERVER RAM"; color: "#9AA2B5"; font.family: blaze.pixelFontFamily; font.pixelSize: 10; Layout.fillWidth: true }
-                Text { text: Math.round(newSrvRam.value) + " MB"; color: "#FFA652"; font.family: blaze.monoFontFamily; font.weight: Font.Bold }
+                Text { text: Math.round(newSrvRam.value) + " MB"; color: blaze.accentSoft; font.family: blaze.monoFontFamily; font.weight: Font.Bold }
             }
             Slider {
                 id: newSrvRam; Layout.fillWidth: true; from: 1024; to: 16384; stepSize: 512; value: 4096
@@ -778,14 +778,14 @@ RowLayout {
                     width: newSrvRam.availableWidth; height: 10; color: "#050608"
                     Rectangle {
                         anchors.fill: parent; anchors.margins: 2; color: "#0E1016"
-                        Rectangle { width: newSrvRam.visualPosition * parent.width; height: parent.height; color: "#DF6214" }
+                        Rectangle { width: newSrvRam.visualPosition * parent.width; height: parent.height; color: blaze.accentColor }
                     }
                 }
                 handle: Rectangle {
                     x: newSrvRam.leftPadding + newSrvRam.visualPosition * (newSrvRam.availableWidth - width)
                     y: newSrvRam.topPadding + newSrvRam.availableHeight / 2 - height / 2
                     implicitWidth: 14; implicitHeight: 22; color: "#050608"
-                    Rectangle { anchors.fill: parent; anchors.margins: 2; color: "#F4F5F8"; border.color: "#FF8A24"; border.width: 1 }
+                    Rectangle { anchors.fill: parent; anchors.margins: 2; color: "#F4F5F8"; border.color: blaze.accentBright; border.width: 1 }
                 }
             }
 

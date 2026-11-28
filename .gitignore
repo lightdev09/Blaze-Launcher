@@ -2,6 +2,7 @@ build/
 out/
 .cache/
 .agent/
+cmake/local_secrets.cmake
 blaze_data/
 *.user
 *.suo

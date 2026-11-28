@@ -74,7 +74,7 @@ Rectangle {
                         Rectangle {
                             anchors.fill: parent; anchors.margins: 2
                             color: "#0E1016"
-                            border.color: searchBox.activeFocus ? "#FF8A24" : "#292F40"
+                            border.color: searchBox.activeFocus ? blaze.accentBright : "#292F40"
                             border.width: 1
                         }
                     }

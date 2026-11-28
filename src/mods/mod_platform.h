@@ -189,6 +189,10 @@ public:
                                     bool& out_is_html,
                                     std::string& out_error);
 
+    static std::string FetchProjectIconUrl(const std::string& platform,
+                                           const std::string& project_id,
+                                           const std::string& cf_api_key);
+
     static bool FetchModpackVersions(const std::string& platform,
                                      const std::string& project_id,
                                      const std::string& cf_api_key,

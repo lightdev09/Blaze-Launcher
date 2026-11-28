@@ -95,7 +95,7 @@ Popup {
                         visible: hdrProjImg.status !== Image.Ready
                         anchors.centerIn: parent
                         text: (modal.targetTitle || "MC").substring(0, 2).toUpperCase()
-                        color: "#FF9F4A"
+                        color: blaze.accentSoft
                         font.family: blaze.pixelFontFamily
                         font.pixelSize: 12
                     }
@@ -201,7 +201,7 @@ Popup {
                                       ? "#B87822"
                                       : (st === "installed"
                                          ? "#255939"
-                                         : (pickRowHover.hovered ? "#FF8A24" : "#272D3E"))
+                                         : (pickRowHover.hovered ? blaze.accentBright : "#272D3E"))
                         Behavior on color { ColorAnimation { duration: 100 } }
                     }
 

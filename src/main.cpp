@@ -142,7 +142,7 @@ int main(int argc, char* argv[]) {
                 add_step(idx == 0 ? 700 : 120, [root_win, tab]() {
                     root_win->setProperty("activeTab", tab);
                 });
-                add_shot(tab == QStringLiteral("mods") ? 2200 : 380, tab + QStringLiteral(".png"));
+                add_shot(tab == QStringLiteral("mods") ? 2200 : (tab == QStringLiteral("home") ? 2200 : 380), tab + QStringLiteral(".png"));
             }
 
             const QString orig_sel = backend.selectedId();
@@ -351,6 +351,23 @@ int main(int argc, char* argv[]) {
                 }
             });
             add_shot(450, QStringLiteral("dependency_prompt_modal.png"));
+
+            // Capture Global Live Download Progress Dock over Discover Content
+            add_step(150, [root_win]() {
+                if (auto* dpm = root_win->findChild<QObject*>(QStringLiteral("dependencyPromptModal"))) {
+                    QMetaObject::invokeMethod(dpm, "close");
+                }
+                if (auto* dock = root_win->findChild<QObject*>(QStringLiteral("downloadProgressDock"))) {
+                    dock->setProperty("previewActive", true);
+                }
+            });
+            add_shot(350, QStringLiteral("download_progress_dock.png"));
+
+            add_step(100, [root_win]() {
+                if (auto* dock = root_win->findChild<QObject*>(QStringLiteral("downloadProgressDock"))) {
+                    dock->setProperty("previewActive", false);
+                }
+            });
 
             add_step(200, [&app]() { app.quit(); });
 

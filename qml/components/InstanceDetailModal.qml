@@ -288,7 +288,7 @@ Popup {
         Rectangle {
             anchors.fill: parent; anchors.margins: 2
             color: "#0E1016"
-            border.color: parent.focused ? "#FF8A24" : "#292F40"
+            border.color: parent.focused ? blaze.accentBright : "#292F40"
             border.width: 1
         }
     }
@@ -301,8 +301,8 @@ Popup {
             color: "#050608"
             Rectangle {
                 anchors.fill: parent; anchors.margins: 2
-                color: chk.checked ? "#DF6214" : "#141720"
-                border.color: chk.checked ? "#FFA45C" : "#343B4E"
+                color: chk.checked ? blaze.accentColor : "#141720"
+                border.color: chk.checked ? blaze.accentSoft : "#343B4E"
                 border.width: 1
                 Canvas {
                     visible: chk.checked
@@ -340,9 +340,9 @@ Popup {
         Rectangle {
             anchors.fill: parent
             anchors.margins: 2
-            color: msb.activeSec ? "#261910" : (msbMouse.containsMouse ? "#1B202C" : "#12151E")
+            color: msb.activeSec ? blaze.accentTint : (msbMouse.containsMouse ? "#1B202C" : "#12151E")
             border.width: 1
-            border.color: msb.activeSec ? "#FF8A24" : "#252A3A"
+            border.color: msb.activeSec ? blaze.accentBright : "#252A3A"
             Behavior on color { ColorAnimation { duration: 110 } }
             Behavior on border.color { ColorAnimation { duration: 110 } }
 
@@ -351,7 +351,7 @@ Popup {
                 anchors.verticalCenter: parent.verticalCenter
                 width: 3
                 height: msb.activeSec ? parent.height : 0
-                color: "#FF8A24"
+                color: blaze.accentBright
                 Behavior on height { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
             }
 
@@ -360,7 +360,7 @@ Popup {
                 anchors.left: parent.left
                 anchors.leftMargin: 12
                 text: msb.label
-                color: msb.activeSec ? "#FFB36B" : (msbMouse.containsMouse ? "#FFFFFF" : "#A6AEBF")
+                color: msb.activeSec ? blaze.accentSoft : (msbMouse.containsMouse ? "#FFFFFF" : "#A6AEBF")
                 Behavior on color { ColorAnimation { duration: 100 } }
                 font.family: blaze.pixelFontFamily
                 font.pixelSize: 11
@@ -621,7 +621,7 @@ Popup {
                                             Rectangle {
                                                 anchors.fill: parent; anchors.margins: 2
                                                 color: "#1A1E2A"
-                                                border.color: iconThumbHover.containsMouse ? "#FF8A24" : "#343C52"
+                                                border.color: iconThumbHover.containsMouse ? blaze.accentBright : "#343C52"
                                                 border.width: 1
                                                 clip: true
                                                 Image {
@@ -694,7 +694,7 @@ Popup {
                                         Text { text: "HERO BANNER IMAGE"; color: "#9AA2B5"; font.family: blaze.pixelFontFamily; font.pixelSize: 10; Layout.fillWidth: true }
                                         Text {
                                             text: Boolean(blaze.selectedInstanceConfig.hasCustomBanner) ? "Custom" : "Default"
-                                            color: Boolean(blaze.selectedInstanceConfig.hasCustomBanner) ? "#FFB36B" : "#767E94"
+                                            color: Boolean(blaze.selectedInstanceConfig.hasCustomBanner) ? blaze.accentSoft : "#767E94"
                                             font.family: blaze.monoFontFamily; font.pixelSize: 10
                                         }
                                     }
@@ -709,7 +709,7 @@ Popup {
                                             anchors.fill: parent
                                             anchors.margins: 2
                                             color: "#151821"
-                                            border.color: bannerThumbHover.containsMouse ? "#FF8A24" : "#343C52"
+                                            border.color: bannerThumbHover.containsMouse ? blaze.accentBright : "#343C52"
                                             border.width: 1
                                             clip: true
 
@@ -979,7 +979,7 @@ Popup {
                                 anchors.fill: parent
                                 anchors.margins: 2
                                 color: "#261A10"
-                                border.color: "#E08224"
+                                border.color: blaze.accentBright
                                 border.width: 1
                                 Rectangle {
                                     anchors.left: parent.left
@@ -1105,7 +1105,7 @@ Popup {
                         RowLayout {
                             Layout.fillWidth: true
                             Text { text: "MAXIMUM MEMORY ALLOCATION (-Xmx)"; color: "#9AA2B5"; font.family: blaze.pixelFontFamily; font.pixelSize: 10; Layout.fillWidth: true }
-                            Text { text: Math.round(maxRamSlider.value) + " MB"; color: "#FFA652"; font.family: blaze.monoFontFamily; font.weight: Font.Bold }
+                            Text { text: Math.round(maxRamSlider.value) + " MB"; color: blaze.accentSoft; font.family: blaze.monoFontFamily; font.weight: Font.Bold }
                         }
                         Slider {
                             id: maxRamSlider; Layout.fillWidth: true; from: 1024; to: 16384; stepSize: 512
@@ -1114,14 +1114,14 @@ Popup {
                                 width: maxRamSlider.availableWidth; height: 10; color: "#050608"
                                 Rectangle {
                                     anchors.fill: parent; anchors.margins: 2; color: "#0E1016"
-                                    Rectangle { width: maxRamSlider.visualPosition * parent.width; height: parent.height; color: "#DF6214" }
+                                    Rectangle { width: maxRamSlider.visualPosition * parent.width; height: parent.height; color: blaze.accentColor }
                                 }
                             }
                             handle: Rectangle {
                                 x: maxRamSlider.leftPadding + maxRamSlider.visualPosition * (maxRamSlider.availableWidth - width)
                                 y: maxRamSlider.topPadding + maxRamSlider.availableHeight / 2 - height / 2
                                 implicitWidth: 14; implicitHeight: 22; color: "#050608"
-                                Rectangle { anchors.fill: parent; anchors.margins: 2; color: "#F4F5F8"; border.color: "#FF8A24"; border.width: 1 }
+                                Rectangle { anchors.fill: parent; anchors.margins: 2; color: "#F4F5F8"; border.color: blaze.accentBright; border.width: 1 }
                             }
                         }
 

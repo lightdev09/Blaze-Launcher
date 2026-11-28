@@ -13,6 +13,17 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(BLAZE_ENABLE_DEV_OFFLINE "Enable local offline test accounts (development builds only)" OFF)
+set(BLAZE_DEFAULT_MS_CLIENT_ID "" CACHE STRING "Built-in Microsoft Entra Application (client) ID")
+set(BLAZE_DEFAULT_CF_API_KEY "" CACHE STRING "Built-in CurseForge Eternal API key")
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/cmake/local_secrets.cmake")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/cmake/local_secrets.cmake")
+    include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/local_secrets.cmake")
+endif()
+configure_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/blaze_build_secrets.h.in"
+    "${CMAKE_CURRENT_BINARY_DIR}/generated/blaze_build_secrets.h"
+    @ONLY
+)
 
 # Help CMake find local Qt 6.8 installation automatically if CMAKE_PREFIX_PATH wasn't passed
 if(WIN32 AND EXISTS "C:/Qt/6.8.3/mingw_64")
@@ -143,6 +154,7 @@ qt_add_qml_module(BlazeLauncher
 target_include_directories(BlazeLauncher PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons"
+    "${CMAKE_CURRENT_BINARY_DIR}/generated"
 )
 
 target_compile_definitions(BlazeLauncher PRIVATE
@@ -177,9 +189,25 @@ target_link_libraries(BlazeLauncher PRIVATE
 )
 
 if(WIN32)
-    target_sources(BlazeLauncher PRIVATE
-        assets/icons/blaze_launcher.rc
-    )
+    if(MINGW)
+        # GNU windres splits spaces inside CMake's -I flags when invoking cc1;
+        # compile the icon resource directly with no space-bearing -I paths.
+        set(BLAZE_RC_OBJ "${CMAKE_CURRENT_BINARY_DIR}/blaze_launcher_rc.obj")
+        add_custom_command(
+            OUTPUT "${BLAZE_RC_OBJ}"
+            COMMAND "${CMAKE_RC_COMPILER}" -O coff -i blaze_launcher.rc -o "${BLAZE_RC_OBJ}"
+            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons"
+            DEPENDS
+                "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/blaze_launcher.rc"
+                "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/blaze_launcher.ico"
+            COMMENT "Compiling Windows icon resource blaze_launcher.rc"
+        )
+        target_sources(BlazeLauncher PRIVATE "${BLAZE_RC_OBJ}")
+    else()
+        target_sources(BlazeLauncher PRIVATE
+            assets/icons/blaze_launcher.rc
+        )
+    endif()
     target_link_libraries(BlazeLauncher PRIVATE
         winhttp
         crypt32

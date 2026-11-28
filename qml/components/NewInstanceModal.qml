@@ -87,7 +87,7 @@ Popup {
             anchors.fill: parent; anchors.margins: 2
             color: opt.activeOpt ? "#281A10" : (optMouse.containsMouse ? "#1E2330" : "#12151E")
             border.width: opt.activeOpt ? 2 : 1
-            border.color: opt.activeOpt ? "#FF8A24" : "#292F40"
+            border.color: opt.activeOpt ? blaze.accentBright : "#292F40"
         }
         Text {
             anchors.centerIn: parent
@@ -144,7 +144,7 @@ Popup {
                     color: "#050608"
                     Rectangle {
                         anchors.fill: parent; anchors.margins: 2
-                        color: "#0E1016"; border.color: nameField.activeFocus ? "#FF8A24" : "#292F40"; border.width: 1
+                        color: "#0E1016"; border.color: nameField.activeFocus ? blaze.accentBright : "#292F40"; border.width: 1
                     }
                 }
             }
@@ -223,7 +223,7 @@ Popup {
                         color: "#050608"
                         Rectangle {
                             anchors.fill: parent; anchors.margins: 2
-                            color: "#0E1016"; border.color: inlineNewGroupField.activeFocus ? "#FF8A24" : "#292F40"; border.width: 1
+                            color: "#0E1016"; border.color: inlineNewGroupField.activeFocus ? blaze.accentBright : "#292F40"; border.width: 1
                         }
                     }
                 }
@@ -250,7 +250,7 @@ Popup {
             RowLayout {
                 Layout.fillWidth: true
                 Text { text: "MEMORY ALLOCATION"; color: "#9AA2B5"; font.family: blaze.pixelFontFamily; font.pixelSize: 10; Layout.fillWidth: true }
-                Text { text: Math.round(ramSlider.value) + " MB"; color: "#FFA652"; font.family: blaze.monoFontFamily; font.weight: Font.Bold }
+                Text { text: Math.round(ramSlider.value) + " MB"; color: blaze.accentSoft; font.family: blaze.monoFontFamily; font.weight: Font.Bold }
             }
             Slider {
                 id: ramSlider; Layout.fillWidth: true; from: 1024; to: 16384; stepSize: 512; value: 4096
@@ -260,14 +260,14 @@ Popup {
                     width: ramSlider.availableWidth; height: 10; color: "#050608"
                     Rectangle {
                         anchors.fill: parent; anchors.margins: 2; color: "#0E1016"
-                        Rectangle { width: ramSlider.visualPosition * parent.width; height: parent.height; color: "#DF6214" }
+                        Rectangle { width: ramSlider.visualPosition * parent.width; height: parent.height; color: blaze.accentColor }
                     }
                 }
                 handle: Rectangle {
                     x: ramSlider.leftPadding + ramSlider.visualPosition * (ramSlider.availableWidth - width)
                     y: ramSlider.topPadding + ramSlider.availableHeight / 2 - height / 2
                     implicitWidth: 14; implicitHeight: 22; color: "#050608"
-                    Rectangle { anchors.fill: parent; anchors.margins: 2; color: "#F4F5F8"; border.color: "#FF8A24"; border.width: 1 }
+                    Rectangle { anchors.fill: parent; anchors.margins: 2; color: "#F4F5F8"; border.color: blaze.accentBright; border.width: 1 }
                 }
             }
 
@@ -310,7 +310,7 @@ Popup {
                     onAccepted: blaze.searchMods(modal.packPlatform, packQueryField.text, "modpack", "", "")
                     background: Rectangle {
                         color: "#050608"
-                        Rectangle { anchors.fill: parent; anchors.margins: 2; color: "#0E1016"; border.color: packQueryField.activeFocus ? "#FF8A24" : "#292F40"; border.width: 1 }
+                        Rectangle { anchors.fill: parent; anchors.margins: 2; color: "#0E1016"; border.color: packQueryField.activeFocus ? blaze.accentBright : "#292F40"; border.width: 1 }
                     }
                 }
                 TactileButton { text: "Search"; variant: "primary"; fontSize: 11; implicitHeight: 38; onClicked: blaze.searchMods(modal.packPlatform, packQueryField.text, "modpack", "", "") }
@@ -341,7 +341,7 @@ Popup {
                                     visible: pkIcon.status !== Image.Ready
                                     anchors.centerIn: parent
                                     text: (modelData.title || "MP").substring(0, 2).toUpperCase()
-                                    color: "#FFA44F"; font.family: blaze.pixelFontFamily; font.pixelSize: 10
+                                    color: blaze.accentSoft; font.family: blaze.pixelFontFamily; font.pixelSize: 10
                                 }
                             }
                             ColumnLayout {

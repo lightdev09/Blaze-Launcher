@@ -132,9 +132,9 @@ Rectangle {
         Rectangle {
             anchors.fill: parent
             anchors.margins: 2
-            color: tabPill.isActive ? "#261910" : (tabHover.containsMouse ? "#1D2230" : "#151822")
+            color: tabPill.isActive ? blaze.accentTint : (tabHover.containsMouse ? "#1D2230" : "#151822")
             border.width: 1
-            border.color: tabPill.isActive ? "#FF8A24" : (tabHover.containsMouse ? "#384056" : "#262B3B")
+            border.color: tabPill.isActive ? blaze.accentBright : (tabHover.containsMouse ? "#384056" : "#262B3B")
             Behavior on color { ColorAnimation { duration: 110 } }
             Behavior on border.color { ColorAnimation { duration: 110 } }
 
@@ -144,7 +144,7 @@ Rectangle {
                 anchors.bottom: parent.bottom
                 height: tabPill.isActive ? 2 : 0
                 opacity: tabPill.isActive ? 1.0 : 0.0
-                color: "#FF8A24"
+                color: blaze.accentBright
                 Behavior on height { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
             }
 
@@ -165,9 +165,9 @@ Rectangle {
                 Rectangle {
                     visible: tabPill.badgeCount >= 0
                     Layout.alignment: Qt.AlignVCenter
-                    color: tabPill.isActive ? "#DF6214" : "#232836"
+                    color: tabPill.isActive ? blaze.accentColor : "#232836"
                     border.width: 1
-                    border.color: tabPill.isActive ? "#FFA45C" : "#32384A"
+                    border.color: tabPill.isActive ? blaze.accentSoft : "#32384A"
                     implicitWidth: Math.max(20, tabBadgeTxt.implicitWidth + 10)
                     implicitHeight: 18
                     Text {
@@ -208,7 +208,7 @@ Rectangle {
             anchors.margins: 2
             color: mchip.active ? "#271A11" : (mchipHover.containsMouse ? "#1E2330" : "#151822")
             border.width: 1
-            border.color: mchip.active ? "#FF8A24" : (mchipHover.containsMouse ? "#384056" : "#272C3D")
+            border.color: mchip.active ? blaze.accentBright : (mchipHover.containsMouse ? "#384056" : "#272C3D")
             Behavior on color { ColorAnimation { duration: 100 } }
         }
 
@@ -376,7 +376,7 @@ Rectangle {
                                     visible: projIconImg.status !== Image.Ready
                                     anchors.centerIn: parent
                                     text: (root.d.title || "MC").substring(0, 2).toUpperCase()
-                                    color: "#FF9F4A"
+                                    color: blaze.accentSoft
                                     font.family: blaze.pixelFontFamily
                                     font.pixelSize: 18
                                 }
@@ -408,15 +408,15 @@ Rectangle {
                                     Rectangle {
                                         anchors.fill: parent
                                         anchors.margins: 2
-                                        color: "#261910"
-                                        border.color: "#88FF8A24"
+                                        color: blaze.accentTint
+                                        border.color: blaze.accentBorderMuted
                                         border.width: 1
                                     }
                                     Text {
                                         id: ptTxt
                                         anchors.centerIn: parent
                                         text: root.projectTypeLabel(root.d.projectType || "mod")
-                                        color: "#FFB36B"
+                                        color: blaze.accentSoft
                                         font.family: blaze.pixelFontFamily
                                         font.pixelSize: 9
                                     }
@@ -575,7 +575,7 @@ Rectangle {
                                                  : ("Install compatible version into '" + blaze.selectedName + "' (" + blaze.selectedLoader + " " + blaze.selectedVersion + ")"))
                                 onClicked: {
                                     if (root.isModpack) {
-                                        blaze.installModpackFromHub(root.d.platform || "modrinth", root.d.projectId || "", "")
+                                        blaze.installModpackFromHub(root.d.platform || "modrinth", root.d.projectId || "", "", root.d.iconUrl || "", root.d.title || "")
                                     } else if (!root.scopedToInstance) {
                                         root.requestPickInstanceInstall(
                                             root.d.platform || "modrinth",
@@ -654,7 +654,7 @@ Rectangle {
                     anchors.margins: 2
                     color: blaze.projectDetailsError.length > 0 ? "#2B1217" : "#221910"
                     border.width: 1
-                    border.color: blaze.projectDetailsError.length > 0 ? "#C62D39" : "#DF6214"
+                    border.color: blaze.projectDetailsError.length > 0 ? "#C62D39" : blaze.accentColor
                 }
 
                 RowLayout {
@@ -744,7 +744,7 @@ Rectangle {
                                     textFormat: Boolean(root.d.bodyIsHtml) ? Text.RichText : Text.MarkdownText
                                     wrapMode: Text.WordWrap
                                     color: "#D8DFED"
-                                    linkColor: "#FF9F4A"
+                                    linkColor: blaze.accentSoft
                                     font.family: "Segoe UI"
                                     font.pixelSize: 14
                                     lineHeight: 1.45
@@ -793,7 +793,7 @@ Rectangle {
                                                     anchors.margins: 2
                                                     color: "#0E1016"
                                                     border.width: 1
-                                                    border.color: teaserMouse.containsMouse ? "#FF8A24" : "#2C3346"
+                                                    border.color: teaserMouse.containsMouse ? blaze.accentBright : "#2C3346"
                                                     clip: true
 
                                                     Image {
@@ -852,7 +852,7 @@ Rectangle {
                                         anchors.margins: 2
                                         color: galMouse.containsMouse ? "#1D2230" : "#151822"
                                         border.width: 1
-                                        border.color: galMouse.containsMouse ? "#FF8A24" : "#282E40"
+                                        border.color: galMouse.containsMouse ? blaze.accentBright : "#282E40"
                                         Behavior on color { ColorAnimation { duration: 100 } }
                                         Behavior on border.color { ColorAnimation { duration: 100 } }
                                     }
@@ -899,7 +899,7 @@ Rectangle {
                                                 anchors.top: parent.top
                                                 anchors.margins: 8
                                                 color: "#CC050608"
-                                                border.color: "#FF8A24"
+                                                border.color: blaze.accentBright
                                                 border.width: 1
                                                 implicitWidth: featTxt.implicitWidth + 12
                                                 implicitHeight: 20
@@ -907,7 +907,7 @@ Rectangle {
                                                     id: featTxt
                                                     anchors.centerIn: parent
                                                     text: "FEATURED"
-                                                    color: "#FFB36B"
+                                                    color: blaze.accentSoft
                                                     font.family: blaze.pixelFontFamily
                                                     font.pixelSize: 8
                                                 }
@@ -1050,7 +1050,7 @@ Rectangle {
                                         Text {
                                             visible: (modelData.loadersLabel || "").length > 0
                                             text: modelData.loadersLabel
-                                            color: "#FFB36B"
+                                            color: blaze.accentSoft
                                             font.family: blaze.monoFontFamily
                                             font.pixelSize: 10
                                         }
@@ -1071,7 +1071,7 @@ Rectangle {
                                         textFormat: Text.MarkdownText
                                         wrapMode: Text.WordWrap
                                         color: "#CFD6E6"
-                                        linkColor: "#FF9F4A"
+                                        linkColor: blaze.accentSoft
                                         font.family: "Segoe UI"
                                         font.pixelSize: 13
                                         lineHeight: 1.42
@@ -1154,8 +1154,8 @@ Rectangle {
                                             color: "#050608"
                                             Rectangle {
                                                 anchors.fill: parent; anchors.margins: 2
-                                                color: compatCheck.checked ? "#DF6214" : "#141720"
-                                                border.color: compatCheck.checked ? "#FFA45C" : "#343B4E"
+                                                color: compatCheck.checked ? blaze.accentColor : "#141720"
+                                                border.color: compatCheck.checked ? blaze.accentSoft : "#343B4E"
                                                 border.width: 1
                                                 Canvas {
                                                     visible: compatCheck.checked
@@ -1220,7 +1220,7 @@ Rectangle {
                                             anchors.margins: 2
                                             color: "#0E1016"
                                             border.width: 1
-                                            border.color: verSearchField.activeFocus ? "#FF8A24" : "#292F40"
+                                            border.color: verSearchField.activeFocus ? blaze.accentBright : "#292F40"
                                         }
                                     }
                                 }
@@ -1423,7 +1423,7 @@ Rectangle {
                                             textFormat: Text.MarkdownText
                                             wrapMode: Text.WordWrap
                                             color: "#CBD3E4"
-                                            linkColor: "#FF9F4A"
+                                            linkColor: blaze.accentSoft
                                             font.family: "Segoe UI"
                                             font.pixelSize: 12
                                             lineHeight: 1.4
@@ -1558,8 +1558,8 @@ Rectangle {
                                 model: root.loadersList
                                 delegate: Rectangle {
                                     readonly property bool isSelLdr: modelData.toLowerCase() === blaze.selectedLoader.toLowerCase()
-                                    color: isSelLdr ? "#261910" : "#1C212F"
-                                    border.color: isSelLdr ? "#FF8A24" : "#30384E"
+                                    color: isSelLdr ? blaze.accentTint : "#1C212F"
+                                    border.color: isSelLdr ? blaze.accentBright : "#30384E"
                                     border.width: 1
                                     implicitWidth: ldrChipTxt.implicitWidth + 14
                                     implicitHeight: 22
@@ -1567,7 +1567,7 @@ Rectangle {
                                         id: ldrChipTxt
                                         anchors.centerIn: parent
                                         text: modelData
-                                        color: parent.isSelLdr ? "#FFB36B" : "#D4DAE8"
+                                        color: parent.isSelLdr ? blaze.accentSoft : "#D4DAE8"
                                         font.family: blaze.monoFontFamily
                                         font.pixelSize: 10
                                         font.weight: Font.Medium
@@ -1595,8 +1595,8 @@ Rectangle {
                                 delegate: Rectangle {
                                     readonly property string gv: root.gameVersionsList[index]
                                     readonly property bool isCurMc: gv === blaze.selectedVersion
-                                    color: isCurMc ? "#261910" : "#0F1219"
-                                    border.color: isCurMc ? "#FF8A24" : "#282F42"
+                                    color: isCurMc ? blaze.accentTint : "#0F1219"
+                                    border.color: isCurMc ? blaze.accentBright : "#282F42"
                                     border.width: 1
                                     implicitWidth: gvTxt.implicitWidth + 12
                                     implicitHeight: 21
@@ -1604,7 +1604,7 @@ Rectangle {
                                         id: gvTxt
                                         anchors.centerIn: parent
                                         text: parent.gv
-                                        color: parent.isCurMc ? "#FFB36B" : "#B8C0D4"
+                                        color: parent.isCurMc ? blaze.accentSoft : "#B8C0D4"
                                         font.family: blaze.monoFontFamily
                                         font.pixelSize: 10
                                         font.weight: parent.isCurMc ? Font.Bold : Font.Normal
@@ -1635,7 +1635,7 @@ Rectangle {
                                 Layout.fillWidth: true
                                 implicitHeight: 32
                                 color: lkMouse.containsMouse ? "#212636" : "#0F121A"
-                                border.color: lkMouse.containsMouse ? "#FF8A24" : "#252B3C"
+                                border.color: lkMouse.containsMouse ? blaze.accentBright : "#252B3C"
                                 border.width: 1
                                 Behavior on color { ColorAnimation { duration: 100 } }
 
@@ -1653,7 +1653,7 @@ Rectangle {
                                     }
                                     Text {
                                         text: "->"
-                                        color: lkMouse.containsMouse ? "#FF9F4A" : "#7C849A"
+                                        color: lkMouse.containsMouse ? blaze.accentSoft : "#7C849A"
                                         font.family: blaze.monoFontFamily
                                         font.pixelSize: 11
                                         font.weight: Font.Bold
@@ -1748,7 +1748,7 @@ Rectangle {
                                             visible: memAv.status !== Image.Ready
                                             anchors.centerIn: parent
                                             text: (mb.username || "?").substring(0, 1).toUpperCase()
-                                            color: "#FF9F4A"
+                                            color: blaze.accentSoft
                                             font.family: blaze.pixelFontFamily
                                             font.pixelSize: 11
                                         }
@@ -1792,7 +1792,7 @@ Rectangle {
                                 Layout.fillWidth: true
                                 implicitHeight: 44
                                 color: depMouse.containsMouse ? "#212636" : "#0F121A"
-                                border.color: depMouse.containsMouse ? "#FF8A24" : "#252B3C"
+                                border.color: depMouse.containsMouse ? blaze.accentBright : "#252B3C"
                                 border.width: 1
                                 Behavior on color { ColorAnimation { duration: 100 } }
 
@@ -1822,7 +1822,7 @@ Rectangle {
                                             visible: depImg.status !== Image.Ready
                                             anchors.centerIn: parent
                                             text: (dep.title || "?").substring(0, 2).toUpperCase()
-                                            color: "#FF9F4A"
+                                            color: blaze.accentSoft
                                             font.family: blaze.pixelFontFamily
                                             font.pixelSize: 9
                                         }
@@ -1883,7 +1883,7 @@ Rectangle {
                             }
                             Text {
                                 text: root.d.licenseName || ""
-                                color: (root.d.licenseUrl || "").length > 0 ? "#FF9F4A" : "#DCE2F0"
+                                color: (root.d.licenseUrl || "").length > 0 ? blaze.accentSoft : "#DCE2F0"
                                 font.family: blaze.monoFontFamily
                                 font.pixelSize: 11
                                 font.underline: (root.d.licenseUrl || "").length > 0 && licMouse.containsMouse

@@ -48,7 +48,7 @@ Popup {
             anchors.fill: parent
             anchors.margins: 2
             color: "#161922"
-            border.color: "#E08224"
+            border.color: blaze.accentBright
             border.width: 1
         }
     }
@@ -65,7 +65,7 @@ Popup {
                 spacing: 3
                 Text {
                     text: "Required Dependencies Missing"
-                    color: "#FFB36B"
+                    color: blaze.accentSoft
                     font.family: blaze.pixelFontFamily
                     font.pixelSize: 14
                     Layout.fillWidth: true
@@ -163,7 +163,7 @@ Popup {
                                     visible: dIcon.status !== Image.Ready
                                     anchors.centerIn: parent
                                     text: (modelData.title || "DP").substring(0, 2).toUpperCase()
-                                    color: "#FF9F4A"
+                                    color: blaze.accentSoft
                                     font.family: blaze.pixelFontFamily
                                     font.pixelSize: 10
                                 }
@@ -185,8 +185,8 @@ Popup {
                                     Layout.fillWidth: true
                                 }
                                 Rectangle {
-                                    color: "#261910"
-                                    border.color: "#9E5E24"
+                                    color: blaze.accentTint
+                                    border.color: blaze.accentBorderMuted
                                     border.width: 1
                                     implicitWidth: reqLbl.implicitWidth + 10
                                     implicitHeight: 18
@@ -194,7 +194,7 @@ Popup {
                                         id: reqLbl
                                         anchors.centerIn: parent
                                         text: "REQUIRED"
-                                        color: "#FFB36B"
+                                        color: blaze.accentSoft
                                         font.family: blaze.monoFontFamily
                                         font.pixelSize: 9
                                         font.weight: Font.Bold
@@ -234,8 +234,8 @@ Popup {
                     Rectangle {
                         anchors.fill: parent
                         anchors.margins: 2
-                        color: rememberCheck.checked ? "#DF6214" : "#141720"
-                        border.color: rememberCheck.checked ? "#FFA45C" : "#343B4E"
+                        color: rememberCheck.checked ? blaze.accentColor : "#141720"
+                        border.color: rememberCheck.checked ? blaze.accentSoft : "#343B4E"
                         border.width: 1
                         Canvas {
                             visible: rememberCheck.checked

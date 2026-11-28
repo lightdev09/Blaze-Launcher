@@ -53,7 +53,7 @@ Rectangle {
             anchors.margins: 2
             color: chip.activeChip ? "#271A11" : (chipMouse.containsMouse ? "#1E2330" : "#151822")
             border.width: 1
-            border.color: chip.activeChip ? "#FF8A24" : (chipMouse.containsMouse ? "#384056" : "#272C3D")
+            border.color: chip.activeChip ? blaze.accentBright : (chipMouse.containsMouse ? "#384056" : "#272C3D")
 
             Rectangle {
                 visible: chip.activeChip
@@ -61,7 +61,7 @@ Rectangle {
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
                 height: 2
-                color: "#FF8A24"
+                color: blaze.accentBright
             }
         }
 
@@ -191,7 +191,7 @@ Rectangle {
                         anchors.fill: parent
                         anchors.margins: 2
                         color: "#0E1016"
-                        border.color: searchField.activeFocus ? "#FF8A24" : "#292F40"
+                        border.color: searchField.activeFocus ? blaze.accentBright : "#292F40"
                         border.width: 1
                     }
                 }
@@ -282,7 +282,7 @@ Rectangle {
                                 visible: modIconImg.status !== Image.Ready
                                 anchors.centerIn: parent
                                 text: (modelData.title || "MC").substring(0, 2).toUpperCase()
-                                color: "#FF9F4A"
+                                color: blaze.accentSoft
                                 font.family: blaze.pixelFontFamily
                                 font.pixelSize: 13
                             }
@@ -361,7 +361,7 @@ Rectangle {
                         implicitHeight: 38
                         onClicked: {
                             if (parent.parent.isModpackRow) {
-                                blaze.installModpackFromHub(modelData.platform, modelData.projectId, "")
+                                blaze.installModpackFromHub(modelData.platform, modelData.projectId, "", modelData.iconUrl || "", modelData.title || "")
                             } else {
                                 root.requestPickInstanceInstall(
                                     modelData.platform || "modrinth",

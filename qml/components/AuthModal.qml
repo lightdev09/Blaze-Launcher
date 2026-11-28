@@ -89,7 +89,7 @@ Popup {
                     Rectangle {
                         anchors.fill: parent; anchors.margins: 2
                         color: "#11141C"
-                        border.color: modelData.active ? "#FF8A24" : "#272C3D"
+                        border.color: modelData.active ? blaze.accentBright : "#272C3D"
                         border.width: modelData.active ? 2 : 1
                     }
 
@@ -102,9 +102,9 @@ Popup {
                         }
                         Rectangle {
                             visible: modelData.active
-                            color: "#281B12"; border.color: "#FF8A24"; border.width: 1
+                            color: blaze.accentTint; border.color: blaze.accentBright; border.width: 1
                             implicitWidth: 68; implicitHeight: 24
-                            Text { anchors.centerIn: parent; text: "ACTIVE"; color: "#FFA652"; font.family: blaze.pixelFontFamily; font.pixelSize: 9 }
+                            Text { anchors.centerIn: parent; text: "ACTIVE"; color: blaze.accentSoft; font.family: blaze.pixelFontFamily; font.pixelSize: 9 }
                         }
                         TactileButton {
                             visible: !modelData.active
@@ -148,13 +148,13 @@ Popup {
                     Rectangle {
                         visible: blaze.authUserCode.length > 0
                         Layout.fillWidth: true; implicitHeight: 74; color: "#050608"
-                        Rectangle { anchors.fill: parent; anchors.margins: 2; color: "#0C0E14"; border.color: "#FF8A24"; border.width: 1 }
+                        Rectangle { anchors.fill: parent; anchors.margins: 2; color: "#0C0E14"; border.color: blaze.accentBright; border.width: 1 }
                         ColumnLayout {
                             anchors.centerIn: parent; spacing: 4
                             Text { Layout.alignment: Qt.AlignHCenter; text: "Enter code at " + blaze.authUrl; color: "#9AA1B4"; font.family: blaze.monoFontFamily; font.pixelSize: 11 }
                             RowLayout {
                                 Layout.alignment: Qt.AlignHCenter; spacing: 12
-                                Text { text: blaze.authUserCode; color: "#FFB267"; font.family: blaze.monoFontFamily; font.pixelSize: 22; font.weight: Font.Bold; font.letterSpacing: 3 }
+                                Text { text: blaze.authUserCode; color: blaze.accentSoft; font.family: blaze.monoFontFamily; font.pixelSize: 22; font.weight: Font.Bold; font.letterSpacing: 3 }
                                 TactileButton { text: "Copy"; variant: "ghost"; fontSize: 10; implicitHeight: 30; onClicked: blaze.copyToClipboard(blaze.authUserCode) }
                             }
                         }
@@ -181,7 +181,7 @@ Popup {
                             color: "#050608"
                             Rectangle {
                                 anchors.fill: parent; anchors.margins: 2
-                                color: "#0C0E14"; border.color: offlineInput.activeFocus ? "#FF8A24" : "#292F40"; border.width: 1
+                                color: "#0C0E14"; border.color: offlineInput.activeFocus ? blaze.accentBright : "#292F40"; border.width: 1
                             }
                         }
                     }

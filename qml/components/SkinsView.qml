@@ -98,7 +98,7 @@ Rectangle {
             color: cardHover.hovered ? "#1F2432" : "#171A24"
             border.width: scard.isActive ? 2 : 1
             border.color: scard.isActive
-                          ? "#FF8A24"
+                          ? blaze.accentBright
                           : (cardHover.hovered ? "#3E465E" : "#272C3D")
             Behavior on color { ColorAnimation { duration: 100 } }
 
@@ -186,7 +186,7 @@ Rectangle {
             Rectangle {
                 anchors.fill: parent
                 anchors.margins: 2
-                color: "#FF8A24"
+                color: blaze.accentBright
                 border.color: "#FFD0A3"
                 border.width: 1
 
@@ -404,7 +404,7 @@ Rectangle {
                                 color: (addCardHover.hovered || pngDrop.containsDrag) ? "#212636" : "#161922"
                                 border.width: pngDrop.containsDrag ? 2 : 1
                                 border.color: pngDrop.containsDrag
-                                              ? "#FF8A24"
+                                              ? blaze.accentBright
                                               : (addCardHover.hovered ? "#404963" : "#282E3F")
                             }
 
@@ -429,7 +429,7 @@ Rectangle {
                                     onPaint: {
                                         var ctx = getContext("2d")
                                         ctx.clearRect(0, 0, width, height)
-                                        ctx.fillStyle = "#FF9838"
+                                        ctx.fillStyle = blaze.accentBright
                                         ctx.fillRect(8, 2, 2, 14)
                                         ctx.fillRect(2, 8, 14, 2)
                                     }
@@ -547,7 +547,7 @@ Rectangle {
                                 anchors.margins: 2
                                 color: "#171A24"
                                 border.width: parent.noneActive ? 2 : 1
-                                border.color: parent.noneActive ? "#FF8A24" : "#272C3D"
+                                border.color: parent.noneActive ? blaze.accentBright : "#272C3D"
                             }
 
                             ColumnLayout {
@@ -563,7 +563,7 @@ Rectangle {
                                 Text {
                                     Layout.alignment: Qt.AlignHCenter
                                     text: parent.parent.noneActive ? "EQUIPPED" : "Click to unequip"
-                                    color: parent.parent.noneActive ? "#FFB36B" : "#828A9E"
+                                    color: parent.parent.noneActive ? blaze.accentSoft : "#828A9E"
                                     font.family: blaze.monoFontFamily
                                     font.pixelSize: 10
                                 }
@@ -588,7 +588,7 @@ Rectangle {
                                     anchors.margins: 2
                                     color: "#171A24"
                                     border.width: modelData.active ? 2 : 1
-                                    border.color: modelData.active ? "#FF8A24" : "#272C3D"
+                                    border.color: modelData.active ? blaze.accentBright : "#272C3D"
                                 }
 
                                 RowLayout {
@@ -777,7 +777,7 @@ Rectangle {
                         Rectangle {
                             anchors.fill: parent; anchors.margins: 2
                             color: "#0E1016"
-                            border.color: mcNameInput.activeFocus ? "#FF8A24" : "#2A3042"
+                            border.color: mcNameInput.activeFocus ? blaze.accentBright : "#2A3042"
                             border.width: 1
                         }
                     }

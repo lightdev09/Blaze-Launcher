@@ -33,7 +33,7 @@ Item {
     Behavior on activePressOffset { NumberAnimation { duration: 70; easing.type: Easing.OutQuad } }
 
     readonly property color faceColor: {
-        if (variant === "primary")   return isHovered ? "#F27322" : "#DF6214"
+        if (variant === "primary")   return isHovered ? blaze.accentHover : blaze.accentColor
         if (variant === "emerald")   return isHovered ? "#28BE56" : "#1FA347"
         if (variant === "amber")     return isHovered ? "#EB9621" : "#D68213"
         if (variant === "danger")    return isHovered ? "#DF3E4B" : "#C62D39"
@@ -43,7 +43,7 @@ Item {
     }
 
     readonly property color topBevelColor: {
-        if (variant === "primary")   return isHovered ? "#FFB87D" : "#FFA057"
+        if (variant === "primary")   return isHovered ? Qt.lighter(blaze.accentSoft, 1.08) : blaze.accentSoft
         if (variant === "emerald")   return isHovered ? "#7EF2A0" : "#5CE083"
         if (variant === "amber")     return "#FFCA70"
         if (variant === "danger")    return "#FF828C"
@@ -61,7 +61,7 @@ Item {
     }
 
     readonly property color lipColor: {
-        if (variant === "primary")   return "#7D3005"
+        if (variant === "primary")   return blaze.accentLip
         if (variant === "emerald")   return "#0E5C26"
         if (variant === "amber")     return "#784405"
         if (variant === "danger")    return "#6E131B"
@@ -70,7 +70,7 @@ Item {
     }
 
     readonly property color contentFg: {
-        if (isLink)                  return isHovered ? "#FF9B42" : "#B8BFCE"
+        if (isLink)                  return isHovered ? blaze.accentBright : "#B8BFCE"
         if (variant === "installed") return "#68E89A"
         if (variant === "ghost")     return isHovered ? "#FFFFFF" : "#E4E7F0"
         return "#FFFFFF"

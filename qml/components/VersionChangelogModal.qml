@@ -89,7 +89,7 @@ Popup {
                         visible: vIconImg.status !== Image.Ready
                         anchors.centerIn: parent
                         text: (modal.d.projectTitle || "MC").substring(0, 2).toUpperCase()
-                        color: "#FF9F4A"
+                        color: blaze.accentSoft
                         font.family: blaze.pixelFontFamily
                         font.pixelSize: 12
                     }
@@ -228,7 +228,7 @@ Popup {
                                 : Text.MarkdownText
                     wrapMode: Text.WordWrap
                     color: blaze.versionChangelogError.length > 0 ? "#FF9AA2" : "#D6DDEC"
-                    linkColor: "#FF9F4A"
+                    linkColor: blaze.accentSoft
                     font.family: "Segoe UI"
                     font.pixelSize: 13
                     lineHeight: 1.45

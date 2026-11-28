@@ -154,7 +154,8 @@ bool DownloadTasksParallel(const std::vector<PackDownloadTask>& tasks,
                 size_t finished = done_cnt.fetch_add(1) + 1;
                 if (on_progress) {
                     int pct = base_pct + static_cast<int>((static_cast<double>(finished) / static_cast<double>(total)) * span_pct);
-                    on_progress("Downloading modpack files (" + std::to_string(finished) + "/" + std::to_string(total) + ")...", pct);
+                    std::string fname = item.dest.filename().string();
+                    on_progress("Downloading (" + std::to_string(finished) + "/" + std::to_string(total) + "): " + fname, pct);
                 }
             }
         });
@@ -1755,6 +1756,42 @@ bool ModPlatform::FetchVersionDetails(const std::string& platform,
     }
 }
 
+std::string ModPlatform::FetchProjectIconUrl(const std::string& platform,
+                                             const std::string& project_id,
+                                             const std::string& cf_api_key) {
+    if (project_id.empty()) return {};
+    if (Lower(platform) == "curseforge") {
+        if (cf_api_key.empty()) return {};
+        auto resp = http::Client::Get(
+            "https://api.curseforge.com/v1/mods/" + http::Client::UrlEncode(project_id),
+            {{"x-api-key", cf_api_key}, {"Accept", "application/json"}});
+        if (!resp.Ok()) return {};
+        try {
+            auto j = json::parse(resp.body);
+            if (j.contains("data") && j["data"].is_object() && j["data"].contains("logo") && j["data"]["logo"].is_object()) {
+                const auto& logo = j["data"]["logo"];
+                if (logo.contains("url") && logo["url"].is_string() && !logo["url"].get<std::string>().empty()) {
+                    return logo["url"].get<std::string>();
+                }
+                if (logo.contains("thumbnailUrl") && logo["thumbnailUrl"].is_string()) {
+                    return logo["thumbnailUrl"].get<std::string>();
+                }
+            }
+        } catch (...) {}
+        return {};
+    }
+
+    auto resp = http::Client::Get("https://api.modrinth.com/v2/project/" + http::Client::UrlEncode(project_id));
+    if (!resp.Ok()) return {};
+    try {
+        auto j = json::parse(resp.body);
+        if (j.contains("icon_url") && j["icon_url"].is_string()) {
+            return j["icon_url"].get<std::string>();
+        }
+    } catch (...) {}
+    return {};
+}
+
 bool ModPlatform::FetchModpackVersions(const std::string& platform,
                                        const std::string& project_id,
                                        const std::string& cf_api_key,
@@ -1863,8 +1900,16 @@ bool ModPlatform::DownloadAndExtractModpack(
     std::error_code ec;
     std::filesystem::create_directories(temp_archive.parent_path(), ec);
 
-    if (on_progress) on_progress("Downloading modpack archive " + file_name + "...", 12);
-    if (!http::Client::DownloadFile(dl_url, temp_archive, out_error, nullptr, &cancel_flag)) {
+    if (on_progress) on_progress("Downloading modpack archive " + file_name + "...", 6);
+    auto dl_cb = [&](uint64_t done_b, uint64_t total_b) {
+        if (!on_progress) return;
+        int pct = 6;
+        if (total_b > 0) {
+            pct = 6 + static_cast<int>((static_cast<double>(done_b) / static_cast<double>(total_b)) * 12.0);
+        }
+        on_progress("Downloading archive " + file_name + "...", std::clamp(pct, 6, 18));
+    };
+    if (!http::Client::DownloadFile(dl_url, temp_archive, out_error, dl_cb, &cancel_flag)) {
         return false;
     }
 

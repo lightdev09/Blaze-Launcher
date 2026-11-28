@@ -1,6 +1,7 @@
 #pragma once
 
 #include "auth/microsoft_auth.h"
+#include "blaze_build_secrets.h"
 #include "mojang/java_finder.h"
 #include "mojang/version_manifest.h"
 
@@ -18,6 +19,14 @@ struct LauncherConfig {
     std::string custom_java_path;
     bool show_snapshots = false;
     std::string dependency_install_policy = "ask"; // "ask", "always", "never"
+    std::string accent_color = "#D75102";          // Hex #RRGGBB (default matches Blaze icon)
+
+    std::string EffectiveMsClientId() const {
+        return !ms_client_id.empty() ? ms_client_id : std::string(blaze::build_config::kDefaultMsClientId);
+    }
+    std::string EffectiveCfApiKey() const {
+        return !cf_api_key.empty() ? cf_api_key : std::string(blaze::build_config::kDefaultCfApiKey);
+    }
 };
 
 struct Instance {

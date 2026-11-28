@@ -113,7 +113,7 @@ Rectangle {
                                     height: 12
                                     Layout.alignment: Qt.AlignVCenter
                                     property bool collapsed: groupBlock.isCollapsed
-                                    property color fg: grpHdrHover.hovered ? "#FFA44F" : "#969EB4"
+                                    property color fg: grpHdrHover.hovered ? blaze.accentSoft : "#969EB4"
                                     onCollapsedChanged: requestPaint()
                                     onFgChanged: requestPaint()
                                     onPaint: {
@@ -242,7 +242,7 @@ Rectangle {
                                         anchors.margins: 2
                                         color: tileMouse.containsMouse ? "#191E2B" : "transparent"
                                         border.width: tileMouse.containsMouse ? 1 : 0
-                                        border.color: instTile.isRun ? "#29D66B" : "#FF8A24"
+                                        border.color: instTile.isRun ? "#29D66B" : blaze.accentBright
                                         Behavior on color { ColorAnimation { duration: 100 } }
                                     }
                                 }
@@ -269,7 +269,7 @@ Rectangle {
                                             border.width: instTile.isRun ? 2 : 1
                                             border.color: instTile.isRun
                                                           ? "#2AE86E"
-                                                          : (tileMouse.containsMouse ? "#FF8A24" : "#2D3448")
+                                                          : (tileMouse.containsMouse ? blaze.accentBright : "#2D3448")
                                             Behavior on color { ColorAnimation { duration: 100 } }
                                             Behavior on border.color { ColorAnimation { duration: 100 } }
                                             clip: true
@@ -476,7 +476,7 @@ Rectangle {
                         anchors.margins: 2
                         color: "#0E1016"
                         border.width: 1
-                        border.color: groupNameInput.activeFocus ? "#FF8A24" : "#292F40"
+                        border.color: groupNameInput.activeFocus ? blaze.accentBright : "#292F40"
                     }
                 }
             }

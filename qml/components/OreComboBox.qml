@@ -23,7 +23,7 @@ ComboBox {
         width: 12
         height: 8
         property bool openState: control.isOpen
-        property color fg: control.isOpen ? "#FF9838" : (control.isHovered ? "#F4F5F8" : "#969EB2")
+        property color fg: control.isOpen ? blaze.accentBright : (control.isHovered ? "#F4F5F8" : "#969EB2")
         onOpenStateChanged: requestPaint()
         onFgChanged: requestPaint()
         onPaint: {
@@ -62,7 +62,7 @@ ComboBox {
             Text {
                 visible: control.label.length > 0
                 text: control.label
-                color: control.isOpen ? "#FFA44F" : "#8A92A6"
+                color: control.isOpen ? blaze.accentSoft : "#8A92A6"
                 font.family: blaze.pixelFontFamily
                 font.pixelSize: 10
                 font.weight: Font.Normal
@@ -91,7 +91,7 @@ ComboBox {
             anchors.margins: 2
             color: control.isOpen ? "#1D212E" : (control.isHovered ? "#181C27" : "#13161F")
             border.width: 1
-            border.color: control.isOpen ? "#FF8A24" : (control.isHovered ? "#3D455C" : "#292E3E")
+            border.color: control.isOpen ? blaze.accentBright : (control.isHovered ? "#3D455C" : "#292E3E")
             Behavior on color { ColorAnimation { duration: 110 } }
             Behavior on border.color { ColorAnimation { duration: 110 } }
 
@@ -126,7 +126,7 @@ ComboBox {
             Item { width: 6 }
             Text {
                 text: itemDel.rowText
-                color: itemDel.isCurrentRow ? "#FFB36B" : (itemDel.highlighted ? "#FFFFFF" : "#D6DCEB")
+                color: itemDel.isCurrentRow ? blaze.accentSoft : (itemDel.highlighted ? "#FFFFFF" : "#D6DCEB")
                 font.family: blaze.monoFontFamily
                 font.pixelSize: 12
                 font.weight: itemDel.isCurrentRow ? Font.Bold : Font.Medium
@@ -138,10 +138,10 @@ ComboBox {
 
         background: Rectangle {
             color: itemDel.highlighted
-                   ? "#281C13"
-                   : (itemDel.isCurrentRow ? "#1E1916" : "#141720")
+                   ? blaze.accentTint
+                   : (itemDel.isCurrentRow ? blaze.accentTint : "#141720")
             border.width: itemDel.highlighted ? 1 : 0
-            border.color: "#77FF8A24"
+            border.color: blaze.accentBorderMuted
 
             Rectangle {
                 visible: itemDel.isCurrentRow || itemDel.highlighted
@@ -149,7 +149,7 @@ ComboBox {
                 anchors.top: parent.top
                 anchors.bottom: parent.bottom
                 width: 3
-                color: itemDel.isCurrentRow ? "#FF8A24" : "#6E7791"
+                color: itemDel.isCurrentRow ? blaze.accentBright : "#6E7791"
             }
         }
     }
