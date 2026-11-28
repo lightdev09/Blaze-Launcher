@@ -190,8 +190,9 @@ Popup {
                     color: "#050608"
 
                     readonly property bool pinnedVer: modal.targetVersionId.length > 0
-                    readonly property bool isLockedPack: Boolean(modelData.modpackLocked)
-                    readonly property string st: pinnedVer ? "none" : (modelData.installState || "none")
+                    readonly property string st: (modelData.installState === "modpack")
+                                                 ? "modpack"
+                                                 : (pinnedVer ? "none" : (modelData.installState || "none"))
 
                     Rectangle {
                         anchors.fill: parent
@@ -262,20 +263,20 @@ Popup {
                         }
 
                         TactileButton {
-                            text: parent.parent.isLockedPack
-                                  ? "Locked"
+                            text: st === "modpack"
+                                  ? "Modpack"
                                   : (st === "installed" ? "Installed" : (st === "update" ? "Update" : "Install"))
-                            iconKind: (!parent.parent.isLockedPack && st === "installed") ? "check" : ""
-                            variant: parent.parent.isLockedPack
-                                     ? "ghost"
-                                     : (st === "installed" ? "installed" : (st === "update" ? "amber" : "primary"))
+                            iconKind: (st === "installed" || st === "modpack") ? "check" : ""
+                            variant: (st === "installed" || st === "modpack")
+                                     ? "installed"
+                                     : (st === "update" ? "amber" : "primary")
                             fontSize: 10
-                            enabledButton: !blaze.modsBusy && !parent.parent.isLockedPack && st !== "installed"
+                            enabledButton: !blaze.modsBusy && st !== "installed" && st !== "modpack"
                             implicitWidth: 108
                             implicitHeight: 34
-                            ToolTip.visible: isHovered && parent.parent.isLockedPack
+                            ToolTip.visible: isHovered && st === "modpack"
                             ToolTip.delay: 200
-                            ToolTip.text: "Managed modpack — enable 'Edit modpack as instance' in Settings -> Installation to unlock."
+                            ToolTip.text: "Included in this modpack — enable 'Edit modpack as instance' in Settings -> Installation to modify."
                             onClicked: {
                                 blaze.installProjectToInstance(
                                     modelData.id,

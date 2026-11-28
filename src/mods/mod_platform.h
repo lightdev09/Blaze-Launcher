@@ -4,6 +4,8 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <map>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -160,6 +162,17 @@ public:
     static std::vector<InstalledContentMeta> LoadContentManifest(const std::filesystem::path& instance_game_dir);
     static void SaveContentManifest(const std::filesystem::path& instance_game_dir,
                                     const std::vector<InstalledContentMeta>& entries);
+
+    // Tracks files bundled/installed by a 3rd-party modpack (lowercase base filenames without ".disabled")
+    // keyed by category ("mods", "resourcepacks", "shaderpacks") in blaze-modpack-files.json.
+    using ModpackFileMap = std::map<std::string, std::set<std::string>>;
+    static ModpackFileMap LoadModpackFilesManifest(const std::filesystem::path& instance_game_dir);
+    static void SaveModpackFilesManifest(const std::filesystem::path& instance_game_dir,
+                                         const ModpackFileMap& files);
+    static ModpackFileMap EnsureModpackFilesManifest(const std::filesystem::path& instance_game_dir);
+    static bool IsModpackManagedFile(const ModpackFileMap& manifest,
+                                     const std::string& category,
+                                     const std::string& file_name);
 
     // Scans mods/, resourcepacks/, shaderpacks/, identifies untracked files via SHA-1 (Modrinth batch API),
     // checks latest compatible versions for update availability, and persists blaze-content.json.

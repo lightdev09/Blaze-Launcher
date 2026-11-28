@@ -48,12 +48,7 @@ void RecordManagedFile(const std::string& rel_slash,
 
 int PruneObsoleteManagedFiles(const std::filesystem::path& game_dir,
                               const std::map<std::string, std::set<std::string>>& expected_by_cat,
-                              const std::vector<InstalledContentMeta>& prev_manifest) {
-    std::map<std::string, std::set<std::string>> prev_tracked_by_cat;
-    for (const auto& pm : prev_manifest) {
-        prev_tracked_by_cat[Lower(pm.category)].insert(Lower(StripDisabledSuffix(pm.file_name)));
-    }
-
+                              const std::map<std::string, std::set<std::string>>& old_modpack_files) {
     int removed = 0;
     std::error_code ec;
     for (const char* cat_cstr : {"mods", "resourcepacks", "shaderpacks"}) {
@@ -61,20 +56,20 @@ int PruneObsoleteManagedFiles(const std::filesystem::path& game_dir,
         auto dir = game_dir / cat;
         if (!std::filesystem::exists(dir, ec) || !std::filesystem::is_directory(dir, ec)) continue;
 
+        auto old_it = old_modpack_files.find(cat);
+        if (old_it == old_modpack_files.end() || old_it->second.empty()) continue;
+
         auto exp_it = expected_by_cat.find(cat);
         const bool has_expected = (exp_it != expected_by_cat.end() && !exp_it->second.empty());
-        const bool always_prune = (cat == "mods");
-        const auto& prev_set = prev_tracked_by_cat[cat];
 
-        // If a non-mods pack folder has no target entries and had no previously tracked items, leave user files alone.
-        if (!always_prune && !has_expected && prev_set.empty()) continue;
-
+        // Only prune files that were owned by the previous modpack version and dropped in the new version.
+        // Any extra mods, resource packs, or shaders added by the user on top are preserved untouched!
         for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
             if (!entry.is_regular_file(ec)) continue;
             std::string fname = entry.path().filename().string();
             std::string base_low = Lower(StripDisabledSuffix(fname));
+            if (old_it->second.count(base_low) == 0) continue;
             if (has_expected && exp_it->second.count(base_low) > 0) continue;
-            if (!always_prune && !has_expected && prev_set.count(base_low) == 0) continue;
 
             std::error_code rm_ec;
             if (std::filesystem::remove(entry.path(), rm_ec) && !rm_ec) {
@@ -741,6 +736,11 @@ std::filesystem::path ContentManifestPath(const std::filesystem::path& instance_
     return (parent.empty() ? instance_game_dir : parent) / "blaze-content.json";
 }
 
+std::filesystem::path ModpackFilesManifestPath(const std::filesystem::path& instance_game_dir) {
+    auto parent = instance_game_dir.parent_path();
+    return (parent.empty() ? instance_game_dir : parent) / "blaze-modpack-files.json";
+}
+
 bool ContentFileExistsOnDisk(const std::filesystem::path& game_dir,
                              const std::string& category,
                              const std::string& base_name,
@@ -762,6 +762,74 @@ bool ContentFileExistsOnDisk(const std::filesystem::path& game_dir,
 }
 
 } // namespace
+
+ModPlatform::ModpackFileMap ModPlatform::LoadModpackFilesManifest(const std::filesystem::path& instance_game_dir) {
+    ModpackFileMap out;
+    auto mf_path = ModpackFilesManifestPath(instance_game_dir);
+    std::ifstream ifs(mf_path, std::ios::binary);
+    if (!ifs) return out;
+    try {
+        auto j = json::parse(ifs);
+        for (const char* cat : {"mods", "resourcepacks", "shaderpacks"}) {
+            if (j.contains(cat) && j[cat].is_array()) {
+                for (const auto& v : j[cat]) {
+                    if (v.is_string()) {
+                        std::string s = Lower(StripDisabledSuffix(v.get<std::string>()));
+                        if (!s.empty()) out[cat].insert(std::move(s));
+                    }
+                }
+            }
+        }
+    } catch (...) {}
+    return out;
+}
+
+void ModPlatform::SaveModpackFilesManifest(const std::filesystem::path& instance_game_dir,
+                                           const ModpackFileMap& files) {
+    auto mf_path = ModpackFilesManifestPath(instance_game_dir);
+    std::error_code ec;
+    std::filesystem::create_directories(mf_path.parent_path(), ec);
+    json j = json::object();
+    for (const char* cat : {"mods", "resourcepacks", "shaderpacks"}) {
+        json arr = json::array();
+        if (auto it = files.find(cat); it != files.end()) {
+            for (const auto& f : it->second) arr.push_back(f);
+        }
+        j[cat] = std::move(arr);
+    }
+    std::ofstream ofs(mf_path, std::ios::binary | std::ios::trunc);
+    if (ofs) ofs << j.dump(2);
+}
+
+ModPlatform::ModpackFileMap ModPlatform::EnsureModpackFilesManifest(const std::filesystem::path& instance_game_dir) {
+    auto mf_path = ModpackFilesManifestPath(instance_game_dir);
+    std::error_code ec;
+    if (std::filesystem::exists(mf_path, ec)) {
+        return LoadModpackFilesManifest(instance_game_dir);
+    }
+    // Backfill once for already-installed modpacks created prior to per-item ownership tracking
+    ModpackFileMap seeded;
+    for (const char* cat : {"mods", "resourcepacks", "shaderpacks"}) {
+        auto dir = instance_game_dir / cat;
+        if (!std::filesystem::exists(dir, ec) || !std::filesystem::is_directory(dir, ec)) continue;
+        for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+            if (!entry.is_regular_file(ec)) continue;
+            std::string base = Lower(StripDisabledSuffix(entry.path().filename().string()));
+            if (!base.empty()) seeded[cat].insert(std::move(base));
+        }
+    }
+    SaveModpackFilesManifest(instance_game_dir, seeded);
+    return seeded;
+}
+
+bool ModPlatform::IsModpackManagedFile(const ModpackFileMap& manifest,
+                                       const std::string& category,
+                                       const std::string& file_name) {
+    if (file_name.empty()) return false;
+    auto it = manifest.find(Lower(category));
+    if (it == manifest.end()) return false;
+    return it->second.count(Lower(StripDisabledSuffix(file_name))) > 0;
+}
 
 std::vector<InstalledContentMeta> ModPlatform::LoadContentManifest(const std::filesystem::path& instance_game_dir) {
     std::vector<InstalledContentMeta> out;
@@ -2148,8 +2216,8 @@ bool ModPlatform::InstallModpackArchive(
 
             std::filesystem::path game_dir = create_instance_dir_fn(out_spec);
             const auto canonical_game = std::filesystem::weakly_canonical(game_dir);
-            const auto prev_manifest = reconfigure_existing ? LoadContentManifest(game_dir) : std::vector<InstalledContentMeta>{};
-            std::map<std::string, std::set<std::string>> expected_managed;
+            const auto old_modpack_files = reconfigure_existing ? EnsureModpackFilesManifest(game_dir) : ModpackFileMap{};
+            ModpackFileMap expected_managed;
 
             std::vector<PackDownloadTask> tasks;
             if (idx.contains("files") && idx["files"].is_array()) {
@@ -2195,8 +2263,9 @@ bool ModPlatform::InstallModpackArchive(
 
             if (reconfigure_existing) {
                 if (on_progress) on_progress("Removing obsolete mods from previous version...", 95);
-                out_spec.removed_files = PruneObsoleteManagedFiles(game_dir, expected_managed, prev_manifest);
+                out_spec.removed_files = PruneObsoleteManagedFiles(game_dir, expected_managed, old_modpack_files);
             }
+            SaveModpackFilesManifest(game_dir, expected_managed);
 
             mz_zip_reader_end(&zip);
             if (on_progress) on_progress("Modpack ready", 100);
@@ -2269,8 +2338,8 @@ bool ModPlatform::InstallModpackArchive(
         std::filesystem::path game_dir = create_instance_dir_fn(out_spec);
         std::error_code ec;
         std::filesystem::create_directories(game_dir / "mods", ec);
-        const auto prev_manifest = reconfigure_existing ? LoadContentManifest(game_dir) : std::vector<InstalledContentMeta>{};
-        std::map<std::string, std::set<std::string>> expected_managed;
+        const auto old_modpack_files = reconfigure_existing ? EnsureModpackFilesManifest(game_dir) : ModpackFileMap{};
+        ModpackFileMap expected_managed;
 
         if (mj.contains("files") && mj["files"].is_array() && !mj["files"].empty()) {
             if (cf_api_key.empty()) {
@@ -2347,8 +2416,9 @@ bool ModPlatform::InstallModpackArchive(
 
         if (reconfigure_existing) {
             if (on_progress) on_progress("Removing obsolete mods from previous version...", 95);
-            out_spec.removed_files = PruneObsoleteManagedFiles(game_dir, expected_managed, prev_manifest);
+            out_spec.removed_files = PruneObsoleteManagedFiles(game_dir, expected_managed, old_modpack_files);
         }
+        SaveModpackFilesManifest(game_dir, expected_managed);
 
         mz_zip_reader_end(&zip);
         if (on_progress) on_progress("Modpack ready", 100);

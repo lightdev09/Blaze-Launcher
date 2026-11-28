@@ -433,7 +433,8 @@ std::string ToLowerAscii(std::string s) {
 
 QVariantList BuildContentVariantList(const std::filesystem::path& game_dir,
                                      const std::string& category,
-                                     const std::vector<mods::InstalledContentMeta>& tracked) {
+                                     const std::vector<mods::InstalledContentMeta>& tracked,
+                                     const mods::ModPlatform::ModpackFileMap& modpack_managed) {
     // O(1) lookup table keyed by lowercase filename for this category
     std::unordered_map<std::string, const mods::InstalledContentMeta*> by_file;
     by_file.reserve(tracked.size());
@@ -451,6 +452,7 @@ QVariantList BuildContentVariantList(const std::filesystem::path& game_dir,
         m["fileName"] = QString::fromStdString(it.file_name);
         m["displayName"] = QString::fromStdString(it.display_name);
         m["enabled"] = it.enabled;
+        m["fromModpack"] = mods::ModPlatform::IsModpackManagedFile(modpack_managed, category, it.display_name);
         QString sz;
         if (it.size_bytes >= 1048576) {
             sz = QString::number(it.size_bytes / 1048576.0, 'f', 2) + " MB";
@@ -537,7 +539,11 @@ QVariantList BlazeBackend::modSearchResults() const {
                     matched = true;
                 }
                 if (matched) {
-                    state = tm.has_update ? QStringLiteral("update") : QStringLiteral("installed");
+                    const bool locked_mp_item = selectedModpackLocked() &&
+                                                mods::ModPlatform::IsModpackManagedFile(modpack_managed_files_, cat, tm.file_name);
+                    state = locked_mp_item
+                                ? QStringLiteral("modpack")
+                                : (tm.has_update ? QStringLiteral("update") : QStringLiteral("installed"));
                     inst_ver = QString::fromStdString(tm.version_number);
                     lat_ver = QString::fromStdString(tm.latest_version_number);
                     inst_file = QString::fromStdString(tm.file_name);
@@ -864,7 +870,11 @@ QVariantMap BlazeBackend::projectDetails() const {
                 matched = true;
             }
             if (matched) {
-                state = tm.has_update ? QStringLiteral("update") : QStringLiteral("installed");
+                const bool locked_mp_item = selectedModpackLocked() &&
+                                            mods::ModPlatform::IsModpackManagedFile(modpack_managed_files_, cat, tm.file_name);
+                state = locked_mp_item
+                            ? QStringLiteral("modpack")
+                            : (tm.has_update ? QStringLiteral("update") : QStringLiteral("installed"));
                 inst_vid = QString::fromStdString(tm.version_id);
                 inst_ver = QString::fromStdString(tm.version_number);
                 lat_ver = QString::fromStdString(tm.latest_version_number);
@@ -1373,21 +1383,25 @@ void BlazeBackend::RebuildContentCache() {
         return;
     }
     const auto game_dir = instances_.InstanceGameDir(*sel);
-    cached_mods_list_ = BuildContentVariantList(game_dir, "mods", tracked_content_);
-    cached_rpacks_list_ = BuildContentVariantList(game_dir, "resourcepacks", tracked_content_);
-    cached_shaders_list_ = BuildContentVariantList(game_dir, "shaderpacks", tracked_content_);
+    cached_mods_list_ = BuildContentVariantList(game_dir, "mods", tracked_content_, modpack_managed_files_);
+    cached_rpacks_list_ = BuildContentVariantList(game_dir, "resourcepacks", tracked_content_, modpack_managed_files_);
+    cached_shaders_list_ = BuildContentVariantList(game_dir, "shaderpacks", tracked_content_, modpack_managed_files_);
 }
 
 void BlazeBackend::LoadTrackedContentFast() {
     const auto* sel = instances_.SelectedInstance();
     if (!sel) {
         tracked_content_.clear();
+        modpack_managed_files_.clear();
         tracked_content_instance_id_.clear();
         RebuildContentCache();
         return;
     }
     const auto game_dir = instances_.InstanceGameDir(*sel);
     auto disk_entries = mods::ModPlatform::LoadContentManifest(game_dir);
+    modpack_managed_files_ = !sel->modpack_project_id.empty()
+                                 ? mods::ModPlatform::EnsureModpackFilesManifest(game_dir)
+                                 : mods::ModPlatform::ModpackFileMap{};
 
     // Preserve in-memory update check flags when re-reading the same instance
     if (tracked_content_instance_id_ == sel->id) {
@@ -1430,13 +1444,14 @@ void BlazeBackend::SyncInstalledContentAsync() {
     const std::string ldr = sel->loader;
     const std::string cf_key = instances_.Config().EffectiveCfApiKey();
     auto seed_entries = (tracked_content_instance_id_ == inst_id) ? tracked_content_ : std::vector<mods::InstalledContentMeta>{};
+    auto mp_managed_copy = modpack_managed_files_;
 
-    content_sync_thread_ = std::thread([this, gen, inst_id, game_dir, mc_ver, ldr, cf_key, seed_entries]() mutable {
+    content_sync_thread_ = std::thread([this, gen, inst_id, game_dir, mc_ver, ldr, cf_key, seed_entries, mp_managed_copy]() mutable {
         mods::ModPlatform::SyncAndCheckInstalledContent(game_dir, mc_ver, ldr, cf_key, seed_entries);
         // Build QVariantLists off the GUI thread so applying sync results on the main thread is instantaneous!
-        QVariantList new_mods = BuildContentVariantList(game_dir, "mods", seed_entries);
-        QVariantList new_rpacks = BuildContentVariantList(game_dir, "resourcepacks", seed_entries);
-        QVariantList new_shaders = BuildContentVariantList(game_dir, "shaderpacks", seed_entries);
+        QVariantList new_mods = BuildContentVariantList(game_dir, "mods", seed_entries, mp_managed_copy);
+        QVariantList new_rpacks = BuildContentVariantList(game_dir, "resourcepacks", seed_entries, mp_managed_copy);
+        QVariantList new_shaders = BuildContentVariantList(game_dir, "shaderpacks", seed_entries, mp_managed_copy);
 
         QMetaObject::invokeMethod(
             this,
@@ -1788,15 +1803,18 @@ void BlazeBackend::toggleContentItem(const QString& category, const QString& fil
 void BlazeBackend::deleteContentItem(const QString& category, const QString& fileName) {
     const auto* inst = instances_.SelectedInstance();
     if (!inst) return;
-    if (!inst->modpack_project_id.empty() && !inst->modpack_unlocked) {
-        error_banner_ = QStringLiteral("Removing content is disabled on a managed modpack. Use the toggle switch to disable items, or enable 'Edit modpack as instance' in Settings -> Installation.");
+    const std::string cat_s = category.toStdString();
+    const std::string file_s = fileName.toStdString();
+    if (!inst->modpack_project_id.empty() && !inst->modpack_unlocked &&
+        mods::ModPlatform::IsModpackManagedFile(modpack_managed_files_, cat_s, file_s)) {
+        error_banner_ = QStringLiteral("This item is part of the modpack. Disable it with the toggle switch, or enable 'Edit modpack as instance' in Settings -> Installation to remove it.");
         emit stateChanged();
         return;
     }
     std::string err;
     if (instances::InstanceContent::DeleteItem(
-            instances_.InstanceGameDir(*inst), category.toStdString(), fileName.toStdString(), err)) {
-        AppendLog("[BLAZE] Deleted " + category.toStdString() + "/" + fileName.toStdString());
+            instances_.InstanceGameDir(*inst), cat_s, file_s, err)) {
+        AppendLog("[BLAZE] Deleted " + cat_s + "/" + file_s);
         LoadTrackedContentFast();
         mods::ModPlatform::SaveContentManifest(instances_.InstanceGameDir(*inst), tracked_content_);
         emit contentChanged();
@@ -1811,15 +1829,18 @@ void BlazeBackend::deleteContentItem(const QString& category, const QString& fil
 void BlazeBackend::importLocalContentFile(const QString& category, const QString& fileUrlOrPath) {
     const auto* inst = instances_.SelectedInstance();
     if (!inst || fileUrlOrPath.trimmed().isEmpty()) return;
-    if (!inst->modpack_project_id.empty() && !inst->modpack_unlocked) {
-        error_banner_ = QStringLiteral("Adding local files is disabled on a managed modpack. Enable 'Edit modpack as instance' in Settings -> Installation to unlock.");
-        emit stateChanged();
-        return;
-    }
 
     QUrl qurl(fileUrlOrPath);
     QString local_str = qurl.isLocalFile() ? qurl.toLocalFile() : fileUrlOrPath;
     std::filesystem::path src(paths::Utf8ToWide(local_str.toStdString()));
+
+    const std::string cat_s = category.toStdString();
+    if (!inst->modpack_project_id.empty() && !inst->modpack_unlocked &&
+        mods::ModPlatform::IsModpackManagedFile(modpack_managed_files_, cat_s, src.filename().string())) {
+        error_banner_ = QStringLiteral("Cannot overwrite a file bundled by the modpack. Enable 'Edit modpack as instance' in Settings -> Installation to modify bundled files.");
+        emit stateChanged();
+        return;
+    }
 
     std::string err;
     if (instances::InstanceContent::ImportLocalFile(
@@ -2943,13 +2964,23 @@ QVariantList BlazeBackend::getInstancesForInstall(const QString& platform,
         QString inst_ver;
         QString inst_file;
 
+        const bool is_locked_pack = !inst.modpack_project_id.empty() && !inst.modpack_unlocked;
+        const auto mp_files = is_locked_pack
+                                  ? ((tracked_content_instance_id_ == inst.id)
+                                         ? modpack_managed_files_
+                                         : mods::ModPlatform::EnsureModpackFilesManifest(instances_.InstanceGameDir(inst)))
+                                  : mods::ModPlatform::ModpackFileMap{};
         const auto entries = (tracked_content_instance_id_ == inst.id)
                                  ? tracked_content_
                                  : mods::ModPlatform::LoadContentManifest(instances_.InstanceGameDir(inst));
         for (const auto& tm : entries) {
             if (tm.category != cat) continue;
             if (!tm.project_id.empty() && ToLowerAscii(tm.platform) == plat && tm.project_id == pid) {
-                state = tm.has_update ? QStringLiteral("update") : QStringLiteral("installed");
+                const bool managed_item = is_locked_pack &&
+                                          mods::ModPlatform::IsModpackManagedFile(mp_files, cat, tm.file_name);
+                state = managed_item
+                            ? QStringLiteral("modpack")
+                            : (tm.has_update ? QStringLiteral("update") : QStringLiteral("installed"));
                 inst_ver = QString::fromStdString(tm.version_number);
                 inst_file = QString::fromStdString(tm.file_name);
                 break;
@@ -3260,13 +3291,6 @@ void BlazeBackend::installProjectToInstance(const QString& instanceId,
         return;
     }
 
-    if (!inst->modpack_project_id.empty() && !inst->modpack_unlocked) {
-        error_banner_ = QString("'%1' is a managed modpack. Enable 'Edit modpack as instance' in Settings -> Installation to install or update individual mods.")
-                            .arg(QString::fromStdString(inst->name));
-        emit stateChanged();
-        return;
-    }
-
     const std::string pt = ToLowerAscii(projectType.trimmed().isEmpty() ? "mod" : projectType.trimmed().toStdString());
     const std::string ldr_low = ToLowerAscii(inst->loader);
     if ((pt == "mod" || pt == "shader") && (ldr_low.empty() || ldr_low == "vanilla")) {
@@ -3275,8 +3299,6 @@ void BlazeBackend::installProjectToInstance(const QString& instanceId,
         emit stateChanged();
         return;
     }
-
-    if (mods_thread_.joinable()) mods_thread_.join();
 
     PendingInstallJob job;
     job.valid = true;
@@ -3305,6 +3327,22 @@ void BlazeBackend::installProjectToInstance(const QString& instanceId,
             break;
         }
     }
+
+    // Users CAN add new mods/shaders/resourcepacks on top of a managed modpack and update their own additions,
+    // but cannot edit/overwrite content bundled by the modpack developer until 'Edit modpack as instance' is enabled.
+    if (!inst->modpack_project_id.empty() && !inst->modpack_unlocked && !job.old_file_name.empty()) {
+        const auto mp_files = (tracked_content_instance_id_ == inst->id)
+                                  ? modpack_managed_files_
+                                  : mods::ModPlatform::EnsureModpackFilesManifest(job.game_dir);
+        if (mods::ModPlatform::IsModpackManagedFile(mp_files, cat, job.old_file_name)) {
+            error_banner_ = QString("'%1' is bundled by this modpack. Enable 'Edit modpack as instance' in Settings -> Installation to modify it.")
+                                .arg(QString::fromStdString(job.title));
+            emit stateChanged();
+            return;
+        }
+    }
+
+    if (mods_thread_.joinable()) mods_thread_.join();
 
     const std::string dep_policy = instances_.Config().dependency_install_policy;
     if (dep_policy == "never") {

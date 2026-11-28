@@ -542,27 +542,28 @@ Rectangle {
 
                     TactileButton {
                         text: {
-                            if (blaze.selectedModpackLocked) return "Locked"
                             if (parent.parent.isThisBusy) return parent.parent.itemState === "update" ? "Updating" : "Installing"
+                            if (parent.parent.itemState === "modpack") return "Modpack"
                             if (parent.parent.itemState === "installed") return "Installed"
                             if (parent.parent.itemState === "update") return "Update"
                             return "Install"
                         }
-                        iconKind: (!blaze.selectedModpackLocked && !parent.parent.isThisBusy && parent.parent.itemState === "installed") ? "check" : ""
+                        iconKind: (!parent.parent.isThisBusy && (parent.parent.itemState === "installed" || parent.parent.itemState === "modpack")) ? "check" : ""
                         variant: {
-                            if (blaze.selectedModpackLocked || parent.parent.isThisBusy) return "ghost"
+                            if (parent.parent.isThisBusy) return "ghost"
+                            if (parent.parent.itemState === "modpack") return "installed"
                             if (parent.parent.itemState === "installed") return "installed"
                             if (parent.parent.itemState === "update") return "amber"
                             return "primary"
                         }
                         fontSize: 11
-                        enabledButton: !blaze.selectedModpackLocked && !blaze.modsBusy && parent.parent.itemState !== "installed"
+                        enabledButton: !blaze.modsBusy && parent.parent.itemState !== "installed" && parent.parent.itemState !== "modpack"
                         implicitWidth: 124
                         implicitHeight: 38
-                        ToolTip.visible: isHovered && (blaze.selectedModpackLocked || parent.parent.itemState === "update" || parent.parent.itemState === "installed")
+                        ToolTip.visible: isHovered && (parent.parent.itemState === "modpack" || parent.parent.itemState === "update" || parent.parent.itemState === "installed")
                         ToolTip.delay: 200
-                        ToolTip.text: blaze.selectedModpackLocked
-                                      ? "Managed modpack — enable 'Edit modpack as instance' in Settings -> Installation to unlock."
+                        ToolTip.text: parent.parent.itemState === "modpack"
+                                      ? ("Included in this modpack (" + (modelData.installedVersion || modelData.installedFileName || "managed") + "). Enable 'Edit modpack as instance' in Settings to modify.")
                                       : (parent.parent.itemState === "update"
                                          ? ("Update available: " + (modelData.installedVersion || "current") + " -> " + (modelData.latestVersion || "latest"))
                                          : ("Already installed (" + (modelData.installedVersion || modelData.installedFileName || "latest") + ")"))

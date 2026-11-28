@@ -941,8 +941,8 @@ Popup {
                                         Layout.fillWidth: true
                                         wrapMode: Text.WordWrap
                                         text: blaze.selectedModpackUnlocked
-                                              ? "All settings are unlocked. You can change mod loader, Minecraft version, and add or remove individual mods freely."
-                                              : "Loader, Minecraft version, and mod removal are locked while managed as a modpack. Turn this on to unlock every setting."
+                                              ? "All settings are unlocked. You can change mod loader, Minecraft version, and modify or remove bundled modpack content freely."
+                                              : "Mod loader, Minecraft version, and bundled modpack content are locked. You can still add/remove your own mods or turn this on to unlock everything."
                                         color: "#C4CCDE"
                                         font.family: "Segoe UI"
                                         font.pixelSize: 12

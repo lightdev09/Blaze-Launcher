@@ -550,29 +550,32 @@ Rectangle {
                                 text: {
                                     if (root.isModpack) return root.isProjectBusy ? "Installing" : "Install Pack"
                                     if (root.isProjectBusy) return root.installState === "update" ? "Updating" : "Installing"
+                                    if (root.installState === "modpack") return "Modpack"
                                     if (root.installState === "installed") return "Installed"
                                     if (root.installState === "update") return "Update"
                                     return "Install"
                                 }
-                                iconKind: (!root.isModpack && !root.isProjectBusy && root.installState === "installed") ? "check" : ""
+                                iconKind: (!root.isModpack && !root.isProjectBusy && (root.installState === "installed" || root.installState === "modpack")) ? "check" : ""
                                 variant: {
                                     if (root.isModpack) return "emerald"
                                     if (root.isProjectBusy) return "ghost"
-                                    if (root.installState === "installed") return "installed"
+                                    if (root.installState === "installed" || root.installState === "modpack") return "installed"
                                     if (root.installState === "update") return "amber"
                                     return "primary"
                                 }
                                 fontSize: 12
-                                enabledButton: !blaze.modsBusy && Boolean(root.d.projectId) && (root.isModpack || root.installState !== "installed")
+                                enabledButton: !blaze.modsBusy && Boolean(root.d.projectId) && (root.isModpack || (root.installState !== "installed" && root.installState !== "modpack"))
                                 implicitWidth: 146
                                 implicitHeight: 40
                                 ToolTip.visible: isHovered && !root.isModpack
                                 ToolTip.delay: 250
-                                ToolTip.text: root.installState === "update"
-                                              ? ("Update in '" + blaze.selectedName + "' (" + (root.d.installedVersion || "") + " -> " + (root.d.latestVersion || "latest") + ")")
-                                              : (root.installState === "installed"
-                                                 ? ("Already installed in '" + blaze.selectedName + "'. Pick another version in the Versions tab.")
-                                                 : ("Install compatible version into '" + blaze.selectedName + "' (" + blaze.selectedLoader + " " + blaze.selectedVersion + ")"))
+                                ToolTip.text: root.installState === "modpack"
+                                              ? ("Included in '" + blaze.selectedName + "' modpack. Enable 'Edit modpack as instance' in Settings -> Installation to modify.")
+                                              : (root.installState === "update"
+                                                 ? ("Update in '" + blaze.selectedName + "' (" + (root.d.installedVersion || "") + " -> " + (root.d.latestVersion || "latest") + ")")
+                                                 : (root.installState === "installed"
+                                                    ? ("Already installed in '" + blaze.selectedName + "'. Pick another version in the Versions tab.")
+                                                    : ("Install compatible version into '" + blaze.selectedName + "' (" + blaze.selectedLoader + " " + blaze.selectedVersion + ")")))
                                 onClicked: {
                                     if (root.isModpack) {
                                         blaze.installModpackFromHub(root.d.platform || "modrinth", root.d.projectId || "", "", root.d.iconUrl || "", root.d.title || "")

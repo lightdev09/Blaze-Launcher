@@ -575,6 +575,7 @@ private:
     QVariantList cached_rpacks_list_;
     QVariantList cached_shaders_list_;
     std::vector<mods::InstalledContentMeta> tracked_content_;
+    mods::ModPlatform::ModpackFileMap modpack_managed_files_;
     std::string tracked_content_instance_id_;
     uint64_t content_sync_gen_ = 0;
     bool content_sync_in_flight_ = false;
