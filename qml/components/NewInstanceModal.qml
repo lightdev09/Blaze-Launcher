@@ -25,15 +25,35 @@ Popup {
     }
 
     property string selectedLoaderOpt: "Vanilla"
+    property string selectedGroupOpt: "Vanilla"
+    property bool userChangedGroup: false
+    property bool creatingGroupInline: false
     property string createMode: "custom"
     property string packPlatform: "modrinth"
+
+    function syncGroupCombo() {
+        var idx = blaze.instanceGroupNames.indexOf(selectedGroupOpt)
+        if (idx >= 0) groupCombo.currentIndex = idx
+    }
+
+    onSelectedLoaderOptChanged: {
+        if (!userChangedGroup) {
+            selectedGroupOpt = (selectedLoaderOpt === "Vanilla") ? "Vanilla" : "Ungrouped"
+            syncGroupCombo()
+        }
+    }
 
     onOpened: {
         nameField.text = "New Adventure"
         selectedLoaderOpt = "Vanilla"
+        selectedGroupOpt = "Vanilla"
+        userChangedGroup = false
+        creatingGroupInline = false
+        inlineNewGroupField.text = ""
         createMode = "custom"
         ramSlider.value = blaze.defaultRamMb
         if (versionCombo.count > 0) versionCombo.currentIndex = 0
+        syncGroupCombo()
     }
 
     FileDialog {
@@ -147,6 +167,88 @@ Popup {
 
             RowLayout {
                 Layout.fillWidth: true
+                spacing: 8
+
+                OreComboBox {
+                    id: groupCombo
+                    Layout.fillWidth: true
+                    implicitHeight: 46
+                    label: "INSTANCE GROUP"
+                    displayValue: modal.selectedGroupOpt
+                    model: blaze.instanceGroupNames
+                    onActivated: function(idx) {
+                        if (idx >= 0 && idx < blaze.instanceGroupNames.length) {
+                            modal.selectedGroupOpt = blaze.instanceGroupNames[idx]
+                            modal.userChangedGroup = true
+                        }
+                    }
+                }
+
+                TactileButton {
+                    text: ""
+                    iconKind: modal.creatingGroupInline ? "close" : "plus"
+                    variant: "ghost"
+                    implicitWidth: 46
+                    implicitHeight: 46
+                    ToolTip.visible: isHovered
+                    ToolTip.delay: 250
+                    ToolTip.text: modal.creatingGroupInline ? "Cancel new group" : "Create a new group"
+                    onClicked: {
+                        modal.creatingGroupInline = !modal.creatingGroupInline
+                        if (modal.creatingGroupInline) {
+                            inlineNewGroupField.text = ""
+                            inlineNewGroupField.forceActiveFocus()
+                        }
+                    }
+                }
+            }
+
+            RowLayout {
+                visible: modal.creatingGroupInline
+                Layout.fillWidth: true
+                spacing: 8
+
+                TextField {
+                    id: inlineNewGroupField
+                    Layout.fillWidth: true
+                    implicitHeight: 36
+                    placeholderText: "New custom group name..."
+                    placeholderTextColor: "#656D80"
+                    color: "#F4F5F8"
+                    font.family: blaze.monoFontFamily
+                    font.pixelSize: 12
+                    leftPadding: 12
+                    onAccepted: addInlineGroupBtn.clicked()
+                    background: Rectangle {
+                        color: "#050608"
+                        Rectangle {
+                            anchors.fill: parent; anchors.margins: 2
+                            color: "#0E1016"; border.color: inlineNewGroupField.activeFocus ? "#FF8A24" : "#292F40"; border.width: 1
+                        }
+                    }
+                }
+
+                TactileButton {
+                    id: addInlineGroupBtn
+                    text: "Add"
+                    variant: "primary"
+                    fontSize: 10
+                    implicitWidth: 74
+                    implicitHeight: 36
+                    onClicked: {
+                        var nm = inlineNewGroupField.text.trim()
+                        if (nm.length > 0 && blaze.createInstanceGroup(nm)) {
+                            modal.selectedGroupOpt = nm
+                            modal.userChangedGroup = true
+                            modal.syncGroupCombo()
+                            modal.creatingGroupInline = false
+                        }
+                    }
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
                 Text { text: "MEMORY ALLOCATION"; color: "#9AA2B5"; font.family: blaze.pixelFontFamily; font.pixelSize: 10; Layout.fillWidth: true }
                 Text { text: Math.round(ramSlider.value) + " MB"; color: "#FFA652"; font.family: blaze.monoFontFamily; font.weight: Font.Bold }
             }
@@ -175,7 +277,7 @@ Popup {
                 TactileButton {
                     text: "Create Instance"; variant: "emerald"; fontSize: 11; implicitWidth: 172
                     onClicked: {
-                        blaze.createCustomInstance(nameField.text, versionCombo.currentText, modal.selectedLoaderOpt, Math.round(ramSlider.value))
+                        blaze.createCustomInstance(nameField.text, versionCombo.currentText, modal.selectedLoaderOpt, Math.round(ramSlider.value), modal.selectedGroupOpt)
                         modal.close()
                     }
                 }

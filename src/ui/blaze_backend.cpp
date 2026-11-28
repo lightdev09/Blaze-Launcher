@@ -173,6 +173,8 @@ QVariantMap BlazeBackend::selectedInstanceConfig() const {
         m["mcVersion"] = QString::fromStdString(s->mc_version);
         m["loader"] = QString::fromStdString(s->loader);
         m["loaderVersion"] = QString::fromStdString(s->loader_version);
+        m["group"] = QString::fromStdString(
+            s->group.empty() ? instances::InstanceManager::DefaultGroupForInstance(*s) : s->group);
         m["iconPath"] = QString::fromStdString(s->icon_path);
         m["iconUrl"] = has_icon ? QUrl::fromLocalFile(QString::fromStdString(s->icon_path)).toString() : DefaultMcIconQmlUrl();
         m["hasCustomIcon"] = has_icon;
@@ -983,12 +985,67 @@ QVariantList BlazeBackend::instances() const {
         m["playTime"] = FormatPlayTimeLabel(inst.play_time_seconds);
         m["lastPlayed"] = QString::fromStdString(inst.last_played);
         m["badge"] = QString::fromStdString(inst.badge);
+        m["group"] = QString::fromStdString(
+            inst.group.empty() ? instances::InstanceManager::DefaultGroupForInstance(inst) : inst.group);
+        m["hasCustomIcon"] = has_icon;
         m["iconUrl"] = has_icon ? QUrl::fromLocalFile(QString::fromStdString(inst.icon_path)).toString() : DefaultMcIconQmlUrl();
         m["selected"] = (sel && sel->id == inst.id);
         m["running"] = (is_running_ && running_instance_id_ == QString::fromStdString(inst.id));
         list.append(m);
     }
     return list;
+}
+
+QStringList BlazeBackend::instanceGroupNames() const {
+    QStringList out;
+    for (const auto& g : instances_.AllGroups()) {
+        out.append(QString::fromStdString(g));
+    }
+    return out;
+}
+
+QVariantList BlazeBackend::groupedInstances() const {
+    QVariantList out;
+    const auto* sel = instances_.SelectedInstance();
+    const auto all_groups = instances_.AllGroups();
+    std::error_code ec;
+
+    for (const auto& gname : all_groups) {
+        const std::string g_low = ToLowerAscii(gname);
+        QVariantList members;
+        for (const auto& inst : instances_.Instances()) {
+            const std::string ig = inst.group.empty()
+                                       ? instances::InstanceManager::DefaultGroupForInstance(inst)
+                                       : inst.group;
+            if (ToLowerAscii(ig) != g_low) continue;
+            const bool has_icon = !inst.icon_path.empty() && std::filesystem::exists(inst.icon_path, ec);
+            QVariantMap m;
+            m["id"] = QString::fromStdString(inst.id);
+            m["name"] = QString::fromStdString(inst.name);
+            m["mcVersion"] = QString::fromStdString(inst.mc_version);
+            m["loader"] = QString::fromStdString(inst.loader);
+            m["ramMb"] = inst.ram_mb;
+            m["playTime"] = FormatPlayTimeLabel(inst.play_time_seconds);
+            m["lastPlayed"] = QString::fromStdString(inst.last_played);
+            m["badge"] = QString::fromStdString(inst.badge);
+            m["group"] = QString::fromStdString(ig);
+            m["hasCustomIcon"] = has_icon;
+            m["iconUrl"] = has_icon
+                               ? QUrl::fromLocalFile(QString::fromStdString(inst.icon_path)).toString()
+                               : DefaultMcIconQmlUrl();
+            m["selected"] = (sel && sel->id == inst.id);
+            m["running"] = (is_running_ && running_instance_id_ == QString::fromStdString(inst.id));
+            members.append(m);
+        }
+
+        QVariantMap gm;
+        gm["name"] = QString::fromStdString(gname);
+        gm["builtIn"] = instances::InstanceManager::IsBuiltInGroup(gname);
+        gm["count"] = static_cast<int>(members.size());
+        gm["instances"] = members;
+        out.append(gm);
+    }
+    return out;
 }
 
 QVariantList BlazeBackend::worldGroups() const {
@@ -1393,16 +1450,75 @@ void BlazeBackend::createInstance(const QString& name, const QString& mcVersion,
 void BlazeBackend::createCustomInstance(const QString& name,
                                         const QString& mcVersion,
                                         const QString& loader,
-                                        int ramMb) {
+                                        int ramMb,
+                                        const QString& group) {
     std::string ver = mcVersion.trimmed().toStdString();
     if (ver.empty()) ver = manifest_.latest_release.empty() ? "1.21.4" : manifest_.latest_release;
     std::string ldr = loader.trimmed().isEmpty() ? "Vanilla" : loader.trimmed().toStdString();
-    instances_.CreateInstance(name.trimmed().toStdString(), ver, ramMb, ldr, "");
-    AppendLog("[BLAZE] Created instance '" + name.trimmed().toStdString() + "' (" + ldr + " " + ver + ")");
-    notice_banner_ = QString("Created instance '%1' (%2 %3).")
-                         .arg(name.trimmed(), QString::fromStdString(ldr), QString::fromStdString(ver));
+    std::string grp = group.trimmed().toStdString();
+    auto& inst = instances_.CreateInstance(name.trimmed().toStdString(), ver, ramMb, ldr, "", grp);
+    AppendLog("[BLAZE] Created instance '" + inst.name + "' (" + ldr + " " + ver + ", group: " + inst.group + ")");
+    notice_banner_ = QString("Created instance '%1' (%2 %3) in %4.")
+                         .arg(QString::fromStdString(inst.name),
+                              QString::fromStdString(ldr),
+                              QString::fromStdString(ver),
+                              QString::fromStdString(inst.group));
     refreshWorlds();
     emit stateChanged();
+}
+
+bool BlazeBackend::createInstanceGroup(const QString& name) {
+    std::string canonical;
+    std::string raw = name.trimmed().toStdString();
+    if (raw.empty()) {
+        error_banner_ = QStringLiteral("Enter a group name.");
+        emit stateChanged();
+        return false;
+    }
+    if (!instances_.CreateGroup(raw, canonical)) {
+        error_banner_ = QString("Group '%1' already exists.").arg(QString::fromStdString(canonical.empty() ? raw : canonical));
+        emit stateChanged();
+        return false;
+    }
+    error_banner_.clear();
+    notice_banner_ = QString("Created group '%1'.").arg(QString::fromStdString(canonical));
+    AppendLog("[BLAZE] Created instance group: " + canonical);
+    emit stateChanged();
+    return true;
+}
+
+bool BlazeBackend::renameInstanceGroup(const QString& oldName, const QString& newName) {
+    std::string old_s = oldName.trimmed().toStdString();
+    std::string new_s = newName.trimmed().toStdString();
+    if (!instances_.RenameGroup(old_s, new_s)) {
+        error_banner_ = QStringLiteral("Could not rename group (built-in or duplicate name).");
+        emit stateChanged();
+        return false;
+    }
+    error_banner_.clear();
+    notice_banner_ = QString("Renamed group '%1' to '%2'.").arg(oldName.trimmed(), newName.trimmed());
+    emit stateChanged();
+    return true;
+}
+
+bool BlazeBackend::deleteInstanceGroup(const QString& name) {
+    std::string nm = name.trimmed().toStdString();
+    if (!instances_.DeleteGroup(nm)) {
+        error_banner_ = QStringLiteral("Built-in groups cannot be deleted.");
+        emit stateChanged();
+        return false;
+    }
+    error_banner_.clear();
+    notice_banner_ = QString("Removed group '%1'. Its instances were reassigned to their default groups.").arg(name.trimmed());
+    emit stateChanged();
+    return true;
+}
+
+void BlazeBackend::setInstanceGroup(const QString& id, const QString& groupName) {
+    std::string target = id.isEmpty() ? instances_.SelectedInstanceId() : id.toStdString();
+    if (instances_.SetInstanceGroup(target, groupName.trimmed().toStdString())) {
+        emit stateChanged();
+    }
 }
 
 void BlazeBackend::setInstanceLoader(const QString& id, const QString& loader, const QString& loaderVersion) {
@@ -1411,6 +1527,9 @@ void BlazeBackend::setInstanceLoader(const QString& id, const QString& loader, c
     if (auto* inst = instances_.FindById(target)) {
         inst->loader = loader.trimmed().isEmpty() ? "Vanilla" : loader.trimmed().toStdString();
         inst->loader_version = loaderVersion.trimmed().toStdString();
+        if (inst->group == instances::InstanceManager::kGroupVanilla && inst->loader != "Vanilla") {
+            inst->group = instances::InstanceManager::kGroupUngrouped;
+        }
         instances_.Save();
         AppendLog("[BLAZE] Updated instance '" + inst->name + "' loader to " + inst->loader);
         notice_banner_ = QString::fromStdString("Switched '" + inst->name + "' loader to " + inst->loader + ".");
@@ -1645,7 +1764,12 @@ void BlazeBackend::saveInstanceSettings(const QVariantMap& cfg) {
     inst->jdwp_port = std::clamp(cfg.value("jdwpPort", 5005).toInt(), 1024, 65535);
     inst->verbose_logging = cfg.value("verboseLogging", false).toBool();
 
-    instances_.Save();
+    QString requested_group = cfg.value("group").toString().trimmed();
+    if (!requested_group.isEmpty()) {
+        instances_.SetInstanceGroup(inst->id, requested_group.toStdString());
+    } else {
+        instances_.Save();
+    }
     AppendLog("[BLAZE] Saved instance settings for '" + inst->name + "' (" + inst->loader + " " + inst->mc_version + ")");
     if (mods_cleared) {
         notice_banner_ = QString("Reverted '%1' from %2 to Vanilla and deleted %3 mod(s).")
@@ -2722,7 +2846,8 @@ void BlazeBackend::installModpackFromHub(const QString& platform,
                 this,
                 [this, s, def_ram, plat, pid, &created_dir]() {
                     auto& inst = instances_.CreateInstance(
-                        s.name, s.mc_version, std::max(def_ram, 4096), s.loader, s.loader_version);
+                        s.name, s.mc_version, std::max(def_ram, 4096), s.loader, s.loader_version,
+                        instances::InstanceManager::kGroupModpacks);
                     inst.modpack_platform = plat;
                     inst.modpack_project_id = pid;
                     instances_.Save();
@@ -2894,7 +3019,8 @@ void BlazeBackend::installSpecificProjectVersion(const QString& platform,
                     this,
                     [this, s, def_ram, plat, pid, &created_dir]() {
                         auto& inst = instances_.CreateInstance(
-                            s.name, s.mc_version, std::max(def_ram, 4096), s.loader, s.loader_version);
+                            s.name, s.mc_version, std::max(def_ram, 4096), s.loader, s.loader_version,
+                            instances::InstanceManager::kGroupModpacks);
                         inst.modpack_platform = plat;
                         inst.modpack_project_id = pid;
                         instances_.Save();
@@ -3069,7 +3195,8 @@ void BlazeBackend::importModpackFile(const QString& fileUrlOrPath) {
                 this,
                 [this, s, def_ram, &created_dir]() {
                     auto& inst = instances_.CreateInstance(
-                        s.name, s.mc_version, std::max(def_ram, 4096), s.loader, s.loader_version);
+                        s.name, s.mc_version, std::max(def_ram, 4096), s.loader, s.loader_version,
+                        s.is_modpack ? instances::InstanceManager::kGroupModpacks : "");
                     created_dir = instances_.InstanceGameDir(inst);
                 },
                 Qt::BlockingQueuedConnection);

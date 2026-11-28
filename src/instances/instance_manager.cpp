@@ -75,7 +75,148 @@ std::string MakeBadge(const std::string& name) {
     return out;
 }
 
+std::string TrimAscii(const std::string& s) {
+    size_t b = 0;
+    while (b < s.size() && std::isspace(static_cast<unsigned char>(s[b]))) ++b;
+    size_t e = s.size();
+    while (e > b && std::isspace(static_cast<unsigned char>(s[e - 1]))) --e;
+    return s.substr(b, e - b);
+}
+
+std::string LowerAscii(std::string s) {
+    for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+
 } // namespace
+
+bool InstanceManager::IsBuiltInGroup(const std::string& name) {
+    const std::string low = LowerAscii(TrimAscii(name));
+    return low == "vanilla" || low == "modpacks" || low == "modpack" || low == "ungrouped";
+}
+
+std::string InstanceManager::CanonicalGroupName(const std::string& raw) {
+    std::string t = TrimAscii(raw);
+    if (t.empty()) return "";
+    const std::string low = LowerAscii(t);
+    if (low == "vanilla") return kGroupVanilla;
+    if (low == "modpacks" || low == "modpack") return kGroupModpacks;
+    if (low == "ungrouped") return kGroupUngrouped;
+    return t;
+}
+
+std::string InstanceManager::DefaultGroupForInstance(const Instance& inst) {
+    if (!inst.modpack_project_id.empty()) return kGroupModpacks;
+    const std::string low_ldr = LowerAscii(TrimAscii(inst.loader));
+    if (low_ldr.empty() || low_ldr == "vanilla") return kGroupVanilla;
+    return kGroupUngrouped;
+}
+
+void InstanceManager::RegisterCustomGroupIfNeeded(const std::string& canonical_name) {
+    if (canonical_name.empty() || IsBuiltInGroup(canonical_name)) return;
+    const std::string low = LowerAscii(canonical_name);
+    for (const auto& g : custom_groups_) {
+        if (LowerAscii(g) == low) return;
+    }
+    custom_groups_.push_back(canonical_name);
+}
+
+std::vector<std::string> InstanceManager::AllGroups() const {
+    std::vector<std::string> out = {kGroupVanilla, kGroupModpacks, kGroupUngrouped};
+    for (const auto& g : custom_groups_) {
+        if (!g.empty() && !IsBuiltInGroup(g)) out.push_back(g);
+    }
+    return out;
+}
+
+bool InstanceManager::CreateGroup(const std::string& name, std::string& out_canonical) {
+    std::string canon = CanonicalGroupName(name);
+    if (canon.empty()) return false;
+    out_canonical = canon;
+    if (IsBuiltInGroup(canon)) return false;
+    const std::string low = LowerAscii(canon);
+    for (const auto& g : custom_groups_) {
+        if (LowerAscii(g) == low) {
+            out_canonical = g;
+            return false;
+        }
+    }
+    custom_groups_.push_back(canon);
+    Save();
+    return true;
+}
+
+bool InstanceManager::RenameGroup(const std::string& old_name, const std::string& new_name) {
+    std::string old_c = CanonicalGroupName(old_name);
+    std::string new_c = CanonicalGroupName(new_name);
+    if (old_c.empty() || new_c.empty() || IsBuiltInGroup(old_c) || IsBuiltInGroup(new_c)) return false;
+
+    const std::string old_low = LowerAscii(old_c);
+    const std::string new_low = LowerAscii(new_c);
+    if (old_low != new_low) {
+        for (const auto& g : custom_groups_) {
+            if (LowerAscii(g) == new_low) return false;
+        }
+    }
+
+    bool found = false;
+    for (auto& g : custom_groups_) {
+        if (LowerAscii(g) == old_low) {
+            g = new_c;
+            found = true;
+            break;
+        }
+    }
+    if (!found) return false;
+
+    for (auto& inst : instances_) {
+        if (LowerAscii(inst.group) == old_low) {
+            inst.group = new_c;
+        }
+    }
+    Save();
+    return true;
+}
+
+bool InstanceManager::DeleteGroup(const std::string& name) {
+    std::string canon = CanonicalGroupName(name);
+    if (canon.empty() || IsBuiltInGroup(canon)) return false;
+    const std::string low = LowerAscii(canon);
+
+    auto prev_sz = custom_groups_.size();
+    custom_groups_.erase(
+        std::remove_if(custom_groups_.begin(), custom_groups_.end(),
+                       [&](const std::string& g) { return LowerAscii(g) == low; }),
+        custom_groups_.end());
+    if (custom_groups_.size() == prev_sz) return false;
+
+    for (auto& inst : instances_) {
+        if (LowerAscii(inst.group) == low) {
+            inst.group = DefaultGroupForInstance(inst);
+        }
+    }
+    Save();
+    return true;
+}
+
+bool InstanceManager::SetInstanceGroup(const std::string& id, const std::string& group_name) {
+    auto* inst = FindById(id);
+    if (!inst) return false;
+    std::string canon = CanonicalGroupName(group_name);
+    if (canon.empty()) canon = DefaultGroupForInstance(*inst);
+    RegisterCustomGroupIfNeeded(canon);
+    // Match exact existing custom group casing if present
+    const std::string low = LowerAscii(canon);
+    for (const auto& g : custom_groups_) {
+        if (LowerAscii(g) == low) {
+            canon = g;
+            break;
+        }
+    }
+    inst->group = canon;
+    Save();
+    return true;
+}
 
 void InstanceManager::Load() {
     paths::EnsureBaseDirs();
@@ -95,12 +236,21 @@ void InstanceManager::Load() {
 
     // Load instances.json
     instances_.clear();
+    custom_groups_.clear();
     selected_id_.clear();
+    bool migrated_groups = false;
     if (std::ifstream ifs(paths::InstancesFile()); ifs) {
         try {
             json ij;
             ifs >> ij;
             selected_id_ = ij.value("selected_id", "");
+            if (ij.contains("custom_groups") && ij["custom_groups"].is_array()) {
+                for (const auto& cg : ij["custom_groups"]) {
+                    if (cg.is_string()) {
+                        RegisterCustomGroupIfNeeded(CanonicalGroupName(cg.get<std::string>()));
+                    }
+                }
+            }
             if (ij.contains("instances") && ij["instances"].is_array()) {
                 for (const auto& it : ij["instances"]) {
                     Instance inst;
@@ -109,6 +259,7 @@ void InstanceManager::Load() {
                     inst.mc_version = it.value("mc_version", "1.21.4");
                     inst.loader = it.value("loader", "Vanilla");
                     inst.loader_version = it.value("loader_version", "");
+                    inst.group = CanonicalGroupName(it.value("group", ""));
                     inst.icon_path = it.value("icon_path", "");
                     inst.banner_path = it.value("banner_path", "");
                     inst.modpack_platform = it.value("modpack_platform", "");
@@ -132,6 +283,12 @@ void InstanceManager::Load() {
                     inst.play_time_seconds = std::max<int64_t>(0, it.value("play_time_seconds", static_cast<int64_t>(0)));
                     inst.last_played = it.value("last_played", "Never played");
                     inst.badge = it.value("badge", MakeBadge(inst.name));
+                    if (inst.group.empty()) {
+                        inst.group = DefaultGroupForInstance(inst);
+                        migrated_groups = true;
+                    } else {
+                        RegisterCustomGroupIfNeeded(inst.group);
+                    }
                     if (!inst.id.empty()) {
                         instances_.push_back(std::move(inst));
                     }
@@ -143,6 +300,9 @@ void InstanceManager::Load() {
         } catch (...) {
             instances_.clear();
         }
+    }
+    if (migrated_groups && !instances_.empty()) {
+        Save();
     }
 }
 
@@ -169,6 +329,7 @@ void InstanceManager::Save() const {
             {"mc_version", inst.mc_version},
             {"loader", inst.loader},
             {"loader_version", inst.loader_version},
+            {"group", inst.group.empty() ? DefaultGroupForInstance(inst) : inst.group},
             {"icon_path", inst.icon_path},
             {"banner_path", inst.banner_path},
             {"modpack_platform", inst.modpack_platform},
@@ -196,6 +357,7 @@ void InstanceManager::Save() const {
     }
     json root = {
         {"selected_id", selected_id_},
+        {"custom_groups", custom_groups_},
         {"instances", arr}
     };
     std::ofstream ofs(paths::InstancesFile(), std::ios::trunc);
@@ -238,7 +400,8 @@ Instance& InstanceManager::CreateInstance(const std::string& name,
                                           const std::string& mc_version,
                                           int ram_mb,
                                           const std::string& loader,
-                                          const std::string& loader_version) {
+                                          const std::string& loader_version,
+                                          const std::string& group) {
     std::string base = MakeSlugId(name);
     std::string id = base;
     int suffix = 2;
@@ -252,6 +415,13 @@ Instance& InstanceManager::CreateInstance(const std::string& name,
     inst.mc_version = mc_version;
     inst.loader = loader.empty() ? "Vanilla" : loader;
     inst.loader_version = loader_version;
+    std::string canon_group = CanonicalGroupName(group);
+    if (canon_group.empty()) {
+        canon_group = DefaultGroupForInstance(inst);
+    } else {
+        RegisterCustomGroupIfNeeded(canon_group);
+    }
+    inst.group = canon_group;
     inst.ram_mb = std::clamp(ram_mb, 1024, 32768);
     inst.last_played = "Ready to play";
     inst.badge = MakeBadge(inst.name);

@@ -25,6 +25,7 @@ struct Instance {
     std::string mc_version;
     std::string loader = "Vanilla";
     std::string loader_version;
+    std::string group;
     std::string icon_path;
     std::string banner_path;
     std::string modpack_platform;
@@ -58,6 +59,14 @@ struct LaunchCommand {
 
 class InstanceManager {
 public:
+    static constexpr const char* kGroupVanilla = "Vanilla";
+    static constexpr const char* kGroupModpacks = "Modpacks";
+    static constexpr const char* kGroupUngrouped = "Ungrouped";
+
+    static bool IsBuiltInGroup(const std::string& name);
+    static std::string CanonicalGroupName(const std::string& raw);
+    static std::string DefaultGroupForInstance(const Instance& inst);
+
     void Load();
     void Save() const;
 
@@ -67,6 +76,13 @@ public:
 
     const std::vector<Instance>& Instances() const { return instances_; }
     std::vector<Instance>& Instances() { return instances_; }
+
+    std::vector<std::string> AllGroups() const;
+    const std::vector<std::string>& CustomGroups() const { return custom_groups_; }
+    bool CreateGroup(const std::string& name, std::string& out_canonical);
+    bool RenameGroup(const std::string& old_name, const std::string& new_name);
+    bool DeleteGroup(const std::string& name);
+    bool SetInstanceGroup(const std::string& id, const std::string& group_name);
 
     std::string SelectedInstanceId() const { return selected_id_; }
     void SetSelectedInstanceId(const std::string& id);
@@ -80,7 +96,8 @@ public:
                              const std::string& mc_version,
                              int ram_mb,
                              const std::string& loader = "Vanilla",
-                             const std::string& loader_version = "");
+                             const std::string& loader_version = "",
+                             const std::string& group = "");
     Instance* DuplicateInstance(const std::string& id);
     bool SetInstanceVersion(const std::string& id, const std::string& mc_version);
     bool DeleteInstance(const std::string& id);
@@ -99,8 +116,11 @@ public:
                             const std::string& quick_play_world = "") const;
 
 private:
+    void RegisterCustomGroupIfNeeded(const std::string& canonical_name);
+
     LauncherConfig config_;
     std::vector<Instance> instances_;
+    std::vector<std::string> custom_groups_;
     std::string selected_id_;
 };
 

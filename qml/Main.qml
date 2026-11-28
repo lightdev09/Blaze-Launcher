@@ -16,6 +16,7 @@ ApplicationWindow {
     flags: Qt.Window | Qt.FramelessWindowHint
 
     property string activeTab: "home"
+    property bool viewingInstancePage: false
     property bool browsingInstanceContent: false
     property var projectNavStack: []
     readonly property bool viewingProjectDetail: projectNavStack.length > 0
@@ -53,7 +54,11 @@ ApplicationWindow {
 
     readonly property string pageTitle: {
         if (viewingProjectDetail)     return "PROJECT DETAILS"
-        if (activeTab === "home")     return browsingInstanceContent ? "ADD INSTANCE CONTENT" : "LIBRARY & INSTANCES"
+        if (activeTab === "home") {
+            if (browsingInstanceContent) return "ADD INSTANCE CONTENT"
+            if (viewingInstancePage)     return "INSTANCE — " + blaze.selectedName.toUpperCase()
+            return "HOME"
+        }
         if (activeTab === "mods")     return "DISCOVER CONTENT"
         if (activeTab === "skins")    return "SKIN & CAPE SELECTOR"
         if (activeTab === "worlds")   return "SINGLEPLAYER WORLDS"
@@ -78,7 +83,9 @@ ApplicationWindow {
         property string tabId: "home"
         property string tipText: "Home"
         property string iconKind: "home"
-        readonly property bool selected: win.activeTab === tabId
+        readonly property bool selected: (tabId === "home")
+                                         ? (win.activeTab === "home" && !win.viewingInstancePage && !win.browsingInstanceContent && !win.viewingProjectDetail)
+                                         : (win.activeTab === tabId && !win.viewingProjectDetail)
 
         Layout.preferredWidth: 44
         Layout.preferredHeight: 44
@@ -131,13 +138,17 @@ ApplicationWindow {
                         ctx.lineJoin = "miter"
 
                         if (rbtn.iconKind === "home") {
-                            // Optically centered Play triangle around (10, 10)
+                            // Crisp geometric House / Home icon centered inside 20x20
                             ctx.beginPath()
-                            ctx.moveTo(6, 4)
-                            ctx.lineTo(16, 10)
-                            ctx.lineTo(6, 16)
-                            ctx.closePath()
+                            ctx.moveTo(2.5, 9.5)
+                            ctx.lineTo(10, 3)
+                            ctx.lineTo(17.5, 9.5)
+                            ctx.moveTo(4.5, 8.5)
+                            ctx.lineTo(4.5, 16.5)
+                            ctx.lineTo(15.5, 16.5)
+                            ctx.lineTo(15.5, 8.5)
                             ctx.stroke()
+                            ctx.strokeRect(8.5, 11.5, 3, 5)
                         } else if (rbtn.iconKind === "mods") {
                             ctx.strokeRect(3, 3, 14, 14)
                             ctx.beginPath()
@@ -208,6 +219,7 @@ ApplicationWindow {
             onClicked: {
                 win.projectNavStack = []
                 win.browsingInstanceContent = false
+                win.viewingInstancePage = false
                 win.activeTab = rbtn.tabId
                 if (rbtn.tabId === "worlds") blaze.refreshWorlds()
             }
@@ -578,7 +590,7 @@ ApplicationWindow {
                     anchors.bottomMargin: 12
                     spacing: 6
 
-                    RailNavButton { tabId: "home";    tipText: "Library & Instances";   iconKind: "home" }
+                    RailNavButton { tabId: "home";    tipText: "Home";                  iconKind: "home" }
                     RailNavButton { tabId: "mods";    tipText: "Discover Mods & Packs"; iconKind: "mods" }
                     RailNavButton { tabId: "skins";   tipText: "Skin & Cape Selector";  iconKind: "skins" }
                     RailNavButton { tabId: "worlds";  tipText: "Singleplayer Worlds";   iconKind: "worlds" }
@@ -608,7 +620,7 @@ ApplicationWindow {
                             width: 66
                             height: 44
 
-                            readonly property bool isSel: Boolean(modelData.selected) && win.activeTab === "home"
+                            readonly property bool isSel: Boolean(modelData.selected) && win.activeTab === "home" && win.viewingInstancePage && !win.viewingProjectDetail
                             readonly property bool isRun: Boolean(modelData.running)
 
                             // Left active indicator bar for selected instance
@@ -673,6 +685,7 @@ ApplicationWindow {
                                     blaze.selectInstance(modelData.id)
                                     win.projectNavStack = []
                                     win.browsingInstanceContent = false
+                                    win.viewingInstancePage = true
                                     win.activeTab = "home"
                                 }
                                 onDoubleClicked: blaze.playInstance(modelData.id)
@@ -837,6 +850,9 @@ ApplicationWindow {
                         function onActiveTabChanged() {
                             stageFade.restart()
                         }
+                        function onViewingInstancePageChanged() {
+                            stageFade.restart()
+                        }
                         function onBrowsingInstanceContentChanged() {
                             stageFade.restart()
                         }
@@ -866,21 +882,37 @@ ApplicationWindow {
                         id: stageInner
                         anchors.fill: parent
 
+                        HomeDashboardView {
+                            id: homeDashboard
+                            objectName: "homeDashboard"
+                            anchors.fill: parent
+                            visible: !win.viewingProjectDetail && win.activeTab === "home" && !win.viewingInstancePage && !win.browsingInstanceContent
+                            onRequestOpenInstance: function(instanceId) {
+                                blaze.selectInstance(instanceId)
+                                win.browsingInstanceContent = false
+                                win.viewingInstancePage = true
+                                win.activeTab = "home"
+                            }
+                        }
+
                         HomeView {
                             id: homeView
                             objectName: "homeView"
                             anchors.fill: parent
-                            visible: !win.viewingProjectDetail && win.activeTab === "home" && !win.browsingInstanceContent
+                            visible: !win.viewingProjectDetail && win.activeTab === "home" && win.viewingInstancePage && !win.browsingInstanceContent
+                            onRequestBackToHome: win.viewingInstancePage = false
                             onRequestNewInstance: newInstanceModal.open()
                             onRequestOpenTab: function(tabId) {
                                 win.projectNavStack = []
                                 win.browsingInstanceContent = false
+                                win.viewingInstancePage = false
                                 win.activeTab = tabId
                                 if (tabId === "worlds") blaze.refreshWorlds()
                             }
                             onRequestBrowseHub: function(projectType) {
                                 win.projectNavStack = []
                                 win.activeTab = "home"
+                                win.viewingInstancePage = true
                                 win.browsingInstanceContent = true
                                 instanceContentBrowser.openForSelected(projectType)
                             }
@@ -897,7 +929,10 @@ ApplicationWindow {
                             objectName: "instanceContentBrowser"
                             anchors.fill: parent
                             visible: !win.viewingProjectDetail && win.activeTab === "home" && win.browsingInstanceContent
-                            onRequestBackToInstance: win.browsingInstanceContent = false
+                            onRequestBackToInstance: {
+                                win.browsingInstanceContent = false
+                                win.viewingInstancePage = true
+                            }
                             onRequestOpenProject: function(platform, projectId, title, iconKey, projectType) {
                                 win.openProjectDetail(platform, projectId, title, iconKey, projectType)
                             }
@@ -963,12 +998,16 @@ ApplicationWindow {
     }
 
     AuthModal { id: authModal }
-    NewInstanceModal { id: newInstanceModal }
+    NewInstanceModal {
+        id: newInstanceModal
+        objectName: "newInstanceModal"
+    }
     InstanceDetailModal {
         id: instanceDetailModal
         objectName: "instanceDetailModal"
         onBrowseHubRequested: function(projectType) {
             win.activeTab = "home"
+            win.viewingInstancePage = true
             win.browsingInstanceContent = true
             instanceContentBrowser.openForSelected(projectType)
         }

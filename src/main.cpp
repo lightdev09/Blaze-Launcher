@@ -131,12 +131,23 @@ int main(int argc, char* argv[]) {
                 cursor_ms += 120;
             }
 
-            // Also capture built-in Files manager, Per-Instance Logs, and Instance Settings Modal!
+            // Capture full Instance Info view, Files, Logs, Instance Settings Modal, and New Instance Modal
             const QString orig_sel = backend.selectedId();
             QTimer::singleShot(cursor_ms, root_win, [root_win, &backend]() {
                 root_win->setProperty("activeTab", QStringLiteral("home"));
+                root_win->setProperty("viewingInstancePage", true);
                 if (auto* hv = root_win->findChild<QObject*>(QStringLiteral("homeView"))) {
                     backend.selectInstance(QStringLiteral("new-adventure"));
+                    hv->setProperty("activeSubTab", QStringLiteral("mods"));
+                }
+            });
+            cursor_ms += 400;
+            QTimer::singleShot(cursor_ms, root_win, [root_win, capture_dir]() {
+                root_win->grabWindow().save(capture_dir + QStringLiteral("/home_instance.png"), "PNG");
+            });
+            cursor_ms += 120;
+            QTimer::singleShot(cursor_ms, root_win, [root_win]() {
+                if (auto* hv = root_win->findChild<QObject*>(QStringLiteral("homeView"))) {
                     hv->setProperty("activeSubTab", QStringLiteral("files"));
                 }
             });
@@ -172,7 +183,25 @@ int main(int argc, char* argv[]) {
             cursor_ms += 150;
             QTimer::singleShot(cursor_ms, root_win, [root_win]() {
                 if (auto* md = root_win->findChild<QObject*>(QStringLiteral("instanceDetailModal"))) {
-                    md->setProperty("currentSection", QStringLiteral("installation"));
+                    QMetaObject::invokeMethod(md, "close");
+                }
+                root_win->setProperty("viewingInstancePage", false);
+                if (auto* nim = root_win->findChild<QObject*>(QStringLiteral("newInstanceModal"))) {
+                    QMetaObject::invokeMethod(nim, "open");
+                }
+            });
+            cursor_ms += 400;
+            QTimer::singleShot(cursor_ms, root_win, [root_win, capture_dir]() {
+                root_win->grabWindow().save(capture_dir + QStringLiteral("/new_instance_modal.png"), "PNG");
+            });
+            cursor_ms += 150;
+            QTimer::singleShot(cursor_ms, root_win, [root_win]() {
+                if (auto* nim = root_win->findChild<QObject*>(QStringLiteral("newInstanceModal"))) {
+                    QMetaObject::invokeMethod(nim, "close");
+                }
+                root_win->setProperty("viewingInstancePage", true);
+                if (auto* md = root_win->findChild<QObject*>(QStringLiteral("instanceDetailModal"))) {
+                    QMetaObject::invokeMethod(md, "openSection", Q_ARG(QVariant, QStringLiteral("installation")));
                     md->setProperty("editLoader", QStringLiteral("Vanilla"));
                 }
             });

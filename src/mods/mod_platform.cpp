@@ -1485,6 +1485,7 @@ bool ModPlatform::InstallModpackArchive(
         try {
             auto bj = json::parse(blaze_meta);
             out_spec = InstalledModpackSpec{};
+            out_spec.is_modpack = false;
             out_spec.name = bj.value("name", archive_path.stem().string());
             out_spec.mc_version = bj.value("mc_version", "1.21.4");
             out_spec.loader = bj.value("loader", "Vanilla");

@@ -36,6 +36,8 @@ Popup {
     }
     onOpened: secScroll.contentY = 0
     property string editLoader: "Vanilla"
+    property string editGroup: "Vanilla"
+    property bool creatingGroupInline: false
     property bool includeSavesInExport: false
     property bool confirmingDelete: false
 
@@ -68,6 +70,11 @@ Popup {
         var c = blaze.selectedInstanceConfig
         instNameEdit.text = c.name || ""
         editLoader = c.loader || "Vanilla"
+        editGroup = c.group || "Ungrouped"
+        creatingGroupInline = false
+        settingsNewGroupField.text = ""
+        var gIdx = blaze.instanceGroupNames.indexOf(editGroup)
+        if (gIdx >= 0) instGroupCombo.currentIndex = gIdx
         var vIdx = blaze.versionOptions.indexOf(c.mcVersion || "")
         if (vIdx >= 0) instVerCombo.currentIndex = vIdx
 
@@ -96,6 +103,7 @@ Popup {
     function saveAllFields(confirmClearMods) {
         var cur = blaze.selectedInstanceConfig
         cur.name = instNameEdit.text
+        cur.group = modal.editGroup
         cur.loader = modal.editLoader
         cur.confirmClearMods = Boolean(confirmClearMods)
         if (instVerCombo.currentText.length > 0) cur.mcVersion = instVerCombo.currentText
@@ -491,12 +499,12 @@ Popup {
                         Item { Layout.fillWidth: true; Layout.preferredHeight: 2 }
 
                     // =========================================================
-                    // TAB 1: GENERAL (Name, Icon, Banner, Duplicate, Shortcut, Export, Delete)
+                    // TAB 1: GENERAL (Name, Group, Icon, Banner, Duplicate, Shortcut, Export, Delete)
                     // =========================================================
                     ColumnLayout {
                         visible: modal.currentSection === "general"
                         Layout.fillWidth: true
-                        spacing: 14
+                        spacing: 10
 
                         Text { text: "INSTANCE NAME"; color: "#9AA2B5"; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
                         TextField {
@@ -510,6 +518,82 @@ Popup {
                             background: OreFieldBg { focused: instNameEdit.activeFocus }
                         }
 
+                        // Instance Group Selector + Inline Custom Group Creation
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+
+                            OreComboBox {
+                                id: instGroupCombo
+                                Layout.fillWidth: true
+                                implicitHeight: 46
+                                label: "INSTANCE GROUP"
+                                displayValue: modal.editGroup
+                                model: blaze.instanceGroupNames
+                                onActivated: function(idx) {
+                                    if (idx >= 0 && idx < blaze.instanceGroupNames.length) {
+                                        modal.editGroup = blaze.instanceGroupNames[idx]
+                                    }
+                                }
+                            }
+
+                            TactileButton {
+                                text: ""
+                                iconKind: modal.creatingGroupInline ? "close" : "plus"
+                                variant: "ghost"
+                                implicitWidth: 46
+                                implicitHeight: 46
+                                ToolTip.visible: isHovered
+                                ToolTip.delay: 250
+                                ToolTip.text: modal.creatingGroupInline ? "Cancel new group" : "Create new custom group"
+                                onClicked: {
+                                    modal.creatingGroupInline = !modal.creatingGroupInline
+                                    if (modal.creatingGroupInline) {
+                                        settingsNewGroupField.text = ""
+                                        settingsNewGroupField.forceActiveFocus()
+                                    }
+                                }
+                            }
+                        }
+
+                        RowLayout {
+                            visible: modal.creatingGroupInline
+                            Layout.fillWidth: true
+                            spacing: 8
+
+                            TextField {
+                                id: settingsNewGroupField
+                                Layout.fillWidth: true
+                                implicitHeight: 36
+                                placeholderText: "New group name..."
+                                placeholderTextColor: "#656D80"
+                                color: "#F4F5F8"
+                                font.family: blaze.monoFontFamily
+                                font.pixelSize: 12
+                                leftPadding: 12
+                                onAccepted: addSettingsGrpBtn.clicked()
+                                background: OreFieldBg { focused: settingsNewGroupField.activeFocus }
+                            }
+
+                            TactileButton {
+                                id: addSettingsGrpBtn
+                                text: "Add"
+                                variant: "primary"
+                                fontSize: 10
+                                implicitWidth: 74
+                                implicitHeight: 36
+                                onClicked: {
+                                    var nm = settingsNewGroupField.text.trim()
+                                    if (nm.length > 0 && blaze.createInstanceGroup(nm)) {
+                                        modal.editGroup = nm
+                                        var idx = blaze.instanceGroupNames.indexOf(nm)
+                                        if (idx >= 0) instGroupCombo.currentIndex = idx
+                                        modal.creatingGroupInline = false
+                                    }
+                                }
+                            }
+                        }
+
                         // Icon & Banner Visual Preview Row
                         RowLayout {
                             Layout.fillWidth: true
@@ -518,7 +602,7 @@ Popup {
                             // Instance Icon Card (1:1 preview + Choose/Crop + Reset)
                             Rectangle {
                                 Layout.preferredWidth: 236
-                                implicitHeight: 152
+                                implicitHeight: 142
                                 color: "#050608"
                                 Rectangle {
                                     anchors.fill: parent; anchors.margins: 2
@@ -596,7 +680,7 @@ Popup {
                             // Instance Banner Card (Live Visual Banner Thumbnail + Choose/Crop + Reset)
                             Rectangle {
                                 Layout.fillWidth: true
-                                implicitHeight: 152
+                                implicitHeight: 142
                                 color: "#050608"
                                 Rectangle {
                                     anchors.fill: parent; anchors.margins: 2

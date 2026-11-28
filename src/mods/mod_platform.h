@@ -37,6 +37,7 @@ struct InstalledModpackSpec {
     std::string loader_version;
     std::string version_id;
     std::string version_number;
+    bool is_modpack = true;
 };
 
 struct InstalledContentMeta {

@@ -97,6 +97,8 @@ class BlazeBackend : public QObject {
     Q_PROPERTY(QString projectDetailsError READ projectDetailsError NOTIFY projectDetailsChanged)
 
     Q_PROPERTY(QVariantList instances READ instances NOTIFY stateChanged)
+    Q_PROPERTY(QStringList instanceGroupNames READ instanceGroupNames NOTIFY stateChanged)
+    Q_PROPERTY(QVariantList groupedInstances READ groupedInstances NOTIFY stateChanged)
     Q_PROPERTY(QVariantList worldGroups READ worldGroups NOTIFY worldsChanged)
     Q_PROPERTY(int totalWorldCount READ totalWorldCount NOTIFY worldsChanged)
     Q_PROPERTY(QVariantList accounts READ accounts NOTIFY stateChanged)
@@ -189,6 +191,8 @@ public:
     QString projectDetailsError() const { return project_details_error_; }
 
     QVariantList instances() const;
+    QStringList instanceGroupNames() const;
+    QVariantList groupedInstances() const;
     QVariantList worldGroups() const;
     int totalWorldCount() const;
     QVariantList accounts() const;
@@ -215,7 +219,12 @@ public:
     Q_INVOKABLE void createCustomInstance(const QString& name,
                                           const QString& mcVersion,
                                           const QString& loader,
-                                          int ramMb);
+                                          int ramMb,
+                                          const QString& group = QString());
+    Q_INVOKABLE bool createInstanceGroup(const QString& name);
+    Q_INVOKABLE bool renameInstanceGroup(const QString& oldName, const QString& newName);
+    Q_INVOKABLE bool deleteInstanceGroup(const QString& name);
+    Q_INVOKABLE void setInstanceGroup(const QString& id, const QString& groupName);
     Q_INVOKABLE void setInstanceLoader(const QString& id, const QString& loader, const QString& loaderVersion);
     Q_INVOKABLE void duplicateInstance(const QString& id);
     Q_INVOKABLE void changeSelectedVersion(const QString& mcVersion);

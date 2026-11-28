@@ -8,6 +8,7 @@ Rectangle {
     id: homeRoot
     color: "#111318"
 
+    signal requestBackToHome()
     signal requestNewInstance()
     signal requestOpenTab(string tabId)
     signal requestBrowseHub(string projectType)
@@ -781,10 +782,22 @@ Rectangle {
                         anchors.bottomMargin: 22
                         spacing: 14
 
-                        // Row 1: Loader + RAM Badges Left | Modrinth-Style [Settings] + [...] Right!
+                        // Row 1: Back-to-Home + Loader + RAM Badges Left | Modrinth-Style [Settings] + [...] Right!
                         RowLayout {
                             Layout.fillWidth: true
                             spacing: 8
+
+                            TactileButton {
+                                text: ""
+                                iconKind: "arrow_left"
+                                variant: "ghost"
+                                implicitWidth: 30
+                                implicitHeight: 28
+                                ToolTip.visible: isHovered
+                                ToolTip.delay: 250
+                                ToolTip.text: "Back to Home"
+                                onClicked: homeRoot.requestBackToHome()
+                            }
 
                             // Live Running / Preparing Badge ONLY when active ("READY TO PLAY" pill removed!)
                             Rectangle {

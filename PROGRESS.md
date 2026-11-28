@@ -124,6 +124,16 @@ Start-Process -FilePath ".\build\BlazeLauncher.exe" -ArgumentList @("--capture-u
   - Built `ProjectDetailView.qml` featuring a beveled project header (Back button, `76x76` icon, type/platform/installed-version badges, summary, downloads/followers/category pills, primary Install/Update/Installed/Install Pack & Open Web buttons), 4 content tabs (**`Description`** with featured screenshot teaser, **`Gallery`** 2-column high-res grid + **Full-Screen Lightbox Viewer** with keyboard/arrow navigation, **`Changelog`** chronological release cards, and **`Versions`** filterable by Release/Beta/Alpha channel, Loader, instance compatibility, and search with expandable inline release notes and per-version Install), and a fixed `286px` right metadata sidebar (**Compatibility** Client/Server/Loaders/Minecraft Versions highlighting the active instance, **Links & Support/Donate**, **Creators**, clickable **Dependencies** with navigation stack history, and **Details** with clickable License, Published/Updated dates, and click-to-copy Project ID).
   - Wired click-to-open project details across Discover Content, Add Instance Content, Installed Content rows on Home (also displaying installed version numbers cleanly), and Dependency cards.
 
+### [DONE] Phase N — True Prism-Style Grouped Home Tab & Persistent Instance Groups
+- **Persistent Instance Groups & Auto-Assignment (`src/instances/instance_manager.*`, `src/ui/blaze_backend.*`, `src/mods/mod_platform.*`):**
+  - Added 3 permanent built-in groups (**`Vanilla`**, **`Modpacks`**, **`Ungrouped`**) plus persistent user-created custom groups (`custom_groups` + per-instance `group` in `instances.json`), with create/rename/delete custom group APIs (`createInstanceGroup`, `renameInstanceGroup`, `deleteInstanceGroup`, `setInstanceGroup`).
+  - Automatic group assignment on creation and legacy migration: Vanilla instances auto-join **`Vanilla`**, Modpack installations (`.mrpack` / Modrinth / CurseForge) auto-join **`Modpacks`**, and non-Vanilla custom modded instances auto-join **`Ungrouped`**.
+- **Prism-Style Blaze Home Tab (`qml/components/HomeDashboardView.qml`, `qml/Main.qml`, `qml/components/HomeView.qml`):**
+  - Separated the true **Home** tab (`HomeDashboardView.qml`) from the full **Instance Info** view (`HomeView.qml`), upgrading the left rail Home icon to a geometric House icon and adding a `[ <- ]` Back-to-Home button inside the Instance Hero Banner.
+  - Built collapsible grouped sections (`v Group Name [count]` + divider line + custom group rename/delete controls) displaying Blaze-styled squared instance icons; strictly excluded Prism's top toolbar, right-hand sidebar, and bottom news/status bar. Clicking any squared instance icon opens that instance's full info workspace.
+- **Group Selection During Creation & Settings (`qml/components/NewInstanceModal.qml`, `qml/components/InstanceDetailModal.qml`):**
+  - Added `INSTANCE GROUP` `OreComboBox` + inline `[ + ]` custom group creator to `NewInstanceModal` (auto-switching between `Vanilla` and `Ungrouped` as loader changes until overridden) and `InstanceDetailModal` -> `General` Settings.
+
 ---
 
 ## Source Tree Map (For Future Agents)
