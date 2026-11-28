@@ -207,8 +207,29 @@ Popup {
                 border.width: 1
             }
 
+            ColumnLayout {
+                visible: blaze.versionChangelogBusy
+                anchors.centerIn: parent
+                spacing: 10
+
+                BlazeSpinner {
+                    Layout.alignment: Qt.AlignHCenter
+                    size: 46
+                    running: blaze.versionChangelogBusy
+                }
+
+                Text {
+                    Layout.alignment: Qt.AlignHCenter
+                    text: "Loading release notes for " + (modal.d.versionNumber || "this version") + "..."
+                    color: "#B4BDD0"
+                    font.family: blaze.monoFontFamily
+                    font.pixelSize: 12
+                }
+            }
+
             ScrollView {
                 id: chScroll
+                visible: !blaze.versionChangelogBusy
                 anchors.fill: parent
                 anchors.margins: 14
                 clip: true
@@ -218,7 +239,6 @@ Popup {
                 Text {
                     width: chScroll.availableWidth - 10
                     text: {
-                        if (blaze.versionChangelogBusy) return "Loading release notes for " + (modal.d.versionNumber || "this version") + "..."
                         if (blaze.versionChangelogError.length > 0) return blaze.versionChangelogError
                         var body = modal.d.changelog || ""
                         return body.length > 0 ? body : "No changelog notes were published for this version."

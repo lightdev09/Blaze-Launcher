@@ -167,8 +167,16 @@ int main(int argc, char* argv[]) {
                     if (!modded_inst_id.isEmpty()) backend.selectInstance(modded_inst_id);
                     hv->setProperty("activeSubTab", QStringLiteral("mods"));
                 }
+                if (auto* sp = root_win->findChild<QObject*>(QStringLiteral("blazeSyncPill"))) {
+                    sp->setProperty("previewSyncing", true);
+                }
             });
             add_shot(2400, QStringLiteral("home_instance.png"));
+            add_step(80, [root_win]() {
+                if (auto* sp = root_win->findChild<QObject*>(QStringLiteral("blazeSyncPill"))) {
+                    sp->setProperty("previewSyncing", false);
+                }
+            });
 
             // Open single-version changelog modal for an installed mod (prefer Sodium if present)
             add_step(120, [root_win, &backend]() {

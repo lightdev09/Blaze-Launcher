@@ -102,7 +102,7 @@ class BlazeBackend : public QObject {
     Q_PROPERTY(QString modsActivityTitle READ modsActivityTitle NOTIFY modsChanged)
     Q_PROPERTY(QString busyProjectId READ busyProjectId NOTIFY modsChanged)
     Q_PROPERTY(QString busyVersionId READ busyVersionId NOTIFY modsChanged)
-    Q_PROPERTY(bool contentSyncing READ contentSyncing NOTIFY contentChanged)
+    Q_PROPERTY(bool contentSyncing READ contentSyncing NOTIFY contentSyncingChanged)
     Q_PROPERTY(QString modsStatus READ modsStatus NOTIFY modsChanged)
     Q_PROPERTY(QString modsError READ modsError NOTIFY modsChanged)
 
@@ -411,6 +411,7 @@ public:
 signals:
     void stateChanged();
     void contentChanged();
+    void contentSyncingChanged();
     void filesChanged();
     void instanceLogsChanged();
     void modpackVersionsChanged();
@@ -452,6 +453,7 @@ private:
     void AppendServerLog(const std::string& line);
     void RefreshSkinPreview();
     void LoadTrackedContentFast();
+    void RebuildContentCache();
     void SyncInstalledContentAsync();
     void BackfillModpackIconsAsync();
     void LoadSelectedInstanceLogContent();
@@ -522,6 +524,9 @@ private:
     QStringList instance_log_lines_;
     QVariantList modpack_versions_;
     QVariantList mod_search_results_;
+    QVariantList cached_mods_list_;
+    QVariantList cached_rpacks_list_;
+    QVariantList cached_shaders_list_;
     std::vector<mods::InstalledContentMeta> tracked_content_;
     std::string tracked_content_instance_id_;
     uint64_t content_sync_gen_ = 0;

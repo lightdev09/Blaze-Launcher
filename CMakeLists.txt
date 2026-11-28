@@ -115,6 +115,7 @@ qt_add_qml_module(BlazeLauncher
         qml/Main.qml
         qml/components/TactileButton.qml
         qml/components/OreComboBox.qml
+        qml/components/BlazeSpinner.qml
         qml/components/HomeDashboardView.qml
         qml/components/HomeView.qml
         qml/components/InstanceContentBrowserView.qml

@@ -65,12 +65,19 @@ Rectangle {
         }
     }
 
+    property string lastLoadedInstId: ""
+
     Connections {
         target: blaze
         function onStateChanged() {
             // Reset inline editor if user switched selected instance
             if (homeRoot.editingFileRelPath.length > 0 && blaze.currentFilesSubpath.length === 0) {
                 homeRoot.editingFileRelPath = ""
+            }
+            if (blaze.selectedId !== homeRoot.lastLoadedInstId) {
+                homeRoot.lastLoadedInstId = blaze.selectedId
+                if (homeRoot.activeSubTab === "files") blaze.refreshInstanceFiles()
+                else if (homeRoot.activeSubTab === "logs") blaze.refreshInstanceLogs()
             }
         }
     }
@@ -247,6 +254,7 @@ Rectangle {
         ListModel { id: packListModel }
 
         function syncPackModel() {
+            if (!ipm.visible) return
             var q = localFilter.text.trim().toLowerCase()
             var src = ipm.itemsList || []
             var filtered = []
@@ -314,7 +322,8 @@ Rectangle {
         }
 
         onItemsListChanged: syncPackModel()
-        Component.onCompleted: syncPackModel()
+        onVisibleChanged: if (visible) syncPackModel()
+        Component.onCompleted: if (visible) syncPackModel()
 
         RowLayout {
             Layout.fillWidth: true
@@ -370,11 +379,11 @@ Rectangle {
             }
         }
 
-        // Sharp OreUI Drop Zone + Items List
+        // Sharp OreUI Drop Zone + Virtualized Items ListView (Zero-Freeze on 100+ Modpacks!)
         Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            implicitHeight: Math.max(240, packRepeaterCol.implicitHeight + 28)
+            Layout.minimumHeight: 220
             color: "#050608"
 
             Rectangle {
@@ -399,25 +408,28 @@ Rectangle {
                 }
             }
 
-            ColumnLayout {
-                id: packRepeaterCol
+            ListView {
+                id: packListView
                 visible: ipm.itemsList.length > 0
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.top: parent.top
-                anchors.margins: 14
+                anchors.fill: parent
+                anchors.margins: 12
                 spacing: 8
+                clip: true
+                cacheBuffer: 260
+                boundsBehavior: Flickable.StopAtBounds
+                model: packListModel
 
-                Repeater {
-                    model: packListModel
+                ScrollBar.vertical: ScrollBar {
+                    policy: ScrollBar.AsNeeded
+                }
 
-                    delegate: Rectangle {
-                        id: packRow
-                        Layout.fillWidth: true
-                        implicitHeight: 62
-                        color: "#050608"
+                delegate: Rectangle {
+                    id: packRow
+                    width: packListView.width - (packListView.ScrollBar.vertical.visible ? 10 : 0)
+                    height: 62
+                    color: "#050608"
 
-                        HoverHandler { id: pRowHover }
+                    HoverHandler { id: pRowHover }
 
                         MouseArea {
                             anchors.fill: parent
@@ -720,7 +732,6 @@ Rectangle {
                                 onClicked: blaze.deleteContentItem(ipm.category, model.fileName)
                             }
                         }
-                    }
                 }
             }
 
@@ -756,24 +767,21 @@ Rectangle {
         }
     }
 
-    ScrollView {
-        id: pageScroll
+    ColumnLayout {
+        id: pageMainCol
         anchors.fill: parent
-        clip: true
-        contentWidth: availableWidth
-
-        ColumnLayout {
-            width: pageScroll.availableWidth - 48
-            x: 24
-            y: 20
-            spacing: 16
+        anchors.leftMargin: 24
+        anchors.rightMargin: 24
+        anchors.topMargin: 18
+        anchors.bottomMargin: 16
+        spacing: 14
 
             // =================================================================
             // 1. EXPANDED BLAZE HERO BANNER (Zero Overlap, Playtime, Settings + Three Dots)
             // =================================================================
             Rectangle {
                 Layout.fillWidth: true
-                implicitHeight: 248
+                Layout.preferredHeight: 226
                 color: "#050608"
                 clip: true
 
@@ -1216,14 +1224,56 @@ Rectangle {
                 SubTabPill { tabId: "logs";          label: "Logs";           badgeCount: -1 }
 
                 Item { Layout.fillWidth: true }
+
+                // Rotating Blaze Rods Sync Indicator (shown while checking updates & authors)
+                Rectangle {
+                    id: blazeSyncPill
+                    objectName: "blazeSyncPill"
+                    property bool previewSyncing: false
+                    readonly property bool showSync: blaze.contentSyncing || previewSyncing
+                    visible: opacity > 0.01
+                    opacity: showSync ? 1.0 : 0.0
+                    Behavior on opacity { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+                    implicitWidth: syncRow.implicitWidth + 22
+                    implicitHeight: 36
+                    color: "#050608"
+
+                    Rectangle {
+                        anchors.fill: parent
+                        anchors.margins: 2
+                        color: blaze.accentTint
+                        border.color: blaze.accentBorderMuted
+                        border.width: 1
+                    }
+
+                    RowLayout {
+                        id: syncRow
+                        anchors.centerIn: parent
+                        spacing: 8
+
+                        BlazeSpinner {
+                            size: 24
+                            running: blazeSyncPill.showSync
+                        }
+
+                        Text {
+                            text: "Checking updates..."
+                            color: blaze.accentSoft
+                            font.family: blaze.monoFontFamily
+                            font.pixelSize: 11
+                            font.weight: Font.Medium
+                        }
+                    }
+                }
             }
 
             // =================================================================
-            // SUB-TABS 1/2/3: MODS, RESOURCE PACKS, SHADERS (With Conditional Search Bar!)
+            // SUB-TABS 1/2/3: MODS, RESOURCE PACKS, SHADERS (Virtualized ListView!)
             // =================================================================
             InlinePackManager {
                 visible: homeRoot.activeSubTab === "mods"
                 Layout.fillWidth: true
+                Layout.fillHeight: true
                 category: "mods"
                 hubType: "mod"
                 emptyHint: "No mods installed in '" + blaze.selectedName + "' yet."
@@ -1233,6 +1283,7 @@ Rectangle {
             InlinePackManager {
                 visible: homeRoot.activeSubTab === "resourcepacks"
                 Layout.fillWidth: true
+                Layout.fillHeight: true
                 category: "resourcepacks"
                 hubType: "resourcepack"
                 emptyHint: "No resource packs installed in '" + blaze.selectedName + "' yet."
@@ -1242,6 +1293,7 @@ Rectangle {
             InlinePackManager {
                 visible: homeRoot.activeSubTab === "shaderpacks"
                 Layout.fillWidth: true
+                Layout.fillHeight: true
                 category: "shaderpacks"
                 hubType: "shader"
                 emptyHint: "No shader packs installed in '" + blaze.selectedName + "' yet."
@@ -1254,6 +1306,7 @@ Rectangle {
             ColumnLayout {
                 visible: homeRoot.activeSubTab === "files"
                 Layout.fillWidth: true
+                Layout.fillHeight: true
                 spacing: 10
 
                 // Row 1 (Browsing): [ Up Arrow ]  [ Search directory... ]  [ ... ]
@@ -1641,7 +1694,8 @@ Rectangle {
                 Rectangle {
                     visible: homeRoot.editingFileRelPath.length > 0
                     Layout.fillWidth: true
-                    implicitHeight: 360
+                    Layout.fillHeight: true
+                    Layout.minimumHeight: 220
                     color: "#050608"
 
                     Rectangle {
@@ -1669,11 +1723,13 @@ Rectangle {
                     }
                 }
 
-                // Directory & File Listing Table (Modrinth-Style Icons, Taller Rows, Three-Dot Action Menu)
+                // Directory & File Listing Table (Virtualized ListView, Modrinth-Style Icons & Action Menu)
                 Rectangle {
+                    id: filesListCard
                     visible: homeRoot.editingFileRelPath.length === 0
                     Layout.fillWidth: true
-                    implicitHeight: Math.max(256, filesCol.implicitHeight + 24)
+                    Layout.fillHeight: true
+                    Layout.minimumHeight: 220
                     color: "#050608"
 
                     readonly property var filteredFiles: {
@@ -1695,23 +1751,26 @@ Rectangle {
                         border.width: 1
                     }
 
-                    ColumnLayout {
-                        id: filesCol
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.top: parent.top
+                    ListView {
+                        id: filesListView
+                        visible: filesListCard.filteredFiles.length > 0
+                        anchors.fill: parent
                         anchors.margins: 12
                         spacing: 6
+                        clip: true
+                        cacheBuffer: 240
+                        boundsBehavior: Flickable.StopAtBounds
+                        model: filesListCard.filteredFiles
 
-                        Repeater {
-                            model: parent.parent.filteredFiles
-                            delegate: Rectangle {
-                                id: fRow
-                                Layout.fillWidth: true
-                                implicitHeight: 54
-                                color: "#050608"
+                        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
-                                HoverHandler { id: fRowHover }
+                        delegate: Rectangle {
+                            id: fRow
+                            width: filesListView.width - (filesListView.ScrollBar.vertical.visible ? 10 : 0)
+                            height: 54
+                            color: "#050608"
+
+                            HoverHandler { id: fRowHover }
 
                                 Rectangle {
                                     anchors.fill: parent
@@ -1876,11 +1935,10 @@ Rectangle {
                                     }
                                 }
                             }
-                        }
                     }
 
                     Text {
-                        visible: parent.filteredFiles.length === 0
+                        visible: filesListCard.filteredFiles.length === 0
                         anchors.centerIn: parent
                         text: homeRoot.filesSearchQuery.trim().length > 0
                               ? ("No files or folders match '" + homeRoot.filesSearchQuery.trim() + "'.")
@@ -1898,6 +1956,7 @@ Rectangle {
             ColumnLayout {
                 visible: homeRoot.activeSubTab === "logs"
                 Layout.fillWidth: true
+                Layout.fillHeight: true
                 spacing: 10
 
                 RowLayout {
@@ -1968,7 +2027,8 @@ Rectangle {
 
                 Rectangle {
                     Layout.fillWidth: true
-                    implicitHeight: 360
+                    Layout.fillHeight: true
+                    Layout.minimumHeight: 220
                     color: "#050608"
 
                     Rectangle {
@@ -2038,9 +2098,6 @@ Rectangle {
                     }
                 }
             }
-
-            Item { implicitHeight: 20 }
-        }
     }
 
     // Shared File/Folder Row Action Popup (1. Rename, 2. Open in File Explorer, 3. Move, 4. Copy, 5. Delete)
