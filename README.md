@@ -67,6 +67,7 @@ windeployqt.exe --qmldir qml build\BlazeLauncher.exe
 ### API Configuration (Self-Builds)
 
 - **Microsoft Authentication:** Self-built binaries require a Microsoft Entra (Azure) App Registration approved for Minecraft Services (`https://aka.ms/mce-reviewappid`) with `http://localhost` registered as a mobile/desktop redirect URI and public client flows enabled. Configure the Client ID in **Settings**.
+- **Development Testing Flag:** Offline profiles are disabled in standard and release builds. The `BLAZE_ENABLE_DEV_OFFLINE` CMake option (`OFF` by default) exists solely for local development and testing while Microsoft/Mojang API approval is pending and will not be enabled in public releases.
 - **CurseForge:** Modrinth requires no API key. CurseForge browsing requires a CurseForge Eternal API key configured in **Settings**.
 
 ## License
