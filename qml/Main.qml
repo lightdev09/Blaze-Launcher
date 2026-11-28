@@ -319,13 +319,14 @@ ApplicationWindow {
                 anchors.rightMargin: 10
                 spacing: 12
 
-                // Blaze Launcher Brand Icon + Pixel Wordmark
+                // Blaze Launcher Brand Icon + JetBrains Mono Wordmark
                 RowLayout {
                     spacing: 10
 
                     Image {
-                        Layout.preferredWidth: 34
-                        Layout.preferredHeight: 34
+                        Layout.preferredWidth: 24
+                        Layout.preferredHeight: 24
+                        Layout.alignment: Qt.AlignVCenter
                         source: "qrc:/qt/qml/BlazeLauncher/assets/icons/blaze_launcher.png"
                         fillMode: Image.PreserveAspectFit
                         smooth: true
@@ -335,9 +336,11 @@ ApplicationWindow {
                     Text {
                         text: "BLAZE"
                         color: "#F6F7FA"
-                        font.family: blaze.pixelFontFamily
-                        font.pixelSize: 16
-                        font.hintingPreference: Font.PreferFullHinting
+                        font.family: blaze.monoFontFamily
+                        font.pixelSize: 17
+                        font.weight: Font.Bold
+                        font.letterSpacing: 1.4
+                        Layout.alignment: Qt.AlignVCenter
                     }
                 }
 
