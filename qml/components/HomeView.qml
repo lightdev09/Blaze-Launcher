@@ -494,24 +494,72 @@ Rectangle {
                 onClicked: homeRoot.requestBrowseHub(ipm.hubType)
             }
 
-            TactileButton {
-                text: ipm.category === "mods" ? "Add .jar" : "Add .zip"
-                variant: "ghost"
-                fontSize: 11
+            Item {
+                implicitWidth: 38
                 implicitHeight: 38
-                onClicked: {
-                    localDropFileDlg.targetCategory = ipm.category
-                    localDropFileDlg.open()
-                }
-            }
 
-            TactileButton {
-                text: "Folder"
-                iconKind: "folder"
-                variant: "ghost"
-                fontSize: 11
-                implicitHeight: 38
-                onClicked: blaze.openInstanceSubfolder(ipm.category)
+                TactileButton {
+                    id: packMoreBtn
+                    anchors.fill: parent
+                    text: ""
+                    iconKind: "dots"
+                    variant: "ghost"
+                    implicitHeight: 38
+                    ToolTip.visible: isHovered
+                    ToolTip.delay: 250
+                    ToolTip.text: "More options"
+                    onClicked: packMorePopup.open()
+                }
+
+                Popup {
+                    id: packMorePopup
+                    x: packMoreBtn.width - width
+                    y: packMoreBtn.height + 4
+                    width: 210
+                    padding: 6
+                    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+                    enter: Transition {
+                        ParallelAnimation {
+                            NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 115; easing.type: Easing.OutCubic }
+                            NumberAnimation { property: "scale"; from: 0.96; to: 1.0; duration: 125; easing.type: Easing.OutCubic }
+                        }
+                    }
+                    exit: Transition {
+                        NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 85; easing.type: Easing.InQuad }
+                    }
+
+                    background: Rectangle {
+                        color: "#050608"
+                        Rectangle {
+                            anchors.fill: parent
+                            anchors.margins: 2
+                            color: "#141720"
+                            border.color: "#343B50"
+                            border.width: 1
+                        }
+                    }
+
+                    contentItem: ColumnLayout {
+                        spacing: 2
+
+                        MenuRowItem {
+                            label: ipm.category === "mods" ? "Add local .jar..." : "Add local .zip..."
+                            onTriggered: {
+                                packMorePopup.close()
+                                localDropFileDlg.targetCategory = ipm.category
+                                localDropFileDlg.open()
+                            }
+                        }
+
+                        MenuRowItem {
+                            label: "Open " + ipm.category + " folder"
+                            onTriggered: {
+                                packMorePopup.close()
+                                blaze.openInstanceSubfolder(ipm.category)
+                            }
+                        }
+                    }
+                }
             }
         }
 
