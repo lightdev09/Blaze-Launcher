@@ -441,7 +441,7 @@ Rectangle {
             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
             ColumnLayout {
-                visible: blaze.modSearchResults.length === 0
+                visible: blaze.searchBusy || blaze.modSearchResults.length === 0
                 anchors.centerIn: parent
                 width: Math.min(480, parent.width - 40)
                 spacing: 10
@@ -456,13 +456,14 @@ Rectangle {
                 Text {
                     Layout.alignment: Qt.AlignHCenter
                     text: blaze.searchBusy
-                          ? "Loading projects..."
+                          ? (root.currentPage > 1 ? ("Loading page " + root.currentPage + "...") : "Loading projects...")
                           : (blaze.modsError.length > 0 ? "Configuration Notice" : "No matching projects")
                     color: "#F4F5F8"
                     font.family: blaze.pixelFontFamily
                     font.pixelSize: 14
                 }
                 Text {
+                    visible: !blaze.searchBusy
                     Layout.fillWidth: true
                     horizontalAlignment: Text.AlignHCenter
                     wrapMode: Text.WordWrap
@@ -474,42 +475,11 @@ Rectangle {
                     font.pixelSize: 13
                 }
             }
-
-            // Subtle page-transition loading pill overlay when paginating existing results
-            Rectangle {
-                visible: blaze.searchBusy && blaze.modSearchResults.length > 0
-                anchors.centerIn: parent
-                width: pageLoadRow.implicitWidth + 30
-                height: 44
-                color: "#050608"
-                z: 5
-
-                Rectangle {
-                    anchors.fill: parent
-                    anchors.margins: 2
-                    color: "#EB141720"
-                    border.color: blaze.accentBright
-                    border.width: 1
-                }
-
-                RowLayout {
-                    id: pageLoadRow
-                    anchors.centerIn: parent
-                    spacing: 10
-                    BlazeSpinner { size: 24; running: visible }
-                    Text {
-                        text: "Loading page " + root.currentPage + "..."
-                        color: "#F4F5F8"
-                        font.family: blaze.monoFontFamily
-                        font.pixelSize: 12
-                    }
-                }
-            }
         }
 
         PaginationBar {
             Layout.fillWidth: true
-            visible: blaze.modSearchResults.length > 0 || blaze.modsTotalPages > 1
+            visible: blaze.modSearchResults.length > 0 || blaze.modsTotalPages > 1 || blaze.searchBusy
             currentPage: blaze.modsPage
             totalPages: blaze.modsTotalPages
             totalHits: blaze.modsTotalHits

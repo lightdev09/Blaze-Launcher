@@ -2850,6 +2850,7 @@ void BlazeBackend::searchMods(const QString& platform,
 
     ++search_gen_;
     mods_page_ = req.page;
+    mod_search_results_.clear();
     mods_error_.clear();
 
     if (search_in_flight_) {
@@ -2866,6 +2867,7 @@ void BlazeBackend::StartSearchRequest(const PendingSearchReq& req) {
     if (search_thread_.joinable()) search_thread_.join();
 
     search_in_flight_ = true;
+    mod_search_results_.clear();
     mods_error_.clear();
     emit modsChanged();
 

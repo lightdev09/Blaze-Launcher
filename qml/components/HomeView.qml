@@ -241,6 +241,79 @@ Rectangle {
         }
     }
 
+    // Reusable Compact Source Filter Pill (All / Modpack / Added by Me)
+    component SourceFilterBtn: Rectangle {
+        id: sfb
+        property string label: ""
+        property int count: 0
+        property bool active: false
+        signal picked()
+
+        implicitWidth: sfbRow.implicitWidth + 18
+        implicitHeight: 38
+        color: "#050608"
+
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: 2
+            color: sfb.active ? blaze.accentTint : (sfbMouse.containsMouse ? "#1D2230" : "#151822")
+            border.width: 1
+            border.color: sfb.active ? blaze.accentBright : (sfbMouse.containsMouse ? "#384056" : "#262B3B")
+            Behavior on color { ColorAnimation { duration: 110 } }
+            Behavior on border.color { ColorAnimation { duration: 110 } }
+
+            Rectangle {
+                visible: sfb.active
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                height: 2
+                color: blaze.accentBright
+            }
+        }
+
+        RowLayout {
+            id: sfbRow
+            anchors.centerIn: parent
+            spacing: 6
+
+            Text {
+                text: sfb.label
+                color: sfb.active ? "#FFB067" : (sfbMouse.containsMouse ? "#FFFFFF" : "#A6AEBF")
+                font.family: blaze.pixelFontFamily
+                font.pixelSize: 10
+                font.hintingPreference: Font.PreferFullHinting
+                Layout.alignment: Qt.AlignVCenter
+            }
+
+            Rectangle {
+                Layout.alignment: Qt.AlignVCenter
+                color: sfb.active ? blaze.accentColor : "#232836"
+                border.width: 1
+                border.color: sfb.active ? blaze.accentSoft : "#32384A"
+                implicitWidth: Math.max(18, sfbCnt.implicitWidth + 8)
+                implicitHeight: 16
+                Text {
+                    id: sfbCnt
+                    anchors.centerIn: parent
+                    text: String(sfb.count)
+                    color: "#FFFFFF"
+                    font.family: blaze.monoFontFamily
+                    font.pixelSize: 9
+                    font.weight: Font.Bold
+                }
+            }
+        }
+
+        MouseArea {
+            id: sfbMouse
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: sfb.picked()
+        }
+    }
+
     // Reusable Inline Content Manager (Mods / Resource Packs / Shaders)
     // Uses an in-place ListModel sync so toggling one switch animates smoothly with ZERO flicker on sibling rows!
     component InlinePackManager: ColumnLayout {
@@ -249,17 +322,51 @@ Rectangle {
         property string hubType: "mod"
         property string emptyHint: "No mods installed in this instance yet."
         property var itemsList: []
+        // Quick source filter on modpack instances: "all", "modpack", "custom"
+        property string sourceFilter: "all"
+        property int modpackCount: 0
+        property int customCount: 0
+        readonly property string categoryLabel: category === "resourcepacks"
+                                                ? "resource packs"
+                                                : (category === "shaderpacks" ? "shaders" : "mods")
         spacing: 12
 
         ListModel { id: packListModel }
+
+        Connections {
+            target: blaze
+            function onStateChanged() {
+                if (!blaze.selectedIsModpack && ipm.sourceFilter !== "all") {
+                    ipm.sourceFilter = "all"
+                }
+            }
+        }
+
+        function setSourceFilter(fk) {
+            if (ipm.sourceFilter !== fk) {
+                ipm.sourceFilter = fk
+                ipm.syncPackModel()
+                packListView.positionViewAtBeginning()
+            }
+        }
 
         function syncPackModel() {
             if (!ipm.visible) return
             var q = localFilter.text.trim().toLowerCase()
             var src = ipm.itemsList || []
+            var mpCnt = 0
+            var custCnt = 0
+            var effFilter = blaze.selectedIsModpack ? ipm.sourceFilter : "all"
             var filtered = []
             for (var i = 0; i < src.length; ++i) {
                 var it = src[i]
+                var isMp = Boolean(it.fromModpack)
+                if (isMp) ++mpCnt
+                else ++custCnt
+
+                if (effFilter === "modpack" && !isMp) continue
+                if (effFilter === "custom" && isMp) continue
+
                 var dn = (it.displayName || "").toLowerCase()
                 var pt = (it.projectTitle || "").toLowerCase()
                 if (q.length === 0 || dn.indexOf(q) >= 0 || pt.indexOf(q) >= 0) {
@@ -272,7 +379,7 @@ Rectangle {
                         iconKey: String(it.iconKey || ""),
                         sizeLabel: String(it.sizeLabel || ""),
                         enabled: Boolean(it.enabled),
-                        fromModpack: Boolean(it.fromModpack),
+                        fromModpack: isMp,
                         hasUpdate: Boolean(it.hasUpdate),
                         platform: String(it.platform || ""),
                         projectId: String(it.projectId || ""),
@@ -283,6 +390,8 @@ Rectangle {
                     })
                 }
             }
+            ipm.modpackCount = mpCnt
+            ipm.customCount = custCnt
 
             // In-place update when row keys match -> preserves every delegate & prevents sibling flicker!
             var sameOrder = (packListModel.count === filtered.length)
@@ -351,6 +460,31 @@ Rectangle {
                 Layout.fillWidth: true
             }
 
+            // Quick Modpack vs Added-by-Me Source Filter (Mods, Resource Packs & Shaders!)
+            RowLayout {
+                visible: blaze.selectedIsModpack && ipm.itemsList.length > 0
+                spacing: 4
+
+                SourceFilterBtn {
+                    label: "All"
+                    count: ipm.itemsList.length
+                    active: ipm.sourceFilter === "all"
+                    onPicked: ipm.setSourceFilter("all")
+                }
+                SourceFilterBtn {
+                    label: "Modpack"
+                    count: ipm.modpackCount
+                    active: ipm.sourceFilter === "modpack"
+                    onPicked: ipm.setSourceFilter("modpack")
+                }
+                SourceFilterBtn {
+                    label: "Added by Me"
+                    count: ipm.customCount
+                    active: ipm.sourceFilter === "custom"
+                    onPicked: ipm.setSourceFilter("custom")
+                }
+            }
+
             TactileButton {
                 text: "Browse Hub"
                 iconKind: "plus"
@@ -412,7 +546,7 @@ Rectangle {
 
             ListView {
                 id: packListView
-                visible: ipm.itemsList.length > 0
+                visible: packListModel.count > 0
                 anchors.fill: parent
                 anchors.margins: 12
                 spacing: 8
@@ -540,6 +674,24 @@ Rectangle {
                                         font.pixelSize: 11
                                         elide: Text.ElideRight
                                         Layout.maximumWidth: 260
+                                    }
+
+                                    Rectangle {
+                                        visible: blaze.selectedIsModpack && !model.fromModpack
+                                        color: "#15251C"
+                                        border.color: "#2B6A44"
+                                        border.width: 1
+                                        implicitWidth: custLbl.implicitWidth + 10
+                                        implicitHeight: 16
+                                        Text {
+                                            id: custLbl
+                                            anchors.centerIn: parent
+                                            text: "ADDED"
+                                            color: "#7CE8A5"
+                                            font.family: blaze.monoFontFamily
+                                            font.pixelSize: 9
+                                            font.weight: Font.Bold
+                                        }
                                     }
 
                                     Rectangle {
@@ -743,25 +895,37 @@ Rectangle {
             }
 
             ColumnLayout {
-                visible: ipm.itemsList.length === 0
+                visible: packListModel.count === 0
                 anchors.centerIn: parent
                 spacing: 10
 
                 Text {
                     Layout.alignment: Qt.AlignHCenter
-                    text: ipm.emptyHint
+                    text: {
+                        if (ipm.itemsList.length === 0) return ipm.emptyHint
+                        if (localFilter.text.trim().length > 0) return "No matching " + ipm.categoryLabel + " found."
+                        if (ipm.sourceFilter === "custom") return "No " + ipm.categoryLabel + " added by you yet."
+                        if (ipm.sourceFilter === "modpack") return "No modpack-bundled " + ipm.categoryLabel + " here."
+                        return ipm.emptyHint
+                    }
                     color: "#D0D6E4"
                     font.family: blaze.pixelFontFamily
                     font.pixelSize: 12
                 }
                 Text {
                     Layout.alignment: Qt.AlignHCenter
-                    text: "Drag and drop files here, or browse Modrinth and CurseForge."
+                    text: {
+                        if (localFilter.text.trim().length > 0) return "Try clearing your search filter or switching tabs."
+                        if (ipm.sourceFilter === "custom") return "Click '+ Browse Hub' or drag and drop files here to add on top of this modpack."
+                        if (ipm.sourceFilter === "modpack") return "Switch to 'All' or 'Added by Me' to view your own additions."
+                        return "Drag and drop files here, or browse Modrinth and CurseForge."
+                    }
                     color: "#7E869A"
                     font.family: "Segoe UI"
                     font.pixelSize: 12
                 }
                 TactileButton {
+                    visible: ipm.itemsList.length === 0 || (ipm.sourceFilter === "custom" && localFilter.text.trim().length === 0)
                     Layout.alignment: Qt.AlignHCenter
                     text: "Browse Modrinth & CurseForge"
                     iconKind: "plus"
