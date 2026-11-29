@@ -11,7 +11,7 @@ Rectangle {
     signal requestBackToHome()
     signal requestNewInstance()
     signal requestOpenTab(string tabId)
-    signal requestBrowseHub(string projectType)
+    signal requestBrowseHub(string projectType, string worldFolder)
     signal requestInstanceSettings(string section)
     signal requestOpenProject(string platform, string projectId, string title, string iconKey, string projectType)
     signal requestOpenVersionChangelog(string platform, string projectId, string versionId, string projectTitle, string versionNumber, string iconKey, string author, string projectType)
@@ -29,8 +29,108 @@ Rectangle {
     property bool menuTargetIsDir: false
     property bool menuConfirmingDelete: false
     property string renamingOldName: ""
+    property bool renamingScreenshotMode: false
     property string logSearchQuery: ""
     property bool confirmingHeroDelete: false
+
+    // Per-instance Data Packs state
+    property var selectedInstanceWorlds: []
+    property string selectedDpWorldFolder: ""
+    property var selectedWorldDatapacks: []
+
+    // Screenshots Gallery state
+    property string screenshotSearchQuery: ""
+    property int lightboxIdx: 0
+    property bool confirmingLightboxDelete: false
+    readonly property var filteredScreenshots: {
+        var src = blaze.instanceScreenshots || []
+        var q = homeRoot.screenshotSearchQuery.trim().toLowerCase()
+        if (q.length === 0) return src
+        var out = []
+        for (var i = 0; i < src.length; ++i) {
+            var s = src[i]
+            if ((s.fileName || "").toLowerCase().indexOf(q) >= 0 ||
+                (s.dateLabel || "").toLowerCase().indexOf(q) >= 0) {
+                out.push(s)
+            }
+        }
+        return out
+    }
+
+    // Inline Mod Rollback / Version Switcher state
+    property string swCategory: "mods"
+    property string swPlatform: "modrinth"
+    property string swProjectId: ""
+    property string swTitle: ""
+    property string swSlug: ""
+    property string swOldFileName: ""
+    property string swIconUrl: ""
+    property string swCurrentVersionId: ""
+    property string swCurrentVersion: ""
+    property bool swCompatibleOnly: true
+    property string swSearchQuery: ""
+    property bool swPinAfter: true
+
+    readonly property var filteredSwitchVersions: {
+        var src = blaze.itemVersions || []
+        var compat = homeRoot.swCompatibleOnly
+        var q = homeRoot.swSearchQuery.trim().toLowerCase()
+        var out = []
+        for (var i = 0; i < src.length; ++i) {
+            var v = src[i]
+            if (compat && !v.matchesInstance) continue
+            if (q.length > 0) {
+                var hay = ((v.name || "") + " " + (v.versionNumber || "") + " " +
+                           (v.gameVersionsLabel || "") + " " + (v.fileName || "")).toLowerCase()
+                if (hay.indexOf(q) < 0) continue
+            }
+            out.push(v)
+        }
+        return out
+    }
+
+    function refreshInstanceDatapacks() {
+        var ws = blaze.getWorldsForInstance(blaze.selectedId) || []
+        selectedInstanceWorlds = ws
+        if (ws.length === 0) {
+            selectedDpWorldFolder = ""
+            selectedWorldDatapacks = []
+            return
+        }
+        var found = false
+        for (var i = 0; i < ws.length; ++i) {
+            if (ws[i].folderName === selectedDpWorldFolder) { found = true; break }
+        }
+        if (!found) selectedDpWorldFolder = ws[0].folderName || ""
+        selectedWorldDatapacks = selectedDpWorldFolder.length > 0
+                                 ? blaze.listWorldDatapacks(blaze.selectedId, selectedDpWorldFolder)
+                                 : []
+    }
+
+    function openVersionSwitcher(category, hubType, rowModel) {
+        swCategory = category
+        swPlatform = (rowModel.platform && rowModel.platform.length > 0) ? rowModel.platform : "modrinth"
+        swProjectId = rowModel.projectId || ""
+        swTitle = (rowModel.projectTitle && rowModel.projectTitle.length > 0) ? rowModel.projectTitle : (rowModel.displayName || "")
+        swSlug = rowModel.slug || ""
+        swOldFileName = rowModel.displayName || rowModel.fileName || ""
+        swIconUrl = rowModel.iconUrl || ""
+        swCurrentVersionId = rowModel.versionId || ""
+        swCurrentVersion = rowModel.installedVersion || ""
+        swCompatibleOnly = true
+        swSearchQuery = ""
+        swPinAfter = true
+        blaze.fetchItemVersions(swPlatform, swProjectId, hubType, swCurrentVersionId)
+        versionSwitcherPopup.open()
+    }
+
+    function openScreenshotLightbox(idx) {
+        var list = filteredScreenshots || []
+        if (list.length === 0) return
+        lightboxIdx = Math.max(0, Math.min(list.length - 1, idx))
+        confirmingLightboxDelete = false
+        screenshotLightboxPopup.open()
+    }
 
     function openFileItemMenu(anchorBtn, itemData) {
         menuTargetName = itemData.name || ""
@@ -49,8 +149,9 @@ Rectangle {
         fileItemMenu.open()
     }
 
-    function openRenamePopup(oldName) {
+    function openRenamePopup(oldName, isScreenshot) {
         renamingOldName = oldName
+        renamingScreenshotMode = Boolean(isScreenshot)
         renameInputField.text = oldName
         renameFilePopup.open()
         renameInputField.forceActiveFocus()
@@ -62,6 +163,8 @@ Rectangle {
             blaze.refreshInstanceContent()
             blaze.refreshInstanceFiles()
             blaze.refreshInstanceLogs()
+            blaze.refreshInstanceScreenshots()
+            homeRoot.refreshInstanceDatapacks()
         }
     }
 
@@ -76,9 +179,17 @@ Rectangle {
             }
             if (blaze.selectedId !== homeRoot.lastLoadedInstId) {
                 homeRoot.lastLoadedInstId = blaze.selectedId
+                homeRoot.refreshInstanceDatapacks()
                 if (homeRoot.activeSubTab === "files") blaze.refreshInstanceFiles()
                 else if (homeRoot.activeSubTab === "logs") blaze.refreshInstanceLogs()
+                else if (homeRoot.activeSubTab === "screenshots") blaze.refreshInstanceScreenshots()
             }
+        }
+        function onDatapacksChanged() {
+            homeRoot.refreshInstanceDatapacks()
+        }
+        function onWorldsChanged() {
+            homeRoot.refreshInstanceDatapacks()
         }
     }
 
@@ -88,6 +199,13 @@ Rectangle {
         title: "Add File to Instance"
         nameFilters: targetCategory === "mods" ? ["Minecraft Mods (*.jar)", "All files (*)"] : ["Packs (*.zip)", "All files (*)"]
         onAccepted: blaze.importLocalContentFile(targetCategory, selectedFile.toString())
+    }
+
+    FileDialog {
+        id: instDpImportDlg
+        title: "Add Data Pack (.zip)"
+        nameFilters: ["Data Packs (*.zip)", "All files (*)"]
+        onAccepted: blaze.importWorldDatapack(blaze.selectedId, homeRoot.selectedDpWorldFolder, selectedFile.toString())
     }
 
     FileDialog {
@@ -178,6 +296,8 @@ Rectangle {
                 homeRoot.editingFileRelPath = ""
                 if (stp.tabId === "files") blaze.refreshInstanceFiles()
                 else if (stp.tabId === "logs") blaze.refreshInstanceLogs()
+                else if (stp.tabId === "screenshots") blaze.refreshInstanceScreenshots()
+                else if (stp.tabId === "datapacks") homeRoot.refreshInstanceDatapacks()
                 else blaze.refreshInstanceContent()
                 homeRoot.activeSubTab = stp.tabId
             }
@@ -419,7 +539,7 @@ Rectangle {
                     var locked = blaze.selectedModpackLocked && Boolean(row.fromModpack)
                     if (!locked) {
                         ++remCnt
-                        if (row.hasUpdate && row.projectId.length > 0) ++updCnt
+                        if (row.hasUpdate && !row.pinned && row.projectId.length > 0) ++updCnt
                     }
                 }
             }
@@ -505,9 +625,10 @@ Rectangle {
             for (var i = 0; i < src.length; ++i) {
                 var it = src[i]
                 var isMp = Boolean(it.fromModpack)
+                var isPinned = Boolean(it.pinned)
                 if (isMp) ++mpCnt
                 else ++custCnt
-                if (Boolean(it.hasUpdate) && (it.projectId || "").length > 0 && !(blaze.selectedModpackLocked && isMp)) {
+                if (Boolean(it.hasUpdate) && !isPinned && (it.projectId || "").length > 0 && !(blaze.selectedModpackLocked && isMp)) {
                     ++updCnt
                 }
 
@@ -527,6 +648,7 @@ Rectangle {
                         sizeLabel: String(it.sizeLabel || ""),
                         enabled: Boolean(it.enabled),
                         fromModpack: isMp,
+                        pinned: isPinned,
                         hasUpdate: Boolean(it.hasUpdate),
                         platform: String(it.platform || ""),
                         projectId: String(it.projectId || ""),
@@ -558,6 +680,7 @@ Rectangle {
                     if (cur.fileName !== nxt.fileName) packListModel.setProperty(k, "fileName", nxt.fileName)
                     if (cur.enabled !== nxt.enabled) packListModel.setProperty(k, "enabled", nxt.enabled)
                     if (cur.fromModpack !== nxt.fromModpack) packListModel.setProperty(k, "fromModpack", nxt.fromModpack)
+                    if (cur.pinned !== nxt.pinned) packListModel.setProperty(k, "pinned", nxt.pinned)
                     if (cur.projectTitle !== nxt.projectTitle) packListModel.setProperty(k, "projectTitle", nxt.projectTitle)
                     if (cur.author !== nxt.author) packListModel.setProperty(k, "author", nxt.author)
                     if (cur.iconUrl !== nxt.iconUrl) packListModel.setProperty(k, "iconUrl", nxt.iconUrl)
@@ -668,7 +791,7 @@ Rectangle {
                 variant: "primary"
                 fontSize: 11
                 implicitHeight: 38
-                onClicked: homeRoot.requestBrowseHub(ipm.hubType)
+                onClicked: homeRoot.requestBrowseHub(ipm.hubType, "")
             }
 
             Item {
@@ -1056,6 +1179,24 @@ Rectangle {
                                     }
 
                                     Rectangle {
+                                        visible: Boolean(model.pinned)
+                                        color: "#1B2038"
+                                        border.color: "#5C78E6"
+                                        border.width: 1
+                                        implicitWidth: pinBadgeLbl.implicitWidth + 10
+                                        implicitHeight: 16
+                                        Text {
+                                            id: pinBadgeLbl
+                                            anchors.centerIn: parent
+                                            text: "PINNED"
+                                            color: "#9DB2FF"
+                                            font.family: blaze.monoFontFamily
+                                            font.pixelSize: 9
+                                            font.weight: Font.Bold
+                                        }
+                                    }
+
+                                    Rectangle {
                                         visible: !model.enabled
                                         color: "#222634"
                                         border.color: "#384056"
@@ -1077,63 +1218,138 @@ Rectangle {
                                 }
                             }
 
-                            // Center-Right: Modrinth-style Clickable <Version> + Subtle Filename
+                            // Center-Right: Modrinth-style Clickable <Version> + [Switch] + [Pin] + Subtle Filename
                             ColumnLayout {
-                                Layout.preferredWidth: 260
-                                Layout.minimumWidth: 160
-                                Layout.maximumWidth: 280
+                                Layout.preferredWidth: 276
+                                Layout.minimumWidth: 180
+                                Layout.maximumWidth: 300
                                 Layout.alignment: Qt.AlignVCenter
                                 spacing: 2
                                 opacity: model.enabled ? 1.0 : 0.55
                                 Behavior on opacity { NumberAnimation { duration: 160 } }
 
-                                Item {
+                                RowLayout {
                                     Layout.fillWidth: true
-                                    implicitHeight: 20
+                                    spacing: 6
 
-                                    Text {
-                                        id: verLinkTxt
-                                        anchors.left: parent.left
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        width: Math.min(parent.width, implicitWidth)
-                                        text: model.installedVersion.length > 0
-                                              ? model.installedVersion
-                                              : model.sizeLabel
-                                        color: (model.versionId.length > 0 && verLinkMouse.containsMouse)
-                                               ? blaze.accentSoft
-                                               : (model.hasUpdate ? "#FFBE5C" : "#DCE2F0")
-                                        Behavior on color { ColorAnimation { duration: 100 } }
-                                        font.family: blaze.monoFontFamily
-                                        font.pixelSize: 11
-                                        font.weight: Font.Medium
-                                        font.underline: model.versionId.length > 0 && verLinkMouse.containsMouse
-                                        elide: Text.ElideRight
-                                    }
+                                    Item {
+                                        Layout.fillWidth: true
+                                        implicitHeight: 20
 
-                                    MouseArea {
-                                        id: verLinkMouse
-                                        anchors.fill: verLinkTxt
-                                        hoverEnabled: true
-                                        enabled: model.versionId.length > 0
-                                        cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-                                        onClicked: function(mouse) {
-                                            mouse.accepted = true
-                                            homeRoot.requestOpenVersionChangelog(
-                                                model.platform.length > 0 ? model.platform : "modrinth",
-                                                model.projectId,
-                                                model.versionId,
-                                                model.projectTitle.length > 0 ? model.projectTitle : model.displayName,
-                                                model.installedVersion,
-                                                model.iconKey || "",
-                                                model.author || "",
-                                                ipm.hubType
-                                            )
+                                        Text {
+                                            id: verLinkTxt
+                                            anchors.left: parent.left
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            width: Math.min(parent.width, implicitWidth)
+                                            text: model.installedVersion.length > 0
+                                                  ? model.installedVersion
+                                                  : model.sizeLabel
+                                            color: (model.versionId.length > 0 && verLinkMouse.containsMouse)
+                                                   ? blaze.accentSoft
+                                                   : (model.hasUpdate && !model.pinned ? "#FFBE5C" : "#DCE2F0")
+                                            Behavior on color { ColorAnimation { duration: 100 } }
+                                            font.family: blaze.monoFontFamily
+                                            font.pixelSize: 11
+                                            font.weight: Font.Medium
+                                            font.underline: model.versionId.length > 0 && verLinkMouse.containsMouse
+                                            elide: Text.ElideRight
                                         }
+
+                                        MouseArea {
+                                            id: verLinkMouse
+                                            anchors.fill: verLinkTxt
+                                            hoverEnabled: true
+                                            enabled: model.versionId.length > 0
+                                            cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                            onClicked: function(mouse) {
+                                                mouse.accepted = true
+                                                homeRoot.requestOpenVersionChangelog(
+                                                    model.platform.length > 0 ? model.platform : "modrinth",
+                                                    model.projectId,
+                                                    model.versionId,
+                                                    model.projectTitle.length > 0 ? model.projectTitle : model.displayName,
+                                                    model.installedVersion,
+                                                    model.iconKey || "",
+                                                    model.author || "",
+                                                    ipm.hubType
+                                                )
+                                            }
+                                        }
+
+                                        ToolTip.visible: model.versionId.length > 0 && verLinkMouse.containsMouse
+                                        ToolTip.delay: 220
+                                        ToolTip.text: "View changes for " + (model.installedVersion || "this version")
                                     }
 
-                                    ToolTip.visible: model.versionId.length > 0 && verLinkMouse.containsMouse
-                                    ToolTip.delay: 220
-                                    ToolTip.text: "View changes for " + (model.installedVersion || "this version")
+                                    // Inline Version Switch / Rollback Pill
+                                    Rectangle {
+                                        visible: !packRow.itemManagedLocked && model.projectId.length > 0
+                                        implicitWidth: swBtnLbl.implicitWidth + 10
+                                        implicitHeight: 18
+                                        color: swBtnMouse.containsMouse ? "#283044" : "#161A26"
+                                        border.color: swBtnMouse.containsMouse ? blaze.accentBright : "#30384D"
+                                        border.width: 1
+                                        Text {
+                                            id: swBtnLbl
+                                            anchors.centerIn: parent
+                                            text: "Switch"
+                                            color: swBtnMouse.containsMouse ? "#FFFFFF" : "#A6B0C6"
+                                            font.family: blaze.monoFontFamily
+                                            font.pixelSize: 9
+                                            font.weight: Font.Bold
+                                        }
+                                        MouseArea {
+                                            id: swBtnMouse
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: function(mouse) {
+                                                mouse.accepted = true
+                                                homeRoot.openVersionSwitcher(ipm.category, ipm.hubType, model)
+                                            }
+                                        }
+                                        ToolTip.visible: swBtnMouse.containsMouse
+                                        ToolTip.delay: 250
+                                        ToolTip.text: "Switch or rollback to another version"
+                                    }
+
+                                    // Inline Pin / Unpin Version Pill
+                                    Rectangle {
+                                        visible: !packRow.itemManagedLocked && model.projectId.length > 0
+                                        implicitWidth: pinBtnLbl.implicitWidth + 10
+                                        implicitHeight: 18
+                                        color: model.pinned
+                                               ? (pinBtnMouse.containsMouse ? "#2B3459" : "#1D2440")
+                                               : (pinBtnMouse.containsMouse ? "#283044" : "#161A26")
+                                        border.color: model.pinned
+                                                      ? "#6E8CFF"
+                                                      : (pinBtnMouse.containsMouse ? blaze.accentBright : "#30384D")
+                                        border.width: 1
+                                        Text {
+                                            id: pinBtnLbl
+                                            anchors.centerIn: parent
+                                            text: model.pinned ? "Unpin" : "Pin"
+                                            color: model.pinned ? "#B5C5FF" : (pinBtnMouse.containsMouse ? "#FFFFFF" : "#A6B0C6")
+                                            font.family: blaze.monoFontFamily
+                                            font.pixelSize: 9
+                                            font.weight: Font.Bold
+                                        }
+                                        MouseArea {
+                                            id: pinBtnMouse
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: function(mouse) {
+                                                mouse.accepted = true
+                                                blaze.togglePinContentItem(ipm.category, model.displayName)
+                                            }
+                                        }
+                                        ToolTip.visible: pinBtnMouse.containsMouse
+                                        ToolTip.delay: 250
+                                        ToolTip.text: model.pinned
+                                                      ? "Unpin so Update All can update this item"
+                                                      : "Pin current version so Update All skips it"
+                                    }
                                 }
 
                                 Text {
@@ -1148,7 +1364,7 @@ Rectangle {
 
                             // Right: [Update?]  [Smooth Toggle Switch]  [Remove]
                             TactileButton {
-                                visible: !packRow.itemManagedLocked && model.hasUpdate && model.projectId.length > 0
+                                visible: !packRow.itemManagedLocked && !model.pinned && model.hasUpdate && model.projectId.length > 0
                                 text: (blaze.modsBusy && blaze.busyProjectId === model.projectId) ? "Updating" : "Update"
                                 variant: "amber"
                                 fontSize: 11
@@ -1293,7 +1509,7 @@ Rectangle {
                     variant: "primary"
                     fontSize: 11
                     implicitHeight: 38
-                    onClicked: homeRoot.requestBrowseHub(ipm.hubType)
+                    onClicked: homeRoot.requestBrowseHub(ipm.hubType, "")
                 }
             }
         }
@@ -1588,7 +1804,7 @@ Rectangle {
 
                                         MenuRowItem {
                                             label: "+ Add Content (Hub)"
-                                            onTriggered: { moreActionsPopup.close(); homeRoot.requestBrowseHub("mod") }
+                                            onTriggered: { moreActionsPopup.close(); homeRoot.requestBrowseHub("mod", "") }
                                         }
                                         MenuRowItem {
                                             label: "Open Instance Folder"
@@ -1777,6 +1993,8 @@ Rectangle {
                 SubTabPill { tabId: "mods";          label: "Mods";           badgeCount: blaze.instanceMods.length }
                 SubTabPill { tabId: "resourcepacks"; label: "Resource Packs"; badgeCount: blaze.instanceResourcePacks.length }
                 SubTabPill { tabId: "shaderpacks";   label: "Shaders";        badgeCount: blaze.instanceShaderPacks.length }
+                SubTabPill { tabId: "datapacks";     label: "Data Packs";     badgeCount: homeRoot.selectedWorldDatapacks.length }
+                SubTabPill { tabId: "screenshots";   label: "Screenshots";    badgeCount: blaze.instanceScreenshots.length }
                 SubTabPill { tabId: "files";         label: "Files";          badgeCount: -1 }
                 SubTabPill { tabId: "logs";          label: "Logs";           badgeCount: -1 }
 
@@ -1855,6 +2073,438 @@ Rectangle {
                 hubType: "shader"
                 emptyHint: "No shader packs installed in '" + blaze.selectedName + "' yet."
                 itemsList: blaze.instanceShaderPacks
+            }
+
+            // =================================================================
+            // SUB-TAB: PER-WORLD DATA PACKS MANAGER
+            // =================================================================
+            ColumnLayout {
+                visible: homeRoot.activeSubTab === "datapacks"
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                spacing: 10
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 10
+
+                    OreComboBox {
+                        visible: homeRoot.selectedInstanceWorlds.length > 0
+                        Layout.preferredWidth: 280
+                        implicitHeight: 40
+                        label: "WORLD"
+                        model: homeRoot.selectedInstanceWorlds
+                        textRole: "displayName"
+                        displayValue: {
+                            for (var i = 0; i < homeRoot.selectedInstanceWorlds.length; ++i) {
+                                if (homeRoot.selectedInstanceWorlds[i].folderName === homeRoot.selectedDpWorldFolder) {
+                                    return homeRoot.selectedInstanceWorlds[i].displayName || homeRoot.selectedInstanceWorlds[i].folderName
+                                }
+                            }
+                            return homeRoot.selectedDpWorldFolder
+                        }
+                        currentIndex: {
+                            for (var i = 0; i < homeRoot.selectedInstanceWorlds.length; ++i) {
+                                if (homeRoot.selectedInstanceWorlds[i].folderName === homeRoot.selectedDpWorldFolder) return i
+                            }
+                            return 0
+                        }
+                        onActivated: function(idx) {
+                            if (idx >= 0 && idx < homeRoot.selectedInstanceWorlds.length) {
+                                homeRoot.selectedDpWorldFolder = homeRoot.selectedInstanceWorlds[idx].folderName || ""
+                                homeRoot.selectedWorldDatapacks = blaze.listWorldDatapacks(blaze.selectedId, homeRoot.selectedDpWorldFolder)
+                            }
+                        }
+                    }
+
+                    Text {
+                        visible: homeRoot.selectedInstanceWorlds.length === 0
+                        text: "No saved worlds in '" + blaze.selectedName + "' yet."
+                        color: "#9AA2B5"
+                        font.family: "Segoe UI"
+                        font.pixelSize: 13
+                    }
+
+                    Item { Layout.fillWidth: true }
+
+                    TactileButton {
+                        text: "Browse Data Packs"
+                        iconKind: "plus"
+                        variant: "primary"
+                        fontSize: 11
+                        enabledButton: homeRoot.selectedDpWorldFolder.length > 0
+                        implicitHeight: 38
+                        onClicked: homeRoot.requestBrowseHub("datapack", homeRoot.selectedDpWorldFolder)
+                    }
+
+                    TactileButton {
+                        text: "Add .zip..."
+                        variant: "ghost"
+                        fontSize: 11
+                        enabledButton: homeRoot.selectedDpWorldFolder.length > 0
+                        implicitHeight: 38
+                        onClicked: instDpImportDlg.open()
+                    }
+
+                    TactileButton {
+                        text: "Folder"
+                        variant: "ghost"
+                        fontSize: 11
+                        enabledButton: homeRoot.selectedDpWorldFolder.length > 0
+                        implicitHeight: 38
+                        onClicked: blaze.openWorldDatapacksFolder(blaze.selectedId, homeRoot.selectedDpWorldFolder)
+                    }
+                }
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    Layout.minimumHeight: 220
+                    color: "#050608"
+
+                    Rectangle {
+                        anchors.fill: parent
+                        anchors.margins: 2
+                        color: dpDropArea.containsDrag ? blaze.accentTint : "#151821"
+                        border.width: 1
+                        border.color: dpDropArea.containsDrag ? blaze.accentBright : "#262B3A"
+                    }
+
+                    DropArea {
+                        id: dpDropArea
+                        anchors.fill: parent
+                        enabled: homeRoot.selectedDpWorldFolder.length > 0
+                        onDropped: function(drop) {
+                            if (drop.hasUrls && homeRoot.selectedDpWorldFolder.length > 0) {
+                                for (var i = 0; i < drop.urls.length; ++i) {
+                                    blaze.importWorldDatapack(blaze.selectedId, homeRoot.selectedDpWorldFolder, drop.urls[i].toString())
+                                }
+                            }
+                        }
+                    }
+
+                    ListView {
+                        id: instDpList
+                        visible: homeRoot.selectedWorldDatapacks.length > 0
+                        anchors.fill: parent
+                        anchors.margins: 12
+                        spacing: 8
+                        clip: true
+                        model: homeRoot.selectedWorldDatapacks
+                        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                        delegate: Rectangle {
+                            width: instDpList.width - (instDpList.ScrollBar.vertical.visible ? 10 : 0)
+                            height: 58
+                            color: "#050608"
+                            Rectangle {
+                                anchors.fill: parent
+                                anchors.margins: 2
+                                color: "#1B1F2B"
+                                border.color: modelData.enabled ? "#2F3649" : "#222634"
+                                border.width: 1
+                            }
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 14
+                                anchors.rightMargin: 12
+                                spacing: 12
+
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 2
+                                    opacity: modelData.enabled ? 1.0 : 0.55
+                                    Text {
+                                        text: modelData.displayName || modelData.fileName
+                                        color: "#F4F5F8"
+                                        font.family: blaze.pixelFontFamily
+                                        font.pixelSize: 12
+                                        elide: Text.ElideRight
+                                        Layout.fillWidth: true
+                                    }
+                                    Text {
+                                        text: (modelData.sizeLabel || "") + (modelData.enabled ? "" : "  |  DISABLED")
+                                        color: "#8E97AD"
+                                        font.family: blaze.monoFontFamily
+                                        font.pixelSize: 11
+                                    }
+                                }
+
+                                Rectangle {
+                                    Layout.preferredWidth: 46
+                                    Layout.preferredHeight: 26
+                                    color: "#050608"
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        anchors.margins: 2
+                                        color: modelData.enabled ? "#1FA347" : "#232836"
+                                        border.color: modelData.enabled ? "#5CE083" : "#3A4259"
+                                        border.width: 1
+                                    }
+                                    Rectangle {
+                                        y: 4
+                                        width: 18
+                                        height: 18
+                                        x: modelData.enabled ? (parent.width - width - 4) : 4
+                                        color: "#FFFFFF"
+                                        border.color: "#050608"
+                                        border.width: 1
+                                        Behavior on x { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
+                                    }
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: blaze.toggleWorldDatapack(blaze.selectedId, homeRoot.selectedDpWorldFolder, modelData.fileName)
+                                    }
+                                }
+
+                                TactileButton {
+                                    text: "Remove"
+                                    variant: "danger"
+                                    fontSize: 11
+                                    implicitHeight: 32
+                                    onClicked: blaze.deleteWorldDatapack(blaze.selectedId, homeRoot.selectedDpWorldFolder, modelData.fileName)
+                                }
+                            }
+                        }
+                    }
+
+                    ColumnLayout {
+                        visible: homeRoot.selectedWorldDatapacks.length === 0
+                        anchors.centerIn: parent
+                        spacing: 8
+                        Text {
+                            Layout.alignment: Qt.AlignHCenter
+                            text: homeRoot.selectedInstanceWorlds.length === 0
+                                  ? "Create a singleplayer world in Minecraft first."
+                                  : "No data packs installed in this world yet."
+                            color: "#D0D6E4"
+                            font.family: blaze.pixelFontFamily
+                            font.pixelSize: 12
+                        }
+                        Text {
+                            Layout.alignment: Qt.AlignHCenter
+                            text: homeRoot.selectedInstanceWorlds.length === 0
+                                  ? "Data packs are stored per-world inside saves/<world>/datapacks/."
+                                  : "Drag and drop .zip data packs here, or browse Modrinth & CurseForge."
+                            color: "#7E869A"
+                            font.family: "Segoe UI"
+                            font.pixelSize: 12
+                        }
+                        TactileButton {
+                            visible: homeRoot.selectedDpWorldFolder.length > 0
+                            Layout.alignment: Qt.AlignHCenter
+                            text: "Browse Data Packs"
+                            iconKind: "plus"
+                            variant: "primary"
+                            fontSize: 11
+                            implicitHeight: 38
+                            onClicked: homeRoot.requestBrowseHub("datapack", homeRoot.selectedDpWorldFolder)
+                        }
+                    }
+                }
+            }
+
+            // =================================================================
+            // SUB-TAB: BUILT-IN SCREENSHOTS GALLERY
+            // =================================================================
+            ColumnLayout {
+                visible: homeRoot.activeSubTab === "screenshots"
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                spacing: 10
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 10
+
+                    TextField {
+                        id: shotSearchField
+                        Layout.fillWidth: true
+                        implicitHeight: 38
+                        placeholderText: "Search screenshots by filename or date..."
+                        placeholderTextColor: "#666D80"
+                        color: "#F4F5F8"
+                        font.family: blaze.monoFontFamily
+                        font.pixelSize: 12
+                        leftPadding: 14
+                        onTextChanged: homeRoot.screenshotSearchQuery = text
+                        background: OreFieldBg { focused: shotSearchField.activeFocus }
+                    }
+
+                    TactileButton {
+                        text: "Refresh"
+                        variant: "ghost"
+                        fontSize: 11
+                        implicitHeight: 38
+                        onClicked: blaze.refreshInstanceScreenshots()
+                    }
+
+                    TactileButton {
+                        text: "Open Folder"
+                        variant: "ghost"
+                        fontSize: 11
+                        implicitHeight: 38
+                        onClicked: blaze.revealScreenshot("")
+                    }
+                }
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    Layout.minimumHeight: 220
+                    color: "#050608"
+
+                    Rectangle {
+                        anchors.fill: parent
+                        anchors.margins: 2
+                        color: "#151821"
+                        border.color: "#262B3A"
+                        border.width: 1
+                    }
+
+                    GridView {
+                        id: shotGrid
+                        visible: homeRoot.filteredScreenshots.length > 0
+                        anchors.fill: parent
+                        anchors.margins: 12
+                        clip: true
+                        property int cols: Math.max(2, Math.floor((width - 10) / 245))
+                        cellWidth: Math.floor((width - 10) / cols)
+                        cellHeight: Math.round(cellWidth * 0.62) + 42
+                        model: homeRoot.filteredScreenshots
+                        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                        delegate: Item {
+                            width: shotGrid.cellWidth
+                            height: shotGrid.cellHeight
+
+                            Rectangle {
+                                id: shotCard
+                                anchors.fill: parent
+                                anchors.margins: 5
+                                color: "#050608"
+
+                                HoverHandler { id: shotHover }
+
+                                Rectangle {
+                                    anchors.fill: parent
+                                    anchors.margins: 2
+                                    color: shotHover.hovered ? "#1F2534" : "#181C27"
+                                    border.width: 1
+                                    border.color: shotHover.hovered ? blaze.accentBright : "#2B3246"
+                                    Behavior on border.color { ColorAnimation { duration: 100 } }
+                                }
+
+                                ColumnLayout {
+                                    anchors.fill: parent
+                                    anchors.margins: 4
+                                    spacing: 4
+
+                                    Item {
+                                        Layout.fillWidth: true
+                                        Layout.fillHeight: true
+                                        clip: true
+
+                                        Image {
+                                            anchors.fill: parent
+                                            source: modelData.fileUrl || ""
+                                            sourceSize.width: 420
+                                            asynchronous: true
+                                            smooth: true
+                                            fillMode: Image.PreserveAspectCrop
+                                        }
+
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: homeRoot.openScreenshotLightbox(index)
+                                        }
+
+                                        // Quick Hover Actions Strip
+                                        RowLayout {
+                                            visible: shotHover.hovered
+                                            anchors.right: parent.right
+                                            anchors.top: parent.top
+                                            anchors.margins: 6
+                                            spacing: 4
+
+                                            TactileButton {
+                                                text: "Copy"
+                                                variant: "primary"
+                                                fontSize: 9
+                                                implicitHeight: 24
+                                                onClicked: blaze.copyScreenshotToClipboard(modelData.fileName)
+                                            }
+                                            TactileButton {
+                                                text: "Rename"
+                                                variant: "ghost"
+                                                fontSize: 9
+                                                implicitHeight: 24
+                                                onClicked: homeRoot.openRenamePopup(modelData.fileName, true)
+                                            }
+                                            TactileButton {
+                                                text: "Del"
+                                                variant: "danger"
+                                                fontSize: 9
+                                                implicitHeight: 24
+                                                onClicked: blaze.deleteScreenshot(modelData.fileName)
+                                            }
+                                        }
+                                    }
+
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        Layout.leftMargin: 4
+                                        Layout.rightMargin: 4
+                                        Layout.bottomMargin: 2
+                                        spacing: 6
+
+                                        Text {
+                                            text: modelData.fileName || ""
+                                            color: "#E8ECF6"
+                                            font.family: blaze.monoFontFamily
+                                            font.pixelSize: 10
+                                            elide: Text.ElideMiddle
+                                            Layout.fillWidth: true
+                                        }
+
+                                        Text {
+                                            text: (modelData.resolutionLabel || modelData.sizeLabel || "")
+                                            color: "#7E879D"
+                                            font.family: blaze.monoFontFamily
+                                            font.pixelSize: 9
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    ColumnLayout {
+                        visible: homeRoot.filteredScreenshots.length === 0
+                        anchors.centerIn: parent
+                        spacing: 8
+                        Text {
+                            Layout.alignment: Qt.AlignHCenter
+                            text: blaze.instanceScreenshots.length === 0
+                                  ? "No screenshots in '" + blaze.selectedName + "' yet."
+                                  : "No screenshots match your filter."
+                            color: "#D0D6E4"
+                            font.family: blaze.pixelFontFamily
+                            font.pixelSize: 12
+                        }
+                        Text {
+                            Layout.alignment: Qt.AlignHCenter
+                            text: blaze.instanceScreenshots.length === 0
+                                  ? "Press F2 in Minecraft to capture screenshots — they will appear here automatically."
+                                  : "Try clearing the search box."
+                            color: "#7E869A"
+                            font.family: "Segoe UI"
+                            font.pixelSize: 12
+                        }
+                    }
+                }
             }
 
             // =================================================================
@@ -2819,7 +3469,8 @@ Rectangle {
                 leftPadding: 12
                 onAccepted: {
                     if (text.trim().length > 0 && text.trim() !== homeRoot.renamingOldName) {
-                        blaze.renameInstancePath(homeRoot.renamingOldName, text.trim())
+                        if (homeRoot.renamingScreenshotMode) blaze.renameScreenshot(homeRoot.renamingOldName, text.trim())
+                        else blaze.renameInstancePath(homeRoot.renamingOldName, text.trim())
                         renameFilePopup.close()
                     }
                 }
@@ -2845,8 +3496,470 @@ Rectangle {
                     implicitHeight: 38
                     enabledButton: renameInputField.text.trim().length > 0 && renameInputField.text.trim() !== homeRoot.renamingOldName
                     onClicked: {
-                        blaze.renameInstancePath(homeRoot.renamingOldName, renameInputField.text.trim())
+                        if (homeRoot.renamingScreenshotMode) blaze.renameScreenshot(homeRoot.renamingOldName, renameInputField.text.trim())
+                        else blaze.renameInstancePath(homeRoot.renamingOldName, renameInputField.text.trim())
                         renameFilePopup.close()
+                    }
+                }
+            }
+        }
+    }
+
+    // =========================================================================
+    // INLINE VERSION SWITCHER / MOD ROLLBACK POPUP
+    // =========================================================================
+    Popup {
+        id: versionSwitcherPopup
+        anchors.centerIn: Overlay.overlay
+        width: 660
+        height: 540
+        padding: 20
+        modal: true
+        focus: true
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+
+        Overlay.modal: Rectangle { color: "#CC050608" }
+        background: Rectangle {
+            color: "#050608"
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: 2
+                color: "#161922"
+                border.color: "#343B50"
+                border.width: 1
+            }
+        }
+
+        contentItem: ColumnLayout {
+            spacing: 12
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 10
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 2
+                    Text {
+                        text: "Switch Version — " + homeRoot.swTitle
+                        color: "#F4F5F8"
+                        font.family: blaze.pixelFontFamily
+                        font.pixelSize: 14
+                        elide: Text.ElideRight
+                        Layout.fillWidth: true
+                    }
+                    Text {
+                        text: "Installed: " + (homeRoot.swCurrentVersion.length > 0 ? homeRoot.swCurrentVersion : homeRoot.swOldFileName) +
+                              "  |  Target: " + blaze.selectedLoader + " " + blaze.selectedVersion
+                        color: "#8E96AA"
+                        font.family: blaze.monoFontFamily
+                        font.pixelSize: 11
+                        elide: Text.ElideRight
+                        Layout.fillWidth: true
+                    }
+                }
+                TactileButton {
+                    text: ""
+                    iconKind: "close"
+                    variant: "ghost"
+                    implicitWidth: 32
+                    implicitHeight: 32
+                    onClicked: versionSwitcherPopup.close()
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 10
+
+                TextField {
+                    id: swFilterField
+                    Layout.fillWidth: true
+                    implicitHeight: 36
+                    placeholderText: "Filter versions..."
+                    placeholderTextColor: "#666D80"
+                    color: "#F4F5F8"
+                    font.family: blaze.monoFontFamily
+                    font.pixelSize: 12
+                    leftPadding: 12
+                    text: homeRoot.swSearchQuery
+                    onTextChanged: homeRoot.swSearchQuery = text
+                    background: OreFieldBg { focused: swFilterField.activeFocus }
+                }
+
+                PackCheckBox {
+                    checked: homeRoot.swCompatibleOnly
+                    onToggled: homeRoot.swCompatibleOnly = !homeRoot.swCompatibleOnly
+                }
+                Text {
+                    text: "Compatible only"
+                    color: "#C8D0E2"
+                    font.family: blaze.monoFontFamily
+                    font.pixelSize: 11
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: homeRoot.swCompatibleOnly = !homeRoot.swCompatibleOnly
+                    }
+                }
+            }
+
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                color: "#050608"
+                Rectangle {
+                    anchors.fill: parent
+                    anchors.margins: 2
+                    color: "#0E1016"
+                    border.color: "#262C3C"
+                    border.width: 1
+                }
+
+                ListView {
+                    id: swVerList
+                    visible: !blaze.itemVersionsBusy && homeRoot.filteredSwitchVersions.length > 0
+                    anchors.fill: parent
+                    anchors.margins: 10
+                    spacing: 6
+                    clip: true
+                    model: homeRoot.filteredSwitchVersions
+                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                    delegate: Rectangle {
+                        width: swVerList.width - (swVerList.ScrollBar.vertical.visible ? 10 : 0)
+                        height: 58
+                        color: "#050608"
+
+                        Rectangle {
+                            anchors.fill: parent
+                            anchors.margins: 2
+                            color: Boolean(modelData.isCurrent) ? "#13261B" : "#171B26"
+                            border.color: Boolean(modelData.isCurrent) ? "#2CA358" : "#2A3042"
+                            border.width: 1
+                        }
+
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 12
+                            anchors.rightMargin: 12
+                            spacing: 10
+
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 2
+                                RowLayout {
+                                    spacing: 6
+                                    Text {
+                                        text: modelData.versionNumber || modelData.name || ""
+                                        color: "#F4F5F8"
+                                        font.family: blaze.monoFontFamily
+                                        font.pixelSize: 12
+                                        font.weight: Font.Bold
+                                        elide: Text.ElideRight
+                                        Layout.maximumWidth: 260
+                                    }
+                                    Rectangle {
+                                        color: modelData.versionType === "alpha" ? "#2E161A" : (modelData.versionType === "beta" ? "#2C2111" : "#14271C")
+                                        border.color: modelData.versionType === "alpha" ? "#B83B48" : (modelData.versionType === "beta" ? "#C28627" : "#2B8A4E")
+                                        border.width: 1
+                                        implicitWidth: vtLbl.implicitWidth + 10
+                                        implicitHeight: 16
+                                        Text {
+                                            id: vtLbl
+                                            anchors.centerIn: parent
+                                            text: (modelData.versionType || "release").toUpperCase()
+                                            color: modelData.versionType === "alpha" ? "#FF949E" : (modelData.versionType === "beta" ? "#FFD27D" : "#7AF0A4")
+                                            font.family: blaze.monoFontFamily
+                                            font.pixelSize: 8
+                                            font.weight: Font.Bold
+                                        }
+                                    }
+                                    Rectangle {
+                                        visible: Boolean(modelData.isCurrent)
+                                        color: "#1B4229"
+                                        border.color: "#3FE078"
+                                        border.width: 1
+                                        implicitWidth: curTagLbl.implicitWidth + 10
+                                        implicitHeight: 16
+                                        Text {
+                                            id: curTagLbl
+                                            anchors.centerIn: parent
+                                            text: "CURRENT"
+                                            color: "#8FF7B4"
+                                            font.family: blaze.monoFontFamily
+                                            font.pixelSize: 8
+                                            font.weight: Font.Bold
+                                        }
+                                    }
+                                }
+                                Text {
+                                    text: (modelData.gameVersionsLabel || "") +
+                                          ((modelData.loadersLabel || "").length > 0 ? ("  |  " + modelData.loadersLabel) : "") +
+                                          ((modelData.datePublished || "").length > 0 ? ("  |  " + modelData.datePublished) : "") +
+                                          ((modelData.fileSizeLabel || "").length > 0 ? ("  |  " + modelData.fileSizeLabel) : "")
+                                    color: "#8891A6"
+                                    font.family: blaze.monoFontFamily
+                                    font.pixelSize: 10
+                                    elide: Text.ElideRight
+                                    Layout.fillWidth: true
+                                }
+                            }
+
+                            TactileButton {
+                                text: Boolean(modelData.isCurrent) ? "Installed" : "Use Version"
+                                variant: Boolean(modelData.isCurrent) ? "installed" : "primary"
+                                fontSize: 10
+                                enabledButton: !blaze.modsBusy && !Boolean(modelData.isCurrent)
+                                implicitWidth: 112
+                                implicitHeight: 32
+                                onClicked: {
+                                    blaze.switchContentItemVersion(
+                                        homeRoot.swCategory,
+                                        homeRoot.swPlatform,
+                                        homeRoot.swProjectId,
+                                        modelData.versionId,
+                                        homeRoot.swTitle,
+                                        homeRoot.swSlug,
+                                        homeRoot.swOldFileName,
+                                        homeRoot.swIconUrl,
+                                        homeRoot.swPinAfter
+                                    )
+                                    versionSwitcherPopup.close()
+                                }
+                            }
+                        }
+                    }
+                }
+
+                ColumnLayout {
+                    visible: blaze.itemVersionsBusy || homeRoot.filteredSwitchVersions.length === 0
+                    anchors.centerIn: parent
+                    spacing: 8
+                    BlazeSpinner {
+                        visible: blaze.itemVersionsBusy
+                        Layout.alignment: Qt.AlignHCenter
+                        size: 38
+                        running: blaze.itemVersionsBusy
+                    }
+                    Text {
+                        Layout.alignment: Qt.AlignHCenter
+                        text: blaze.itemVersionsBusy
+                              ? "Loading versions..."
+                              : (blaze.itemVersionsError.length > 0 ? blaze.itemVersionsError : "No matching versions found. Try unchecking 'Compatible only'.")
+                        color: "#B4BCD0"
+                        font.family: "Segoe UI"
+                        font.pixelSize: 12
+                    }
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                PackCheckBox {
+                    checked: homeRoot.swPinAfter
+                    onToggled: homeRoot.swPinAfter = !homeRoot.swPinAfter
+                }
+                Text {
+                    text: "Pin selected version after switching (skip during Update All)"
+                    color: "#C4CCDE"
+                    font.family: "Segoe UI"
+                    font.pixelSize: 12
+                    Layout.fillWidth: true
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: homeRoot.swPinAfter = !homeRoot.swPinAfter
+                    }
+                }
+            }
+        }
+    }
+
+    // =========================================================================
+    // FULL-RESOLUTION SCREENSHOTS LIGHTBOX POPUP
+    // =========================================================================
+    Popup {
+        id: screenshotLightboxPopup
+        anchors.centerIn: Overlay.overlay
+        width: Math.min(1120, homeRoot.width - 48)
+        height: Math.min(720, homeRoot.height - 48)
+        padding: 16
+        modal: true
+        focus: true
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+
+        readonly property var curShot: {
+            var list = homeRoot.filteredScreenshots || []
+            if (list.length === 0) return null
+            var i = Math.max(0, Math.min(list.length - 1, homeRoot.lightboxIdx))
+            return list[i]
+        }
+
+        Overlay.modal: Rectangle { color: "#E0040508" }
+        background: Rectangle {
+            color: "#050608"
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: 2
+                color: "#11141C"
+                border.color: "#363F56"
+                border.width: 1
+            }
+        }
+
+        contentItem: ColumnLayout {
+            spacing: 12
+            focus: true
+            Keys.onLeftPressed: {
+                if (homeRoot.lightboxIdx > 0) {
+                    homeRoot.lightboxIdx -= 1
+                    homeRoot.confirmingLightboxDelete = false
+                }
+            }
+            Keys.onRightPressed: {
+                if (homeRoot.lightboxIdx + 1 < homeRoot.filteredScreenshots.length) {
+                    homeRoot.lightboxIdx += 1
+                    homeRoot.confirmingLightboxDelete = false
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 10
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 2
+                    Text {
+                        text: screenshotLightboxPopup.curShot ? (screenshotLightboxPopup.curShot.fileName || "") : ""
+                        color: "#F4F5F8"
+                        font.family: blaze.pixelFontFamily
+                        font.pixelSize: 13
+                        elide: Text.ElideRight
+                        Layout.fillWidth: true
+                    }
+                    Text {
+                        text: screenshotLightboxPopup.curShot
+                              ? ((homeRoot.lightboxIdx + 1) + " / " + homeRoot.filteredScreenshots.length +
+                                 (screenshotLightboxPopup.curShot.resolutionLabel ? ("  |  " + screenshotLightboxPopup.curShot.resolutionLabel) : "") +
+                                 "  |  " + (screenshotLightboxPopup.curShot.sizeLabel || "") +
+                                 (screenshotLightboxPopup.curShot.dateLabel ? ("  |  " + screenshotLightboxPopup.curShot.dateLabel) : ""))
+                              : ""
+                        color: "#8F97AC"
+                        font.family: blaze.monoFontFamily
+                        font.pixelSize: 11
+                    }
+                }
+                TactileButton {
+                    text: "Copy Image"
+                    variant: "primary"
+                    fontSize: 10
+                    implicitHeight: 34
+                    enabledButton: screenshotLightboxPopup.curShot !== null
+                    onClicked: if (screenshotLightboxPopup.curShot) blaze.copyScreenshotToClipboard(screenshotLightboxPopup.curShot.fileName)
+                }
+                TactileButton {
+                    text: "Rename"
+                    variant: "ghost"
+                    fontSize: 10
+                    implicitHeight: 34
+                    enabledButton: screenshotLightboxPopup.curShot !== null
+                    onClicked: {
+                        if (screenshotLightboxPopup.curShot) {
+                            screenshotLightboxPopup.close()
+                            homeRoot.openRenamePopup(screenshotLightboxPopup.curShot.fileName, true)
+                        }
+                    }
+                }
+                TactileButton {
+                    text: "Reveal"
+                    variant: "ghost"
+                    fontSize: 10
+                    implicitHeight: 34
+                    enabledButton: screenshotLightboxPopup.curShot !== null
+                    onClicked: if (screenshotLightboxPopup.curShot) blaze.revealScreenshot(screenshotLightboxPopup.curShot.fileName)
+                }
+                TactileButton {
+                    visible: !homeRoot.confirmingLightboxDelete
+                    text: "Delete"
+                    variant: "danger"
+                    fontSize: 10
+                    implicitHeight: 34
+                    enabledButton: screenshotLightboxPopup.curShot !== null
+                    onClicked: homeRoot.confirmingLightboxDelete = true
+                }
+                TactileButton {
+                    visible: homeRoot.confirmingLightboxDelete
+                    text: "Confirm?"
+                    variant: "danger"
+                    fontSize: 10
+                    implicitHeight: 34
+                    onClicked: {
+                        if (screenshotLightboxPopup.curShot) {
+                            var fn = screenshotLightboxPopup.curShot.fileName
+                            homeRoot.confirmingLightboxDelete = false
+                            blaze.deleteScreenshot(fn)
+                            if (homeRoot.filteredScreenshots.length <= 1) screenshotLightboxPopup.close()
+                            else if (homeRoot.lightboxIdx >= homeRoot.filteredScreenshots.length - 1) homeRoot.lightboxIdx = Math.max(0, homeRoot.filteredScreenshots.length - 2)
+                        }
+                    }
+                }
+                TactileButton {
+                    text: ""
+                    iconKind: "close"
+                    variant: "ghost"
+                    implicitWidth: 34
+                    implicitHeight: 34
+                    onClicked: screenshotLightboxPopup.close()
+                }
+            }
+
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                color: "#080A0E"
+                border.color: "#252B3B"
+                border.width: 1
+                clip: true
+
+                Image {
+                    anchors.fill: parent
+                    anchors.margins: 8
+                    source: screenshotLightboxPopup.curShot ? (screenshotLightboxPopup.curShot.fileUrl || "") : ""
+                    fillMode: Image.PreserveAspectFit
+                    smooth: true
+                    asynchronous: true
+                }
+
+                TactileButton {
+                    visible: homeRoot.lightboxIdx > 0
+                    anchors.left: parent.left
+                    anchors.leftMargin: 12
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: ""
+                    iconKind: "arrow_left"
+                    variant: "ghost"
+                    implicitWidth: 40
+                    implicitHeight: 40
+                    onClicked: {
+                        homeRoot.lightboxIdx -= 1
+                        homeRoot.confirmingLightboxDelete = false
+                    }
+                }
+
+                TactileButton {
+                    visible: homeRoot.lightboxIdx + 1 < homeRoot.filteredScreenshots.length
+                    anchors.right: parent.right
+                    anchors.rightMargin: 12
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: ">"
+                    variant: "ghost"
+                    fontSize: 14
+                    implicitWidth: 40
+                    implicitHeight: 40
+                    onClicked: {
+                        homeRoot.lightboxIdx += 1
+                        homeRoot.confirmingLightboxDelete = false
                     }
                 }
             }

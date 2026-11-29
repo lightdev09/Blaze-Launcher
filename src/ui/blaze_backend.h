@@ -52,6 +52,7 @@ class BlazeBackend : public QObject {
     Q_PROPERTY(QVariantList instanceMods READ instanceMods NOTIFY contentChanged)
     Q_PROPERTY(QVariantList instanceResourcePacks READ instanceResourcePacks NOTIFY contentChanged)
     Q_PROPERTY(QVariantList instanceShaderPacks READ instanceShaderPacks NOTIFY contentChanged)
+    Q_PROPERTY(QVariantList instanceScreenshots READ instanceScreenshots NOTIFY screenshotsChanged)
     Q_PROPERTY(QString currentFilesSubpath READ currentFilesSubpath NOTIFY filesChanged)
     Q_PROPERTY(QVariantList instanceFiles READ instanceFiles NOTIFY filesChanged)
     Q_PROPERTY(QStringList instanceLogFiles READ instanceLogFiles NOTIFY instanceLogsChanged)
@@ -134,6 +135,10 @@ class BlazeBackend : public QObject {
     Q_PROPERTY(bool versionChangelogBusy READ versionChangelogBusy NOTIFY versionChangelogChanged)
     Q_PROPERTY(QString versionChangelogError READ versionChangelogError NOTIFY versionChangelogChanged)
 
+    Q_PROPERTY(QVariantList itemVersions READ itemVersions NOTIFY itemVersionsChanged)
+    Q_PROPERTY(bool itemVersionsBusy READ itemVersionsBusy NOTIFY itemVersionsChanged)
+    Q_PROPERTY(QString itemVersionsError READ itemVersionsError NOTIFY itemVersionsChanged)
+
     Q_PROPERTY(QVariantList instances READ instances NOTIFY stateChanged)
     Q_PROPERTY(QStringList instanceGroupNames READ instanceGroupNames NOTIFY stateChanged)
     Q_PROPERTY(QVariantList groupedInstances READ groupedInstances NOTIFY stateChanged)
@@ -182,6 +187,7 @@ public:
     QVariantList instanceMods() const;
     QVariantList instanceResourcePacks() const;
     QVariantList instanceShaderPacks() const;
+    QVariantList instanceScreenshots() const { return cached_screenshots_list_; }
     QString currentFilesSubpath() const { return current_files_subpath_; }
     QVariantList instanceFiles() const;
     QStringList instanceLogFiles() const { return instance_log_files_; }
@@ -264,6 +270,10 @@ public:
     bool versionChangelogBusy() const { return version_changelog_busy_; }
     QString versionChangelogError() const { return version_changelog_error_; }
 
+    QVariantList itemVersions() const { return item_versions_; }
+    bool itemVersionsBusy() const { return item_versions_busy_; }
+    QString itemVersionsError() const { return item_versions_error_; }
+
     QVariantList instances() const;
     QStringList instanceGroupNames() const;
     QVariantList groupedInstances() const;
@@ -315,11 +325,46 @@ public:
     Q_INVOKABLE void checkInstalledContentUpdates();
     Q_INVOKABLE void toggleContentItem(const QString& category, const QString& fileName);
     Q_INVOKABLE void deleteContentItem(const QString& category, const QString& fileName);
+    Q_INVOKABLE void togglePinContentItem(const QString& category, const QString& fileName);
+    Q_INVOKABLE void fetchItemVersions(const QString& platform,
+                                       const QString& projectId,
+                                       const QString& projectType,
+                                       const QString& currentVersionId);
+    Q_INVOKABLE void switchContentItemVersion(const QString& category,
+                                              const QString& platform,
+                                              const QString& projectId,
+                                              const QString& versionId,
+                                              const QString& title,
+                                              const QString& slug,
+                                              const QString& oldFileName,
+                                              const QString& iconUrl,
+                                              bool pinAfterSwitch);
     Q_INVOKABLE void bulkSetContentEnabled(const QString& category, const QStringList& fileNames, bool enable);
     Q_INVOKABLE void bulkDeleteContent(const QString& category, const QStringList& fileNames);
     Q_INVOKABLE void updateAllContent(const QString& category = QString());
     Q_INVOKABLE void bulkUpdateContent(const QString& category, const QStringList& fileNames);
     Q_INVOKABLE void importLocalContentFile(const QString& category, const QString& fileUrlOrPath);
+
+    // Per-world Data Packs management
+    Q_INVOKABLE QVariantList getWorldsForInstance(const QString& instanceId) const;
+    Q_INVOKABLE QVariantList listWorldDatapacks(const QString& instanceId, const QString& worldFolder) const;
+    Q_INVOKABLE void toggleWorldDatapack(const QString& instanceId, const QString& worldFolder, const QString& fileName);
+    Q_INVOKABLE void deleteWorldDatapack(const QString& instanceId, const QString& worldFolder, const QString& fileName);
+    Q_INVOKABLE void importWorldDatapack(const QString& instanceId, const QString& worldFolder, const QString& fileUrlOrPath);
+    Q_INVOKABLE void openWorldDatapacksFolder(const QString& instanceId, const QString& worldFolder);
+    Q_INVOKABLE void installDatapackToWorld(const QString& instanceId,
+                                            const QString& worldFolder,
+                                            const QString& platform,
+                                            const QString& projectId,
+                                            const QString& versionId,
+                                            const QString& title);
+
+    // Built-in Screenshots Gallery
+    Q_INVOKABLE void refreshInstanceScreenshots();
+    Q_INVOKABLE void copyScreenshotToClipboard(const QString& fileName);
+    Q_INVOKABLE void renameScreenshot(const QString& oldName, const QString& newName);
+    Q_INVOKABLE void deleteScreenshot(const QString& fileName);
+    Q_INVOKABLE void revealScreenshot(const QString& fileName);
     Q_INVOKABLE void saveInstanceSettings(const QVariantMap& cfg);
     Q_INVOKABLE QString prepareCropPreviewUrl(const QString& fileUrlOrPath);
     Q_INVOKABLE void setInstanceIcon(const QString& fileUrlOrPath);
@@ -471,6 +516,9 @@ signals:
     void modsChanged();
     void projectDetailsChanged();
     void versionChangelogChanged();
+    void itemVersionsChanged();
+    void datapacksChanged();
+    void screenshotsChanged();
     void settingsChanged();
     void logsChanged();
     void serversChanged();
@@ -495,6 +543,8 @@ private:
         std::string slug;
         std::string old_file_name;
         std::string icon_url;
+        bool override_pin = false;
+        bool pin_after_install = false;
         std::vector<mods::MissingDependencyInfo> missing_deps;
     };
 
@@ -540,6 +590,7 @@ private:
     std::thread loader_versions_thread_;
     std::thread details_thread_;
     std::thread version_changelog_thread_;
+    std::thread item_versions_thread_;
     std::thread content_sync_thread_;
     std::thread icon_backfill_thread_;
     std::thread skins_thread_;
@@ -627,6 +678,7 @@ private:
     QVariantList cached_mods_list_;
     QVariantList cached_rpacks_list_;
     QVariantList cached_shaders_list_;
+    QVariantList cached_screenshots_list_;
     std::vector<mods::InstalledContentMeta> tracked_content_;
     mods::ModPlatform::ModpackFileMap modpack_managed_files_;
     std::string tracked_content_instance_id_;
@@ -675,6 +727,22 @@ private:
     PendingVersionChangelogReq pending_version_changelog_;
     bool version_changelog_busy_ = false;
     QString version_changelog_error_;
+
+    struct PendingItemVersionsReq {
+        QString platform;
+        QString project_id;
+        QString project_type;
+        QString current_version_id;
+    };
+    QVariantList item_versions_;
+    uint64_t item_versions_gen_ = 0;
+    bool item_versions_in_flight_ = false;
+    bool has_pending_item_versions_ = false;
+    PendingItemVersionsReq pending_item_versions_;
+    bool item_versions_busy_ = false;
+    QString item_versions_error_;
+    void StartFetchItemVersions(const PendingItemVersionsReq& req);
+
     QStringList logs_;
 };
 

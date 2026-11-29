@@ -10,14 +10,29 @@ Rectangle {
     signal requestOpenProject(string platform, string projectId, string title, string iconKey, string projectType)
 
     property string activePlatform: "modrinth"
-    // Instance-scoped only: "mod", "resourcepack", "shader" (NO modpacks!)
+    // Instance-scoped only: "mod", "resourcepack", "shader", "datapack" (NO modpacks!)
     property string activeType: "mod"
     property bool filterToInstance: true
     property string activeSort: "downloads"
     property string activeEnvironment: ""
     property var selectedCategories: []
     property bool showCategoriesTray: false
+    property var instanceWorlds: []
+    property string targetWorldFolder: ""
     property int currentPage: 1
+
+    function refreshTargetWorlds() {
+        var ws = blaze.getWorldsForInstance(blaze.selectedId) || []
+        instanceWorlds = ws
+        if (ws.length === 0) {
+            targetWorldFolder = ""
+            return
+        }
+        for (var i = 0; i < ws.length; ++i) {
+            if (ws[i].folderName === targetWorldFolder) return
+        }
+        targetWorldFolder = ws[0].folderName || ""
+    }
 
     readonly property var environmentFilterOptions: [
         { label: "Any Side",    value: "" },
@@ -52,6 +67,20 @@ Rectangle {
                 { label: "Bloom",          value: "bloom" },
                 { label: "PBR",            value: "pbr" },
                 { label: "Path-Tracing",   value: "path-tracing" }
+            ]
+        }
+        if (activeType === "datapack") {
+            return [
+                { label: "Worldgen",     value: "worldgen" },
+                { label: "Adventure",    value: "adventure" },
+                { label: "Magic",        value: "magic" },
+                { label: "Utility",      value: "utility" },
+                { label: "Mobs",         value: "mobs" },
+                { label: "Storage",      value: "storage" },
+                { label: "Optimization", value: "optimization" },
+                { label: "Decoration",   value: "decoration" },
+                { label: "Equipment",    value: "equipment" },
+                { label: "Food",         value: "food" }
             ]
         }
         return [
@@ -89,9 +118,10 @@ Rectangle {
 
     readonly property var sortOptions: activePlatform === "curseforge" ? curseforgeSortOptions : modrinthSortOptions
 
-    function openForSelected(projectType) {
+    function openForSelected(projectType, preferredWorldFolder) {
         if (projectType === "resourcepack" || projectType === "resourcepacks") activeType = "resourcepack"
         else if (projectType === "shader" || projectType === "shaderpacks" || projectType === "shaders") activeType = "shader"
+        else if (projectType === "datapack" || projectType === "datapacks") activeType = "datapack"
         else activeType = "mod"
 
         searchField.text = ""
@@ -99,6 +129,10 @@ Rectangle {
         activeEnvironment = ""
         selectedCategories = []
         showCategoriesTray = false
+        if (preferredWorldFolder && preferredWorldFolder.length > 0) {
+            targetWorldFolder = preferredWorldFolder
+        }
+        refreshTargetWorlds()
         blaze.checkInstalledContentUpdates()
         triggerSearch(1)
     }
@@ -107,6 +141,7 @@ Rectangle {
         if (root.activeType === pt) return
         root.activeType = pt
         root.selectedCategories = []
+        if (pt === "datapack") root.refreshTargetWorlds()
         triggerSearch(1)
     }
 
@@ -315,6 +350,11 @@ Rectangle {
                 label: "Shaders"
                 activeChip: root.activeType === "shader"
                 onPicked: root.switchType("shader")
+            }
+            FilterChip {
+                label: "Data Packs"
+                activeChip: root.activeType === "datapack"
+                onPicked: root.switchType("datapack")
             }
 
             Rectangle { Layout.preferredWidth: 2; Layout.preferredHeight: 22; color: "#252A38"; Layout.leftMargin: 4; Layout.rightMargin: 4 }
@@ -532,6 +572,78 @@ Rectangle {
             }
         }
 
+        // Target World Selector Strip when browsing Data Packs
+        Rectangle {
+            visible: root.activeType === "datapack"
+            Layout.fillWidth: true
+            implicitHeight: 52
+            color: "#050608"
+
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: 2
+                color: "#141822"
+                border.color: root.instanceWorlds.length > 0 ? blaze.accentBorderMuted : "#B87822"
+                border.width: 1
+            }
+
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 14
+                anchors.rightMargin: 12
+                spacing: 12
+
+                Text {
+                    text: root.instanceWorlds.length > 0
+                          ? "TARGET WORLD FOR DATA PACKS:"
+                          : "No singleplayer worlds exist in '" + blaze.selectedName + "' yet. Create a world in Minecraft first to install data packs."
+                    color: root.instanceWorlds.length > 0 ? "#D4DCEA" : "#FFD29E"
+                    font.family: root.instanceWorlds.length > 0 ? blaze.pixelFontFamily : "Segoe UI"
+                    font.pixelSize: root.instanceWorlds.length > 0 ? 10 : 12
+                    elide: Text.ElideRight
+                    Layout.fillWidth: root.instanceWorlds.length === 0
+                }
+
+                OreComboBox {
+                    visible: root.instanceWorlds.length > 0
+                    Layout.fillWidth: true
+                    Layout.maximumWidth: 320
+                    implicitHeight: 38
+                    model: root.instanceWorlds
+                    textRole: "displayName"
+                    displayValue: {
+                        for (var i = 0; i < root.instanceWorlds.length; ++i) {
+                            if (root.instanceWorlds[i].folderName === root.targetWorldFolder) {
+                                return root.instanceWorlds[i].displayName || root.instanceWorlds[i].folderName
+                            }
+                        }
+                        return root.targetWorldFolder
+                    }
+                    currentIndex: {
+                        for (var i = 0; i < root.instanceWorlds.length; ++i) {
+                            if (root.instanceWorlds[i].folderName === root.targetWorldFolder) return i
+                        }
+                        return 0
+                    }
+                    onActivated: function(idx) {
+                        if (idx >= 0 && idx < root.instanceWorlds.length) {
+                            root.targetWorldFolder = root.instanceWorlds[idx].folderName || ""
+                        }
+                    }
+                }
+
+                Item { visible: root.instanceWorlds.length > 0; Layout.fillWidth: true }
+
+                TactileButton {
+                    text: "Refresh Worlds"
+                    variant: "ghost"
+                    fontSize: 10
+                    implicitHeight: 32
+                    onClicked: root.refreshTargetWorlds()
+                }
+            }
+        }
+
         // Loader Notice if Instance is Vanilla and browsing Mods
         Rectangle {
             visible: root.activeType === "mod" && blaze.selectedLoader === "Vanilla"
@@ -731,26 +843,42 @@ Rectangle {
                             return "primary"
                         }
                         fontSize: 11
-                        enabledButton: !blaze.modsBusy && parent.parent.itemState !== "installed" && parent.parent.itemState !== "modpack"
+                        enabledButton: !blaze.modsBusy &&
+                                       (root.activeType === "datapack"
+                                        ? root.targetWorldFolder.length > 0
+                                        : (parent.parent.itemState !== "installed" && parent.parent.itemState !== "modpack"))
                         implicitWidth: 124
                         implicitHeight: 38
-                        ToolTip.visible: isHovered && (parent.parent.itemState === "modpack" || parent.parent.itemState === "update" || parent.parent.itemState === "installed")
+                        ToolTip.visible: isHovered && (root.activeType === "datapack" ? root.targetWorldFolder.length === 0 : (parent.parent.itemState === "modpack" || parent.parent.itemState === "update" || parent.parent.itemState === "installed"))
                         ToolTip.delay: 200
-                        ToolTip.text: parent.parent.itemState === "modpack"
-                                      ? ("Included in this modpack (" + (modelData.installedVersion || modelData.installedFileName || "managed") + "). Enable 'Edit modpack as instance' in Settings to modify.")
-                                      : (parent.parent.itemState === "update"
-                                         ? ("Update available: " + (modelData.installedVersion || "current") + " -> " + (modelData.latestVersion || "latest"))
-                                         : ("Already installed (" + (modelData.installedVersion || modelData.installedFileName || "latest") + ")"))
+                        ToolTip.text: root.activeType === "datapack"
+                                      ? "Create a singleplayer world in this instance first to install data packs."
+                                      : (parent.parent.itemState === "modpack"
+                                         ? ("Included in this modpack (" + (modelData.installedVersion || modelData.installedFileName || "managed") + "). Enable 'Edit modpack as instance' in Settings to modify.")
+                                         : (parent.parent.itemState === "update"
+                                            ? ("Update available: " + (modelData.installedVersion || "current") + " -> " + (modelData.latestVersion || "latest"))
+                                            : ("Already installed (" + (modelData.installedVersion || modelData.installedFileName || "latest") + ")")))
                         onClicked: {
-                            blaze.installOrUpdateProject(
-                                modelData.platform,
-                                modelData.projectId,
-                                modelData.projectType,
-                                modelData.title,
-                                modelData.slug || "",
-                                modelData.installedFileName || "",
-                                modelData.iconUrl || ""
-                            )
+                            if (root.activeType === "datapack") {
+                                blaze.installDatapackToWorld(
+                                    blaze.selectedId,
+                                    root.targetWorldFolder,
+                                    modelData.platform,
+                                    modelData.projectId,
+                                    "",
+                                    modelData.title
+                                )
+                            } else {
+                                blaze.installOrUpdateProject(
+                                    modelData.platform,
+                                    modelData.projectId,
+                                    modelData.projectType,
+                                    modelData.title,
+                                    modelData.slug || "",
+                                    modelData.installedFileName || "",
+                                    modelData.iconUrl || ""
+                                )
+                            }
                         }
                     }
                 }

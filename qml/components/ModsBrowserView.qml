@@ -87,6 +87,22 @@ Rectangle {
                 { label: "Shadows",        value: "shadows" }
             ]
         }
+        if (activeType === "datapack") {
+            return [
+                { label: "Worldgen",     value: "worldgen" },
+                { label: "Adventure",    value: "adventure" },
+                { label: "Magic",        value: "magic" },
+                { label: "Utility",      value: "utility" },
+                { label: "Mobs",         value: "mobs" },
+                { label: "Storage",      value: "storage" },
+                { label: "Optimization", value: "optimization" },
+                { label: "Decoration",   value: "decoration" },
+                { label: "Equipment",    value: "equipment" },
+                { label: "Food",         value: "food" },
+                { label: "Cursed",       value: "cursed" },
+                { label: "Minigame",     value: "minigame" }
+            ]
+        }
         return [
             { label: "Optimization",   value: "optimization" },
             { label: "Technology",     value: "technology" },
@@ -314,6 +330,11 @@ Rectangle {
                 label: "Shaders"
                 activeChip: root.activeType === "shader"
                 onPicked: root.switchType("shader")
+            }
+            FilterChip {
+                label: "Data Packs"
+                activeChip: root.activeType === "datapack"
+                onPicked: root.switchType("datapack")
             }
 
             Item { Layout.fillWidth: true }

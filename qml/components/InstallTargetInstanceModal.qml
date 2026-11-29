@@ -24,6 +24,7 @@ Popup {
     property var eligibleInstances: []
 
     readonly property bool moddedOnly: targetProjectType === "mod" || targetProjectType === "shader"
+    readonly property bool isDatapack: targetProjectType === "datapack"
 
     function openForProject(platform, projectId, projectType, versionId, title, slug, iconKey, iconUrl) {
         targetPlatform = platform || "modrinth"
@@ -149,9 +150,11 @@ Popup {
                 anchors.right: parent.right
                 anchors.leftMargin: 12
                 anchors.rightMargin: 12
-                text: modal.moddedOnly
-                      ? "Showing modded instances only (Vanilla instances cannot run mods or shaders)."
-                      : "Resource packs can be installed into any modded or Vanilla instance."
+                text: modal.isDatapack
+                      ? "Data packs install per-world. Choose an instance and target world below."
+                      : (modal.moddedOnly
+                         ? "Showing modded instances only (Vanilla instances cannot run mods or shaders)."
+                         : "Resource packs can be installed into any modded or Vanilla instance.")
                 color: "#9EA6BA"
                 font.family: blaze.monoFontFamily
                 font.pixelSize: 10
@@ -185,14 +188,17 @@ Popup {
                 model: modal.eligibleInstances
 
                 delegate: Rectangle {
+                    id: instPickRow
                     width: instPickList.width
-                    height: 64
+                    height: modal.isDatapack ? 102 : 64
                     color: "#050608"
 
                     readonly property bool pinnedVer: modal.targetVersionId.length > 0
                     readonly property string st: (modelData.installState === "modpack")
                                                  ? "modpack"
                                                  : (pinnedVer ? "none" : (modelData.installState || "none"))
+                    readonly property var instWorlds: modelData.worlds || []
+                    property int selectedWorldIdx: 0
 
                     Rectangle {
                         anchors.fill: parent
@@ -209,87 +215,151 @@ Popup {
 
                     HoverHandler { id: pickRowHover }
 
-                    RowLayout {
+                    ColumnLayout {
                         anchors.fill: parent
                         anchors.leftMargin: 12
                         anchors.rightMargin: 12
-                        spacing: 12
+                        anchors.topMargin: 8
+                        anchors.bottomMargin: 8
+                        spacing: 6
 
-                        Rectangle {
-                            Layout.preferredWidth: 40
-                            Layout.preferredHeight: 40
-                            color: "#050608"
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 12
+
                             Rectangle {
-                                anchors.fill: parent
-                                anchors.margins: 2
-                                color: "#1A1F2C"
-                                border.color: "#323A50"
-                                border.width: 1
-                                clip: true
-                                Image {
-                                    anchors.centerIn: parent
-                                    width: Boolean(modelData.hasCustomIcon) ? (parent.width - 2) : 28
-                                    height: Boolean(modelData.hasCustomIcon) ? (parent.height - 2) : 28
-                                    source: modelData.iconUrl || "qrc:/qt/qml/BlazeLauncher/assets/icons/default_mc_icon.png"
-                                    fillMode: Boolean(modelData.hasCustomIcon) ? Image.PreserveAspectCrop : Image.PreserveAspectFit
-                                    smooth: true
+                                Layout.preferredWidth: 40
+                                Layout.preferredHeight: 40
+                                color: "#050608"
+                                Rectangle {
+                                    anchors.fill: parent
+                                    anchors.margins: 2
+                                    color: "#1A1F2C"
+                                    border.color: "#323A50"
+                                    border.width: 1
+                                    clip: true
+                                    Image {
+                                        anchors.centerIn: parent
+                                        width: Boolean(modelData.hasCustomIcon) ? (parent.width - 2) : 28
+                                        height: Boolean(modelData.hasCustomIcon) ? (parent.height - 2) : 28
+                                        source: modelData.iconUrl || "qrc:/qt/qml/BlazeLauncher/assets/icons/default_mc_icon.png"
+                                        fillMode: Boolean(modelData.hasCustomIcon) ? Image.PreserveAspectCrop : Image.PreserveAspectFit
+                                        smooth: true
+                                    }
+                                }
+                            }
+
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 2
+                                Text {
+                                    text: modelData.name || "Instance"
+                                    color: "#F4F5F8"
+                                    font.family: blaze.pixelFontFamily
+                                    font.pixelSize: 12
+                                    elide: Text.ElideRight
+                                    Layout.fillWidth: true
+                                }
+                                Text {
+                                    text: (modelData.loader || "Vanilla") + " " + (modelData.mcVersion || "") +
+                                          "  |  " + (modelData.group || "Ungrouped") +
+                                          (!modal.isDatapack && st === "installed" && (modelData.installedVersion || "").length > 0
+                                           ? ("  |  " + modelData.installedVersion)
+                                           : "")
+                                    color: "#8B93A8"
+                                    font.family: blaze.monoFontFamily
+                                    font.pixelSize: 10
+                                    elide: Text.ElideRight
+                                    Layout.fillWidth: true
+                                }
+                            }
+
+                            TactileButton {
+                                text: modal.isDatapack
+                                      ? (instPickRow.instWorlds.length > 0 ? "Install" : "No Worlds")
+                                      : (st === "modpack"
+                                         ? "Modpack"
+                                         : (st === "installed" ? "Installed" : (st === "update" ? "Update" : "Install")))
+                                iconKind: (!modal.isDatapack && (st === "installed" || st === "modpack")) ? "check" : ""
+                                variant: modal.isDatapack
+                                         ? (instPickRow.instWorlds.length > 0 ? "primary" : "ghost")
+                                         : ((st === "installed" || st === "modpack")
+                                            ? "installed"
+                                            : (st === "update" ? "amber" : "primary"))
+                                fontSize: 10
+                                enabledButton: !blaze.modsBusy &&
+                                               (modal.isDatapack
+                                                ? instPickRow.instWorlds.length > 0
+                                                : (st !== "installed" && st !== "modpack"))
+                                implicitWidth: 108
+                                implicitHeight: 34
+                                ToolTip.visible: isHovered && ((!modal.isDatapack && st === "modpack") || (modal.isDatapack && instPickRow.instWorlds.length === 0))
+                                ToolTip.delay: 200
+                                ToolTip.text: modal.isDatapack
+                                              ? "Launch this instance and create a singleplayer world first."
+                                              : "Included in this modpack — enable 'Edit modpack as instance' in Settings -> Installation to modify."
+                                onClicked: {
+                                    if (modal.isDatapack) {
+                                        var w = instPickRow.instWorlds[Math.min(instPickRow.selectedWorldIdx, instPickRow.instWorlds.length - 1)]
+                                        if (w && w.folderName) {
+                                            blaze.installDatapackToWorld(
+                                                modelData.id,
+                                                w.folderName,
+                                                modal.targetPlatform,
+                                                modal.targetProjectId,
+                                                modal.targetVersionId,
+                                                modal.targetTitle
+                                            )
+                                            modal.close()
+                                        }
+                                    } else {
+                                        blaze.installProjectToInstance(
+                                            modelData.id,
+                                            modal.targetPlatform,
+                                            modal.targetProjectId,
+                                            modal.targetProjectType,
+                                            modal.targetVersionId,
+                                            modal.targetTitle,
+                                            modal.targetSlug,
+                                            modelData.installedFileName || "",
+                                            modal.targetIconUrl
+                                        )
+                                        modal.close()
+                                    }
                                 }
                             }
                         }
 
-                        ColumnLayout {
+                        // World picker row inside each instance when installing a Data Pack
+                        RowLayout {
+                            visible: modal.isDatapack
                             Layout.fillWidth: true
-                            spacing: 2
+                            spacing: 8
+
                             Text {
-                                text: modelData.name || "Instance"
-                                color: "#F4F5F8"
+                                text: "WORLD:"
+                                color: "#8E96AA"
                                 font.family: blaze.pixelFontFamily
-                                font.pixelSize: 12
-                                elide: Text.ElideRight
-                                Layout.fillWidth: true
+                                font.pixelSize: 9
                             }
+
+                            OreComboBox {
+                                visible: instPickRow.instWorlds.length > 0
+                                Layout.fillWidth: true
+                                implicitHeight: 32
+                                model: instPickRow.instWorlds
+                                textRole: "displayName"
+                                currentIndex: instPickRow.selectedWorldIdx
+                                onActivated: function(idx) { instPickRow.selectedWorldIdx = idx }
+                            }
+
                             Text {
-                                text: (modelData.loader || "Vanilla") + " " + (modelData.mcVersion || "") +
-                                      "  |  " + (modelData.group || "Ungrouped") +
-                                      (st === "installed" && (modelData.installedVersion || "").length > 0
-                                       ? ("  |  " + modelData.installedVersion)
-                                       : "")
-                                color: "#8B93A8"
+                                visible: instPickRow.instWorlds.length === 0
+                                text: "No saved worlds found in this instance."
+                                color: "#7B8397"
                                 font.family: blaze.monoFontFamily
                                 font.pixelSize: 10
-                                elide: Text.ElideRight
                                 Layout.fillWidth: true
-                            }
-                        }
-
-                        TactileButton {
-                            text: st === "modpack"
-                                  ? "Modpack"
-                                  : (st === "installed" ? "Installed" : (st === "update" ? "Update" : "Install"))
-                            iconKind: (st === "installed" || st === "modpack") ? "check" : ""
-                            variant: (st === "installed" || st === "modpack")
-                                     ? "installed"
-                                     : (st === "update" ? "amber" : "primary")
-                            fontSize: 10
-                            enabledButton: !blaze.modsBusy && st !== "installed" && st !== "modpack"
-                            implicitWidth: 108
-                            implicitHeight: 34
-                            ToolTip.visible: isHovered && st === "modpack"
-                            ToolTip.delay: 200
-                            ToolTip.text: "Included in this modpack — enable 'Edit modpack as instance' in Settings -> Installation to modify."
-                            onClicked: {
-                                blaze.installProjectToInstance(
-                                    modelData.id,
-                                    modal.targetPlatform,
-                                    modal.targetProjectId,
-                                    modal.targetProjectType,
-                                    modal.targetVersionId,
-                                    modal.targetTitle,
-                                    modal.targetSlug,
-                                    modelData.installedFileName || "",
-                                    modal.targetIconUrl
-                                )
-                                modal.close()
                             }
                         }
                     }
@@ -317,7 +387,7 @@ Popup {
                     horizontalAlignment: Text.AlignHCenter
                     wrapMode: Text.WordWrap
                     text: modal.moddedOnly
-                          ? "Create a Fabric or Quilt instance first to install mods and shaders."
+                          ? "Create a Fabric, Quilt, Forge, or NeoForge instance first to install mods and shaders."
                           : "Create an instance first to install content."
                     color: "#8A92A6"
                     font.family: "Segoe UI"

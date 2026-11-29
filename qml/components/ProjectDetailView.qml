@@ -88,6 +88,7 @@ Rectangle {
         if (pt === "modpack") return "MODPACK"
         if (pt === "resourcepack") return "RESOURCE PACK"
         if (pt === "shader") return "SHADER"
+        if (pt === "datapack") return "DATA PACK"
         return "MOD"
     }
 
@@ -579,7 +580,7 @@ Rectangle {
                                 onClicked: {
                                     if (root.isModpack) {
                                         blaze.installModpackFromHub(root.d.platform || "modrinth", root.d.projectId || "", "", root.d.iconUrl || "", root.d.title || "")
-                                    } else if (!root.scopedToInstance) {
+                                    } else if (!root.scopedToInstance || (root.d.projectType || "") === "datapack") {
                                         root.requestPickInstanceInstall(
                                             root.d.platform || "modrinth",
                                             root.d.projectId || "",

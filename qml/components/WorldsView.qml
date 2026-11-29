@@ -1,13 +1,46 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtQuick.Dialogs
 
 Rectangle {
     id: rootWrap
     color: "#111318"
 
+    signal requestBrowseDatapacks(string instanceId, string worldFolder)
+
     property string searchQuery: ""
     property string pendingDeleteKey: ""
+    property string dpInstanceId: ""
+    property string dpInstanceName: ""
+    property string dpWorldFolder: ""
+    property string dpWorldDisplayName: ""
+    property var dpItems: []
+
+    function openWorldDatapacks(instId, instName, worldFolder, worldDisplay) {
+        dpInstanceId = instId
+        dpInstanceName = instName
+        dpWorldFolder = worldFolder
+        dpWorldDisplayName = worldDisplay || worldFolder
+        dpItems = blaze.listWorldDatapacks(instId, worldFolder)
+        worldDatapacksModal.open()
+    }
+
+    Connections {
+        target: blaze
+        function onDatapacksChanged() {
+            if (worldDatapacksModal.opened && rootWrap.dpInstanceId.length > 0 && rootWrap.dpWorldFolder.length > 0) {
+                rootWrap.dpItems = blaze.listWorldDatapacks(rootWrap.dpInstanceId, rootWrap.dpWorldFolder)
+            }
+        }
+    }
+
+    FileDialog {
+        id: worldDpImportDlg
+        title: "Add Data Pack (.zip)"
+        nameFilters: ["Data Packs (*.zip)", "All files (*)"]
+        onAccepted: blaze.importWorldDatapack(rootWrap.dpInstanceId, rootWrap.dpWorldFolder, selectedFile.toString())
+    }
 
     function modeColor(mode) {
         if (mode === "Creative") return "#52AEFF"
@@ -304,6 +337,14 @@ Rectangle {
                                         }
 
                                         TactileButton {
+                                            text: "Data Packs"
+                                            variant: "ghost"
+                                            fontSize: 11
+                                            implicitHeight: 36
+                                            onClicked: rootWrap.openWorldDatapacks(w.instanceId, grp.instanceName || "Instance", w.folderName, w.displayName || w.folderName)
+                                        }
+
+                                        TactileButton {
                                             text: "Folder"
                                             variant: "ghost"
                                             fontSize: 11
@@ -340,6 +381,217 @@ Rectangle {
             }
 
             Item { implicitHeight: 20 }
+        }
+    }
+
+    // Per-World Data Packs Manager Popup
+    Popup {
+        id: worldDatapacksModal
+        anchors.centerIn: Overlay.overlay
+        width: 620
+        height: 500
+        padding: 20
+        modal: true
+        focus: true
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+
+        Overlay.modal: Rectangle { color: "#C8050608" }
+        background: Rectangle {
+            color: "#050608"
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: 2
+                color: "#161922"
+                border.color: "#343B50"
+                border.width: 1
+            }
+        }
+
+        contentItem: ColumnLayout {
+            spacing: 12
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 10
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 2
+                    Text {
+                        text: "Data Packs — " + rootWrap.dpWorldDisplayName
+                        color: "#F4F5F8"
+                        font.family: blaze.pixelFontFamily
+                        font.pixelSize: 14
+                        elide: Text.ElideRight
+                        Layout.fillWidth: true
+                    }
+                    Text {
+                        text: rootWrap.dpInstanceName + "  |  " + rootWrap.dpItems.length +
+                              (rootWrap.dpItems.length === 1 ? " data pack" : " data packs")
+                        color: "#8E96AA"
+                        font.family: blaze.monoFontFamily
+                        font.pixelSize: 11
+                    }
+                }
+                TactileButton {
+                    text: ""
+                    iconKind: "close"
+                    variant: "ghost"
+                    implicitWidth: 32
+                    implicitHeight: 32
+                    onClicked: worldDatapacksModal.close()
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                TactileButton {
+                    text: "Browse Data Packs"
+                    iconKind: "plus"
+                    variant: "primary"
+                    fontSize: 10
+                    implicitHeight: 36
+                    onClicked: {
+                        worldDatapacksModal.close()
+                        rootWrap.requestBrowseDatapacks(rootWrap.dpInstanceId, rootWrap.dpWorldFolder)
+                    }
+                }
+                TactileButton {
+                    text: "Add .zip..."
+                    variant: "ghost"
+                    fontSize: 10
+                    implicitHeight: 36
+                    onClicked: worldDpImportDlg.open()
+                }
+                TactileButton {
+                    text: "Open Folder"
+                    variant: "ghost"
+                    fontSize: 10
+                    implicitHeight: 36
+                    onClicked: blaze.openWorldDatapacksFolder(rootWrap.dpInstanceId, rootWrap.dpWorldFolder)
+                }
+                Item { Layout.fillWidth: true }
+            }
+
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                color: "#050608"
+                Rectangle {
+                    anchors.fill: parent
+                    anchors.margins: 2
+                    color: "#0E1016"
+                    border.color: "#262C3C"
+                    border.width: 1
+                }
+
+                ListView {
+                    id: worldDpList
+                    visible: rootWrap.dpItems.length > 0
+                    anchors.fill: parent
+                    anchors.margins: 10
+                    spacing: 6
+                    clip: true
+                    model: rootWrap.dpItems
+
+                    delegate: Rectangle {
+                        width: worldDpList.width
+                        height: 52
+                        color: "#050608"
+                        Rectangle {
+                            anchors.fill: parent
+                            anchors.margins: 2
+                            color: "#181C27"
+                            border.color: modelData.enabled ? "#2E3548" : "#222634"
+                            border.width: 1
+                        }
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 12
+                            anchors.rightMargin: 12
+                            spacing: 10
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 2
+                                opacity: modelData.enabled ? 1.0 : 0.55
+                                Text {
+                                    text: modelData.displayName || modelData.fileName
+                                    color: "#F4F5F8"
+                                    font.family: blaze.monoFontFamily
+                                    font.pixelSize: 12
+                                    font.weight: Font.Medium
+                                    elide: Text.ElideRight
+                                    Layout.fillWidth: true
+                                }
+                                Text {
+                                    text: (modelData.sizeLabel || "") + (modelData.enabled ? "" : "  |  DISABLED")
+                                    color: "#8A92A6"
+                                    font.family: blaze.monoFontFamily
+                                    font.pixelSize: 10
+                                }
+                            }
+
+                            // OreUI Toggle Switch
+                            Rectangle {
+                                Layout.preferredWidth: 44
+                                Layout.preferredHeight: 24
+                                color: "#050608"
+                                Rectangle {
+                                    anchors.fill: parent
+                                    anchors.margins: 2
+                                    color: modelData.enabled ? "#1FA347" : "#232836"
+                                    border.color: modelData.enabled ? "#5CE083" : "#3A4259"
+                                    border.width: 1
+                                }
+                                Rectangle {
+                                    y: 4
+                                    width: 16
+                                    height: 16
+                                    x: modelData.enabled ? (parent.width - width - 4) : 4
+                                    color: "#FFFFFF"
+                                    border.color: "#050608"
+                                    border.width: 1
+                                    Behavior on x { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: blaze.toggleWorldDatapack(rootWrap.dpInstanceId, rootWrap.dpWorldFolder, modelData.fileName)
+                                }
+                            }
+
+                            TactileButton {
+                                text: "Remove"
+                                variant: "danger"
+                                fontSize: 10
+                                implicitHeight: 30
+                                onClicked: blaze.deleteWorldDatapack(rootWrap.dpInstanceId, rootWrap.dpWorldFolder, modelData.fileName)
+                            }
+                        }
+                    }
+                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                }
+
+                ColumnLayout {
+                    visible: rootWrap.dpItems.length === 0
+                    anchors.centerIn: parent
+                    spacing: 6
+                    Text {
+                        Layout.alignment: Qt.AlignHCenter
+                        text: "No data packs installed in this world yet."
+                        color: "#D0D6E4"
+                        font.family: blaze.pixelFontFamily
+                        font.pixelSize: 11
+                    }
+                    Text {
+                        Layout.alignment: Qt.AlignHCenter
+                        text: "Browse Modrinth & CurseForge or add a local .zip data pack."
+                        color: "#7E869A"
+                        font.family: "Segoe UI"
+                        font.pixelSize: 12
+                    }
+                }
+            }
         }
     }
 }

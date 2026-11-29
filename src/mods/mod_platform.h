@@ -58,6 +58,7 @@ struct InstalledContentMeta {
     std::string file_name;       // Base filename without ".disabled"
     std::string sha1;            // Lowercase hex SHA-1 digest of installed file
     std::string installed_loader;
+    bool pinned = false;         // When true, skipped by Update All & Bulk Update
     bool has_update = false;
     std::string latest_version_id;
     std::string latest_version_number;
@@ -210,6 +211,21 @@ public:
                                     ProjectVersionInfo& out_version,
                                     bool& out_is_html,
                                     std::string& out_error);
+
+    static bool FetchProjectVersions(const std::string& platform,
+                                     const std::string& project_id,
+                                     const std::string& cf_api_key,
+                                     std::vector<ProjectVersionInfo>& out_versions,
+                                     std::string& out_error);
+
+    static bool InstallDatapackToWorld(const std::string& platform,
+                                       const std::string& project_id,
+                                       const std::filesystem::path& world_datapacks_dir,
+                                       const std::string& mc_version,
+                                       const std::string& cf_api_key,
+                                       std::string& out_installed_filename,
+                                       std::string& out_error,
+                                       const std::string& specific_version_id = "");
 
     static std::string FetchProjectIconUrl(const std::string& platform,
                                            const std::string& project_id,

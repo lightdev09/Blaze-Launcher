@@ -925,12 +925,12 @@ ApplicationWindow {
                                 win.activeTab = tabId
                                 if (tabId === "worlds") blaze.refreshWorlds()
                             }
-                            onRequestBrowseHub: function(projectType) {
+                            onRequestBrowseHub: function(projectType, worldFolder) {
                                 win.projectNavStack = []
                                 win.activeTab = "home"
                                 win.viewingInstancePage = true
                                 win.browsingInstanceContent = true
-                                instanceContentBrowser.openForSelected(projectType)
+                                instanceContentBrowser.openForSelected(projectType, worldFolder || "")
                             }
                             onRequestInstanceSettings: function(sec) {
                                 instanceDetailModal.openSection(sec)
@@ -993,6 +993,14 @@ ApplicationWindow {
                         WorldsView {
                             anchors.fill: parent
                             visible: !win.viewingProjectDetail && win.activeTab === "worlds"
+                            onRequestBrowseDatapacks: function(instanceId, worldFolder) {
+                                blaze.selectInstance(instanceId)
+                                win.projectNavStack = []
+                                win.activeTab = "home"
+                                win.viewingInstancePage = true
+                                win.browsingInstanceContent = true
+                                instanceContentBrowser.openForSelected("datapack", worldFolder || "")
+                            }
                         }
 
                         ServersView {

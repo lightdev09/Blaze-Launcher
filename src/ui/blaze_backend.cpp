@@ -12,6 +12,7 @@
 #include <QFile>
 #include <QGuiApplication>
 #include <QImage>
+#include <QImageReader>
 #include <QMetaObject>
 #include <QRegularExpression>
 #include <QUrl>
@@ -61,6 +62,7 @@ BlazeBackend::~BlazeBackend() {
     if (loader_versions_thread_.joinable()) loader_versions_thread_.join();
     if (details_thread_.joinable()) details_thread_.join();
     if (version_changelog_thread_.joinable()) version_changelog_thread_.join();
+    if (item_versions_thread_.joinable()) item_versions_thread_.join();
     if (content_sync_thread_.joinable()) content_sync_thread_.join();
     if (icon_backfill_thread_.joinable()) icon_backfill_thread_.join();
     if (skins_thread_.joinable()) skins_thread_.join();
@@ -81,6 +83,7 @@ void BlazeBackend::Initialize() {
     LoadTrackedContentFast();
     refreshInstanceFiles();
     refreshInstanceLogs();
+    refreshInstanceScreenshots();
     emit stateChanged();
     emit contentChanged();
     emit skinsChanged();
@@ -505,10 +508,12 @@ QVariantList BuildContentVariantList(const std::filesystem::path& game_dir,
         m["sizeLabel"] = sz;
 
         bool has_upd = false;
+        bool is_pinned = false;
         QString plat_q, pid_q, slug_q, title_q, author_q, icon_url_q, icon_key_q, vid_q, cur_ver_q, lat_ver_q;
         if (auto found = by_file.find(ToLowerAscii(it.display_name)); found != by_file.end()) {
             const auto& tm = *found->second;
             has_upd = tm.has_update;
+            is_pinned = tm.pinned;
             plat_q = QString::fromStdString(tm.platform);
             pid_q = QString::fromStdString(tm.project_id);
             slug_q = QString::fromStdString(tm.slug);
@@ -525,6 +530,7 @@ QVariantList BuildContentVariantList(const std::filesystem::path& game_dir,
             lat_ver_q = QString::fromStdString(tm.latest_version_number);
         }
         m["hasUpdate"] = has_upd;
+        m["pinned"] = is_pinned;
         m["platform"] = plat_q;
         m["projectId"] = pid_q;
         m["slug"] = slug_q;
@@ -1540,6 +1546,7 @@ void BlazeBackend::selectInstance(const QString& id) {
     modpack_versions_.clear();
     emit modpackVersionsChanged();
     LoadTrackedContentFast();
+    refreshInstanceScreenshots();
     emit stateChanged();
     emit contentChanged();
     emit modsChanged();
@@ -2082,6 +2089,7 @@ void BlazeBackend::StartBatchContentUpdate(const std::string& category_filter,
     std::vector<mods::InstalledContentMeta> queue;
     for (const auto& tm : tracked_content_) {
         if (!category_filter.empty() && ToLowerAscii(tm.category) != category_filter) continue;
+        if (tm.pinned) continue;
         if (!tm.has_update || tm.project_id.empty()) continue;
         if (mp_locked && mods::ModPlatform::IsModpackManagedFile(modpack_managed_files_, tm.category, tm.file_name)) {
             continue;
@@ -2883,6 +2891,7 @@ void BlazeBackend::StartLaunchWorkflow(const std::string& instance_id,
                     refreshWorlds();
                     refreshInstanceFiles();
                     refreshInstanceLogs();
+                    refreshInstanceScreenshots();
                     emit stateChanged();
                 }, Qt::QueuedConnection);
             },
@@ -3464,6 +3473,9 @@ QVariantList BlazeBackend::getInstancesForInstall(const QString& platform,
         m["installState"] = state;
         m["installedVersion"] = inst_ver;
         m["installedFileName"] = inst_file;
+        if (pt == "datapack") {
+            m["worlds"] = getWorldsForInstance(QString::fromStdString(inst.id));
+        }
         out.append(m);
     }
     return out;
@@ -3677,18 +3689,27 @@ void BlazeBackend::ExecuteInstallJob(const PendingInstallJob& job, bool include_
                 auto entries = (tracked_content_instance_id_ == job.instance_id)
                                    ? tracked_content_
                                    : mods::ModPlatform::LoadContentManifest(job.game_dir);
-                for (const auto& nm : newly_installed) {
+                for (const auto& nm_in : newly_installed) {
+                    mods::InstalledContentMeta nm = nm_in;
                     const bool is_main = (nm.project_id == job.project_id && nm.category == mods::ModPlatform::CategoryForProjectType(job.project_type));
+                    bool prev_pinned = false;
                     entries.erase(
                         std::remove_if(entries.begin(), entries.end(), [&](const mods::InstalledContentMeta& e) {
                             if (e.category != nm.category) return false;
-                            if (!e.project_id.empty() && e.platform == nm.platform && e.project_id == nm.project_id) return true;
-                            if (is_main && !job.old_file_name.empty() && ToLowerAscii(e.file_name) == ToLowerAscii(job.old_file_name)) return true;
-                            if (ToLowerAscii(e.file_name) == ToLowerAscii(nm.file_name)) return true;
-                            return false;
+                            bool match = false;
+                            if (!e.project_id.empty() && e.platform == nm.platform && e.project_id == nm.project_id) match = true;
+                            else if (is_main && !job.old_file_name.empty() && ToLowerAscii(e.file_name) == ToLowerAscii(job.old_file_name)) match = true;
+                            else if (ToLowerAscii(e.file_name) == ToLowerAscii(nm.file_name)) match = true;
+                            if (match && e.pinned) prev_pinned = true;
+                            return match;
                         }),
                         entries.end());
-                    entries.push_back(nm);
+                    if (is_main && job.override_pin) {
+                        nm.pinned = job.pin_after_install;
+                    } else {
+                        nm.pinned = prev_pinned;
+                    }
+                    entries.push_back(std::move(nm));
                 }
                 mods::ModPlatform::SaveContentManifest(job.game_dir, entries);
                 if (const auto* cur = instances_.SelectedInstance(); cur && cur->id == job.instance_id) {
@@ -4158,11 +4179,14 @@ void BlazeBackend::fetchProjectDetails(const QString& platform,
     const std::string pid = projectId.trimmed().toStdString();
     const std::string cf_key = instances_.Config().EffectiveCfApiKey();
 
-    details_thread_ = std::thread([this, gen, plat, pid, cf_key]() {
+    details_thread_ = std::thread([this, gen, plat, pid, cf_key, fallback_type = fallbackType.trimmed().toLower()]() {
         mods::ProjectFullDetails details;
         std::string err;
         bool ok = mods::ModPlatform::FetchProjectDetails(plat, pid, cf_key, details, err);
         QVariantMap parsed = ok ? ConvertProjectDetailsToVariant(details) : QVariantMap();
+        if (ok && fallback_type == QStringLiteral("datapack")) {
+            parsed["projectType"] = QStringLiteral("datapack");
+        }
 
         QMetaObject::invokeMethod(this, [this, gen, ok, parsed = std::move(parsed), err]() mutable {
             details_in_flight_ = false;
@@ -5460,6 +5484,632 @@ bool BlazeBackend::saveInstanceTextFile(const QString& relativePath, const QStri
     emit stateChanged();
     emit filesChanged();
     return ofs.good();
+}
+
+// =============================================================================
+// Version Pinning & Inline Mod Rollback / Version Switcher
+// =============================================================================
+void BlazeBackend::togglePinContentItem(const QString& category, const QString& fileName) {
+    const auto* inst = instances_.SelectedInstance();
+    if (!inst || fileName.trimmed().isEmpty()) return;
+
+    const std::string cat_s = ToLowerAscii(category.trimmed().toStdString());
+    std::string base_name = fileName.trimmed().toStdString();
+    if (base_name.size() > 9 && ToLowerAscii(base_name.substr(base_name.size() - 9)) == ".disabled") {
+        base_name.resize(base_name.size() - 9);
+    }
+    const std::string base_low = ToLowerAscii(base_name);
+
+    bool found = false;
+    bool now_pinned = false;
+    std::string label = base_name;
+    for (auto& tm : tracked_content_) {
+        if (ToLowerAscii(tm.category) == cat_s && ToLowerAscii(tm.file_name) == base_low) {
+            tm.pinned = !tm.pinned;
+            now_pinned = tm.pinned;
+            if (!tm.title.empty()) label = tm.title;
+            found = true;
+            break;
+        }
+    }
+    if (!found) {
+        mods::InstalledContentMeta m;
+        m.category = cat_s;
+        m.file_name = base_name;
+        m.pinned = true;
+        now_pinned = true;
+        tracked_content_.push_back(std::move(m));
+    }
+
+    mods::ModPlatform::SaveContentManifest(instances_.InstanceGameDir(*inst), tracked_content_);
+    RebuildContentCache();
+    notice_banner_ = now_pinned
+                         ? QString("Pinned '%1' (skipped by Update All).").arg(QString::fromStdString(label))
+                         : QString("Unpinned '%1'.").arg(QString::fromStdString(label));
+    error_banner_.clear();
+    emit contentChanged();
+    emit modsChanged();
+    emit stateChanged();
+}
+
+void BlazeBackend::fetchItemVersions(const QString& platform,
+                                     const QString& projectId,
+                                     const QString& projectType,
+                                     const QString& currentVersionId) {
+    if (projectId.trimmed().isEmpty()) return;
+    ++item_versions_gen_;
+
+    PendingItemVersionsReq req{
+        platform.trimmed().isEmpty() ? QStringLiteral("modrinth") : platform.trimmed().toLower(),
+        projectId.trimmed(),
+        projectType.trimmed().isEmpty() ? QStringLiteral("mod") : projectType.trimmed().toLower(),
+        currentVersionId.trimmed()
+    };
+
+    item_versions_.clear();
+    item_versions_error_.clear();
+    item_versions_busy_ = true;
+    emit itemVersionsChanged();
+
+    if (item_versions_in_flight_) {
+        has_pending_item_versions_ = true;
+        pending_item_versions_ = std::move(req);
+        return;
+    }
+
+    StartFetchItemVersions(req);
+}
+
+void BlazeBackend::StartFetchItemVersions(const PendingItemVersionsReq& req) {
+    if (item_versions_thread_.joinable()) item_versions_thread_.join();
+    item_versions_in_flight_ = true;
+    item_versions_busy_ = true;
+    emit itemVersionsChanged();
+
+    const uint64_t gen = item_versions_gen_;
+    const std::string plat = req.platform.toStdString();
+    const std::string pid = req.project_id.toStdString();
+    const std::string pt = req.project_type.toStdString();
+    const QString cur_vid = req.current_version_id;
+    const std::string cf_key = instances_.Config().EffectiveCfApiKey();
+    const auto* sel = instances_.SelectedInstance();
+    const QString sel_mc = sel ? QString::fromStdString(sel->mc_version) : QString();
+    const QString sel_ldr = sel ? QString::fromStdString(ToLowerAscii(sel->loader)) : QStringLiteral("vanilla");
+
+    item_versions_thread_ = std::thread([this, gen, plat, pid, pt, cur_vid, cf_key, sel_mc, sel_ldr]() {
+        std::vector<mods::ProjectVersionInfo> vers;
+        std::string err;
+        bool ok = mods::ModPlatform::FetchProjectVersions(plat, pid, cf_key, vers, err);
+
+        QVariantList out;
+        if (ok) {
+            out.reserve(static_cast<qsizetype>(vers.size()));
+            for (const auto& vi : vers) {
+                QVariantMap vm;
+                const QString vid = QString::fromStdString(vi.version_id);
+                vm["versionId"] = vid;
+                vm["name"] = QString::fromStdString(vi.name.empty() ? vi.version_number : vi.name);
+                vm["versionNumber"] = QString::fromStdString(vi.version_number.empty() ? vi.name : vi.version_number);
+                vm["versionType"] = QString::fromStdString(ToLowerAscii(vi.version_type));
+                vm["datePublished"] = QString::fromStdString(vi.date_published);
+                vm["fileName"] = QString::fromStdString(vi.file_name);
+                vm["fileSizeLabel"] = FormatBytesCompact(vi.file_size);
+
+                QStringList vgvs;
+                for (const auto& g : vi.game_versions) vgvs.append(QString::fromStdString(g));
+                vm["gameVersionsLabel"] = (vgvs.size() <= 3)
+                                              ? vgvs.join(QStringLiteral(", "))
+                                              : (vgvs.first() + QStringLiteral(" .. ") + vgvs.last() + QString(" (+%1)").arg(vgvs.size() - 2));
+
+                QStringList vldrs;
+                QStringList vldrs_raw;
+                for (const auto& l : vi.loaders) {
+                    vldrs.append(PrettyLoaderLabel(l));
+                    vldrs_raw.append(QString::fromStdString(ToLowerAscii(l)));
+                }
+                vm["loadersLabel"] = vldrs.join(QStringLiteral(", "));
+
+                const bool ver_match = sel_mc.isEmpty() || vgvs.isEmpty() || vgvs.contains(sel_mc);
+                bool ldr_match = true;
+                if (pt == "mod" && sel_ldr != QStringLiteral("vanilla") && !vldrs_raw.isEmpty()) {
+                    ldr_match = vldrs_raw.contains(sel_ldr);
+                }
+                vm["isCurrent"] = (!cur_vid.isEmpty() && vid == cur_vid);
+                vm["matchesInstance"] = (ver_match && ldr_match);
+                out.append(std::move(vm));
+            }
+        }
+
+        QMetaObject::invokeMethod(this, [this, gen, ok, out = std::move(out), err]() mutable {
+            item_versions_in_flight_ = false;
+            if (has_pending_item_versions_) {
+                auto next = std::move(pending_item_versions_);
+                has_pending_item_versions_ = false;
+                StartFetchItemVersions(next);
+                return;
+            }
+            if (gen != item_versions_gen_) return;
+
+            item_versions_busy_ = false;
+            if (ok) {
+                item_versions_ = std::move(out);
+                item_versions_error_.clear();
+            } else {
+                item_versions_.clear();
+                item_versions_error_ = QString::fromStdString(err);
+            }
+            emit itemVersionsChanged();
+        }, Qt::QueuedConnection);
+    });
+}
+
+void BlazeBackend::switchContentItemVersion(const QString& category,
+                                            const QString& platform,
+                                            const QString& projectId,
+                                            const QString& versionId,
+                                            const QString& title,
+                                            const QString& slug,
+                                            const QString& oldFileName,
+                                            const QString& iconUrl,
+                                            bool pinAfterSwitch) {
+    if (mods_busy_ || projectId.trimmed().isEmpty() || versionId.trimmed().isEmpty()) return;
+    const auto* inst = instances_.SelectedInstance();
+    if (!inst) return;
+
+    const std::string cat_s = ToLowerAscii(category.trimmed().toStdString());
+    const std::string old_fn = oldFileName.trimmed().toStdString();
+    if (!inst->modpack_project_id.empty() && !inst->modpack_unlocked &&
+        mods::ModPlatform::IsModpackManagedFile(modpack_managed_files_, cat_s, old_fn)) {
+        error_banner_ = QStringLiteral("This item is managed by the modpack. Enable 'Edit modpack as instance' in Settings -> Installation to switch its version.");
+        emit stateChanged();
+        return;
+    }
+
+    PendingInstallJob job;
+    job.valid = true;
+    job.instance_id = inst->id;
+    job.instance_name = inst->name;
+    job.mc_version = inst->mc_version;
+    job.loader = inst->loader;
+    job.game_dir = instances_.InstanceGameDir(*inst);
+    job.platform = ToLowerAscii(platform.trimmed().isEmpty() ? "modrinth" : platform.trimmed().toStdString());
+    job.project_id = projectId.trimmed().toStdString();
+    job.project_type = mods::ModPlatform::ProjectTypeForCategory(cat_s);
+    job.version_id = versionId.trimmed().toStdString();
+    job.title = title.trimmed().isEmpty() ? job.project_id : title.trimmed().toStdString();
+    job.slug = slug.trimmed().toStdString();
+    job.old_file_name = old_fn;
+    job.icon_url = iconUrl.trimmed().toStdString();
+    job.override_pin = true;
+    job.pin_after_install = pinAfterSwitch;
+
+    ExecuteInstallJob(job, false);
+}
+
+// =============================================================================
+// Per-World Data Packs Management
+// =============================================================================
+QVariantList BlazeBackend::getWorldsForInstance(const QString& instanceId) const {
+    QVariantList out;
+    const std::string target_id = instanceId.trimmed().isEmpty()
+                                      ? instances_.SelectedInstanceId()
+                                      : instanceId.trimmed().toStdString();
+    const auto* inst = instances_.FindById(target_id);
+    if (!inst) return out;
+
+    auto worlds = mojang::WorldScanner::ScanInstanceWorlds(*inst, instances_.InstanceGameDir(*inst));
+    out.reserve(static_cast<qsizetype>(worlds.size()));
+    for (const auto& w : worlds) {
+        QVariantMap wm;
+        wm["instanceId"] = QString::fromStdString(w.instance_id);
+        wm["folderName"] = QString::fromStdString(w.folder_name);
+        wm["displayName"] = QString::fromStdString(w.display_name);
+        wm["gameMode"] = QString::fromStdString(w.game_mode);
+        wm["mcVersion"] = QString::fromStdString(w.mc_version);
+        wm["lastPlayed"] = QString::fromStdString(w.last_played_label);
+        wm["hasIcon"] = w.has_icon;
+        wm["iconUrl"] = QString::fromStdString(w.icon_file_url);
+        out.append(std::move(wm));
+    }
+    return out;
+}
+
+QVariantList BlazeBackend::listWorldDatapacks(const QString& instanceId, const QString& worldFolder) const {
+    QVariantList out;
+    const std::string target_id = instanceId.trimmed().isEmpty()
+                                      ? instances_.SelectedInstanceId()
+                                      : instanceId.trimmed().toStdString();
+    const auto* inst = instances_.FindById(target_id);
+    if (!inst || worldFolder.trimmed().isEmpty()) return out;
+
+    const std::string wf = worldFolder.trimmed().toStdString();
+    if (wf.find("..") != std::string::npos || wf.find('/') != std::string::npos || wf.find('\\') != std::string::npos) {
+        return out;
+    }
+
+    auto dp_dir = instances_.InstanceGameDir(*inst) / "saves" / wf / "datapacks";
+    std::error_code ec;
+    if (!std::filesystem::exists(dp_dir, ec) || !std::filesystem::is_directory(dp_dir, ec)) {
+        return out;
+    }
+
+    struct DpRow {
+        std::string file_name;
+        std::string display_name;
+        bool enabled = true;
+        bool is_dir = false;
+        uint64_t bytes = 0;
+    };
+    std::vector<DpRow> rows;
+
+    for (const auto& entry : std::filesystem::directory_iterator(dp_dir, ec)) {
+        std::string fn = entry.path().filename().string();
+        if (fn.empty() || fn.front() == '.') continue;
+        const bool is_dir = entry.is_directory(ec);
+        const std::string low = ToLowerAscii(fn);
+        const bool is_disabled = (low.size() > 9 && low.compare(low.size() - 9, 9, ".disabled") == 0);
+        const std::string base = is_disabled ? fn.substr(0, fn.size() - 9) : fn;
+        const std::string base_low = ToLowerAscii(base);
+
+        if (!is_dir) {
+            if (base_low.size() < 4 || base_low.compare(base_low.size() - 4, 4, ".zip") != 0) {
+                continue;
+            }
+        }
+        DpRow r;
+        r.file_name = fn;
+        r.display_name = base;
+        r.enabled = !is_disabled;
+        r.is_dir = is_dir;
+        if (!is_dir && entry.is_regular_file(ec)) {
+            r.bytes = entry.file_size(ec);
+        }
+        rows.push_back(std::move(r));
+    }
+
+    std::sort(rows.begin(), rows.end(), [](const DpRow& a, const DpRow& b) {
+        return ToLowerAscii(a.display_name) < ToLowerAscii(b.display_name);
+    });
+
+    for (const auto& r : rows) {
+        QVariantMap m;
+        m["fileName"] = QString::fromStdString(r.file_name);
+        m["displayName"] = QString::fromStdString(r.display_name);
+        m["enabled"] = r.enabled;
+        m["isDir"] = r.is_dir;
+        m["sizeLabel"] = r.is_dir ? QStringLiteral("FOLDER") : FormatBytesCompact(r.bytes);
+        out.append(std::move(m));
+    }
+    return out;
+}
+
+void BlazeBackend::toggleWorldDatapack(const QString& instanceId, const QString& worldFolder, const QString& fileName) {
+    const std::string target_id = instanceId.trimmed().isEmpty()
+                                      ? instances_.SelectedInstanceId()
+                                      : instanceId.trimmed().toStdString();
+    const auto* inst = instances_.FindById(target_id);
+    if (!inst || worldFolder.trimmed().isEmpty() || fileName.trimmed().isEmpty()) return;
+
+    const std::string wf = worldFolder.trimmed().toStdString();
+    const std::string fn = fileName.trimmed().toStdString();
+    if (wf.find("..") != std::string::npos || fn.find("..") != std::string::npos ||
+        fn.find('/') != std::string::npos || fn.find('\\') != std::string::npos) {
+        return;
+    }
+
+    auto dp_dir = instances_.InstanceGameDir(*inst) / "saves" / wf / "datapacks";
+    auto src = dp_dir / fn;
+    std::error_code ec;
+    if (!std::filesystem::exists(src, ec)) return;
+
+    const std::string low = ToLowerAscii(fn);
+    const bool is_disabled = (low.size() > 9 && low.compare(low.size() - 9, 9, ".disabled") == 0);
+    std::string new_name = is_disabled ? fn.substr(0, fn.size() - 9) : (fn + ".disabled");
+    std::filesystem::rename(src, dp_dir / new_name, ec);
+    if (ec) {
+        error_banner_ = QString::fromStdString("Could not toggle datapack: " + ec.message());
+        emit stateChanged();
+    } else {
+        emit datapacksChanged();
+    }
+}
+
+void BlazeBackend::deleteWorldDatapack(const QString& instanceId, const QString& worldFolder, const QString& fileName) {
+    const std::string target_id = instanceId.trimmed().isEmpty()
+                                      ? instances_.SelectedInstanceId()
+                                      : instanceId.trimmed().toStdString();
+    const auto* inst = instances_.FindById(target_id);
+    if (!inst || worldFolder.trimmed().isEmpty() || fileName.trimmed().isEmpty()) return;
+
+    const std::string wf = worldFolder.trimmed().toStdString();
+    const std::string fn = fileName.trimmed().toStdString();
+    if (wf.find("..") != std::string::npos || fn.find("..") != std::string::npos ||
+        fn.find('/') != std::string::npos || fn.find('\\') != std::string::npos) {
+        return;
+    }
+
+    auto target = instances_.InstanceGameDir(*inst) / "saves" / wf / "datapacks" / fn;
+    std::error_code ec;
+    std::filesystem::remove_all(target, ec);
+    if (ec) {
+        error_banner_ = QString::fromStdString("Failed to remove datapack: " + ec.message());
+        emit stateChanged();
+    } else {
+        AppendLog("[DATAPACKS] Removed '" + fn + "' from world '" + wf + "'.");
+        emit datapacksChanged();
+    }
+}
+
+void BlazeBackend::importWorldDatapack(const QString& instanceId, const QString& worldFolder, const QString& fileUrlOrPath) {
+    const std::string target_id = instanceId.trimmed().isEmpty()
+                                      ? instances_.SelectedInstanceId()
+                                      : instanceId.trimmed().toStdString();
+    const auto* inst = instances_.FindById(target_id);
+    if (!inst || worldFolder.trimmed().isEmpty() || fileUrlOrPath.trimmed().isEmpty()) return;
+
+    const std::string wf = worldFolder.trimmed().toStdString();
+    if (wf.find("..") != std::string::npos || wf.find('/') != std::string::npos || wf.find('\\') != std::string::npos) {
+        return;
+    }
+
+    QUrl qurl(fileUrlOrPath);
+    QString local_str = qurl.isLocalFile() ? qurl.toLocalFile() : fileUrlOrPath;
+    std::filesystem::path src(paths::Utf8ToWide(local_str.toStdString()));
+    std::error_code ec;
+    if (!std::filesystem::exists(src, ec)) return;
+
+    auto dp_dir = instances_.InstanceGameDir(*inst) / "saves" / wf / "datapacks";
+    std::filesystem::create_directories(dp_dir, ec);
+    auto dst = dp_dir / src.filename();
+    if (std::filesystem::is_directory(src, ec)) {
+        std::filesystem::copy(src, dst, std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing, ec);
+    } else {
+        std::filesystem::copy_file(src, dst, std::filesystem::copy_options::overwrite_existing, ec);
+    }
+    if (ec) {
+        error_banner_ = QString::fromStdString("Failed to add datapack: " + ec.message());
+    } else {
+        notice_banner_ = QString::fromStdString("Added datapack '" + src.filename().string() + "' to world '" + wf + "'.");
+        AppendLog("[DATAPACKS] Imported '" + src.filename().string() + "' into " + wf);
+        emit datapacksChanged();
+    }
+    emit stateChanged();
+}
+
+void BlazeBackend::openWorldDatapacksFolder(const QString& instanceId, const QString& worldFolder) {
+    const std::string target_id = instanceId.trimmed().isEmpty()
+                                      ? instances_.SelectedInstanceId()
+                                      : instanceId.trimmed().toStdString();
+    const auto* inst = instances_.FindById(target_id);
+    if (!inst || worldFolder.trimmed().isEmpty()) return;
+    auto dp_dir = instances_.InstanceGameDir(*inst) / "saves" / worldFolder.trimmed().toStdString() / "datapacks";
+    proc::OpenFolderInExplorer(dp_dir);
+}
+
+void BlazeBackend::installDatapackToWorld(const QString& instanceId,
+                                          const QString& worldFolder,
+                                          const QString& platform,
+                                          const QString& projectId,
+                                          const QString& versionId,
+                                          const QString& title) {
+    if (mods_busy_ || projectId.trimmed().isEmpty()) return;
+    const std::string target_id = instanceId.trimmed().isEmpty()
+                                      ? instances_.SelectedInstanceId()
+                                      : instanceId.trimmed().toStdString();
+    const auto* inst = instances_.FindById(target_id);
+    if (!inst) {
+        error_banner_ = QStringLiteral("Select an instance first.");
+        emit stateChanged();
+        return;
+    }
+    const std::string wf = worldFolder.trimmed().toStdString();
+    if (wf.empty() || wf.find("..") != std::string::npos || wf.find('/') != std::string::npos || wf.find('\\') != std::string::npos) {
+        error_banner_ = QStringLiteral("Select a singleplayer world first to install this data pack.");
+        emit stateChanged();
+        return;
+    }
+
+    if (mods_thread_.joinable()) mods_thread_.join();
+    mods_busy_ = true;
+    download_active_ = true;
+    mods_progress_ = 15;
+    busy_project_id_ = projectId;
+    busy_version_id_ = versionId;
+    mods_activity_title_ = QStringLiteral("Installing Data Pack");
+    mods_status_ = QString("Installing '%1' into world '%2'...").arg(title.isEmpty() ? projectId : title, worldFolder);
+    mods_error_.clear();
+    emit modsChanged();
+
+    const std::string plat = ToLowerAscii(platform.trimmed().isEmpty() ? "modrinth" : platform.trimmed().toStdString());
+    const std::string pid = projectId.trimmed().toStdString();
+    const std::string vid = versionId.trimmed().toStdString();
+    const std::string disp_title = title.trimmed().isEmpty() ? pid : title.trimmed().toStdString();
+    const std::string mc_ver = inst->mc_version;
+    const std::string cf_key = instances_.Config().EffectiveCfApiKey();
+    const auto dp_dir = instances_.InstanceGameDir(*inst) / "saves" / wf / "datapacks";
+
+    mods_thread_ = std::thread([this, plat, pid, vid, disp_title, mc_ver, cf_key, dp_dir, wf]() {
+        std::string installed_fn;
+        std::string err;
+        bool ok = mods::ModPlatform::InstallDatapackToWorld(
+            plat, pid, dp_dir, mc_ver, cf_key, installed_fn, err, vid);
+
+        QMetaObject::invokeMethod(this, [this, ok, installed_fn, disp_title, wf, err]() {
+            mods_busy_ = false;
+            download_active_ = false;
+            mods_progress_ = 0;
+            mods_activity_title_.clear();
+            busy_project_id_.clear();
+            busy_version_id_.clear();
+            if (ok) {
+                mods_status_.clear();
+                notice_banner_ = QString("Installed data pack '%1' (%2) into world '%3'.")
+                                     .arg(QString::fromStdString(disp_title),
+                                          QString::fromStdString(installed_fn),
+                                          QString::fromStdString(wf));
+                error_banner_.clear();
+                AppendLog("[DATAPACKS] " + notice_banner_.toStdString());
+                emit datapacksChanged();
+            } else {
+                mods_status_.clear();
+                error_banner_ = QString::fromStdString(err);
+                AppendLog("[DATAPACKS ERROR] " + err);
+            }
+            emit modsChanged();
+            emit stateChanged();
+        }, Qt::QueuedConnection);
+    });
+}
+
+// =============================================================================
+// Built-In Screenshots Gallery (<instance>/.minecraft/screenshots)
+// =============================================================================
+void BlazeBackend::refreshInstanceScreenshots() {
+    cached_screenshots_list_.clear();
+    const auto* inst = instances_.SelectedInstance();
+    if (!inst) {
+        emit screenshotsChanged();
+        return;
+    }
+
+    auto dir = instances_.InstanceGameDir(*inst) / "screenshots";
+    std::error_code ec;
+    if (!std::filesystem::exists(dir, ec) || !std::filesystem::is_directory(dir, ec)) {
+        emit screenshotsChanged();
+        return;
+    }
+
+    struct ShotRow {
+        std::string name;
+        std::filesystem::path full_path;
+        uint64_t bytes = 0;
+        std::filesystem::file_time_type mtime{};
+    };
+    std::vector<ShotRow> rows;
+
+    for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+        if (!entry.is_regular_file(ec)) continue;
+        std::string ext = ToLowerAscii(entry.path().extension().string());
+        if (ext != ".png" && ext != ".jpg" && ext != ".jpeg" && ext != ".webp") continue;
+        ShotRow r;
+        r.name = entry.path().filename().string();
+        r.full_path = entry.path();
+        r.bytes = entry.file_size(ec);
+        r.mtime = entry.last_write_time(ec);
+        rows.push_back(std::move(r));
+    }
+
+    std::sort(rows.begin(), rows.end(), [](const ShotRow& a, const ShotRow& b) {
+        return a.mtime > b.mtime;
+    });
+
+    cached_screenshots_list_.reserve(static_cast<qsizetype>(rows.size()));
+    for (const auto& r : rows) {
+        QString qpath = QString::fromStdString(r.full_path.string());
+        QImageReader reader(qpath);
+        const QSize dims = reader.size();
+        QVariantMap m;
+        m["fileName"] = QString::fromStdString(r.name);
+        m["filePath"] = qpath;
+        m["fileUrl"] = QUrl::fromLocalFile(qpath).toString();
+        m["sizeLabel"] = FormatBytesCompact(r.bytes);
+        m["dateLabel"] = FormatFileModifiedTime(r.mtime);
+        m["width"] = dims.isValid() ? dims.width() : 0;
+        m["height"] = dims.isValid() ? dims.height() : 0;
+        m["resolutionLabel"] = (dims.isValid() && dims.width() > 0 && dims.height() > 0)
+                                   ? QString("%1x%2").arg(dims.width()).arg(dims.height())
+                                   : QString();
+        cached_screenshots_list_.append(std::move(m));
+    }
+    emit screenshotsChanged();
+}
+
+void BlazeBackend::copyScreenshotToClipboard(const QString& fileName) {
+    const auto* inst = instances_.SelectedInstance();
+    if (!inst || fileName.trimmed().isEmpty()) return;
+    const std::string fn = fileName.trimmed().toStdString();
+    if (fn.find("..") != std::string::npos || fn.find('/') != std::string::npos || fn.find('\\') != std::string::npos) return;
+
+    auto full_path = instances_.InstanceGameDir(*inst) / "screenshots" / paths::Utf8ToWide(fn);
+    QImage img = LoadImageAnyFormat(full_path);
+    if (img.isNull()) {
+        error_banner_ = QStringLiteral("Could not load screenshot image for clipboard.");
+        emit stateChanged();
+        return;
+    }
+    if (auto* cb = QGuiApplication::clipboard()) {
+        cb->setImage(img);
+        notice_banner_ = QString("Copied '%1' to clipboard.").arg(fileName);
+        error_banner_.clear();
+        emit stateChanged();
+    }
+}
+
+void BlazeBackend::renameScreenshot(const QString& oldName, const QString& newName) {
+    const auto* inst = instances_.SelectedInstance();
+    QString clean_new = newName.trimmed();
+    if (!inst || oldName.isEmpty() || clean_new.isEmpty() ||
+        clean_new.contains('/') || clean_new.contains('\\') || clean_new.contains("..")) {
+        return;
+    }
+    auto dir = instances_.InstanceGameDir(*inst) / "screenshots";
+    auto src = dir / paths::Utf8ToWide(oldName.toStdString());
+    if (!clean_new.contains('.')) {
+        std::string orig_ext = src.extension().string();
+        if (!orig_ext.empty()) clean_new += QString::fromStdString(orig_ext);
+    }
+    auto dst = dir / paths::Utf8ToWide(clean_new.toStdString());
+    std::error_code ec;
+    std::filesystem::rename(src, dst, ec);
+    if (ec) {
+        error_banner_ = QString::fromStdString("Rename failed: " + ec.message());
+    } else {
+        notice_banner_ = QString("Renamed screenshot to '%1'.").arg(clean_new);
+        error_banner_.clear();
+        refreshInstanceScreenshots();
+    }
+    emit stateChanged();
+}
+
+void BlazeBackend::deleteScreenshot(const QString& fileName) {
+    const auto* inst = instances_.SelectedInstance();
+    if (!inst || fileName.trimmed().isEmpty()) return;
+    const std::string fn = fileName.trimmed().toStdString();
+    if (fn.find("..") != std::string::npos || fn.find('/') != std::string::npos || fn.find('\\') != std::string::npos) return;
+
+    auto target = instances_.InstanceGameDir(*inst) / "screenshots" / paths::Utf8ToWide(fn);
+    std::error_code ec;
+    std::filesystem::remove(target, ec);
+    if (ec) {
+        error_banner_ = QString::fromStdString("Failed to delete screenshot: " + ec.message());
+    } else {
+        notice_banner_ = QString("Deleted screenshot '%1'.").arg(fileName);
+        error_banner_.clear();
+        refreshInstanceScreenshots();
+    }
+    emit stateChanged();
+}
+
+void BlazeBackend::revealScreenshot(const QString& fileName) {
+    const auto* inst = instances_.SelectedInstance();
+    if (!inst) return;
+    auto dir = instances_.InstanceGameDir(*inst) / "screenshots";
+    if (fileName.trimmed().isEmpty()) {
+        proc::OpenFolderInExplorer(dir);
+        return;
+    }
+    auto target = dir / paths::Utf8ToWide(fileName.trimmed().toStdString());
+    std::error_code ec;
+    if (!std::filesystem::exists(target, ec)) {
+        proc::OpenFolderInExplorer(dir);
+        return;
+    }
+#ifdef _WIN32
+    std::wstring arg = L"/select,\"" + target.wstring() + L"\"";
+    ShellExecuteW(nullptr, L"open", L"explorer.exe", arg.c_str(), nullptr, SW_SHOWNORMAL);
+#else
+    proc::OpenFolderInExplorer(dir);
+#endif
 }
 
 // =============================================================================

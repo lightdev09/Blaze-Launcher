@@ -85,6 +85,7 @@ int CurseForgeClassId(const std::string& project_type) {
     if (t == "modpack") return 4471;
     if (t == "resourcepack") return 12;
     if (t == "shader") return 6552;
+    if (t == "datapack") return 6945;
     return 6; // Mods
 }
 
@@ -369,8 +370,12 @@ bool SelectModrinthVersionFile(const std::string& project_id,
         }
         std::string l = Lower(loader);
         std::string pt = Lower(project_type);
-        if (filter_loader && (pt == "mod" || pt == "modpack") &&
-            !l.empty() && l != "vanilla" && l != "any") {
+        if (filter_loader && pt == "datapack") {
+            json l_arr = json::array({"datapack"});
+            if (has_q) url += "&";
+            url += "loaders=" + http::Client::UrlEncode(l_arr.dump());
+        } else if (filter_loader && (pt == "mod" || pt == "modpack") &&
+                   !l.empty() && l != "vanilla" && l != "any") {
             json l_arr = json::array({l});
             if (has_q) url += "&";
             url += "loaders=" + http::Client::UrlEncode(l_arr.dump());
@@ -383,14 +388,21 @@ bool SelectModrinthVersionFile(const std::string& project_id,
     if (resp.Ok()) {
         try { arr = json::parse(resp.body); } catch (...) {}
     }
-    // Fallback if strict loader+version had 0 builds (e.g. resourcepack/shader or compatible minor release)
+    // Fallback if strict loader+version had 0 builds (e.g. resourcepack/shader/datapack or compatible minor release)
+    if (!arr.is_array() || arr.empty()) {
+        resp = fetch_versions(false, Lower(project_type) == "datapack");
+        if (resp.Ok()) {
+            try { arr = json::parse(resp.body); } catch (...) {}
+        }
+    }
     if (!arr.is_array() || arr.empty()) {
         resp = fetch_versions(true, false);
         if (resp.Ok()) {
             try { arr = json::parse(resp.body); } catch (...) {}
         }
     }
-    if ((!arr.is_array() || arr.empty()) && (Lower(project_type) == "resourcepack" || Lower(project_type) == "shader")) {
+    if ((!arr.is_array() || arr.empty()) &&
+        (Lower(project_type) == "resourcepack" || Lower(project_type) == "shader" || Lower(project_type) == "datapack")) {
         resp = fetch_versions(false, false);
         if (resp.Ok()) {
             try { arr = json::parse(resp.body); } catch (...) {}
@@ -569,6 +581,9 @@ int CurseForgeCategoryId(const std::string& project_type, const std::string& cat
         if (c == "vanilla-like") return 6555;
         return 0;
     }
+    if (pt == "datapack") {
+        return 0;
+    }
     // Default: Mods (classId=6)
     if (c == "optimization")   return 6814; // Performance
     if (c == "technology")     return 412;
@@ -719,7 +734,12 @@ bool ModPlatform::SearchProjects(const std::string& platform,
 
     // Default: Modrinth API v2
     json facets = json::array();
-    facets.push_back(json::array({"project_type:" + pt}));
+    if (pt == "datapack") {
+        // On Modrinth v2, Data Packs are indexed under project_type:mod with categories:datapack
+        facets.push_back(json::array({"categories:datapack"}));
+    } else {
+        facets.push_back(json::array({"project_type:" + pt}));
+    }
     if (!mc_version.empty() && mc_version != "-" && mc_version != "Any") {
         facets.push_back(json::array({"versions:" + mc_version}));
     }
@@ -786,7 +806,7 @@ bool ModPlatform::SearchProjects(const std::string& platform,
                 hit.author = h.value("author", "");
                 hit.summary = h.value("description", "");
                 hit.icon_url = h["icon_url"].is_string() ? h["icon_url"].get<std::string>() : "";
-                hit.project_type = h.value("project_type", pt);
+                hit.project_type = (pt == "datapack") ? "datapack" : h.value("project_type", pt);
                 hit.downloads = h.value("downloads", static_cast<uint64_t>(0));
                 if (!hit.project_id.empty()) {
                     out_hits.push_back(std::move(hit));
@@ -939,6 +959,7 @@ std::vector<InstalledContentMeta> ModPlatform::LoadContentManifest(const std::fi
             m.file_name = StripDisabledSuffix(it.value("file_name", ""));
             m.sha1 = Lower(it.value("sha1", ""));
             m.installed_loader = Lower(it.value("installed_loader", ""));
+            m.pinned = it.value("pinned", false);
             if (!m.file_name.empty() && ContentFileExistsOnDisk(instance_game_dir, m.category, m.file_name)) {
                 out.push_back(std::move(m));
             }
@@ -970,6 +991,7 @@ void ModPlatform::SaveContentManifest(const std::filesystem::path& instance_game
             {"file_name", StripDisabledSuffix(m.file_name)},
             {"sha1", Lower(m.sha1)},
             {"installed_loader", Lower(m.installed_loader)},
+            {"pinned", m.pinned},
         });
     }
     json root = {{"schema", 1}, {"items", arr}};
@@ -995,7 +1017,9 @@ void ModPlatform::SyncAndCheckInstalledContent(const std::filesystem::path& inst
             if (it == manifest_entries.end()) {
                 manifest_entries.push_back(e);
             } else {
+                const bool keep_pin = it->pinned || e.pinned;
                 if (it->project_id.empty() && !e.project_id.empty()) *it = e;
+                it->pinned = keep_pin;
             }
         }
     }
@@ -2078,6 +2102,161 @@ bool ModPlatform::FetchVersionDetails(const std::string& platform,
         out_error = std::string("Failed to parse Modrinth version JSON: ") + e.what();
         return false;
     }
+}
+
+bool ModPlatform::FetchProjectVersions(const std::string& platform,
+                                       const std::string& project_id,
+                                       const std::string& cf_api_key,
+                                       std::vector<ProjectVersionInfo>& out_versions,
+                                       std::string& out_error) {
+    out_versions.clear();
+    if (project_id.empty()) {
+        out_error = "Missing project ID.";
+        return false;
+    }
+
+    auto short_date = [](const std::string& iso) -> std::string {
+        return iso.size() >= 10 ? iso.substr(0, 10) : iso;
+    };
+    auto safe_str = [](const json& obj, const char* key, const std::string& fallback = "") -> std::string {
+        if (obj.is_object() && obj.contains(key) && obj[key].is_string()) {
+            return obj[key].get<std::string>();
+        }
+        return fallback;
+    };
+    auto safe_u64 = [](const json& obj, const char* key) -> uint64_t {
+        if (obj.is_object() && obj.contains(key) && obj[key].is_number()) {
+            double v = obj[key].get<double>();
+            return v > 0 ? static_cast<uint64_t>(v) : 0;
+        }
+        return 0;
+    };
+
+    const std::string plat = Lower(platform.empty() ? "modrinth" : platform);
+    if (plat == "curseforge") {
+        if (cf_api_key.empty()) {
+            out_error = "CurseForge API key is required to load CurseForge versions.";
+            return false;
+        }
+        const std::string url = "https://api.curseforge.com/v1/mods/" + http::Client::UrlEncode(project_id) + "/files?pageSize=50";
+        auto resp = http::Client::Get(url, {{"x-api-key", cf_api_key}, {"Accept", "application/json"}});
+        if (!resp.Ok()) {
+            out_error = resp.error.empty()
+                            ? ("CurseForge versions request failed (HTTP " + std::to_string(resp.status_code) + ").")
+                            : resp.error;
+            return false;
+        }
+        try {
+            auto j = json::parse(resp.body);
+            if (j.contains("data") && j["data"].is_array()) {
+                for (const auto& f : j["data"]) {
+                    ProjectVersionInfo vi;
+                    vi.version_id = std::to_string(safe_u64(f, "id"));
+                    vi.file_name = safe_str(f, "fileName");
+                    vi.name = safe_str(f, "displayName", vi.file_name);
+                    vi.version_number = vi.name;
+                    int rt = (f.contains("releaseType") && f["releaseType"].is_number_integer()) ? f["releaseType"].get<int>() : 1;
+                    vi.version_type = (rt == 1) ? "release" : (rt == 2 ? "beta" : "alpha");
+                    vi.date_published = short_date(safe_str(f, "fileDate"));
+                    vi.downloads = safe_u64(f, "downloadCount");
+                    vi.file_size = safe_u64(f, "fileLength");
+                    if (f.contains("gameVersions") && f["gameVersions"].is_array()) {
+                        for (const auto& gv : f["gameVersions"]) {
+                            if (!gv.is_string()) continue;
+                            std::string s = gv.get<std::string>();
+                            std::string sl = Lower(s);
+                            if (sl == "fabric" || sl == "quilt" || sl == "forge" || sl == "neoforge") {
+                                vi.loaders.push_back(sl);
+                            } else if (!s.empty() && std::isdigit(static_cast<unsigned char>(s[0]))) {
+                                vi.game_versions.push_back(s);
+                            }
+                        }
+                    }
+                    if (!vi.version_id.empty()) out_versions.push_back(std::move(vi));
+                }
+            }
+            return true;
+        } catch (const std::exception& e) {
+            out_error = std::string("Failed to parse CurseForge versions JSON: ") + e.what();
+            return false;
+        }
+    }
+
+    auto resp = http::Client::Get("https://api.modrinth.com/v2/project/" + http::Client::UrlEncode(project_id) + "/version");
+    if (!resp.Ok()) {
+        out_error = resp.error.empty()
+                        ? ("Modrinth versions request failed (HTTP " + std::to_string(resp.status_code) + ").")
+                        : resp.error;
+        return false;
+    }
+    try {
+        auto arr = json::parse(resp.body);
+        if (arr.is_array()) {
+            for (const auto& v : arr) {
+                ProjectVersionInfo vi;
+                vi.version_id = safe_str(v, "id");
+                vi.name = safe_str(v, "name");
+                vi.version_number = safe_str(v, "version_number");
+                vi.version_type = safe_str(v, "version_type", "release");
+                vi.date_published = short_date(safe_str(v, "date_published"));
+                vi.downloads = safe_u64(v, "downloads");
+                if (v.contains("game_versions") && v["game_versions"].is_array()) {
+                    for (const auto& gv : v["game_versions"]) {
+                        if (gv.is_string()) vi.game_versions.push_back(gv.get<std::string>());
+                    }
+                }
+                if (v.contains("loaders") && v["loaders"].is_array()) {
+                    for (const auto& l : v["loaders"]) {
+                        if (l.is_string()) vi.loaders.push_back(Lower(l.get<std::string>()));
+                    }
+                }
+                if (v.contains("files") && v["files"].is_array() && !v["files"].empty()) {
+                    const json* chosen = &v["files"][0];
+                    for (const auto& f : v["files"]) {
+                        if (f.is_object() && f.contains("primary") && f["primary"].is_boolean() && f["primary"].get<bool>()) {
+                            chosen = &f;
+                            break;
+                        }
+                    }
+                    vi.file_name = safe_str(*chosen, "filename");
+                    vi.file_size = safe_u64(*chosen, "size");
+                }
+                if (!vi.version_id.empty()) out_versions.push_back(std::move(vi));
+                if (out_versions.size() >= 100) break;
+            }
+        }
+        return true;
+    } catch (const std::exception& e) {
+        out_error = std::string("Failed to parse Modrinth versions JSON: ") + e.what();
+        return false;
+    }
+}
+
+bool ModPlatform::InstallDatapackToWorld(const std::string& platform,
+                                         const std::string& project_id,
+                                         const std::filesystem::path& world_datapacks_dir,
+                                         const std::string& mc_version,
+                                         const std::string& cf_api_key,
+                                         std::string& out_installed_filename,
+                                         std::string& out_error,
+                                         const std::string& specific_version_id) {
+    std::string dl_url;
+    std::string file_name;
+    bool ok = (Lower(platform) == "curseforge")
+                  ? SelectCurseForgeFile(project_id, "datapack", mc_version, "", cf_api_key,
+                                         dl_url, file_name, out_error, specific_version_id)
+                  : SelectModrinthVersionFile(project_id, "datapack", mc_version, "datapack",
+                                              dl_url, file_name, out_error, specific_version_id);
+    if (!ok) return false;
+
+    std::error_code ec;
+    std::filesystem::create_directories(world_datapacks_dir, ec);
+    auto dest_path = world_datapacks_dir / file_name;
+    if (!http::Client::DownloadFile(dl_url, dest_path, out_error)) {
+        return false;
+    }
+    out_installed_filename = file_name;
+    return true;
 }
 
 std::string ModPlatform::FetchProjectIconUrl(const std::string& platform,
