@@ -29,10 +29,10 @@ int main(int argc, char* argv[]) {
     QSurfaceFormat fmt;
     fmt.setVersion(3, 3);
     fmt.setProfile(QSurfaceFormat::CoreProfile);
-    // Main 2D Qt Quick window does not need full-window 4x MSAA or 24-bit depth/stencil;
-    // HeroViewport creates its own 4x MSAA + CombinedDepthStencil FBO only while Skins is open.
-    fmt.setDepthBufferSize(0);
-    fmt.setStencilBufferSize(0);
+    // Qt Quick's OpenGL batch renderer requires a 24-bit depth buffer (front-to-back opaque pass)
+    // and 8-bit stencil buffer (clip: true), while 4x MSAA is only needed inside HeroViewport's FBO.
+    fmt.setDepthBufferSize(24);
+    fmt.setStencilBufferSize(8);
     fmt.setSamples(0);
     QSurfaceFormat::setDefaultFormat(fmt);
 
