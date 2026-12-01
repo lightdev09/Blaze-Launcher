@@ -5,6 +5,7 @@
 #include "core/process.h"
 #include "instances/instance_content.h"
 #include "instances/instance_manager.h"
+#include "instances/launcher_importer.h"
 #include "mods/mod_platform.h"
 #include "mojang/java_finder.h"
 #include "mojang/version_manifest.h"
@@ -14,9 +15,11 @@
 #include <QObject>
 #include <QString>
 #include <QStringList>
+#include <QTimer>
 #include <QVariantList>
 
 #include <atomic>
+#include <memory>
 #include <set>
 #include <thread>
 #include <unordered_map>
@@ -82,6 +85,10 @@ class BlazeBackend : public QObject {
 
     Q_PROPERTY(bool isBusy READ isBusy NOTIFY stateChanged)
     Q_PROPERTY(bool isRunning READ isRunning NOTIFY stateChanged)
+    Q_PROPERTY(bool selectedRunning READ selectedRunning NOTIFY stateChanged)
+    Q_PROPERTY(bool selectedLaunching READ selectedLaunching NOTIFY stateChanged)
+    Q_PROPERTY(int runningCount READ runningCount NOTIFY stateChanged)
+    Q_PROPERTY(QVariantList runningInstances READ runningInstances NOTIFY stateChanged)
     Q_PROPERTY(QString statusText READ statusText NOTIFY stateChanged)
     Q_PROPERTY(QString errorBanner READ errorBanner NOTIFY stateChanged)
     Q_PROPERTY(QString noticeBanner READ noticeBanner NOTIFY stateChanged)
@@ -110,6 +117,13 @@ class BlazeBackend : public QObject {
     Q_PROPERTY(QString accentTint READ accentTint NOTIFY settingsChanged)
     Q_PROPERTY(QString accentBorderMuted READ accentBorderMuted NOTIFY settingsChanged)
     Q_PROPERTY(QString settingsNotice READ settingsNotice NOTIFY settingsChanged)
+    Q_PROPERTY(QString dataDirPath READ dataDirPath NOTIFY settingsChanged)
+    Q_PROPERTY(QString defaultDataDirPath READ defaultDataDirPath CONSTANT)
+    Q_PROPERTY(bool isCustomDataDir READ isCustomDataDir NOTIFY settingsChanged)
+    Q_PROPERTY(QString storageSpaceInfo READ storageSpaceInfo NOTIFY settingsChanged)
+    Q_PROPERTY(bool storageRelocating READ storageRelocating NOTIFY storageChanged)
+    Q_PROPERTY(QString storageRelocateStatus READ storageRelocateStatus NOTIFY storageChanged)
+    Q_PROPERTY(int storageRelocateProgress READ storageRelocateProgress NOTIFY storageChanged)
 
     Q_PROPERTY(QVariantList modSearchResults READ modSearchResults NOTIFY modsChanged)
     Q_PROPERTY(bool modsBusy READ modsBusy NOTIFY modsChanged)
@@ -144,6 +158,12 @@ class BlazeBackend : public QObject {
     Q_PROPERTY(QVariantList groupedInstances READ groupedInstances NOTIFY stateChanged)
     Q_PROPERTY(QVariantList worldGroups READ worldGroups NOTIFY worldsChanged)
     Q_PROPERTY(int totalWorldCount READ totalWorldCount NOTIFY worldsChanged)
+    Q_PROPERTY(bool worldsBusy READ worldsBusy NOTIFY worldsChanged)
+    Q_PROPERTY(QString worldsStatus READ worldsStatus NOTIFY worldsChanged)
+    Q_PROPERTY(QVariantList detectedLaunchers READ detectedLaunchers NOTIFY externalImportChanged)
+    Q_PROPERTY(QVariantList externalInstances READ externalInstances NOTIFY externalImportChanged)
+    Q_PROPERTY(bool externalImportBusy READ externalImportBusy NOTIFY externalImportChanged)
+    Q_PROPERTY(QString externalImportStatus READ externalImportStatus NOTIFY externalImportChanged)
     Q_PROPERTY(QVariantList accounts READ accounts NOTIFY stateChanged)
     Q_PROPERTY(QStringList versionOptions READ versionOptions NOTIFY stateChanged)
     Q_PROPERTY(QVariantList javaRuntimes READ javaRuntimes NOTIFY stateChanged)
@@ -213,10 +233,14 @@ public:
     QVariantList skinWardrobe() const;
     QVariantList defaultSkins() const;
     QVariantList ownedCapes() const;
-    bool skinsBusy() const { return skins_busy_; }
+    bool skinsBusy() const { return skins_busy_ || has_pending_cape_; }
 
     bool isBusy() const { return is_busy_; }
-    bool isRunning() const { return is_running_; }
+    bool isRunning() const { return !running_processes_.empty(); }
+    bool selectedRunning() const;
+    bool selectedLaunching() const { return is_busy_ && launching_instance_id_ == selectedId(); }
+    int runningCount() const { return static_cast<int>(running_processes_.size()); }
+    QVariantList runningInstances() const;
     QString statusText() const { return status_text_; }
     QString errorBanner() const { return error_banner_; }
     QString noticeBanner() const { return notice_banner_; }
@@ -245,6 +269,13 @@ public:
     QString accentTint() const;
     QString accentBorderMuted() const;
     QString settingsNotice() const { return settings_notice_; }
+    QString dataDirPath() const;
+    QString defaultDataDirPath() const;
+    bool isCustomDataDir() const;
+    QString storageSpaceInfo() const;
+    bool storageRelocating() const { return storage_relocating_; }
+    QString storageRelocateStatus() const { return storage_relocate_status_; }
+    int storageRelocateProgress() const { return storage_relocate_progress_; }
 
     QVariantList modSearchResults() const;
     bool modsBusy() const { return mods_busy_; }
@@ -279,6 +310,12 @@ public:
     QVariantList groupedInstances() const;
     QVariantList worldGroups() const;
     int totalWorldCount() const;
+    bool worldsBusy() const { return worlds_busy_; }
+    QString worldsStatus() const { return worlds_status_; }
+    QVariantList detectedLaunchers() const;
+    QVariantList externalInstances() const;
+    bool externalImportBusy() const { return external_import_busy_; }
+    QString externalImportStatus() const { return external_import_status_; }
     QVariantList accounts() const;
     QStringList versionOptions() const;
     QVariantList javaRuntimes() const;
@@ -294,10 +331,19 @@ public:
     Q_INVOKABLE void selectInstance(const QString& id);
     Q_INVOKABLE void playSelected();
     Q_INVOKABLE void playInstance(const QString& id);
+    Q_INVOKABLE void stopInstance(const QString& id);
+    Q_INVOKABLE void stopAllInstances();
     Q_INVOKABLE void playWorld(const QString& instanceId, const QString& worldFolder);
     Q_INVOKABLE void refreshWorlds();
     Q_INVOKABLE void openWorldFolder(const QString& instanceId, const QString& worldFolder);
     Q_INVOKABLE void deleteWorld(const QString& instanceId, const QString& worldFolder);
+    Q_INVOKABLE QVariantList listWorldBackups(const QString& instanceId, const QString& worldFolder) const;
+    Q_INVOKABLE void createWorldBackup(const QString& instanceId, const QString& worldFolder);
+    Q_INVOKABLE void restoreWorldBackup(const QString& instanceId, const QString& worldFolder, const QString& backupFileName);
+    Q_INVOKABLE void deleteWorldBackup(const QString& instanceId, const QString& worldFolder, const QString& backupFileName);
+    Q_INVOKABLE void openWorldBackupsFolder(const QString& instanceId, const QString& worldFolder);
+    Q_INVOKABLE void exportWorldToFile(const QString& instanceId, const QString& worldFolder, const QString& destFileUrlOrPath);
+    Q_INVOKABLE void importWorldFromFile(const QString& instanceId, const QString& sourceFileUrlOrPath);
     Q_INVOKABLE void stopOrCancel();
     Q_INVOKABLE void createInstance(const QString& name, const QString& mcVersion, int ramMb);
     Q_INVOKABLE void createCustomInstance(const QString& name,
@@ -372,6 +418,17 @@ public:
     Q_INVOKABLE void setInstanceBanner(const QString& fileUrlOrPath);
     Q_INVOKABLE void setInstanceBannerCropped(const QString& fileUrlOrPath, double normX, double normY, double normW, double normH);
     Q_INVOKABLE void exportInstanceToFile(const QString& destFileUrlOrPath, bool includeSaves);
+    Q_INVOKABLE void exportInstanceAsMrpack(const QString& destFileUrlOrPath,
+                                            const QString& packName,
+                                            const QString& packVersion,
+                                            const QString& summary,
+                                            bool includeConfigs,
+                                            bool includeSaves);
+    Q_INVOKABLE void scanDetectedLaunchers();
+    Q_INVOKABLE void scanExternalLauncherFolder(const QString& launcherId, const QString& folderUrlOrPath);
+    Q_INVOKABLE void importExternalInstanceById(const QString& extId, bool copySaves, bool copyScreenshots);
+    Q_INVOKABLE void relocateDataDir(const QString& targetFolderUrlOrPath, bool copyExisting, bool removeOldAfterCopy);
+    Q_INVOKABLE void resetDataDirToDefault(bool copyExisting, bool removeOldAfterCopy);
     Q_INVOKABLE void fetchSelectedModpackVersions();
     Q_INVOKABLE void reinstallOrSwitchModpack(const QString& targetVersionId);
     Q_INVOKABLE void setModpackUnlocked(bool unlocked);
@@ -511,6 +568,9 @@ signals:
     void modpackVersionsChanged();
     void loaderVersionsChanged();
     void worldsChanged();
+    void worldBackupsChanged();
+    void externalImportChanged();
+    void storageChanged();
     void authChanged();
     void skinsChanged();
     void modsChanged();
@@ -549,9 +609,12 @@ private:
     };
 
     void ExecuteInstallJob(const PendingInstallJob& job, bool include_deps);
-    void AppendLog(const std::string& line);
+    void AppendLog(const std::string& line, const std::string& instance_id = "");
     void AppendServerLog(const std::string& line);
-    void RefreshSkinPreview();
+    bool IsInstanceRunning(const std::string& id) const;
+    void UpdateRunningStatusText();
+    void RefreshSkinPreview(bool clear_portrait_cache = true);
+    void FlushPendingCapeEquip();
     void LoadTrackedContentFast();
     void RebuildContentCache();
     void SyncInstalledContentAsync();
@@ -573,7 +636,8 @@ private:
     std::vector<mojang::JavaRuntime> java_runtimes_;
     std::vector<mojang::InstanceWorldsGroup> world_groups_;
     servers::ServerManager servers_;
-    proc::ProcessRunner game_process_;
+    std::unordered_map<std::string, std::shared_ptr<proc::ProcessRunner>> running_processes_;
+    std::unordered_map<std::string, QStringList> live_instance_logs_;
     proc::ProcessRunner server_process_;
 
     std::atomic<bool> cancel_download_{false};
@@ -595,8 +659,11 @@ private:
     std::thread icon_backfill_thread_;
     std::thread skins_thread_;
     std::thread server_thread_;
+    std::thread worlds_thread_;
+    std::thread external_import_thread_;
+    std::thread storage_thread_;
 
-    QString running_instance_id_;
+    QString launching_instance_id_;
     QString running_server_id_;
     bool server_running_ = false;
     bool server_busy_ = false;
@@ -605,11 +672,22 @@ private:
     QString active_skin_path_;
     QString active_cape_path_;
     QString active_preset_id_ = QStringLiteral("steve");
+    QTimer cape_debounce_timer_;
+    QString pending_cape_id_;
+    bool has_pending_cape_ = false;
     bool skins_busy_ = false;
     int skin_revision_ = 1;
 
     bool is_busy_ = false;
-    bool is_running_ = false;
+    bool worlds_busy_ = false;
+    QString worlds_status_;
+    std::vector<instances::DetectedLauncher> detected_launchers_;
+    std::vector<instances::ExternalInstanceInfo> external_instances_;
+    bool external_import_busy_ = false;
+    QString external_import_status_;
+    bool storage_relocating_ = false;
+    QString storage_relocate_status_;
+    int storage_relocate_progress_ = 0;
     QString status_text_ = QStringLiteral("Ready to play");
     QString error_banner_;
     QString notice_banner_;

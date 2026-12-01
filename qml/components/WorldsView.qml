@@ -17,6 +17,15 @@ Rectangle {
     property string dpWorldDisplayName: ""
     property var dpItems: []
 
+    property string bkInstanceId: ""
+    property string bkInstanceName: ""
+    property string bkWorldFolder: ""
+    property string bkWorldDisplayName: ""
+    property bool bkInstanceRunning: false
+    property string bkConfirmRestoreName: ""
+    property var bkItems: []
+    property string importTargetInstanceId: ""
+
     function openWorldDatapacks(instId, instName, worldFolder, worldDisplay) {
         dpInstanceId = instId
         dpInstanceName = instName
@@ -26,11 +35,27 @@ Rectangle {
         worldDatapacksModal.open()
     }
 
+    function openWorldBackups(instId, instName, worldFolder, worldDisplay, isInstRunning) {
+        bkInstanceId = instId
+        bkInstanceName = instName
+        bkWorldFolder = worldFolder
+        bkWorldDisplayName = worldDisplay || worldFolder
+        bkInstanceRunning = Boolean(isInstRunning)
+        bkConfirmRestoreName = ""
+        bkItems = blaze.listWorldBackups(instId, worldFolder)
+        worldBackupsModal.open()
+    }
+
     Connections {
         target: blaze
         function onDatapacksChanged() {
             if (worldDatapacksModal.opened && rootWrap.dpInstanceId.length > 0 && rootWrap.dpWorldFolder.length > 0) {
                 rootWrap.dpItems = blaze.listWorldDatapacks(rootWrap.dpInstanceId, rootWrap.dpWorldFolder)
+            }
+        }
+        function onWorldBackupsChanged() {
+            if (worldBackupsModal.opened && rootWrap.bkInstanceId.length > 0 && rootWrap.bkWorldFolder.length > 0) {
+                rootWrap.bkItems = blaze.listWorldBackups(rootWrap.bkInstanceId, rootWrap.bkWorldFolder)
             }
         }
     }
@@ -40,6 +65,29 @@ Rectangle {
         title: "Add Data Pack (.zip)"
         nameFilters: ["Data Packs (*.zip)", "All files (*)"]
         onAccepted: blaze.importWorldDatapack(rootWrap.dpInstanceId, rootWrap.dpWorldFolder, selectedFile.toString())
+    }
+
+    FileDialog {
+        id: importWorldDlg
+        title: "Import Minecraft World (.zip)"
+        nameFilters: ["Minecraft World Archive (*.zip)", "All files (*)"]
+        onAccepted: {
+            if (rootWrap.importTargetInstanceId.length > 0) {
+                blaze.importWorldFromFile(rootWrap.importTargetInstanceId, selectedFile.toString())
+            }
+        }
+    }
+
+    FileDialog {
+        id: exportWorldDlg
+        fileMode: FileDialog.SaveFile
+        title: "Export World Archive (.zip)"
+        nameFilters: ["World Archive (*.zip)"]
+        onAccepted: {
+            if (rootWrap.bkInstanceId.length > 0 && rootWrap.bkWorldFolder.length > 0) {
+                blaze.exportWorldToFile(rootWrap.bkInstanceId, rootWrap.bkWorldFolder, selectedFile.toString())
+            }
+        }
     }
 
     function modeColor(mode) {
@@ -205,6 +253,19 @@ Rectangle {
                             }
 
                             TactileButton {
+                                text: "Import World..."
+                                iconKind: "plus"
+                                variant: "ghost"
+                                fontSize: 11
+                                enabledButton: !blaze.worldsBusy
+                                implicitHeight: 34
+                                onClicked: {
+                                    rootWrap.importTargetInstanceId = grp.instanceId
+                                    importWorldDlg.open()
+                                }
+                            }
+
+                            TactileButton {
                                 text: "Saves Folder"
                                 variant: "ghost"
                                 fontSize: 11
@@ -232,7 +293,7 @@ Rectangle {
                                 font.pixelSize: 12
                             }
                             TactileButton {
-                                visible: !blaze.isBusy && !blaze.isRunning
+                                visible: !blaze.isBusy && !grp.running
                                 text: "Launch Instance"
                                 variant: "ghost"
                                 fontSize: 11
@@ -331,9 +392,17 @@ Rectangle {
                                             variant: "emerald"
                                             fontSize: 11
                                             showPlayTriangle: true
-                                            enabledButton: !blaze.isBusy && !blaze.isRunning
+                                            enabledButton: !blaze.isBusy && !grp.running
                                             implicitHeight: 36
                                             onClicked: blaze.playWorld(w.instanceId, w.folderName)
+                                        }
+
+                                        TactileButton {
+                                            text: "Backups"
+                                            variant: "ghost"
+                                            fontSize: 11
+                                            implicitHeight: 36
+                                            onClicked: rootWrap.openWorldBackups(w.instanceId, grp.instanceName || "Instance", w.folderName, w.displayName || w.folderName, Boolean(grp.running))
                                         }
 
                                         TactileButton {
@@ -586,6 +655,225 @@ Rectangle {
                     Text {
                         Layout.alignment: Qt.AlignHCenter
                         text: "Browse Modrinth & CurseForge or add a local .zip data pack."
+                        color: "#7E869A"
+                        font.family: "Segoe UI"
+                        font.pixelSize: 12
+                    }
+                }
+            }
+        }
+    }
+
+    // Per-World Backups, Restore & Portable Export Popup
+    Popup {
+        id: worldBackupsModal
+        anchors.centerIn: Overlay.overlay
+        width: 650
+        height: 520
+        padding: 20
+        modal: true
+        focus: true
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+
+        Overlay.modal: Rectangle { color: "#C8050608" }
+        background: Rectangle {
+            color: "#050608"
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: 2
+                color: "#161922"
+                border.color: "#343B50"
+                border.width: 1
+            }
+        }
+
+        contentItem: ColumnLayout {
+            spacing: 12
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 10
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 2
+                    Text {
+                        text: "World Backups — " + rootWrap.bkWorldDisplayName
+                        color: "#F4F5F8"
+                        font.family: blaze.pixelFontFamily
+                        font.pixelSize: 14
+                        elide: Text.ElideRight
+                        Layout.fillWidth: true
+                    }
+                    Text {
+                        text: rootWrap.bkInstanceName + "  |  " + rootWrap.bkItems.length +
+                              (rootWrap.bkItems.length === 1 ? " snapshot" : " snapshots") +
+                              "  |  Safety backup saved automatically before restore"
+                        color: "#8E96AA"
+                        font.family: blaze.monoFontFamily
+                        font.pixelSize: 10
+                        elide: Text.ElideRight
+                        Layout.fillWidth: true
+                    }
+                }
+                TactileButton {
+                    text: ""
+                    iconKind: "close"
+                    variant: "ghost"
+                    implicitWidth: 32
+                    implicitHeight: 32
+                    onClicked: worldBackupsModal.close()
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                TactileButton {
+                    text: "Create Backup"
+                    iconKind: "plus"
+                    variant: "emerald"
+                    fontSize: 10
+                    enabledButton: !blaze.worldsBusy
+                    implicitHeight: 36
+                    onClicked: blaze.createWorldBackup(rootWrap.bkInstanceId, rootWrap.bkWorldFolder)
+                }
+                TactileButton {
+                    text: "Export World .zip..."
+                    variant: "primary"
+                    fontSize: 10
+                    enabledButton: !blaze.worldsBusy
+                    implicitHeight: 36
+                    onClicked: exportWorldDlg.open()
+                }
+                TactileButton {
+                    text: "Open Backups Folder"
+                    variant: "ghost"
+                    fontSize: 10
+                    implicitHeight: 36
+                    onClicked: blaze.openWorldBackupsFolder(rootWrap.bkInstanceId, rootWrap.bkWorldFolder)
+                }
+                Item { Layout.fillWidth: true }
+                RowLayout {
+                    visible: blaze.worldsBusy
+                    spacing: 6
+                    BlazeSpinner { size: 18; running: blaze.worldsBusy }
+                    Text {
+                        text: blaze.worldsStatus || "Working..."
+                        color: blaze.accentSoft
+                        font.family: blaze.monoFontFamily
+                        font.pixelSize: 10
+                    }
+                }
+            }
+
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                color: "#050608"
+                Rectangle {
+                    anchors.fill: parent
+                    anchors.margins: 2
+                    color: "#0E1016"
+                    border.color: "#262C3C"
+                    border.width: 1
+                }
+
+                ListView {
+                    id: worldBkList
+                    visible: rootWrap.bkItems.length > 0
+                    anchors.fill: parent
+                    anchors.margins: 10
+                    spacing: 6
+                    clip: true
+                    model: rootWrap.bkItems
+
+                    delegate: Rectangle {
+                        readonly property bool confirmingRestore: rootWrap.bkConfirmRestoreName === modelData.fileName
+                        width: worldBkList.width
+                        height: 54
+                        color: "#050608"
+                        Rectangle {
+                            anchors.fill: parent
+                            anchors.margins: 2
+                            color: "#181C27"
+                            border.color: "#2E3548"
+                            border.width: 1
+                        }
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 12
+                            anchors.rightMargin: 12
+                            spacing: 10
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 2
+                                Text {
+                                    text: modelData.fileName
+                                    color: "#F4F5F8"
+                                    font.family: blaze.monoFontFamily
+                                    font.pixelSize: 12
+                                    font.weight: Font.Medium
+                                    elide: Text.ElideRight
+                                    Layout.fillWidth: true
+                                }
+                                Text {
+                                    text: (modelData.createdLabel || "") + "  |  " + (modelData.sizeLabel || "")
+                                    color: "#8A92A6"
+                                    font.family: blaze.monoFontFamily
+                                    font.pixelSize: 10
+                                }
+                            }
+
+                            TactileButton {
+                                visible: !parent.parent.confirmingRestore
+                                text: "Restore"
+                                variant: "amber"
+                                fontSize: 10
+                                enabledButton: !blaze.worldsBusy && !rootWrap.bkInstanceRunning
+                                implicitHeight: 30
+                                onClicked: rootWrap.bkConfirmRestoreName = modelData.fileName
+                            }
+
+                            TactileButton {
+                                visible: parent.parent.confirmingRestore
+                                text: "Confirm Restore?"
+                                variant: "primary"
+                                fontSize: 10
+                                enabledButton: !blaze.worldsBusy && !rootWrap.bkInstanceRunning
+                                implicitHeight: 30
+                                onClicked: {
+                                    rootWrap.bkConfirmRestoreName = ""
+                                    blaze.restoreWorldBackup(rootWrap.bkInstanceId, rootWrap.bkWorldFolder, modelData.fileName)
+                                }
+                            }
+
+                            TactileButton {
+                                text: "Delete"
+                                variant: "danger"
+                                fontSize: 10
+                                enabledButton: !blaze.worldsBusy
+                                implicitHeight: 30
+                                onClicked: blaze.deleteWorldBackup(rootWrap.bkInstanceId, rootWrap.bkWorldFolder, modelData.fileName)
+                            }
+                        }
+                    }
+                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                }
+
+                ColumnLayout {
+                    visible: rootWrap.bkItems.length === 0
+                    anchors.centerIn: parent
+                    spacing: 6
+                    Text {
+                        Layout.alignment: Qt.AlignHCenter
+                        text: "No backups saved for this world yet."
+                        color: "#D0D6E4"
+                        font.family: blaze.pixelFontFamily
+                        font.pixelSize: 11
+                    }
+                    Text {
+                        Layout.alignment: Qt.AlignHCenter
+                        text: "Click 'Create Backup' to snapshot this world before updating mods or testing changes."
                         color: "#7E869A"
                         font.family: "Segoe UI"
                         font.pixelSize: 12

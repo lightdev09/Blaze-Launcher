@@ -258,6 +258,184 @@ Rectangle {
         }
     }
 
+    // Beveled OreUI 3D Portrait Cape Card (matches SkinPortraitCard proportions & styling)
+    component CapePortraitCard: Rectangle {
+        id: ccard
+        property string capeName: "Cape"
+        property string portraitSource: ""
+        property bool isActive: false
+        property bool isNoneCard: false
+        signal selectCape()
+
+        width: 152
+        height: 204
+        color: "#050608"
+        clip: true
+
+        HoverHandler { id: capeCardHover }
+
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: 2
+            color: capeCardHover.hovered ? "#1F2432" : "#171A24"
+            border.width: ccard.isActive ? 2 : 1
+            border.color: ccard.isActive
+                          ? blaze.accentBright
+                          : (capeCardHover.hovered ? "#3E465E" : "#272C3D")
+            Behavior on color { ColorAnimation { duration: 100 } }
+
+            // Top bevel highlight strip
+            Rectangle {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                height: 2
+                color: ccard.isActive ? "#FFB87A" : "#242A3A"
+            }
+
+            // Soft spotlight gradient behind 3D cape
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: 2
+                gradient: Gradient {
+                    GradientStop { position: 0.0; color: ccard.isActive ? "#1EFF8A24" : "#0AFFFFFF" }
+                    GradientStop { position: 0.65; color: "#00000000" }
+                    GradientStop { position: 1.0; color: "#33000000" }
+                }
+            }
+
+            // 3D Shaded Angled Cape Portrait (for owned capes)
+            Image {
+                visible: !ccard.isNoneCard && ccard.portraitSource.length > 0
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: 22
+                width: 142
+                height: 174
+                source: ccard.portraitSource
+                fillMode: Image.PreserveAspectFit
+                smooth: true
+                cache: false
+            }
+
+            // Minimal pixel cape-off emblem for "No cape" card (matches Add skin card aesthetic)
+            ColumnLayout {
+                visible: ccard.isNoneCard
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.verticalCenterOffset: -12
+                spacing: 10
+
+                Canvas {
+                    Layout.alignment: Qt.AlignHCenter
+                    width: 44
+                    height: 60
+                    property bool act: ccard.isActive
+                    onActChanged: requestPaint()
+                    onPaint: {
+                        var ctx = getContext("2d")
+                        ctx.clearRect(0, 0, width, height)
+                        // Subtle pixel outline of a cape slab
+                        ctx.strokeStyle = act ? "#FF9A3D" : "#4A536B"
+                        ctx.lineWidth = 2
+                        ctx.strokeRect(7, 5, 30, 50)
+                        ctx.fillStyle = act ? "#1EFF8A24" : "#121621"
+                        ctx.fillRect(8, 6, 28, 48)
+                        // Pixel diagonal slash across center
+                        ctx.fillStyle = act ? "#FFB875" : "#6F7890"
+                        for (var i = 0; i < 12; ++i) {
+                            ctx.fillRect(10 + i * 2, 18 + i * 2, 3, 3)
+                        }
+                    }
+                }
+
+                Text {
+                    Layout.alignment: Qt.AlignHCenter
+                    text: ccard.isActive ? "Active" : "Unequip cape"
+                    color: ccard.isActive ? blaze.accentSoft : "#828A9E"
+                    font.family: blaze.monoFontFamily
+                    font.pixelSize: 10
+                }
+            }
+
+            // Crisp Bottom Name Plate inside every cape card
+            Rectangle {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                anchors.margins: ccard.isActive ? 2 : 1
+                height: 26
+                color: ccard.isActive ? "#291A10" : "#11131A"
+
+                Rectangle {
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    height: 1
+                    color: ccard.isActive ? "#66FF8A24" : "#232838"
+                }
+
+                Text {
+                    anchors.centerIn: parent
+                    text: ccard.capeName
+                    color: ccard.isActive ? "#FFB875" : "#D6DCEB"
+                    font.family: blaze.pixelFontFamily
+                    font.pixelSize: 10
+                    font.hintingPreference: Font.PreferFullHinting
+                    elide: Text.ElideRight
+                    width: parent.width - 14
+                    horizontalAlignment: Text.AlignHCenter
+                }
+            }
+        }
+
+        // Main card click selects cape
+        MouseArea {
+            anchors.fill: parent
+            cursorShape: Qt.PointingHandCursor
+            onClicked: ccard.selectCape()
+        }
+
+        // Sharp Voxel Equipped Checkmark Badge in Top-Right
+        Rectangle {
+            visible: ccard.isActive
+            anchors.top: parent.top
+            anchors.right: parent.right
+            anchors.margins: 8
+            width: 24
+            height: 24
+            color: "#050608"
+
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: 2
+                color: blaze.accentBright
+                border.color: "#FFD0A3"
+                border.width: 1
+
+                Canvas {
+                    anchors.centerIn: parent
+                    width: 10
+                    height: 8
+                    onPaint: {
+                        var ctx = getContext("2d")
+                        ctx.clearRect(0, 0, width, height)
+                        ctx.fillStyle = "#080604"
+                        ctx.fillRect(0, 4, 2, 2)
+                        ctx.fillRect(2, 6, 2, 2)
+                        ctx.fillRect(4, 4, 2, 2)
+                        ctx.fillRect(6, 2, 2, 2)
+                        ctx.fillRect(8, 0, 2, 2)
+                    }
+                }
+            }
+        }
+
+        ToolTip.visible: capeCardHover.hovered && !ccard.isNoneCard
+        ToolTip.delay: 450
+        ToolTip.text: ccard.capeName
+    }
+
     RowLayout {
         anchors.fill: parent
         anchors.leftMargin: 28
@@ -547,111 +725,25 @@ Rectangle {
                         Layout.fillWidth: true
                         spacing: 12
 
-                        Rectangle {
-                            width: 152
-                            height: 108
-                            color: "#050608"
-                            readonly property bool noneActive: blaze.activeCapeId.length === 0
-
-                            Rectangle {
-                                anchors.fill: parent
-                                anchors.margins: 2
-                                color: "#171A24"
-                                border.width: parent.noneActive ? 2 : 1
-                                border.color: parent.noneActive ? blaze.accentBright : "#272C3D"
-                            }
-
-                            ColumnLayout {
-                                anchors.centerIn: parent
-                                spacing: 5
-                                Text {
-                                    Layout.alignment: Qt.AlignHCenter
-                                    text: "No cape"
-                                    color: "#F4F5F8"
-                                    font.family: blaze.pixelFontFamily
-                                    font.pixelSize: 12
-                                }
-                                Text {
-                                    Layout.alignment: Qt.AlignHCenter
-                                    text: parent.parent.noneActive ? "EQUIPPED" : "Click to unequip"
-                                    color: parent.parent.noneActive ? blaze.accentSoft : "#828A9E"
-                                    font.family: blaze.monoFontFamily
-                                    font.pixelSize: 10
-                                }
-                            }
-
-                            MouseArea {
-                                anchors.fill: parent
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: if (!parent.noneActive) blaze.equipCape("")
+                        CapePortraitCard {
+                            capeName: "No cape"
+                            isNoneCard: true
+                            isActive: blaze.activeCapeId.length === 0
+                            onSelectCape: {
+                                root.previewYaw = 180
+                                if (blaze.activeCapeId.length > 0) blaze.equipCape("")
                             }
                         }
 
                         Repeater {
                             model: blaze.ownedCapes
-                            delegate: Rectangle {
-                                width: 152
-                                height: 108
-                                color: "#050608"
-
-                                Rectangle {
-                                    anchors.fill: parent
-                                    anchors.margins: 2
-                                    color: "#171A24"
-                                    border.width: modelData.active ? 2 : 1
-                                    border.color: modelData.active ? blaze.accentBright : "#272C3D"
-                                }
-
-                                RowLayout {
-                                    anchors.fill: parent
-                                    anchors.margins: 12
-                                    spacing: 10
-
-                                    Rectangle {
-                                        Layout.preferredWidth: 36
-                                        Layout.preferredHeight: 58
-                                        color: "#0D0F15"
-                                        border.color: "#272C3D"
-                                        border.width: 1
-                                        clip: true
-                                        Image {
-                                            visible: (modelData.fileUrl || "").length > 0
-                                            source: modelData.fileUrl || ""
-                                            smooth: false
-                                            width: 230
-                                            height: 115
-                                            x: -4; y: -4
-                                        }
-                                    }
-
-                                    ColumnLayout {
-                                        Layout.fillWidth: true
-                                        spacing: 4
-                                        Text {
-                                            text: modelData.alias
-                                            color: "#F4F5F8"
-                                            font.family: blaze.pixelFontFamily
-                                            font.pixelSize: 11
-                                            elide: Text.ElideRight
-                                            Layout.fillWidth: true
-                                        }
-                                        Text {
-                                            text: modelData.active ? "ACTIVE" : "EQUIP"
-                                            color: modelData.active ? "#2AE86E" : "#FF9A3D"
-                                            font.family: blaze.monoFontFamily
-                                            font.pixelSize: 10
-                                            font.weight: Font.Bold
-                                        }
-                                    }
-                                }
-
-                                MouseArea {
-                                    anchors.fill: parent
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: {
-                                        root.previewYaw = 180
-                                        if (!modelData.active) blaze.equipCape(modelData.id)
-                                    }
+                            delegate: CapePortraitCard {
+                                capeName: modelData.alias
+                                portraitSource: modelData.portraitUrl || ""
+                                isActive: Boolean(modelData.active)
+                                onSelectCape: {
+                                    root.previewYaw = 180
+                                    if (!modelData.active) blaze.equipCape(modelData.id)
                                 }
                             }
                         }

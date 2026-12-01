@@ -42,13 +42,22 @@
 namespace blaze::ui {
 
 BlazeBackend::BlazeBackend(PlayerHeadProvider* head_provider, QObject* parent)
-    : QObject(parent), head_provider_(head_provider) {}
+    : QObject(parent), head_provider_(head_provider) {
+    cape_debounce_timer_.setSingleShot(true);
+    connect(&cape_debounce_timer_, &QTimer::timeout, this, [this]() {
+        FlushPendingCapeEquip();
+    });
+}
 
 BlazeBackend::~BlazeBackend() {
+    cape_debounce_timer_.stop();
     cancel_download_.store(true);
     cancel_auth_.store(true);
     cancel_server_.store(true);
-    game_process_.Stop();
+    for (auto& [id, runner] : running_processes_) {
+        if (runner) runner->Stop();
+    }
+    running_processes_.clear();
     server_process_.Stop();
 
     if (manifest_thread_.joinable()) manifest_thread_.join();
@@ -67,6 +76,9 @@ BlazeBackend::~BlazeBackend() {
     if (icon_backfill_thread_.joinable()) icon_backfill_thread_.join();
     if (skins_thread_.joinable()) skins_thread_.join();
     if (server_thread_.joinable()) server_thread_.join();
+    if (worlds_thread_.joinable()) worlds_thread_.join();
+    if (external_import_thread_.joinable()) external_import_thread_.join();
+    if (storage_thread_.joinable()) storage_thread_.join();
 }
 
 void BlazeBackend::Initialize() {
@@ -979,6 +991,9 @@ bool BlazeBackend::hasAccount() const {
 }
 
 QString BlazeBackend::activeCapeId() const {
+    if (has_pending_cape_) {
+        return pending_cape_id_;
+    }
     if (const auto* a = accounts_.ActiveAccount()) {
         return QString::fromStdString(a->active_cape_id);
     }
@@ -1084,15 +1099,25 @@ QVariantList BlazeBackend::ownedCapes() const {
     QVariantList out;
     const auto* acc = accounts_.ActiveAccount();
     if (!acc) return out;
+    const std::string effective_active_id =
+        has_pending_cape_ ? pending_cape_id_.toStdString() : acc->active_cape_id;
+
     for (const auto& c : acc->capes) {
         QVariantMap m;
+        QString cpath = QString::fromStdString(c.cached_path);
+        QString portrait_url;
+        if (!cpath.isEmpty()) {
+            QByteArray b64 = cpath.toUtf8().toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals);
+            portrait_url = QStringLiteral("image://blaze/cape/") + QString::fromUtf8(b64);
+        }
         m["id"] = QString::fromStdString(c.id);
         m["alias"] = QString::fromStdString(c.alias);
-        m["active"] = (c.id == acc->active_cape_id || c.state == "ACTIVE");
-        m["cachedPath"] = QString::fromStdString(c.cached_path);
-        m["fileUrl"] = c.cached_path.empty()
-                           ? QString()
-                           : QUrl::fromLocalFile(QString::fromStdString(c.cached_path)).toString();
+        m["active"] = has_pending_cape_
+                          ? (c.id == effective_active_id)
+                          : (c.id == acc->active_cape_id || c.state == "ACTIVE");
+        m["cachedPath"] = cpath;
+        m["fileUrl"] = cpath.isEmpty() ? QString() : QUrl::fromLocalFile(cpath).toString();
+        m["portraitUrl"] = portrait_url;
         out.append(m);
     }
     return out;
@@ -1118,7 +1143,7 @@ QVariantList BlazeBackend::instances() const {
         m["hasCustomIcon"] = has_icon;
         m["iconUrl"] = has_icon ? QUrl::fromLocalFile(QString::fromStdString(inst.icon_path)).toString() : DefaultMcIconQmlUrl();
         m["selected"] = (sel && sel->id == inst.id);
-        m["running"] = (is_running_ && running_instance_id_ == QString::fromStdString(inst.id));
+        m["running"] = IsInstanceRunning(inst.id);
         m["isModpack"] = !inst.modpack_project_id.empty();
         m["modpackLocked"] = !inst.modpack_project_id.empty() && !inst.modpack_unlocked;
         auto upd_it = modpack_updates_.find(inst.id);
@@ -1169,7 +1194,7 @@ QVariantList BlazeBackend::groupedInstances() const {
                                ? QUrl::fromLocalFile(QString::fromStdString(inst.icon_path)).toString()
                                : DefaultMcIconQmlUrl();
             m["selected"] = (sel && sel->id == inst.id);
-            m["running"] = (is_running_ && running_instance_id_ == QString::fromStdString(inst.id));
+            m["running"] = IsInstanceRunning(inst.id);
             auto upd_it = modpack_updates_.find(inst.id);
             const bool has_mp_upd = (upd_it != modpack_updates_.end() && upd_it->second.has_update);
             m["hasModpackUpdate"] = has_mp_upd;
@@ -1197,7 +1222,7 @@ QVariantList BlazeBackend::worldGroups() const {
         gm["mcVersion"] = QString::fromStdString(g.mc_version);
         gm["loader"] = QString::fromStdString(g.loader);
         gm["badge"] = QString::fromStdString(g.badge);
-        gm["running"] = (is_running_ && running_instance_id_ == QString::fromStdString(g.instance_id));
+        gm["running"] = IsInstanceRunning(g.instance_id);
 
         QVariantList wlist;
         for (const auto& w : g.worlds) {
@@ -1305,16 +1330,77 @@ QVariantMap BlazeBackend::selectedServerConfig() const {
     return m;
 }
 
-void BlazeBackend::AppendLog(const std::string& line) {
+bool BlazeBackend::IsInstanceRunning(const std::string& id) const {
+    if (id.empty()) return false;
+    auto it = running_processes_.find(id);
+    return it != running_processes_.end() && it->second != nullptr;
+}
+
+bool BlazeBackend::selectedRunning() const {
+    return IsInstanceRunning(selectedId().toStdString());
+}
+
+QVariantList BlazeBackend::runningInstances() const {
+    QVariantList out;
+    std::error_code ec;
+    for (const auto& inst : instances_.Instances()) {
+        if (!IsInstanceRunning(inst.id)) continue;
+        const bool has_icon = !inst.icon_path.empty() && std::filesystem::exists(inst.icon_path, ec);
+        QVariantMap m;
+        m["id"] = QString::fromStdString(inst.id);
+        m["name"] = QString::fromStdString(inst.name);
+        m["mcVersion"] = QString::fromStdString(inst.mc_version);
+        m["loader"] = QString::fromStdString(inst.loader);
+        m["iconUrl"] = has_icon
+                           ? QUrl::fromLocalFile(QString::fromStdString(inst.icon_path)).toString()
+                           : DefaultMcIconQmlUrl();
+        out.append(m);
+    }
+    return out;
+}
+
+void BlazeBackend::UpdateRunningStatusText() {
+    if (is_busy_) return;
+    if (running_processes_.empty()) {
+        status_text_ = QStringLiteral("Ready to play");
+        progress_pct_ = 0;
+        return;
+    }
+    if (running_processes_.size() == 1) {
+        const std::string& only_id = running_processes_.begin()->first;
+        const auto* inst = instances_.FindById(only_id);
+        status_text_ = QString::fromStdString("Playing " + (inst ? inst->name : only_id));
+    } else {
+        status_text_ = QString("%1 instances running").arg(running_processes_.size());
+    }
+    progress_pct_ = 100;
+}
+
+void BlazeBackend::AppendLog(const std::string& line, const std::string& instance_id) {
     QString qline = QString::fromStdString(line);
-    QMetaObject::invokeMethod(this, [this, qline]() {
+    QMetaObject::invokeMethod(this, [this, qline, instance_id]() {
         logs_.append(qline);
         if (logs_.size() > 600) {
             logs_.remove(0, 150);
         }
         emit logsChanged();
-        if (is_running_ && running_instance_id_ == selectedId() &&
-            selected_instance_log_file_ == QStringLiteral("Live Session Output")) {
+
+        if (!instance_id.empty()) {
+            auto& per_inst = live_instance_logs_[instance_id];
+            per_inst.append(qline);
+            if (per_inst.size() > 800) {
+                per_inst.remove(0, 200);
+            }
+            if (selectedId().toStdString() == instance_id &&
+                selected_instance_log_file_ == QStringLiteral("Live Session Output")) {
+                instance_log_lines_.append(qline);
+                if (instance_log_lines_.size() > 800) {
+                    instance_log_lines_.remove(0, 200);
+                }
+                emit instanceLogsChanged();
+            }
+        } else if (selectedRunning() &&
+                   selected_instance_log_file_ == QStringLiteral("Live Session Output")) {
             instance_log_lines_.append(qline);
             if (instance_log_lines_.size() > 800) {
                 instance_log_lines_.remove(0, 200);
@@ -1335,7 +1421,7 @@ void BlazeBackend::AppendServerLog(const std::string& line) {
     }, Qt::QueuedConnection);
 }
 
-void BlazeBackend::RefreshSkinPreview() {
+void BlazeBackend::RefreshSkinPreview(bool clear_portrait_cache) {
     const auto* acc = accounts_.ActiveAccount();
     QString path = (acc && !acc->cached_skin_path.empty())
                        ? QString::fromStdString(acc->cached_skin_path)
@@ -1375,7 +1461,9 @@ void BlazeBackend::RefreshSkinPreview() {
     ++skin_revision_;
     if (head_provider_) {
         head_provider_->SetSkinPath(path);
-        head_provider_->ClearPortraitCache();
+        if (clear_portrait_cache) {
+            head_provider_->ClearPortraitCache();
+        }
     }
     emit skinsChanged();
 }
@@ -1558,30 +1646,61 @@ void BlazeBackend::selectInstance(const QString& id) {
 }
 
 void BlazeBackend::playSelected() {
-    if (is_running_ || is_busy_) {
-        stopOrCancel();
+    const auto* sel = instances_.SelectedInstance();
+    if (!sel) return;
+    if (IsInstanceRunning(sel->id)) {
+        stopInstance(QString::fromStdString(sel->id));
         return;
     }
-    if (const auto* sel = instances_.SelectedInstance()) {
-        StartLaunchWorkflow(sel->id);
+    if (is_busy_) {
+        if (launching_instance_id_ == QString::fromStdString(sel->id)) {
+            cancel_download_.store(true);
+        }
+        return;
     }
+    StartLaunchWorkflow(sel->id);
 }
 
 void BlazeBackend::playInstance(const QString& id) {
-    if (is_running_ && running_instance_id_ == id) {
-        stopOrCancel();
+    const std::string sid = id.toStdString();
+    if (IsInstanceRunning(sid)) {
+        stopInstance(id);
         return;
     }
-    instances_.SetSelectedInstanceId(id.toStdString());
+    if (is_busy_) return;
+    instances_.SetSelectedInstanceId(sid);
     emit stateChanged();
-    StartLaunchWorkflow(id.toStdString());
+    StartLaunchWorkflow(sid);
+}
+
+void BlazeBackend::stopInstance(const QString& id) {
+    const std::string sid = id.toStdString();
+    auto it = running_processes_.find(sid);
+    if (it != running_processes_.end() && it->second) {
+        const auto* inst = instances_.FindById(sid);
+        AppendLog("[BLAZE] Stopping '" + (inst ? inst->name : sid) + "'...", sid);
+        it->second->Stop();
+    }
+}
+
+void BlazeBackend::stopAllInstances() {
+    if (running_processes_.empty()) return;
+    AppendLog("[BLAZE] Stopping all running Minecraft instances...");
+    std::vector<std::shared_ptr<proc::ProcessRunner>> to_stop;
+    for (const auto& [id, runner] : running_processes_) {
+        if (runner) to_stop.push_back(runner);
+    }
+    for (auto& r : to_stop) {
+        r->Stop();
+    }
 }
 
 void BlazeBackend::playWorld(const QString& instanceId, const QString& worldFolder) {
-    if (is_busy_ || is_running_) return;
-    instances_.SetSelectedInstanceId(instanceId.toStdString());
+    const std::string sid = instanceId.toStdString();
+    if (is_busy_ || IsInstanceRunning(sid)) return;
+    instances_.SetSelectedInstanceId(sid);
     emit stateChanged();
-    StartLaunchWorkflow(instanceId.toStdString(), worldFolder.toStdString());
+    StartLaunchWorkflow(sid, worldFolder.toStdString());
 }
 
 void BlazeBackend::refreshWorlds() {
@@ -1598,7 +1717,7 @@ void BlazeBackend::openWorldFolder(const QString& instanceId, const QString& wor
 }
 
 void BlazeBackend::deleteWorld(const QString& instanceId, const QString& worldFolder) {
-    if (is_running_ && running_instance_id_ == instanceId) {
+    if (IsInstanceRunning(instanceId.toStdString())) {
         error_banner_ = QStringLiteral("Stop the running instance before deleting one of its worlds.");
         emit stateChanged();
         return;
@@ -1617,11 +1736,12 @@ void BlazeBackend::deleteWorld(const QString& instanceId, const QString& worldFo
 }
 
 void BlazeBackend::stopOrCancel() {
-    if (is_running_) {
-        AppendLog("[BLAZE] Stopping running Minecraft instance...");
-        game_process_.Stop();
-    } else if (is_busy_) {
+    if (is_busy_) {
         cancel_download_.store(true);
+    } else if (selectedRunning()) {
+        stopInstance(selectedId());
+    } else if (!running_processes_.empty()) {
+        stopAllInstances();
     }
 }
 
@@ -1781,7 +1901,7 @@ void BlazeBackend::setInstanceGroup(const QString& id, const QString& groupName)
 }
 
 void BlazeBackend::setInstanceLoader(const QString& id, const QString& loader, const QString& loaderVersion) {
-    if (is_busy_ || is_running_) return;
+    if (is_busy_ || IsInstanceRunning(id.toStdString())) return;
     std::string target = id.isEmpty() ? instances_.SelectedInstanceId() : id.toStdString();
     if (auto* inst = instances_.FindById(target)) {
         if (!inst->modpack_project_id.empty() && !inst->modpack_unlocked) {
@@ -1831,7 +1951,7 @@ void BlazeBackend::duplicateInstance(const QString& id) {
 }
 
 void BlazeBackend::changeSelectedVersion(const QString& mcVersion) {
-    if (is_busy_ || is_running_) return;
+    if (is_busy_ || selectedRunning()) return;
     if (selectedModpackLocked()) {
         error_banner_ = QStringLiteral("Minecraft version is managed by this modpack. Switch modpack versions or enable 'Edit modpack as instance' in Settings.");
         emit stateChanged();
@@ -1846,7 +1966,7 @@ void BlazeBackend::changeSelectedVersion(const QString& mcVersion) {
 }
 
 void BlazeBackend::prepareSelectedAgain() {
-    if (is_busy_ || is_running_) return;
+    if (is_busy_ || selectedRunning()) return;
     if (const auto* sel = instances_.SelectedInstance()) {
         StartLaunchWorkflow(sel->id, "", false);
     }
@@ -1887,7 +2007,11 @@ void BlazeBackend::launchFromCli(const QString& id) {
 }
 
 void BlazeBackend::deleteInstance(const QString& id) {
-    if (is_running_ && running_instance_id_ == id) return;
+    if (IsInstanceRunning(id.toStdString())) {
+        error_banner_ = QStringLiteral("Stop the running instance before deleting it.");
+        emit stateChanged();
+        return;
+    }
     instances_.DeleteInstance(id.toStdString());
     refreshWorlds();
     emit stateChanged();
@@ -2584,11 +2708,17 @@ void BlazeBackend::exportInstanceToFile(const QString& destFileUrlOrPath, bool i
 void BlazeBackend::StartLaunchWorkflow(const std::string& instance_id,
                                        const std::string& quick_play_world,
                                        bool launch_after) {
-    if (is_busy_ || is_running_) return;
+    if (is_busy_) return;
 
     auto* inst_ptr = instances_.FindById(instance_id);
     if (!inst_ptr) {
         error_banner_ = QStringLiteral("Select or create an instance first.");
+        emit stateChanged();
+        return;
+    }
+
+    if (launch_after && IsInstanceRunning(instance_id)) {
+        notice_banner_ = QString::fromStdString("'" + inst_ptr->name + "' is already running.");
         emit stateChanged();
         return;
     }
@@ -2620,6 +2750,7 @@ void BlazeBackend::StartLaunchWorkflow(const std::string& instance_id,
     mojang::VersionManifest manifest_copy = manifest_;
 
     is_busy_ = true;
+    launching_instance_id_ = QString::fromStdString(inst_copy.id);
     error_banner_.clear();
     notice_banner_.clear();
     progress_pct_ = 2;
@@ -2628,7 +2759,8 @@ void BlazeBackend::StartLaunchWorkflow(const std::string& instance_id,
     emit stateChanged();
 
     AppendLog("[BLAZE] Preparing resources for '" + inst_copy.name + "' (Minecraft " + inst_copy.mc_version + ")" +
-              (quick_play_world.empty() ? "..." : (" -> World: " + quick_play_world + "...")));
+              (quick_play_world.empty() ? "..." : (" -> World: " + quick_play_world + "...")),
+              inst_copy.id);
 
     launch_thread_ = std::thread([this, inst_copy, acc_copy, client_id, custom_java, runtimes_copy, manifest_copy, quick_play_world, launch_after]() mutable {
         auto set_status = [this](const std::string& msg, int pct) {
@@ -2641,14 +2773,17 @@ void BlazeBackend::StartLaunchWorkflow(const std::string& instance_id,
             }, Qt::QueuedConnection);
         };
 
-        auto fail = [this](const std::string& err) {
-            AppendLog("[ERROR] " + err);
+        auto fail = [this, iid = inst_copy.id](const std::string& err) {
+            AppendLog("[ERROR] " + err, iid);
             QString qerr = QString::fromStdString(err);
             QMetaObject::invokeMethod(this, [this, qerr]() {
                 is_busy_ = false;
-                status_text_ = QStringLiteral("Launch failed");
+                launching_instance_id_.clear();
+                UpdateRunningStatusText();
+                if (running_processes_.empty()) {
+                    status_text_ = QStringLiteral("Launch failed");
+                }
                 error_banner_ = qerr;
-                progress_pct_ = 0;
                 emit stateChanged();
             }, Qt::QueuedConnection);
         };
@@ -2786,11 +2921,11 @@ void BlazeBackend::StartLaunchWorkflow(const std::string& instance_id,
         }
 
         if (!launch_after) {
-            AppendLog("[BLAZE] Verified and prepared all files for Minecraft " + details.id + ".");
+            AppendLog("[BLAZE] Verified and prepared all files for Minecraft " + details.id + ".", inst_copy.id);
             QMetaObject::invokeMethod(this, [this, ver = details.id]() {
                 is_busy_ = false;
-                status_text_ = QStringLiteral("Ready to play");
-                progress_pct_ = 0;
+                launching_instance_id_.clear();
+                UpdateRunningStatusText();
                 notice_banner_ = QString::fromStdString("Prepared all game files and Java runtime for Minecraft " + ver + ".");
                 emit stateChanged();
             }, Qt::QueuedConnection);
@@ -2800,12 +2935,12 @@ void BlazeBackend::StartLaunchWorkflow(const std::string& instance_id,
         // 5. Pre-launch command hook, optional wrapper command, and start Minecraft
         if (!inst_copy.pre_launch_cmd.empty()) {
             set_status("Running pre-launch command...", 96);
-            AppendLog("[PRE-LAUNCH] " + inst_copy.pre_launch_cmd);
+            AppendLog("[PRE-LAUNCH] " + inst_copy.pre_launch_cmd, inst_copy.id);
             int hook_code = 0;
             if (!proc::RunShellCommand(
                     inst_copy.pre_launch_cmd,
                     instances_.InstanceGameDir(inst_copy),
-                    [this](const std::string& l) { AppendLog("[PRE] " + l); },
+                    [this, iid = inst_copy.id](const std::string& l) { AppendLog("[PRE] " + l, iid); },
                     hook_code)) {
                 fail("Pre-launch command failed with exit code " + std::to_string(hook_code));
                 return;
@@ -2832,62 +2967,73 @@ void BlazeBackend::StartLaunchWorkflow(const std::string& instance_id,
                 combined.push_back(cmd.java_exe.string());
                 combined.insert(combined.end(), cmd.args.begin(), cmd.args.end());
                 launch_args = std::move(combined);
-                AppendLog("[WRAPPER] Using wrapper command: " + inst_copy.wrapper_cmd);
+                AppendLog("[WRAPPER] Using wrapper command: " + inst_copy.wrapper_cmd, inst_copy.id);
             }
         }
 
-        AppendLog("[BLAZE] Java: " + cmd.java_exe.string());
-        AppendLog("[BLAZE] Game Dir: " + cmd.game_dir.string());
-        AppendLog("[BLAZE] Main Class: " + details.main_class + " (RAM: " + std::to_string(inst_copy.ram_mb) + " MB)");
+        AppendLog("[BLAZE] Java: " + cmd.java_exe.string(), inst_copy.id);
+        AppendLog("[BLAZE] Game Dir: " + cmd.game_dir.string(), inst_copy.id);
+        AppendLog("[BLAZE] Main Class: " + details.main_class + " (RAM: " + std::to_string(inst_copy.ram_mb) + " MB)", inst_copy.id);
         if (inst_copy.enable_jdwp_debug) {
-            AppendLog("[DEBUG] JDWP Remote Debugger listening on port " + std::to_string(inst_copy.jdwp_port));
+            AppendLog("[DEBUG] JDWP Remote Debugger listening on port " + std::to_string(inst_copy.jdwp_port), inst_copy.id);
         }
 
         auto last_err_line = std::make_shared<std::string>();
         auto last_err_mtx = std::make_shared<std::mutex>();
         auto launch_started_at = std::chrono::steady_clock::now();
+        auto runner = std::make_shared<proc::ProcessRunner>();
 
-        bool started = game_process_.Start(
+        // Register runner on UI thread before spawning so live logs & status track this instance cleanly
+        QMetaObject::invokeMethod(this, [this, inst_id = inst_copy.id, runner]() {
+            live_instance_logs_[inst_id].clear();
+            running_processes_[inst_id] = runner;
+        }, Qt::BlockingQueuedConnection);
+
+        bool started = runner->Start(
             launch_exe,
             launch_args,
             cmd.game_dir,
-            [this, last_err_line, last_err_mtx](const std::string& line) {
+            [this, iid = inst_copy.id, iname = inst_copy.name, last_err_line, last_err_mtx](const std::string& line) {
                 if (line.find("Error") != std::string::npos ||
                     line.find("Exception") != std::string::npos ||
                     line.find("FATAL") != std::string::npos) {
                     std::lock_guard<std::mutex> lk(*last_err_mtx);
                     *last_err_line = line;
                 }
-                AppendLog(line);
+                AppendLog("[" + iname + "] " + line, iid);
             },
-            [this, inst_id = inst_copy.id, inst_name = inst_copy.name, post_cmd = inst_copy.post_exit_cmd, gdir = cmd.game_dir, last_err_line, last_err_mtx, launch_started_at](int exit_code) {
+            [this, inst_id = inst_copy.id, inst_name = inst_copy.name, post_cmd = inst_copy.post_exit_cmd, gdir = cmd.game_dir, runner, last_err_line, last_err_mtx, launch_started_at](int exit_code) {
                 int64_t session_secs = std::max<int64_t>(1, std::chrono::duration_cast<std::chrono::seconds>(
                     std::chrono::steady_clock::now() - launch_started_at).count());
-                AppendLog("[BLAZE] '" + inst_name + "' exited with code " + std::to_string(exit_code));
+                AppendLog("[BLAZE] '" + inst_name + "' exited with code " + std::to_string(exit_code), inst_id);
                 if (!post_cmd.empty()) {
-                    AppendLog("[POST-EXIT] " + post_cmd);
+                    AppendLog("[POST-EXIT] " + post_cmd, inst_id);
                     int post_code = 0;
                     proc::RunShellCommand(
-                        post_cmd, gdir, [this](const std::string& l) { AppendLog("[POST] " + l); }, post_code);
+                        post_cmd, gdir, [this, inst_id](const std::string& l) { AppendLog("[POST] " + l, inst_id); }, post_code);
                 }
                 std::string captured;
                 {
                     std::lock_guard<std::mutex> lk(*last_err_mtx);
                     captured = *last_err_line;
                 }
-                QMetaObject::invokeMethod(this, [this, inst_id, session_secs, exit_code, captured]() {
-                    is_running_ = false;
-                    running_instance_id_.clear();
-                    instances_.AddPlayTime(inst_id, session_secs);
-                    if (exit_code == 0) {
-                        status_text_ = QStringLiteral("Ready to play");
-                    } else {
-                        status_text_ = QString("Game closed (exit code %1)").arg(exit_code);
-                        error_banner_ = captured.empty()
-                                            ? QString("Minecraft exited with code %1. Open the Logs tab for details.").arg(exit_code)
-                                            : QString("Minecraft exited (%1): %2").arg(exit_code).arg(QString::fromStdString(captured));
+                QMetaObject::invokeMethod(this, [this, inst_id, inst_name, runner, session_secs, exit_code, captured]() {
+                    auto it = running_processes_.find(inst_id);
+                    if (it != running_processes_.end() && it->second == runner) {
+                        running_processes_.erase(it);
                     }
-                    progress_pct_ = 0;
+                    instances_.AddPlayTime(inst_id, session_secs);
+                    UpdateRunningStatusText();
+                    if (exit_code != 0) {
+                        if (running_processes_.empty() && !is_busy_) {
+                            status_text_ = QString("Game closed (exit code %1)").arg(exit_code);
+                        }
+                        error_banner_ = captured.empty()
+                                            ? QString("'%1' exited with code %2. Open the Logs tab for details.")
+                                                  .arg(QString::fromStdString(inst_name)).arg(exit_code)
+                                            : QString("'%1' exited (%2): %3")
+                                                  .arg(QString::fromStdString(inst_name)).arg(exit_code).arg(QString::fromStdString(captured));
+                    }
                     refreshWorlds();
                     refreshInstanceFiles();
                     refreshInstanceLogs();
@@ -2898,16 +3044,20 @@ void BlazeBackend::StartLaunchWorkflow(const std::string& instance_id,
             err);
 
         if (!started) {
+            QMetaObject::invokeMethod(this, [this, inst_id = inst_copy.id, runner]() {
+                auto it = running_processes_.find(inst_id);
+                if (it != running_processes_.end() && it->second == runner) {
+                    running_processes_.erase(it);
+                }
+            }, Qt::BlockingQueuedConnection);
             fail(err);
             return;
         }
 
-        QMetaObject::invokeMethod(this, [this, inst_id = inst_copy.id, inst_name = inst_copy.name]() {
+        QMetaObject::invokeMethod(this, [this, inst_id = inst_copy.id]() {
             is_busy_ = false;
-            is_running_ = true;
-            running_instance_id_ = QString::fromStdString(inst_id);
-            status_text_ = QString::fromStdString("Playing " + inst_name);
-            progress_pct_ = 100;
+            launching_instance_id_.clear();
+            UpdateRunningStatusText();
             instances_.TouchLastPlayed(inst_id);
             refreshInstanceLogs();
             emit stateChanged();
@@ -3065,12 +3215,18 @@ void BlazeBackend::addOfflineAccount(const QString& username) {
 }
 
 void BlazeBackend::selectAccount(const QString& id) {
+    cape_debounce_timer_.stop();
+    has_pending_cape_ = false;
+    pending_cape_id_.clear();
     accounts_.SetActiveAccountId(id.toStdString());
     RefreshSkinPreview();
     emit stateChanged();
 }
 
 void BlazeBackend::removeAccount(const QString& id) {
+    cape_debounce_timer_.stop();
+    has_pending_cape_ = false;
+    pending_cape_id_.clear();
     accounts_.RemoveAccount(id.toStdString());
     RefreshSkinPreview();
     emit stateChanged();
@@ -3213,11 +3369,88 @@ void BlazeBackend::removeWardrobeSkin(const QString& skinId) {
 }
 
 void BlazeBackend::equipCape(const QString& capeId) {
-    if (skins_busy_) return;
     auto* active = accounts_.ActiveAccount();
     if (!active) {
         emit requestAuthModal();
         return;
+    }
+    if (!active->is_microsoft) {
+        error_banner_ = QStringLiteral(
+            "Official capes are tied to a Microsoft Minecraft: Java Edition account. Sign in with Microsoft to equip owned capes.");
+        emit stateChanged();
+        return;
+    }
+
+    const QString cid = capeId.trimmed();
+    const std::string cid_std = cid.toStdString();
+
+    // If user clicked back to the cape already active on Mojang, cancel any pending request (0 API calls!)
+    if (cid_std == active->active_cape_id) {
+        cape_debounce_timer_.stop();
+        has_pending_cape_ = false;
+        pending_cape_id_.clear();
+        active_cape_path_ = QString::fromStdString(active->cached_cape_path);
+        error_banner_.clear();
+        emit skinsChanged();
+        emit stateChanged();
+        return;
+    }
+
+    // Instant local 3D preview + debounce the Mojang API PUT/DELETE so browsing capes never trips HTTP 429!
+    pending_cape_id_ = cid;
+    has_pending_cape_ = true;
+    error_banner_.clear();
+    if (cid_std.empty()) {
+        active_cape_path_.clear();
+    } else {
+        QString next_path;
+        for (const auto& c : active->capes) {
+            if (c.id == cid_std) {
+                next_path = QString::fromStdString(c.cached_path);
+                break;
+            }
+        }
+        active_cape_path_ = next_path;
+    }
+
+    cape_debounce_timer_.start(1100);
+    emit skinsChanged();
+    emit stateChanged();
+}
+
+void BlazeBackend::FlushPendingCapeEquip() {
+    if (!has_pending_cape_) return;
+    if (skins_busy_) {
+        // An earlier skin/cape request is still in flight; retry shortly so the latest selection is never dropped.
+        cape_debounce_timer_.start(350);
+        return;
+    }
+
+    auto* active = accounts_.ActiveAccount();
+    if (!active || !active->is_microsoft) {
+        has_pending_cape_ = false;
+        pending_cape_id_.clear();
+        emit skinsChanged();
+        emit stateChanged();
+        return;
+    }
+
+    const std::string cid = pending_cape_id_.toStdString();
+    if (cid == active->active_cape_id) {
+        has_pending_cape_ = false;
+        pending_cape_id_.clear();
+        active_cape_path_ = QString::fromStdString(active->cached_cape_path);
+        emit skinsChanged();
+        emit stateChanged();
+        return;
+    }
+
+    std::string cape_alias;
+    for (const auto& c : active->capes) {
+        if (c.id == cid) {
+            cape_alias = c.alias;
+            break;
+        }
     }
 
     if (skins_thread_.joinable()) skins_thread_.join();
@@ -3226,24 +3459,37 @@ void BlazeBackend::equipCape(const QString& capeId) {
 
     auth::Account acc_copy = *active;
     std::string client_id = instances_.Config().EffectiveMsClientId();
-    std::string cid = capeId.trimmed().toStdString();
 
-    skins_thread_ = std::thread([this, cid, client_id, acc_copy]() mutable {
+    skins_thread_ = std::thread([this, cid, cape_alias, client_id, acc_copy]() mutable {
         std::string err;
         bool ok = cid.empty()
                       ? auth::SkinCapeService::UnequipCape(client_id, acc_copy, err)
                       : auth::SkinCapeService::EquipOwnedCape(cid, client_id, acc_copy, err);
 
-        QMetaObject::invokeMethod(this, [this, ok, cid, acc_copy, err]() {
+        QMetaObject::invokeMethod(this, [this, ok, cid, cape_alias, acc_copy, err]() {
             skins_busy_ = false;
             if (ok) {
                 accounts_.UpsertAccount(acc_copy, true);
-                RefreshSkinPreview();
+                if (has_pending_cape_ && pending_cape_id_.toStdString() == cid) {
+                    has_pending_cape_ = false;
+                    pending_cape_id_.clear();
+                    RefreshSkinPreview(false);
+                } else if (has_pending_cape_ && !cape_debounce_timer_.isActive()) {
+                    cape_debounce_timer_.start(350);
+                }
                 notice_banner_ = cid.empty()
                                      ? QStringLiteral("Unequipped active cape.")
-                                     : QStringLiteral("Equipped cape on your Minecraft profile!");
-                AppendLog(cid.empty() ? "[CAPES] Unequipped cape." : ("[CAPES] Equipped cape ID: " + cid));
+                                     : (cape_alias.empty()
+                                            ? QStringLiteral("Equipped cape on your Minecraft profile!")
+                                            : QString("Equipped %1 cape on your Minecraft profile!")
+                                                  .arg(QString::fromStdString(cape_alias)));
+                AppendLog(cid.empty() ? "[CAPES] Unequipped cape." : ("[CAPES] Equipped cape: " + (cape_alias.empty() ? cid : cape_alias)));
             } else {
+                if (!cape_debounce_timer_.isActive()) {
+                    has_pending_cape_ = false;
+                    pending_cape_id_.clear();
+                    RefreshSkinPreview(false);
+                }
                 error_banner_ = QString::fromStdString(err);
                 AppendLog("[CAPES ERROR] " + err);
             }
@@ -3255,6 +3501,10 @@ void BlazeBackend::equipCape(const QString& capeId) {
 
 void BlazeBackend::refreshOwnedCapes() {
     if (skins_busy_) return;
+    cape_debounce_timer_.stop();
+    has_pending_cape_ = false;
+    pending_cape_id_.clear();
+
     auto* active = accounts_.ActiveAccount();
     if (!active || !active->is_microsoft) {
         error_banner_ = QStringLiteral("Sign in with a Microsoft account to sync owned capes from Mojang.");
@@ -3278,7 +3528,7 @@ void BlazeBackend::refreshOwnedCapes() {
             skins_busy_ = false;
             if (ok) {
                 accounts_.UpsertAccount(acc_copy, true);
-                RefreshSkinPreview();
+                RefreshSkinPreview(true);
                 notice_banner_ = QString("Synced %1 owned cape(s) from Mojang.").arg(acc_copy.capes.size());
             } else {
                 error_banner_ = QString::fromStdString(err);
@@ -4943,7 +5193,7 @@ void BlazeBackend::fetchSelectedModpackVersions() {
 }
 
 void BlazeBackend::reinstallOrSwitchModpack(const QString& targetVersionId) {
-    if (is_busy_ || is_running_ || mods_busy_) return;
+    if (is_busy_ || selectedRunning() || mods_busy_) return;
     auto* sel = instances_.SelectedInstance();
     if (!sel) return;
 
@@ -6126,7 +6376,7 @@ void BlazeBackend::refreshInstanceLogs() {
         return;
     }
 
-    const bool running_this = (is_running_ && running_instance_id_ == QString::fromStdString(inst->id));
+    const bool running_this = IsInstanceRunning(inst->id);
     if (running_this) {
         instance_log_files_.append(QStringLiteral("Live Session Output"));
     }
@@ -6194,7 +6444,9 @@ void BlazeBackend::LoadSelectedInstanceLogContent() {
     if (selected_instance_log_file_.isEmpty()) return;
 
     if (selected_instance_log_file_ == QStringLiteral("Live Session Output")) {
-        instance_log_lines_ = logs_;
+        const std::string sel_id = selectedId().toStdString();
+        auto it = live_instance_logs_.find(sel_id);
+        instance_log_lines_ = (it != live_instance_logs_.end() && !it->second.isEmpty()) ? it->second : logs_;
         return;
     }
 
@@ -6228,6 +6480,572 @@ void BlazeBackend::LoadSelectedInstanceLogContent() {
         all_lines = all_lines.mid(all_lines.size() - 1000);
     }
     instance_log_lines_ = std::move(all_lines);
+}
+
+// =============================================================================
+// World Backups, Restore & Portable Import/Export
+// =============================================================================
+QVariantList BlazeBackend::listWorldBackups(const QString& instanceId, const QString& worldFolder) const {
+    QVariantList out;
+    const auto* inst = instances_.FindById(instanceId.toStdString());
+    if (!inst || worldFolder.trimmed().isEmpty()) return out;
+
+    auto list = mojang::WorldScanner::ListWorldBackups(instances_.InstanceGameDir(*inst), worldFolder.toStdString());
+    for (const auto& b : list) {
+        QVariantMap m;
+        m["fileName"] = QString::fromStdString(b.file_name);
+        m["filePath"] = QString::fromStdString(b.file_path.string());
+        m["sizeLabel"] = QString::fromStdString(b.size_label);
+        m["createdLabel"] = QString::fromStdString(b.created_label);
+        out.append(m);
+    }
+    return out;
+}
+
+void BlazeBackend::createWorldBackup(const QString& instanceId, const QString& worldFolder) {
+    if (worlds_busy_) return;
+    const auto* inst = instances_.FindById(instanceId.toStdString());
+    if (!inst || worldFolder.trimmed().isEmpty()) return;
+
+    auto game_dir = instances_.InstanceGameDir(*inst);
+    std::string wf = worldFolder.toStdString();
+    auto world_dir = game_dir / "saves" / wf;
+
+    if (worlds_thread_.joinable()) worlds_thread_.join();
+    worlds_busy_ = true;
+    worlds_status_ = QString("Backing up '%1'...").arg(worldFolder);
+    emit worldsChanged();
+
+    worlds_thread_ = std::thread([this, world_dir, game_dir, wf]() {
+        std::filesystem::path backup_path;
+        std::string err;
+        bool ok = mojang::WorldScanner::CreateWorldBackup(world_dir, game_dir, wf, backup_path, err);
+        QMetaObject::invokeMethod(this, [this, ok, backup_path, wf, err]() {
+            worlds_busy_ = false;
+            worlds_status_.clear();
+            if (ok) {
+                notice_banner_ = QString("Created backup: %1").arg(QString::fromStdString(backup_path.filename().string()));
+                AppendLog("[WORLDS] Created backup for '" + wf + "': " + backup_path.string());
+            } else {
+                error_banner_ = QString::fromStdString(err);
+                AppendLog("[WORLDS ERROR] " + err);
+            }
+            emit worldsChanged();
+            emit worldBackupsChanged();
+            emit stateChanged();
+        }, Qt::QueuedConnection);
+    });
+}
+
+void BlazeBackend::restoreWorldBackup(const QString& instanceId,
+                                      const QString& worldFolder,
+                                      const QString& backupFileName) {
+    if (worlds_busy_) return;
+    if (IsInstanceRunning(instanceId.toStdString())) {
+        error_banner_ = QStringLiteral("Stop the running instance before restoring one of its worlds.");
+        emit stateChanged();
+        return;
+    }
+    const auto* inst = instances_.FindById(instanceId.toStdString());
+    if (!inst || worldFolder.trimmed().isEmpty() || backupFileName.trimmed().isEmpty()) return;
+    if (backupFileName.contains("..") || backupFileName.contains('/') || backupFileName.contains('\\')) return;
+
+    auto game_dir = instances_.InstanceGameDir(*inst);
+    std::string wf = worldFolder.toStdString();
+    auto backup_zip = mojang::WorldScanner::WorldBackupsDir(game_dir, wf) / backupFileName.toStdString();
+
+    if (worlds_thread_.joinable()) worlds_thread_.join();
+    worlds_busy_ = true;
+    worlds_status_ = QString("Restoring '%1'...").arg(backupFileName);
+    emit worldsChanged();
+
+    worlds_thread_ = std::thread([this, backup_zip, game_dir, wf, bname = backupFileName.toStdString()]() {
+        std::string err;
+        bool ok = mojang::WorldScanner::RestoreWorldBackup(backup_zip, game_dir, wf, err);
+        QMetaObject::invokeMethod(this, [this, ok, wf, bname, err]() {
+            worlds_busy_ = false;
+            worlds_status_.clear();
+            if (ok) {
+                notice_banner_ = QString("Restored '%1' from %2 (a pre-restore safety backup was saved).")
+                                     .arg(QString::fromStdString(wf), QString::fromStdString(bname));
+                AppendLog("[WORLDS] Restored world '" + wf + "' from " + bname);
+                refreshWorlds();
+            } else {
+                error_banner_ = QString::fromStdString(err);
+                AppendLog("[WORLDS ERROR] " + err);
+            }
+            emit worldsChanged();
+            emit worldBackupsChanged();
+            emit stateChanged();
+        }, Qt::QueuedConnection);
+    });
+}
+
+void BlazeBackend::deleteWorldBackup(const QString& instanceId,
+                                     const QString& worldFolder,
+                                     const QString& backupFileName) {
+    const auto* inst = instances_.FindById(instanceId.toStdString());
+    if (!inst || worldFolder.trimmed().isEmpty() || backupFileName.trimmed().isEmpty()) return;
+    if (backupFileName.contains("..") || backupFileName.contains('/') || backupFileName.contains('\\')) return;
+
+    auto backup_zip = mojang::WorldScanner::WorldBackupsDir(instances_.InstanceGameDir(*inst), worldFolder.toStdString()) /
+                      backupFileName.toStdString();
+    std::string err;
+    if (mojang::WorldScanner::DeleteWorldBackup(backup_zip, err)) {
+        notice_banner_ = QString("Deleted backup %1.").arg(backupFileName);
+        emit worldBackupsChanged();
+    } else {
+        error_banner_ = QString::fromStdString(err);
+    }
+    emit stateChanged();
+}
+
+void BlazeBackend::openWorldBackupsFolder(const QString& instanceId, const QString& worldFolder) {
+    const auto* inst = instances_.FindById(instanceId.toStdString());
+    if (!inst || worldFolder.trimmed().isEmpty()) return;
+    auto bdir = mojang::WorldScanner::WorldBackupsDir(instances_.InstanceGameDir(*inst), worldFolder.toStdString());
+    std::error_code ec;
+    std::filesystem::create_directories(bdir, ec);
+    proc::OpenFolderInExplorer(bdir);
+}
+
+void BlazeBackend::exportWorldToFile(const QString& instanceId,
+                                     const QString& worldFolder,
+                                     const QString& destFileUrlOrPath) {
+    if (worlds_busy_ || destFileUrlOrPath.trimmed().isEmpty()) return;
+    const auto* inst = instances_.FindById(instanceId.toStdString());
+    if (!inst || worldFolder.trimmed().isEmpty()) return;
+
+    QUrl qurl(destFileUrlOrPath);
+    QString local_str = qurl.isLocalFile() ? qurl.toLocalFile() : destFileUrlOrPath;
+    if (!local_str.endsWith(".zip", Qt::CaseInsensitive)) local_str += ".zip";
+    std::filesystem::path dst(paths::Utf8ToWide(local_str.toStdString()));
+    auto world_dir = instances_.InstanceGameDir(*inst) / "saves" / worldFolder.toStdString();
+
+    if (worlds_thread_.joinable()) worlds_thread_.join();
+    worlds_busy_ = true;
+    worlds_status_ = QString("Exporting '%1'...").arg(worldFolder);
+    emit worldsChanged();
+
+    worlds_thread_ = std::thread([this, world_dir, dst, wf = worldFolder.toStdString()]() {
+        std::string err;
+        bool ok = mojang::WorldScanner::ExportWorldZip(world_dir, dst, err);
+        QMetaObject::invokeMethod(this, [this, ok, dst, wf, err]() {
+            worlds_busy_ = false;
+            worlds_status_.clear();
+            if (ok) {
+                notice_banner_ = QString("Exported world '%1' to %2")
+                                     .arg(QString::fromStdString(wf), QString::fromStdString(dst.filename().string()));
+                AppendLog("[WORLDS] Exported '" + wf + "' -> " + dst.string());
+            } else {
+                error_banner_ = QString::fromStdString(err);
+                AppendLog("[WORLDS ERROR] " + err);
+            }
+            emit worldsChanged();
+            emit stateChanged();
+        }, Qt::QueuedConnection);
+    });
+}
+
+void BlazeBackend::importWorldFromFile(const QString& instanceId, const QString& sourceFileUrlOrPath) {
+    if (worlds_busy_ || sourceFileUrlOrPath.trimmed().isEmpty()) return;
+    const auto* inst = instances_.FindById(instanceId.toStdString());
+    if (!inst) return;
+
+    QUrl qurl(sourceFileUrlOrPath);
+    QString local_str = qurl.isLocalFile() ? qurl.toLocalFile() : sourceFileUrlOrPath;
+    std::filesystem::path src(paths::Utf8ToWide(local_str.toStdString()));
+    auto saves_dir = instances_.InstanceGameDir(*inst) / "saves";
+
+    if (worlds_thread_.joinable()) worlds_thread_.join();
+    worlds_busy_ = true;
+    worlds_status_ = QString("Importing world from %1...").arg(QString::fromStdString(src.filename().string()));
+    emit worldsChanged();
+
+    worlds_thread_ = std::thread([this, src, saves_dir, inst_name = inst->name]() {
+        std::string imported_name;
+        std::string err;
+        bool ok = mojang::WorldScanner::ImportWorldZip(src, saves_dir, imported_name, err);
+        QMetaObject::invokeMethod(this, [this, ok, imported_name, inst_name, err]() {
+            worlds_busy_ = false;
+            worlds_status_.clear();
+            if (ok) {
+                notice_banner_ = QString("Imported world '%1' into %2.")
+                                     .arg(QString::fromStdString(imported_name), QString::fromStdString(inst_name));
+                AppendLog("[WORLDS] Imported world '" + imported_name + "' into " + inst_name);
+                refreshWorlds();
+            } else {
+                error_banner_ = QString::fromStdString(err);
+                AppendLog("[WORLDS ERROR] " + err);
+            }
+            emit worldsChanged();
+            emit stateChanged();
+        }, Qt::QueuedConnection);
+    });
+}
+
+// =============================================================================
+// Export Instance as Standard Modrinth .mrpack
+// =============================================================================
+void BlazeBackend::exportInstanceAsMrpack(const QString& destFileUrlOrPath,
+                                          const QString& packName,
+                                          const QString& packVersion,
+                                          const QString& summary,
+                                          bool includeConfigs,
+                                          bool includeSaves) {
+    if (mods_busy_ || destFileUrlOrPath.trimmed().isEmpty()) return;
+    const auto* inst = instances_.SelectedInstance();
+    if (!inst) return;
+
+    QUrl qurl(destFileUrlOrPath);
+    QString local_str = qurl.isLocalFile() ? qurl.toLocalFile() : destFileUrlOrPath;
+    if (!local_str.endsWith(".mrpack", Qt::CaseInsensitive)) {
+        local_str += ".mrpack";
+    }
+    std::filesystem::path dst(paths::Utf8ToWide(local_str.toStdString()));
+    auto game_dir = instances_.InstanceGameDir(*inst);
+
+    mods::MrpackExportOptions opts;
+    opts.pack_name = packName.trimmed().isEmpty() ? inst->name : packName.trimmed().toStdString();
+    opts.version_id = packVersion.trimmed().isEmpty() ? "1.0.0" : packVersion.trimmed().toStdString();
+    opts.summary = summary.trimmed().toStdString();
+    opts.mc_version = inst->mc_version;
+    opts.loader = inst->loader;
+    opts.loader_version = inst->loader_version;
+    opts.include_configs = includeConfigs;
+    opts.include_saves = includeSaves;
+
+    if (mods_thread_.joinable()) mods_thread_.join();
+    mods_busy_ = true;
+    download_active_ = true;
+    mods_progress_ = 4;
+    mods_activity_title_ = QStringLiteral("Exporting .mrpack");
+    mods_status_ = QString("Exporting '%1'...").arg(QString::fromStdString(opts.pack_name));
+    mods_error_.clear();
+    emit modsChanged();
+
+    mods_thread_ = std::thread([this, game_dir, dst, opts]() {
+        mods::MrpackExportResult res;
+        std::string err;
+        bool ok = mods::ModPlatform::ExportModrinthMrpack(
+            game_dir,
+            dst,
+            opts,
+            [this](const std::string& st, int pct) {
+                QString qst = QString::fromStdString(st);
+                QMetaObject::invokeMethod(this, [this, qst, pct]() {
+                    mods_status_ = qst;
+                    mods_progress_ = std::clamp(pct, 0, 100);
+                    emit modsChanged();
+                }, Qt::QueuedConnection);
+            },
+            res,
+            err);
+
+        QMetaObject::invokeMethod(this, [this, ok, dst, res, err]() {
+            mods_busy_ = false;
+            download_active_ = false;
+            mods_progress_ = 0;
+            mods_activity_title_.clear();
+            if (ok) {
+                mods_status_.clear();
+                notice_banner_ = QString("Exported %1 (%2 Modrinth indexed, %3 override file(s)).")
+                                     .arg(QString::fromStdString(dst.filename().string()))
+                                     .arg(res.indexed_files)
+                                     .arg(res.override_files);
+                AppendLog("[EXPORT] Exported .mrpack -> " + dst.string() +
+                          " (" + std::to_string(res.indexed_files) + " indexed, " +
+                          std::to_string(res.override_files) + " overrides)");
+            } else {
+                mods_status_.clear();
+                error_banner_ = QString::fromStdString(err);
+                AppendLog("[EXPORT ERROR] " + err);
+            }
+            emit modsChanged();
+            emit stateChanged();
+        }, Qt::QueuedConnection);
+    });
+}
+
+// =============================================================================
+// Import Existing Instances from External Launchers
+// =============================================================================
+QVariantList BlazeBackend::detectedLaunchers() const {
+    QVariantList out;
+    for (const auto& l : detected_launchers_) {
+        QVariantMap m;
+        m["id"] = QString::fromStdString(l.id);
+        m["name"] = QString::fromStdString(l.display_name);
+        m["rootDir"] = QString::fromStdString(l.root_dir.string());
+        m["instanceCount"] = l.instance_count;
+        out.append(m);
+    }
+    return out;
+}
+
+QVariantList BlazeBackend::externalInstances() const {
+    QVariantList out;
+    for (const auto& e : external_instances_) {
+        QVariantMap m;
+        m["id"] = QString::fromStdString(e.id);
+        m["launcherId"] = QString::fromStdString(e.launcher_id);
+        m["launcherName"] = QString::fromStdString(e.launcher_name);
+        m["name"] = QString::fromStdString(e.name);
+        m["mcVersion"] = QString::fromStdString(e.mc_version);
+        m["loader"] = QString::fromStdString(e.loader);
+        m["loaderVersion"] = QString::fromStdString(e.loader_version);
+        m["sourceDir"] = QString::fromStdString(e.source_dir.string());
+        m["gameDir"] = QString::fromStdString(e.game_dir.string());
+        m["modCount"] = e.mod_count;
+        m["worldCount"] = e.world_count;
+        m["ramMb"] = e.ram_mb;
+        m["iconUrl"] = e.icon_path.empty()
+                           ? DefaultMcIconQmlUrl()
+                           : QUrl::fromLocalFile(QString::fromStdString(e.icon_path.string())).toString();
+        out.append(m);
+    }
+    return out;
+}
+
+void BlazeBackend::scanDetectedLaunchers() {
+    if (external_import_busy_) return;
+    if (external_import_thread_.joinable()) external_import_thread_.join();
+    external_import_busy_ = true;
+    external_import_status_ = QStringLiteral("Scanning PC for installed Minecraft launchers...");
+    emit externalImportChanged();
+
+    external_import_thread_ = std::thread([this]() {
+        auto launchers = instances::LauncherImporter::DetectExternalLaunchers();
+        std::vector<instances::ExternalInstanceInfo> first_list;
+        if (!launchers.empty()) {
+            first_list = instances::LauncherImporter::ScanLauncherDirectory(launchers.front().id, launchers.front().root_dir);
+        }
+        QMetaObject::invokeMethod(this, [this, launchers = std::move(launchers), first_list = std::move(first_list)]() mutable {
+            detected_launchers_ = std::move(launchers);
+            external_instances_ = std::move(first_list);
+            external_import_busy_ = false;
+            external_import_status_ = detected_launchers_.empty()
+                                          ? QStringLiteral("No external launchers auto-detected. Use Browse Folder to select any launcher or instance folder.")
+                                          : QString("Found %1 launcher(s).").arg(detected_launchers_.size());
+            emit externalImportChanged();
+        }, Qt::QueuedConnection);
+    });
+}
+
+void BlazeBackend::scanExternalLauncherFolder(const QString& launcherId, const QString& folderUrlOrPath) {
+    if (external_import_busy_ || folderUrlOrPath.trimmed().isEmpty()) return;
+    QUrl qurl(folderUrlOrPath);
+    QString local_str = qurl.isLocalFile() ? qurl.toLocalFile() : folderUrlOrPath;
+    std::filesystem::path root(paths::Utf8ToWide(local_str.toStdString()));
+    std::string lid = launcherId.trimmed().isEmpty() ? "custom" : launcherId.trimmed().toStdString();
+
+    if (external_import_thread_.joinable()) external_import_thread_.join();
+    external_import_busy_ = true;
+    external_import_status_ = QStringLiteral("Scanning instances...");
+    emit externalImportChanged();
+
+    external_import_thread_ = std::thread([this, lid, root]() {
+        auto list = instances::LauncherImporter::ScanLauncherDirectory(lid, root);
+        QMetaObject::invokeMethod(this, [this, list = std::move(list)]() mutable {
+            external_instances_ = std::move(list);
+            external_import_busy_ = false;
+            external_import_status_ = external_instances_.empty()
+                                          ? QStringLiteral("No Minecraft instances found in the selected folder.")
+                                          : QString("Found %1 importable instance(s).").arg(external_instances_.size());
+            emit externalImportChanged();
+        }, Qt::QueuedConnection);
+    });
+}
+
+void BlazeBackend::importExternalInstanceById(const QString& extId, bool copySaves, bool copyScreenshots) {
+    if (mods_busy_ || external_import_busy_) return;
+    instances::ExternalInstanceInfo found;
+    bool ok_find = false;
+    for (const auto& e : external_instances_) {
+        if (e.id == extId.toStdString()) {
+            found = e;
+            ok_find = true;
+            break;
+        }
+    }
+    if (!ok_find) return;
+
+    if (mods_thread_.joinable()) mods_thread_.join();
+    mods_busy_ = true;
+    download_active_ = true;
+    mods_progress_ = 5;
+    mods_activity_title_ = QStringLiteral("Importing Instance");
+    mods_status_ = QString("Importing '%1'...").arg(QString::fromStdString(found.name));
+    cancel_download_.store(false);
+    emit modsChanged();
+
+    int def_ram = instances_.Config().default_ram_mb;
+    auto& created = instances_.CreateInstance(
+        found.name,
+        found.mc_version.empty() ? (manifest_.latest_release.empty() ? "1.21.4" : manifest_.latest_release) : found.mc_version,
+        found.ram_mb >= 1024 ? found.ram_mb : def_ram,
+        found.loader.empty() ? "Vanilla" : found.loader,
+        found.loader_version);
+    if (!found.extra_jvm_args.empty()) {
+        created.extra_jvm_args = found.extra_jvm_args;
+    }
+    std::filesystem::path target_game_dir = instances_.InstanceGameDir(created);
+    std::string created_id = created.id;
+
+    // Copy custom icon if available
+    if (!found.icon_path.empty()) {
+        std::error_code ec;
+        auto icon_dst = target_game_dir.parent_path() / ("icon" + found.icon_path.extension().string());
+        std::filesystem::copy_file(found.icon_path, icon_dst, std::filesystem::copy_options::overwrite_existing, ec);
+        if (!ec) {
+            created.icon_path = icon_dst.string();
+        }
+    }
+    instances_.Save();
+    emit stateChanged();
+
+    mods_thread_ = std::thread([this, found, target_game_dir, created_id, copySaves, copyScreenshots]() {
+        std::string err;
+        bool ok = instances::LauncherImporter::ImportExternalInstance(
+            found,
+            target_game_dir,
+            copySaves,
+            copyScreenshots,
+            [this](const std::string& st, int pct) {
+                QString qst = QString::fromStdString(st);
+                QMetaObject::invokeMethod(this, [this, qst, pct]() {
+                    mods_status_ = qst;
+                    mods_progress_ = std::clamp(pct, 0, 100);
+                    emit modsChanged();
+                }, Qt::QueuedConnection);
+            },
+            cancel_download_,
+            err);
+
+        QMetaObject::invokeMethod(this, [this, ok, found, created_id, err]() {
+            mods_busy_ = false;
+            download_active_ = false;
+            mods_progress_ = 0;
+            mods_activity_title_.clear();
+            mods_status_.clear();
+            if (ok) {
+                notice_banner_ = QString("Imported '%1' from %2.")
+                                     .arg(QString::fromStdString(found.name), QString::fromStdString(found.launcher_name));
+                AppendLog("[IMPORT] Imported instance '" + found.name + "' from " + found.launcher_name);
+                instances_.SetSelectedInstanceId(created_id);
+                LoadTrackedContentFast();
+                SyncInstalledContentAsync();
+                refreshWorlds();
+                refreshInstanceFiles();
+                refreshInstanceLogs();
+                refreshInstanceScreenshots();
+            } else {
+                error_banner_ = QString::fromStdString(err);
+                AppendLog("[IMPORT ERROR] " + err);
+            }
+            emit modsChanged();
+            emit stateChanged();
+        }, Qt::QueuedConnection);
+    });
+}
+
+// =============================================================================
+// Custom Storage / Data Directory Relocation
+// =============================================================================
+QString BlazeBackend::dataDirPath() const {
+    return QString::fromStdString(paths::WideToUtf8(paths::DataDir().wstring()));
+}
+
+QString BlazeBackend::defaultDataDirPath() const {
+    return QString::fromStdString(paths::WideToUtf8(paths::DefaultDataDir().wstring()));
+}
+
+bool BlazeBackend::isCustomDataDir() const {
+    return paths::IsCustomDataDir();
+}
+
+QString BlazeBackend::storageSpaceInfo() const {
+    std::error_code ec;
+    auto sp = std::filesystem::space(paths::DataDir(), ec);
+    if (ec || sp.capacity == 0) return QStringLiteral("Disk space unavailable");
+    double free_gb = static_cast<double>(sp.available) / (1024.0 * 1024.0 * 1024.0);
+    double total_gb = static_cast<double>(sp.capacity) / (1024.0 * 1024.0 * 1024.0);
+    return QString("%1 GB free of %2 GB").arg(free_gb, 0, 'f', 1).arg(total_gb, 0, 'f', 1);
+}
+
+void BlazeBackend::relocateDataDir(const QString& targetFolderUrlOrPath, bool copyExisting, bool removeOldAfterCopy) {
+    if (storage_relocating_) return;
+    if (!running_processes_.empty() || server_running_ || is_busy_ || mods_busy_) {
+        error_banner_ = QStringLiteral("Stop all running Minecraft instances, servers, and active downloads before relocating the data directory.");
+        emit stateChanged();
+        return;
+    }
+
+    QUrl qurl(targetFolderUrlOrPath);
+    QString local_str = qurl.isLocalFile() ? qurl.toLocalFile() : targetFolderUrlOrPath.trimmed();
+    if (local_str.isEmpty()) return;
+
+    std::filesystem::path target(paths::Utf8ToWide(local_str.toStdString()));
+
+    if (storage_thread_.joinable()) storage_thread_.join();
+    storage_relocating_ = true;
+    storage_relocate_progress_ = 2;
+    storage_relocate_status_ = QStringLiteral("Preparing storage relocation...");
+    error_banner_.clear();
+    settings_notice_.clear();
+    emit storageChanged();
+    emit settingsChanged();
+    emit stateChanged();
+
+    storage_thread_ = std::thread([this, target, copyExisting, removeOldAfterCopy]() {
+        std::string err;
+        bool ok = paths::RelocateDataDir(
+            target,
+            copyExisting,
+            removeOldAfterCopy,
+            [this](const std::string& st, int pct) {
+                QString qst = QString::fromStdString(st);
+                QMetaObject::invokeMethod(this, [this, qst, pct]() {
+                    storage_relocate_status_ = qst;
+                    storage_relocate_progress_ = std::clamp(pct, 0, 100);
+                    emit storageChanged();
+                }, Qt::QueuedConnection);
+            },
+            err);
+
+        QMetaObject::invokeMethod(this, [this, ok, err]() {
+            storage_relocating_ = false;
+            storage_relocate_progress_ = 0;
+            storage_relocate_status_.clear();
+            if (ok) {
+                accounts_.Load();
+                instances_.Load();
+                servers_.Load();
+                RefreshSkinPreview(true);
+                refreshWorlds();
+                LoadTrackedContentFast();
+                refreshInstanceFiles();
+                refreshInstanceLogs();
+                refreshInstanceScreenshots();
+                settings_notice_ = QString("Storage relocated to: %1").arg(dataDirPath());
+                notice_banner_ = settings_notice_;
+                AppendLog("[STORAGE] Data directory relocated to: " + paths::DataDir().string());
+            } else {
+                error_banner_ = QString::fromStdString(err);
+                AppendLog("[STORAGE ERROR] " + err);
+            }
+            emit storageChanged();
+            emit settingsChanged();
+            emit skinsChanged();
+            emit serversChanged();
+            emit contentChanged();
+            emit stateChanged();
+        }, Qt::QueuedConnection);
+    });
+}
+
+void BlazeBackend::resetDataDirToDefault(bool copyExisting, bool removeOldAfterCopy) {
+    relocateDataDir(defaultDataDirPath(), copyExisting, removeOldAfterCopy);
 }
 
 } // namespace blaze::ui

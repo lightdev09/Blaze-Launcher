@@ -99,6 +99,7 @@ qt_add_executable(BlazeLauncher
     src/mods/mod_platform.cpp
     src/instances/instance_manager.cpp
     src/instances/instance_content.cpp
+    src/instances/launcher_importer.cpp
     src/servers/server_manager.cpp
     src/ui/hero_scene_3d.h
     src/ui/hero_scene_3d.cpp

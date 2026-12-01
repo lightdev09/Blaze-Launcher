@@ -1648,35 +1648,35 @@ Rectangle {
                                 onClicked: homeRoot.requestBackToHome()
                             }
 
-                            // Live Running / Preparing Badge ONLY when active ("READY TO PLAY" pill removed!)
+                            // Live Running / Preparing Badge ONLY when THIS instance is active
                             Rectangle {
-                                visible: blaze.isRunning || blaze.isBusy
+                                visible: blaze.selectedRunning || blaze.selectedLaunching
                                 color: "#050608"
                                 implicitWidth: runRow.implicitWidth + 22
                                 implicitHeight: 28
                                 Rectangle {
                                     anchors.fill: parent
                                     anchors.margins: 2
-                                    color: blaze.isRunning ? "#11291A" : blaze.accentTint
+                                    color: blaze.selectedRunning ? "#11291A" : blaze.accentTint
                                     border.width: 1
-                                    border.color: blaze.isRunning ? "#29D66B" : blaze.accentBright
+                                    border.color: blaze.selectedRunning ? "#29D66B" : blaze.accentBright
                                 }
                                 RowLayout {
                                     id: runRow
                                     anchors.centerIn: parent
                                     spacing: 8
                                     BlazeSpinner {
-                                        visible: blaze.isBusy && !blaze.isRunning
+                                        visible: blaze.selectedLaunching && !blaze.selectedRunning
                                         size: 18
-                                        running: blaze.isBusy && !blaze.isRunning
+                                        running: blaze.selectedLaunching && !blaze.selectedRunning
                                     }
                                     Rectangle {
-                                        visible: blaze.isRunning
+                                        visible: blaze.selectedRunning
                                         width: 8; height: 8
                                         color: "#2AE86E"
                                     }
                                     Text {
-                                        text: blaze.isRunning ? "PLAYING NOW" : "PREPARING"
+                                        text: blaze.selectedRunning ? "PLAYING NOW" : "PREPARING"
                                         color: "#F0F2F7"
                                         font.family: blaze.pixelFontFamily
                                         font.pixelSize: 10
@@ -1729,7 +1729,7 @@ Rectangle {
 
                             // Clickable Modpack Update Notification Pill (visible when a newer modpack release exists)
                             TactileButton {
-                                visible: blaze.selectedHasModpackUpdate && !blaze.isBusy && !blaze.isRunning
+                                visible: blaze.selectedHasModpackUpdate && !blaze.selectedLaunching && !blaze.selectedRunning
                                 text: "UPDATE: " + (blaze.selectedModpackLatestVersionName.length > 0 ? blaze.selectedModpackLatestVersionName : "NEW")
                                 variant: "amber"
                                 fontSize: 10
@@ -1823,6 +1823,10 @@ Rectangle {
                                             onTriggered: { moreActionsPopup.close(); homeRoot.requestInstanceSettings("general") }
                                         }
                                         MenuRowItem {
+                                            label: "Export as .mrpack..."
+                                            onTriggered: { moreActionsPopup.close(); homeRoot.requestInstanceSettings("mrpack") }
+                                        }
+                                        MenuRowItem {
                                             label: "Verify / Reinstall Files"
                                             onTriggered: { moreActionsPopup.close(); blaze.reinstallOrSwitchModpack("") }
                                         }
@@ -1908,9 +1912,9 @@ Rectangle {
 
                         Item { Layout.fillHeight: true }
 
-                        // Sharp Voxel Progress Bar when Preparing
+                        // Sharp Voxel Progress Bar when Preparing THIS instance
                         Rectangle {
-                            visible: blaze.isBusy
+                            visible: blaze.selectedLaunching
                             Layout.fillWidth: true
                             height: 10
                             color: "#050608"
@@ -1933,7 +1937,7 @@ Rectangle {
                             spacing: 10
 
                             Text {
-                                visible: blaze.isBusy
+                                visible: blaze.selectedLaunching
                                 text: blaze.statusText
                                 color: "#FFCA99"
                                 font.family: blaze.monoFontFamily
@@ -1943,7 +1947,7 @@ Rectangle {
                             }
 
                             Item {
-                                visible: !blaze.isBusy
+                                visible: !blaze.selectedLaunching
                                 Layout.fillWidth: true
                             }
 
@@ -1951,7 +1955,7 @@ Rectangle {
                                 id: heroVerCombo
                                 Layout.preferredWidth: 228
                                 implicitHeight: 48
-                                enabled: !blaze.isBusy && !blaze.isRunning && !blaze.selectedModpackLocked
+                                enabled: !blaze.selectedLaunching && !blaze.selectedRunning && !blaze.selectedModpackLocked
                                 opacity: blaze.selectedModpackLocked ? 0.62 : 1.0
                                 label: "VERSION"
                                 displayValue: blaze.selectedLoader.toLowerCase() + "-" + blaze.selectedVersion
@@ -1972,10 +1976,11 @@ Rectangle {
                             TactileButton {
                                 Layout.preferredWidth: 178
                                 implicitHeight: 48
-                                text: blaze.isRunning ? "Stop" : (blaze.isBusy ? "Cancel" : "Play")
-                                variant: (blaze.isRunning || blaze.isBusy) ? "danger" : "emerald"
+                                text: blaze.selectedRunning ? "Stop" : (blaze.selectedLaunching ? "Cancel" : "Play")
+                                variant: (blaze.selectedRunning || blaze.selectedLaunching) ? "danger" : "emerald"
+                                enabledButton: !blaze.isBusy || blaze.selectedLaunching || blaze.selectedRunning
                                 fontSize: 16
-                                showPlayTriangle: !blaze.isRunning && !blaze.isBusy
+                                showPlayTriangle: !blaze.selectedRunning && !blaze.selectedLaunching
                                 onClicked: blaze.playSelected()
                             }
                         }

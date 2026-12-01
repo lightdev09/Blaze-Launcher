@@ -2,6 +2,7 @@
 #include "core/crypto.h"
 #include "core/http_client.h"
 #include "core/paths.h"
+#include "mojang/loader_installer.h"
 
 #include <miniz.h>
 #include <nlohmann/json.hpp>
@@ -2692,6 +2693,269 @@ bool ModPlatform::InstallModpackArchive(
         out_error = std::string("Failed to parse CurseForge manifest.json: ") + e.what();
         return false;
     }
+}
+
+bool ModPlatform::ExportModrinthMrpack(const std::filesystem::path& game_dir,
+                                       const std::filesystem::path& destination_mrpack,
+                                       const MrpackExportOptions& options,
+                                       ModProgressCallback on_progress,
+                                       MrpackExportResult& out_result,
+                                       std::string& out_error) {
+    out_result = MrpackExportResult{};
+    auto report = [&](const std::string& st, int pct) {
+        if (on_progress) on_progress(st, pct);
+    };
+
+    std::error_code ec;
+    if (!std::filesystem::exists(game_dir, ec)) {
+        out_error = "Instance game directory does not exist.";
+        return false;
+    }
+
+    report("Scanning instance mods, resource packs, and shaders...", 8);
+
+    struct ScannedContent {
+        std::string rel_path; // e.g. "mods/sodium.jar"
+        std::filesystem::path full_path;
+        uint64_t file_size = 0;
+        std::string sha1;
+        std::string sha512;
+    };
+
+    std::vector<ScannedContent> content_files;
+    for (const char* cat : {"mods", "resourcepacks", "shaderpacks"}) {
+        auto dir = game_dir / cat;
+        if (!std::filesystem::exists(dir, ec) || !std::filesystem::is_directory(dir, ec)) continue;
+        for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+            if (!entry.is_regular_file(ec)) continue;
+            std::string fname = entry.path().filename().string();
+            if (fname.empty() || fname.front() == '.') continue;
+            // Skip disabled items when exporting a clean modpack
+            if (StripDisabledSuffix(fname) != fname) continue;
+            if (std::string(cat) == "mods") {
+                std::string low = Lower(fname);
+                if (low.size() < 4 || low.substr(low.size() - 4) != ".jar") continue;
+            }
+            ScannedContent sc;
+            sc.rel_path = std::string(cat) + "/" + fname;
+            sc.full_path = entry.path();
+            sc.file_size = entry.file_size(ec);
+            content_files.push_back(std::move(sc));
+        }
+    }
+
+    // Hash all candidate files (SHA-1 for Modrinth lookup + SHA-512 for mrpack spec)
+    report("Hashing " + std::to_string(content_files.size()) + " content file(s)...", 18);
+    std::vector<std::string> all_sha1;
+    all_sha1.reserve(content_files.size());
+    for (size_t i = 0; i < content_files.size(); ++i) {
+        if (auto h1 = crypto::Sha1FileHex(content_files[i].full_path)) {
+            content_files[i].sha1 = *h1;
+            all_sha1.push_back(*h1);
+        }
+        if (auto h512 = crypto::Sha512FileHex(content_files[i].full_path)) {
+            content_files[i].sha512 = *h512;
+        }
+        if (!content_files.empty() && ((i % 10) == 0 || i + 1 == content_files.size())) {
+            int pct = 18 + static_cast<int>((static_cast<double>(i + 1) / content_files.size()) * 22.0);
+            report("Hashing content (" + std::to_string(i + 1) + "/" + std::to_string(content_files.size()) + ")...", pct);
+        }
+    }
+
+    // Batch-resolve Modrinth CDN download URLs in chunks of 100 hashes
+    struct ResolvedMrFile {
+        std::string url;
+        std::string sha1;
+        std::string sha512;
+        uint64_t size = 0;
+    };
+    std::map<std::string, ResolvedMrFile> resolved_by_sha1;
+    if (!all_sha1.empty()) {
+        report("Resolving Modrinth CDN download entries...", 44);
+        for (size_t start = 0; start < all_sha1.size(); start += 100) {
+            size_t end = std::min(all_sha1.size(), start + 100);
+            json req_hashes = json::array();
+            for (size_t k = start; k < end; ++k) req_hashes.push_back(all_sha1[k]);
+            json payload = {{"hashes", req_hashes}, {"algorithm", "sha1"}};
+            auto resp = http::Client::PostJson(
+                "https://api.modrinth.com/v2/version_files",
+                payload.dump(),
+                std::map<std::string, std::string>{{"User-Agent", "BlazeLauncher/0.2.0 (mrpack-export)"}});
+            if (!resp.Ok()) continue;
+            try {
+                auto vj = json::parse(resp.body);
+                if (!vj.is_object()) continue;
+                for (auto it = vj.begin(); it != vj.end(); ++it) {
+                    const std::string hash_key = Lower(it.key());
+                    const auto& ver_obj = it.value();
+                    if (!ver_obj.contains("files") || !ver_obj["files"].is_array()) continue;
+                    for (const auto& fobj : ver_obj["files"]) {
+                        std::string f_sha1;
+                        std::string f_sha512;
+                        if (fobj.contains("hashes") && fobj["hashes"].is_object()) {
+                            f_sha1 = Lower(fobj["hashes"].value("sha1", ""));
+                            f_sha512 = Lower(fobj["hashes"].value("sha512", ""));
+                        }
+                        if (f_sha1 == hash_key || (f_sha1.empty() && fobj.value("primary", false))) {
+                            std::string dl_url = fobj.value("url", "");
+                            if (!dl_url.empty()) {
+                                ResolvedMrFile rf;
+                                rf.url = dl_url;
+                                rf.sha1 = !f_sha1.empty() ? f_sha1 : hash_key;
+                                rf.sha512 = f_sha512;
+                                rf.size = fobj.value("size", static_cast<uint64_t>(0));
+                                resolved_by_sha1[hash_key] = std::move(rf);
+                                break;
+                            }
+                        }
+                    }
+                }
+            } catch (...) {}
+        }
+    }
+
+    // Build Modrinth dependencies object (resolve loader version if blank on a modded instance)
+    report("Building modrinth.index.json manifest...", 56);
+    json deps = json::object();
+    deps["minecraft"] = options.mc_version.empty() ? "1.21.4" : options.mc_version;
+
+    std::string low_ldr = Lower(options.loader);
+    std::string dep_key;
+    if (low_ldr == "fabric") dep_key = "fabric-loader";
+    else if (low_ldr == "quilt") dep_key = "quilt-loader";
+    else if (low_ldr == "forge") dep_key = "forge";
+    else if (low_ldr == "neoforge") dep_key = "neoforge";
+
+    if (!dep_key.empty()) {
+        std::string ldr_ver = options.loader_version;
+        if (ldr_ver.empty()) {
+            std::vector<std::string> fetched;
+            std::string lerr;
+            if (mojang::LoaderInstaller::FetchLoaderVersions(options.loader, options.mc_version, fetched, lerr) &&
+                !fetched.empty()) {
+                ldr_ver = fetched.front();
+            }
+        }
+        if (!ldr_ver.empty()) {
+            deps[dep_key] = ldr_ver;
+        }
+    }
+
+    json files_arr = json::array();
+    std::vector<ScannedContent> override_content;
+    for (const auto& sc : content_files) {
+        auto it = resolved_by_sha1.find(sc.sha1);
+        if (it != resolved_by_sha1.end() && !it->second.url.empty()) {
+            const auto& rf = it->second;
+            std::string h512 = !rf.sha512.empty() ? rf.sha512 : sc.sha512;
+            json hashes_obj = {{"sha1", rf.sha1}};
+            if (!h512.empty()) hashes_obj["sha512"] = h512;
+            files_arr.push_back({
+                {"path", sc.rel_path},
+                {"hashes", hashes_obj},
+                {"env", {{"client", "required"}, {"server", "required"}}},
+                {"downloads", json::array({rf.url})},
+                {"fileSize", rf.size > 0 ? rf.size : sc.file_size}
+            });
+            ++out_result.indexed_files;
+        } else {
+            override_content.push_back(sc);
+        }
+    }
+
+    json index_json = {
+        {"formatVersion", 1},
+        {"game", "minecraft"},
+        {"versionId", options.version_id.empty() ? "1.0.0" : options.version_id},
+        {"name", options.pack_name.empty() ? "Blaze Modpack" : options.pack_name},
+        {"summary", options.summary},
+        {"files", files_arr},
+        {"dependencies", deps}
+    };
+
+    if (!destination_mrpack.parent_path().empty()) {
+        std::filesystem::create_directories(destination_mrpack.parent_path(), ec);
+    }
+    std::filesystem::remove(destination_mrpack, ec);
+
+    mz_zip_archive zip{};
+    const std::string zip_str = destination_mrpack.string();
+    if (!mz_zip_writer_init_file(&zip, zip_str.c_str(), 0)) {
+        out_error = "Could not create .mrpack archive at: " + zip_str;
+        return false;
+    }
+
+    std::string index_str = index_json.dump(2);
+    if (!mz_zip_writer_add_mem(&zip, "modrinth.index.json", index_str.data(), index_str.size(), MZ_DEFAULT_COMPRESSION)) {
+        mz_zip_writer_end(&zip);
+        std::filesystem::remove(destination_mrpack, ec);
+        out_error = "Failed to write modrinth.index.json into .mrpack archive.";
+        return false;
+    }
+
+    // Collect all override files to pack
+    std::vector<std::pair<std::string, std::filesystem::path>> override_entries;
+    for (const auto& sc : override_content) {
+        override_entries.emplace_back("overrides/" + sc.rel_path, sc.full_path);
+    }
+
+    auto collect_dir = [&](const std::filesystem::path& dir, const std::string& zip_prefix) {
+        if (!std::filesystem::exists(dir, ec) || !std::filesystem::is_directory(dir, ec)) return;
+        for (const auto& entry : std::filesystem::recursive_directory_iterator(
+                 dir, std::filesystem::directory_options::skip_permission_denied, ec)) {
+            if (!entry.is_regular_file(ec)) continue;
+            if (entry.path().filename().string() == "session.lock") continue;
+            auto rel = std::filesystem::relative(entry.path(), dir, ec);
+            if (ec || rel.empty()) continue;
+            override_entries.emplace_back(zip_prefix + "/" + rel.generic_string(), entry.path());
+        }
+    };
+
+    if (options.include_configs) {
+        collect_dir(game_dir / "config", "overrides/config");
+        for (const char* single_file : {"options.txt", "servers.dat"}) {
+            auto fp = game_dir / single_file;
+            if (std::filesystem::exists(fp, ec) && std::filesystem::is_regular_file(fp, ec)) {
+                override_entries.emplace_back(std::string("overrides/") + single_file, fp);
+            }
+        }
+    }
+    if (options.include_saves) {
+        collect_dir(game_dir / "saves", "overrides/saves");
+    }
+
+    const size_t total_ov = override_entries.size();
+    for (size_t i = 0; i < total_ov; ++i) {
+        const auto& [entry_name, src_path] = override_entries[i];
+        if (!mz_zip_writer_add_file(&zip,
+                                    entry_name.c_str(),
+                                    src_path.string().c_str(),
+                                    nullptr,
+                                    0,
+                                    MZ_DEFAULT_COMPRESSION)) {
+            mz_zip_writer_end(&zip);
+            std::filesystem::remove(destination_mrpack, ec);
+            out_error = "Failed adding override file: " + entry_name;
+            return false;
+        }
+        ++out_result.override_files;
+        if ((i % 8) == 0 || i + 1 == total_ov) {
+            int pct = 60 + static_cast<int>((static_cast<double>(i + 1) / std::max<size_t>(1, total_ov)) * 36.0);
+            report("Packing overrides (" + std::to_string(i + 1) + "/" + std::to_string(total_ov) + ")...", pct);
+        }
+    }
+
+    report("Finalizing .mrpack archive...", 98);
+    if (!mz_zip_writer_finalize_archive(&zip)) {
+        mz_zip_writer_end(&zip);
+        std::filesystem::remove(destination_mrpack, ec);
+        out_error = "Failed to finalize .mrpack archive.";
+        return false;
+    }
+
+    mz_zip_writer_end(&zip);
+    report("Exported .mrpack successfully.", 100);
+    return true;
 }
 
 } // namespace blaze::mods

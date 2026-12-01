@@ -54,12 +54,24 @@ Popup {
 
     function openSection(sec) {
         if (sec === "commands") currentSection = "hooks"
-        else if (sec === "export") currentSection = "general"
+        else if (sec === "export" || sec === "mrpack") currentSection = "general"
         else currentSection = sec || "general"
         loadFieldsFromBackend()
         secScroll.contentY = 0
         modal.open()
         secScroll.contentY = 0
+        if (sec === "mrpack") {
+            openMrpackExportDialog()
+        }
+    }
+
+    function openMrpackExportDialog() {
+        mrpackNameEdit.text = blaze.selectedName || "Blaze Modpack"
+        mrpackVersionEdit.text = "1.0.0"
+        mrpackSummaryEdit.text = "Exported from Blaze Launcher (" + blaze.selectedLoader + " " + blaze.selectedVersion + ")"
+        mrpackConfigsChk.checked = true
+        mrpackSavesChk.checked = modal.includeSavesInExport
+        mrpackExportPopup.open()
     }
 
     function openCropPreview(mode, fileUrlOrPath) {
@@ -281,6 +293,159 @@ Popup {
         title: "Export Portable Instance (.zip)"
         nameFilters: ["Blaze Portable Instance (*.zip)"]
         onAccepted: blaze.exportInstanceToFile(selectedFile.toString(), modal.includeSavesInExport)
+    }
+
+    FileDialog {
+        id: mrpackSaveDlg
+        fileMode: FileDialog.SaveFile
+        title: "Export Standard Modrinth Modpack (.mrpack)"
+        nameFilters: ["Modrinth Modpack (*.mrpack)"]
+        onAccepted: {
+            mrpackExportPopup.close()
+            blaze.exportInstanceAsMrpack(
+                selectedFile.toString(),
+                mrpackNameEdit.text,
+                mrpackVersionEdit.text,
+                mrpackSummaryEdit.text,
+                mrpackConfigsChk.checked,
+                mrpackSavesChk.checked
+            )
+        }
+    }
+
+    Popup {
+        id: mrpackExportPopup
+        anchors.centerIn: Overlay.overlay
+        width: 500
+        padding: 20
+        modal: true
+        focus: true
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+
+        Overlay.modal: Rectangle { color: "#D4050608" }
+        background: Rectangle {
+            color: "#050608"
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: 2
+                color: "#161922"
+                border.color: blaze.accentBright
+                border.width: 1
+            }
+        }
+
+        contentItem: ColumnLayout {
+            spacing: 12
+
+            RowLayout {
+                Layout.fillWidth: true
+                Text {
+                    text: "Export as Modrinth .mrpack"
+                    color: "#F4F5F8"
+                    font.family: blaze.pixelFontFamily
+                    font.pixelSize: 14
+                    Layout.fillWidth: true
+                }
+                TactileButton {
+                    text: ""
+                    iconKind: "close"
+                    variant: "ghost"
+                    implicitWidth: 32
+                    implicitHeight: 32
+                    onClicked: mrpackExportPopup.close()
+                }
+            }
+
+            Text {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                text: "Creates a standard Modrinth Modpack (.mrpack) compatible with Modrinth App, Prism Launcher, ATLauncher, and Blaze Launcher. Enabled Modrinth mods are linked via CDN hashes; custom mods and configs are bundled in overrides/."
+                color: "#9AA2B5"
+                font.family: "Segoe UI"
+                font.pixelSize: 12
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 10
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 4
+                    Text { text: "PACK NAME"; color: "#9AA2B5"; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
+                    TextField {
+                        id: mrpackNameEdit
+                        Layout.fillWidth: true
+                        implicitHeight: 36
+                        color: "#F4F5F8"
+                        font.family: blaze.monoFontFamily
+                        font.pixelSize: 12
+                        leftPadding: 10
+                        background: OreFieldBg { focused: mrpackNameEdit.activeFocus }
+                    }
+                }
+                ColumnLayout {
+                    Layout.preferredWidth: 132
+                    spacing: 4
+                    Text { text: "PACK VERSION"; color: "#9AA2B5"; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
+                    TextField {
+                        id: mrpackVersionEdit
+                        Layout.fillWidth: true
+                        implicitHeight: 36
+                        text: "1.0.0"
+                        color: "#F4F5F8"
+                        font.family: blaze.monoFontFamily
+                        font.pixelSize: 12
+                        leftPadding: 10
+                        background: OreFieldBg { focused: mrpackVersionEdit.activeFocus }
+                    }
+                }
+            }
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 4
+                Text { text: "SUMMARY (OPTIONAL)"; color: "#9AA2B5"; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
+                TextField {
+                    id: mrpackSummaryEdit
+                    Layout.fillWidth: true
+                    implicitHeight: 36
+                    placeholderText: "Short description of this modpack..."
+                    placeholderTextColor: "#656D80"
+                    color: "#F4F5F8"
+                    font.family: "Segoe UI"
+                    font.pixelSize: 12
+                    leftPadding: 10
+                    background: OreFieldBg { focused: mrpackSummaryEdit.activeFocus }
+                }
+            }
+
+            OreCheck {
+                id: mrpackConfigsChk
+                checked: true
+                text: "Include config/, options.txt, and servers.dat in overrides/"
+            }
+
+            OreCheck {
+                id: mrpackSavesChk
+                checked: false
+                text: "Include singleplayer worlds (saves/) in overrides/"
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                Item { Layout.fillWidth: true }
+                TactileButton { text: "Cancel"; variant: "ghost"; fontSize: 11; implicitHeight: 36; onClicked: mrpackExportPopup.close() }
+                TactileButton {
+                    text: "Export .mrpack..."
+                    variant: "primary"
+                    fontSize: 11
+                    enabledButton: !blaze.modsBusy
+                    implicitWidth: 162
+                    implicitHeight: 36
+                    onClicked: mrpackSaveDlg.open()
+                }
+            }
+        }
     }
 
     component OreFieldBg: Rectangle {
@@ -824,6 +989,15 @@ Popup {
                                 fontSize: 10
                                 implicitHeight: 36
                                 onClicked: blaze.createDesktopShortcut(blaze.selectedId)
+                            }
+
+                            TactileButton {
+                                text: "Export as .mrpack..."
+                                variant: "primary"
+                                fontSize: 10
+                                enabledButton: !blaze.modsBusy
+                                implicitHeight: 36
+                                onClicked: modal.openMrpackExportDialog()
                             }
 
                             TactileButton {

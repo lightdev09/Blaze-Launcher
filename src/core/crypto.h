@@ -9,10 +9,11 @@
 
 namespace blaze::crypto {
 
-// Compute lowercase hex SHA-1 digest of bytes or a file
+// Compute lowercase hex SHA-1 / SHA-512 digest of bytes or a file
 std::string Sha1Hex(const uint8_t* data, size_t len);
 std::string Sha1Hex(const std::string& data);
 std::optional<std::string> Sha1FileHex(const std::filesystem::path& path);
+std::optional<std::string> Sha512FileHex(const std::filesystem::path& path);
 
 // Compute raw 32-byte SHA-256 digest (used for OAuth2 PKCE S256 challenge)
 std::array<uint8_t, 32> Sha256Bytes(const std::string& data);

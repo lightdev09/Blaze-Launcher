@@ -1,8 +1,10 @@
 #include "mojang/world_scanner.h"
+#include "core/zip_util.h"
 
 #include <miniz.h>
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <ctime>
 #include <fstream>
@@ -359,6 +361,301 @@ bool WorldScanner::DeleteWorld(const std::filesystem::path& world_dir, std::stri
         return false;
     }
     return true;
+}
+
+namespace {
+
+std::string FormatByteSizeLabel(uint64_t bytes) {
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(1);
+    if (bytes >= 1024ULL * 1024ULL * 1024ULL) {
+        oss << (static_cast<double>(bytes) / (1024.0 * 1024.0 * 1024.0)) << " GB";
+    } else if (bytes >= 1024ULL * 1024ULL) {
+        oss << (static_cast<double>(bytes) / (1024.0 * 1024.0)) << " MB";
+    } else if (bytes >= 1024ULL) {
+        oss << (static_cast<double>(bytes) / 1024.0) << " KB";
+    } else {
+        return std::to_string(bytes) + " B";
+    }
+    return oss.str();
+}
+
+std::string SanitizeFilenameToken(const std::string& raw) {
+    std::string out;
+    out.reserve(raw.size());
+    for (unsigned char c : raw) {
+        if (std::isalnum(c) || c == '-' || c == '_') out.push_back(static_cast<char>(c));
+        else if (c == ' ') out.push_back('_');
+    }
+    while (!out.empty() && out.back() == '_') out.pop_back();
+    return out.empty() ? "world" : out;
+}
+
+std::string NowTimestampCompact() {
+    auto now = std::chrono::system_clock::now();
+    std::time_t tt = std::chrono::system_clock::to_time_t(now);
+    std::tm tm_buf{};
+#ifdef _WIN32
+    localtime_s(&tm_buf, &tt);
+#else
+    localtime_r(&tt, &tm_buf);
+#endif
+    std::ostringstream oss;
+    oss << std::put_time(&tm_buf, "%Y%m%d_%H%M%S");
+    return oss.str();
+}
+
+std::string FormatEpochDateTime(int64_t epoch_sec) {
+    if (epoch_sec <= 0) return "Unknown";
+    std::time_t tt = static_cast<std::time_t>(epoch_sec);
+    std::tm tm_buf{};
+#ifdef _WIN32
+    localtime_s(&tm_buf, &tt);
+#else
+    localtime_r(&tt, &tm_buf);
+#endif
+    std::ostringstream oss;
+    oss << std::put_time(&tm_buf, "%Y-%m-%d %H:%M");
+    return oss.str();
+}
+
+std::filesystem::path FindWorldRootInStaging(const std::filesystem::path& staging_dir) {
+    std::error_code ec;
+    if (std::filesystem::exists(staging_dir / "level.dat", ec)) {
+        return staging_dir;
+    }
+    // Check 1st and 2nd level subdirectories for level.dat
+    for (const auto& entry : std::filesystem::directory_iterator(staging_dir, ec)) {
+        if (!entry.is_directory(ec)) continue;
+        if (std::filesystem::exists(entry.path() / "level.dat", ec)) {
+            return entry.path();
+        }
+        for (const auto& sub : std::filesystem::directory_iterator(entry.path(), ec)) {
+            if (!sub.is_directory(ec)) continue;
+            if (std::filesystem::exists(sub.path() / "level.dat", ec)) {
+                return sub.path();
+            }
+        }
+    }
+    return {};
+}
+
+bool MoveOrCopyDirectory(const std::filesystem::path& src, const std::filesystem::path& dst, std::string& out_error) {
+    std::error_code ec;
+    std::filesystem::rename(src, dst, ec);
+    if (!ec) return true;
+    ec.clear();
+    std::filesystem::create_directories(dst, ec);
+    std::filesystem::copy(src,
+                          dst,
+                          std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing,
+                          ec);
+    if (ec) {
+        out_error = "Failed to place world directory: " + ec.message();
+        return false;
+    }
+    return true;
+}
+
+} // namespace
+
+std::filesystem::path WorldScanner::WorldBackupsDir(const std::filesystem::path& instance_game_dir,
+                                                    const std::string& world_folder) {
+    std::filesystem::path base = instance_game_dir.parent_path().empty()
+                                     ? instance_game_dir
+                                     : instance_game_dir.parent_path();
+    return base / "backups" / world_folder;
+}
+
+std::vector<WorldBackupInfo> WorldScanner::ListWorldBackups(const std::filesystem::path& instance_game_dir,
+                                                            const std::string& world_folder) {
+    std::vector<WorldBackupInfo> out;
+    auto bdir = WorldBackupsDir(instance_game_dir, world_folder);
+    std::error_code ec;
+    if (!std::filesystem::exists(bdir, ec) || !std::filesystem::is_directory(bdir, ec)) {
+        return out;
+    }
+
+    for (const auto& entry : std::filesystem::directory_iterator(bdir, ec)) {
+        if (!entry.is_regular_file(ec)) continue;
+        std::string ext = entry.path().extension().string();
+        for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (ext != ".zip") continue;
+
+        WorldBackupInfo info;
+        info.file_name = entry.path().filename().string();
+        info.file_path = entry.path();
+        info.size_bytes = entry.file_size(ec);
+        info.size_label = FormatByteSizeLabel(info.size_bytes);
+
+        auto ftime = entry.last_write_time(ec);
+        if (!ec) {
+            auto sys_tp = std::chrono::time_point_cast<std::chrono::system_clock::duration>(
+                ftime - std::filesystem::file_time_type::clock::now() + std::chrono::system_clock::now());
+            info.modified_epoch = std::chrono::duration_cast<std::chrono::seconds>(sys_tp.time_since_epoch()).count();
+        }
+        info.created_label = FormatEpochDateTime(info.modified_epoch);
+        out.push_back(std::move(info));
+    }
+
+    std::sort(out.begin(), out.end(), [](const WorldBackupInfo& a, const WorldBackupInfo& b) {
+        if (a.modified_epoch != b.modified_epoch) return a.modified_epoch > b.modified_epoch;
+        return a.file_name > b.file_name;
+    });
+    return out;
+}
+
+bool WorldScanner::CreateWorldBackup(const std::filesystem::path& world_dir,
+                                     const std::filesystem::path& instance_game_dir,
+                                     const std::string& world_folder,
+                                     std::filesystem::path& out_backup_path,
+                                     std::string& out_error) {
+    std::error_code ec;
+    if (!std::filesystem::exists(world_dir, ec) || !std::filesystem::is_directory(world_dir, ec)) {
+        out_error = "World directory does not exist.";
+        return false;
+    }
+
+    auto bdir = WorldBackupsDir(instance_game_dir, world_folder);
+    std::filesystem::create_directories(bdir, ec);
+    std::string base = SanitizeFilenameToken(world_folder) + "_" + NowTimestampCompact();
+    out_backup_path = bdir / (base + ".zip");
+    int suffix = 2;
+    while (std::filesystem::exists(out_backup_path, ec)) {
+        out_backup_path = bdir / (base + "_" + std::to_string(suffix++) + ".zip");
+    }
+
+    return zip::CreateArchiveFromDirectory(world_dir, out_backup_path, world_folder, {"session.lock"}, out_error);
+}
+
+bool WorldScanner::RestoreWorldBackup(const std::filesystem::path& backup_zip,
+                                      const std::filesystem::path& instance_game_dir,
+                                      const std::string& world_folder,
+                                      std::string& out_error) {
+    std::error_code ec;
+    if (!std::filesystem::exists(backup_zip, ec)) {
+        out_error = "Backup archive does not exist.";
+        return false;
+    }
+
+    auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                  std::chrono::system_clock::now().time_since_epoch())
+                  .count();
+    auto staging = WorldBackupsDir(instance_game_dir, world_folder) / (".restore_tmp_" + std::to_string(ms));
+    std::filesystem::remove_all(staging, ec);
+
+    if (!zip::ExtractArchive(backup_zip, staging, {}, out_error)) {
+        std::filesystem::remove_all(staging, ec);
+        return false;
+    }
+
+    auto restored_root = FindWorldRootInStaging(staging);
+    if (restored_root.empty()) {
+        std::filesystem::remove_all(staging, ec);
+        out_error = "Backup archive does not contain a valid Minecraft world (missing level.dat).";
+        return false;
+    }
+
+    auto saves_dir = instance_game_dir / "saves";
+    std::filesystem::create_directories(saves_dir, ec);
+    auto target_world = saves_dir / world_folder;
+
+    // Take an automatic safety backup of the current world before overwriting it
+    if (std::filesystem::exists(target_world, ec)) {
+        auto safety_path = WorldBackupsDir(instance_game_dir, world_folder) /
+                           (SanitizeFilenameToken(world_folder) + "_pre_restore_" + NowTimestampCompact() + ".zip");
+        std::string safety_err;
+        zip::CreateArchiveFromDirectory(target_world, safety_path, world_folder, {"session.lock"}, safety_err);
+
+        std::filesystem::remove_all(target_world, ec);
+        if (ec) {
+            std::filesystem::remove_all(staging, ec);
+            out_error = "Could not replace existing world folder (make sure Minecraft is closed): " + ec.message();
+            return false;
+        }
+    }
+
+    bool ok = MoveOrCopyDirectory(restored_root, target_world, out_error);
+    std::filesystem::remove_all(staging, ec);
+    return ok;
+}
+
+bool WorldScanner::DeleteWorldBackup(const std::filesystem::path& backup_zip, std::string& out_error) {
+    std::error_code ec;
+    if (!std::filesystem::exists(backup_zip, ec)) {
+        out_error = "Backup file does not exist.";
+        return false;
+    }
+    std::filesystem::remove(backup_zip, ec);
+    if (ec) {
+        out_error = "Failed to delete backup: " + ec.message();
+        return false;
+    }
+    return true;
+}
+
+bool WorldScanner::ExportWorldZip(const std::filesystem::path& world_dir,
+                                  const std::filesystem::path& dest_zip,
+                                  std::string& out_error) {
+    std::error_code ec;
+    if (!std::filesystem::exists(world_dir, ec) || !std::filesystem::is_directory(world_dir, ec)) {
+        out_error = "World folder does not exist.";
+        return false;
+    }
+    std::string root_name = world_dir.filename().string();
+    if (root_name.empty()) root_name = "world";
+    return zip::CreateArchiveFromDirectory(world_dir, dest_zip, root_name, {"session.lock"}, out_error);
+}
+
+bool WorldScanner::ImportWorldZip(const std::filesystem::path& source_zip,
+                                  const std::filesystem::path& saves_dir,
+                                  std::string& out_folder_name,
+                                  std::string& out_error) {
+    std::error_code ec;
+    if (!std::filesystem::exists(source_zip, ec)) {
+        out_error = "Selected world archive does not exist.";
+        return false;
+    }
+
+    std::filesystem::create_directories(saves_dir, ec);
+    auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                  std::chrono::system_clock::now().time_since_epoch())
+                  .count();
+    auto staging = saves_dir / (".blaze_world_import_" + std::to_string(ms));
+    std::filesystem::remove_all(staging, ec);
+
+    if (!zip::ExtractArchive(source_zip, staging, {}, out_error)) {
+        std::filesystem::remove_all(staging, ec);
+        return false;
+    }
+
+    auto world_root = FindWorldRootInStaging(staging);
+    if (world_root.empty()) {
+        std::filesystem::remove_all(staging, ec);
+        out_error = "Selected archive does not contain a valid Minecraft world (missing level.dat).";
+        return false;
+    }
+
+    std::string base_name = (world_root == staging)
+                                ? source_zip.stem().string()
+                                : world_root.filename().string();
+    if (base_name.empty() || base_name.front() == '.') {
+        base_name = "Imported World";
+    }
+
+    std::string target_name = base_name;
+    int suffix = 2;
+    while (std::filesystem::exists(saves_dir / target_name, ec)) {
+        target_name = base_name + " (" + std::to_string(suffix++) + ")";
+    }
+
+    auto dest_dir = saves_dir / target_name;
+    bool ok = MoveOrCopyDirectory(world_root, dest_dir, out_error);
+    std::filesystem::remove_all(staging, ec);
+    if (ok) {
+        out_folder_name = target_name;
+    }
+    return ok;
 }
 
 } // namespace blaze::mojang

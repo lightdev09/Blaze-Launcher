@@ -1,9 +1,28 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtQuick.Dialogs
 
 Rectangle {
+    id: settingsRoot
     color: "#111318"
+
+    property string pendingRelocateTarget: ""
+    property bool pendingRelocateIsReset: false
+    property bool relocateCopyExisting: true
+    property bool relocateRemoveOld: false
+
+    FolderDialog {
+        id: pickStorageDirDlg
+        title: "Choose Blaze Launcher Storage / Data Directory"
+        onAccepted: {
+            settingsRoot.pendingRelocateTarget = selectedFolder.toString()
+            settingsRoot.pendingRelocateIsReset = false
+            settingsRoot.relocateCopyExisting = true
+            settingsRoot.relocateRemoveOld = false
+            relocateConfirmPopup.open()
+        }
+    }
 
     readonly property var depPolicyKeys: ["ask", "always", "never"]
     readonly property var depPolicyLabels: [
@@ -423,6 +442,170 @@ Rectangle {
                 }
             }
 
+            // Storage & Data Directory Relocation Card
+            Rectangle {
+                Layout.fillWidth: true
+                implicitHeight: storageCol.implicitHeight + 36
+                color: "#050608"
+                Rectangle {
+                    anchors.fill: parent; anchors.margins: 2
+                    color: "#161922"; border.color: "#282E3E"; border.width: 1
+                }
+
+                ColumnLayout {
+                    id: storageCol
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.margins: 18
+                    spacing: 10
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+                        Text {
+                            text: "Storage & Data Directory"
+                            color: "#F4F5F8"
+                            font.family: blaze.pixelFontFamily
+                            font.pixelSize: 13
+                            Layout.fillWidth: true
+                        }
+                        Rectangle {
+                            color: "#050608"
+                            implicitWidth: stBadgeTxt.implicitWidth + 14
+                            implicitHeight: 22
+                            Rectangle {
+                                anchors.fill: parent; anchors.margins: 2
+                                color: blaze.isCustomDataDir ? blaze.accentTint : "#141822"
+                                border.color: blaze.isCustomDataDir ? blaze.accentBright : "#2C3346"
+                                border.width: 1
+                            }
+                            Text {
+                                id: stBadgeTxt
+                                anchors.centerIn: parent
+                                text: blaze.isCustomDataDir ? "CUSTOM" : "DEFAULT"
+                                color: blaze.isCustomDataDir ? blaze.accentSoft : "#9AA2B5"
+                                font.family: blaze.monoFontFamily
+                                font.pixelSize: 9
+                                font.weight: Font.Bold
+                            }
+                        }
+                    }
+
+                    Text {
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        text: "Move instances, Minecraft versions, libraries, assets, Java runtimes, and world backups to another drive (e.g. D:\\BlazeData)."
+                        color: "#939AAC"
+                        font.family: "Segoe UI"
+                        font.pixelSize: 12
+                    }
+
+                    Rectangle {
+                        Layout.fillWidth: true
+                        implicitHeight: 48
+                        color: "#050608"
+                        Rectangle {
+                            anchors.fill: parent; anchors.margins: 2
+                            color: "#0E1016"; border.color: "#262B3A"; border.width: 1
+                        }
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 12
+                            anchors.rightMargin: 12
+                            spacing: 10
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 2
+                                Text {
+                                    text: blaze.dataDirPath
+                                    color: "#F4F5F8"
+                                    font.family: blaze.monoFontFamily
+                                    font.pixelSize: 12
+                                    elide: Text.ElideMiddle
+                                    Layout.fillWidth: true
+                                }
+                                Text {
+                                    text: blaze.storageSpaceInfo
+                                    color: "#7E869A"
+                                    font.family: blaze.monoFontFamily
+                                    font.pixelSize: 10
+                                }
+                            }
+                        }
+                    }
+
+                    // Live Relocation Progress Bar
+                    ColumnLayout {
+                        visible: blaze.storageRelocating
+                        Layout.fillWidth: true
+                        spacing: 6
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+                            BlazeSpinner { size: 18; running: blaze.storageRelocating }
+                            Text {
+                                text: blaze.storageRelocateStatus + " (" + blaze.storageRelocateProgress + "%)"
+                                color: blaze.accentSoft
+                                font.family: blaze.monoFontFamily
+                                font.pixelSize: 11
+                                Layout.fillWidth: true
+                            }
+                        }
+                        Rectangle {
+                            Layout.fillWidth: true
+                            height: 10
+                            color: "#050608"
+                            Rectangle {
+                                anchors.fill: parent; anchors.margins: 2; color: "#0E1016"
+                                Rectangle {
+                                    width: parent.width * (blaze.storageRelocateProgress / 100.0)
+                                    height: parent.height
+                                    color: blaze.accentBright
+                                    Behavior on width { NumberAnimation { duration: 120 } }
+                                }
+                            }
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+                        TactileButton {
+                            text: "Change Location..."
+                            variant: "primary"
+                            fontSize: 10
+                            enabledButton: !blaze.storageRelocating && !blaze.isRunning && !blaze.serverRunning && !blaze.isBusy
+                            implicitHeight: 36
+                            onClicked: pickStorageDirDlg.open()
+                        }
+                        TactileButton {
+                            text: "Open Folder"
+                            variant: "ghost"
+                            fontSize: 10
+                            implicitHeight: 36
+                            onClicked: blaze.openDataDir()
+                        }
+                        TactileButton {
+                            visible: blaze.isCustomDataDir
+                            text: "Reset to Default"
+                            variant: "ghost"
+                            fontSize: 10
+                            enabledButton: !blaze.storageRelocating && !blaze.isRunning && !blaze.serverRunning && !blaze.isBusy
+                            implicitHeight: 36
+                            onClicked: {
+                                settingsRoot.pendingRelocateTarget = blaze.defaultDataDirPath
+                                settingsRoot.pendingRelocateIsReset = true
+                                settingsRoot.relocateCopyExisting = true
+                                settingsRoot.relocateRemoveOld = false
+                                relocateConfirmPopup.open()
+                            }
+                        }
+                        Item { Layout.fillWidth: true }
+                    }
+                }
+            }
+
             // Detected Java Runtimes Card
             Rectangle {
                 Layout.fillWidth: true
@@ -487,6 +670,133 @@ Rectangle {
             }
 
             Item { implicitHeight: 20 }
+        }
+    }
+
+    // Storage Relocation Confirmation Modal
+    Popup {
+        id: relocateConfirmPopup
+        anchors.centerIn: Overlay.overlay
+        width: 510
+        padding: 20
+        modal: true
+        focus: true
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+
+        Overlay.modal: Rectangle { color: "#D4050608" }
+        background: Rectangle {
+            color: "#050608"
+            Rectangle {
+                anchors.fill: parent; anchors.margins: 2
+                color: "#161922"; border.color: blaze.accentBright; border.width: 1
+            }
+        }
+
+        contentItem: ColumnLayout {
+            spacing: 12
+
+            RowLayout {
+                Layout.fillWidth: true
+                Text {
+                    text: settingsRoot.pendingRelocateIsReset ? "Reset Storage to Default?" : "Relocate Blaze Data Directory?"
+                    color: "#F4F5F8"
+                    font.family: blaze.pixelFontFamily
+                    font.pixelSize: 14
+                    Layout.fillWidth: true
+                }
+                TactileButton {
+                    text: ""
+                    iconKind: "close"
+                    variant: "ghost"
+                    implicitWidth: 32
+                    implicitHeight: 32
+                    onClicked: relocateConfirmPopup.close()
+                }
+            }
+
+            Text {
+                text: "NEW STORAGE PATH"
+                color: "#9AA2B5"
+                font.family: blaze.pixelFontFamily
+                font.pixelSize: 10
+            }
+            Rectangle {
+                Layout.fillWidth: true
+                implicitHeight: 38
+                color: "#050608"
+                Rectangle { anchors.fill: parent; anchors.margins: 2; color: "#0E1016"; border.color: "#292F40"; border.width: 1 }
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.margins: 10
+                    text: settingsRoot.pendingRelocateTarget.replace(/^file:\/\/\//, "")
+                    color: blaze.accentSoft
+                    font.family: blaze.monoFontFamily
+                    font.pixelSize: 11
+                    elide: Text.ElideMiddle
+                }
+            }
+
+            CheckBox {
+                id: copyExistingChk
+                checked: settingsRoot.relocateCopyExisting
+                text: "Copy existing instances, worlds, versions & caches to new folder (Recommended)"
+                onCheckedChanged: settingsRoot.relocateCopyExisting = checked
+                indicator: Rectangle {
+                    implicitWidth: 18; implicitHeight: 18
+                    y: parent.height / 2 - height / 2
+                    color: "#050608"
+                    Rectangle {
+                        anchors.fill: parent; anchors.margins: 2
+                        color: copyExistingChk.checked ? blaze.accentColor : "#141720"
+                        border.color: copyExistingChk.checked ? blaze.accentSoft : "#343B4E"
+                        border.width: 1
+                    }
+                }
+                contentItem: Text { text: copyExistingChk.text; color: "#D6DCE8"; font.family: "Segoe UI"; font.pixelSize: 12; leftPadding: 24; wrapMode: Text.WordWrap; verticalAlignment: Text.AlignVCenter }
+            }
+
+            CheckBox {
+                id: removeOldChk
+                visible: settingsRoot.relocateCopyExisting
+                checked: settingsRoot.relocateRemoveOld
+                text: "Delete old files from previous folder after verified copy"
+                onCheckedChanged: settingsRoot.relocateRemoveOld = checked
+                indicator: Rectangle {
+                    implicitWidth: 18; implicitHeight: 18
+                    y: parent.height / 2 - height / 2
+                    color: "#050608"
+                    Rectangle {
+                        anchors.fill: parent; anchors.margins: 2
+                        color: removeOldChk.checked ? blaze.accentColor : "#141720"
+                        border.color: removeOldChk.checked ? blaze.accentSoft : "#343B4E"
+                        border.width: 1
+                    }
+                }
+                contentItem: Text { text: removeOldChk.text; color: "#D6DCE8"; font.family: "Segoe UI"; font.pixelSize: 12; leftPadding: 24; verticalAlignment: Text.AlignVCenter }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                Item { Layout.fillWidth: true }
+                TactileButton { text: "Cancel"; variant: "ghost"; fontSize: 11; implicitHeight: 36; onClicked: relocateConfirmPopup.close() }
+                TactileButton {
+                    text: settingsRoot.relocateCopyExisting ? "Move & Switch" : "Switch Location"
+                    variant: "emerald"
+                    fontSize: 11
+                    implicitWidth: 158
+                    implicitHeight: 36
+                    onClicked: {
+                        relocateConfirmPopup.close()
+                        if (settingsRoot.pendingRelocateIsReset) {
+                            blaze.resetDataDirToDefault(settingsRoot.relocateCopyExisting, settingsRoot.relocateRemoveOld)
+                        } else {
+                            blaze.relocateDataDir(settingsRoot.pendingRelocateTarget, settingsRoot.relocateCopyExisting, settingsRoot.relocateRemoveOld)
+                        }
+                    }
+                }
+            }
         }
     }
 }

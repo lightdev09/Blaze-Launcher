@@ -438,8 +438,16 @@ ApplicationWindow {
                                            : blaze.statusText
                                 }
                                 if (blaze.serverBusy) return blaze.serverStatus.length > 0 ? blaze.serverStatus : "Preparing server..."
-                                if (blaze.isRunning && blaze.serverRunning) return "Client & Server running"
-                                if (blaze.isRunning) return blaze.statusText
+                                if (blaze.isRunning && blaze.serverRunning) {
+                                    return blaze.runningCount > 1
+                                           ? (blaze.runningCount + " Clients & Server")
+                                           : "Client & Server running"
+                                }
+                                if (blaze.isRunning) {
+                                    return blaze.runningCount > 1
+                                           ? (blaze.runningCount + " instances running")
+                                           : blaze.statusText
+                                }
                                 if (blaze.serverRunning) return "Server online"
                                 return "No instances running"
                             }
@@ -452,6 +460,123 @@ ApplicationWindow {
                             elide: Text.ElideRight
                             Layout.fillWidth: true
                             Layout.alignment: Qt.AlignVCenter
+                        }
+                    }
+
+                    MouseArea {
+                        anchors.fill: parent
+                        enabled: blaze.runningCount > 0
+                        cursorShape: blaze.runningCount > 0 ? Qt.PointingHandCursor : Qt.ArrowCursor
+                        onClicked: {
+                            if (runningInstancesPopup.opened) runningInstancesPopup.close()
+                            else runningInstancesPopup.open()
+                        }
+                    }
+
+                    ToolTip.visible: pillHover.hovered && blaze.runningCount > 0
+                    ToolTip.delay: 250
+                    ToolTip.text: "Click to view or stop running instances"
+                    HoverHandler { id: pillHover }
+
+                    Popup {
+                        id: runningInstancesPopup
+                        x: Math.min(0, topActivityPill.width - width)
+                        y: topActivityPill.height + 6
+                        width: 332
+                        padding: 12
+                        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+
+                        background: Rectangle {
+                            color: "#050608"
+                            Rectangle {
+                                anchors.fill: parent
+                                anchors.margins: 2
+                                color: "#141720"
+                                border.color: "#25B85B"
+                                border.width: 1
+                            }
+                        }
+
+                        contentItem: ColumnLayout {
+                            spacing: 8
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Text {
+                                    text: "Running Instances (" + blaze.runningCount + ")"
+                                    color: "#8BF5B1"
+                                    font.family: blaze.pixelFontFamily
+                                    font.pixelSize: 11
+                                    Layout.fillWidth: true
+                                }
+                                TactileButton {
+                                    visible: blaze.runningCount > 1
+                                    text: "Stop All"
+                                    variant: "danger"
+                                    fontSize: 9
+                                    implicitHeight: 26
+                                    onClicked: {
+                                        blaze.stopAllInstances()
+                                        runningInstancesPopup.close()
+                                    }
+                                }
+                            }
+
+                            Repeater {
+                                model: blaze.runningInstances
+                                delegate: Rectangle {
+                                    Layout.fillWidth: true
+                                    implicitHeight: 46
+                                    color: "#050608"
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        anchors.margins: 2
+                                        color: "#1B202C"
+                                        border.color: "#2C3346"
+                                        border.width: 1
+                                    }
+                                    RowLayout {
+                                        anchors.fill: parent
+                                        anchors.leftMargin: 10
+                                        anchors.rightMargin: 8
+                                        spacing: 8
+                                        Image {
+                                            Layout.preferredWidth: 24
+                                            Layout.preferredHeight: 24
+                                            source: modelData.iconUrl || "qrc:/qt/qml/BlazeLauncher/assets/icons/default_mc_icon.png"
+                                            fillMode: Image.PreserveAspectFit
+                                        }
+                                        ColumnLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 1
+                                            Text {
+                                                text: modelData.name || "Instance"
+                                                color: "#F4F5F8"
+                                                font.family: blaze.pixelFontFamily
+                                                font.pixelSize: 10
+                                                elide: Text.ElideRight
+                                                Layout.fillWidth: true
+                                            }
+                                            Text {
+                                                text: (modelData.loader || "Vanilla") + " " + (modelData.mcVersion || "")
+                                                color: "#8E96AA"
+                                                font.family: blaze.monoFontFamily
+                                                font.pixelSize: 10
+                                            }
+                                        }
+                                        TactileButton {
+                                            text: "Stop"
+                                            variant: "danger"
+                                            fontSize: 9
+                                            implicitHeight: 28
+                                            onClicked: {
+                                                blaze.stopInstance(modelData.id)
+                                                if (blaze.runningCount <= 1) runningInstancesPopup.close()
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }

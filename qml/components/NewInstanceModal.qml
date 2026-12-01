@@ -31,6 +31,9 @@ Popup {
     property bool creatingGroupInline: false
     property string createMode: "custom"
     property string packPlatform: "modrinth"
+    property string selectedExternalLauncherId: ""
+    property bool importCopySaves: true
+    property bool importCopyScreenshots: true
 
     function syncGroupCombo() {
         var idx = blaze.instanceGroupNames.indexOf(selectedGroupOpt)
@@ -62,6 +65,12 @@ Popup {
                 modal.selectedLoaderVersionOpt = ""
             }
         }
+        function onExternalImportChanged() {
+            if (!modal.opened) return
+            if (modal.selectedExternalLauncherId.length === 0 && blaze.detectedLaunchers.length > 0) {
+                modal.selectedExternalLauncherId = blaze.detectedLaunchers[0].id
+            }
+        }
     }
 
     onSelectedLoaderOptChanged: {
@@ -81,6 +90,9 @@ Popup {
         creatingGroupInline = false
         inlineNewGroupField.text = ""
         createMode = "custom"
+        selectedExternalLauncherId = ""
+        importCopySaves = true
+        importCopyScreenshots = true
         ramSlider.value = blaze.defaultRamMb
         if (versionCombo.count > 0) versionCombo.currentIndex = 0
         syncGroupCombo()
@@ -94,6 +106,15 @@ Popup {
         onAccepted: {
             blaze.importModpackFile(selectedFile.toString())
             modal.close()
+        }
+    }
+
+    FolderDialog {
+        id: browseLauncherFolderDlg
+        title: "Select External Launcher or Instance Folder"
+        onAccepted: {
+            modal.selectedExternalLauncherId = "custom"
+            blaze.scanExternalLauncherFolder("custom", selectedFolder.toString())
         }
     }
 
@@ -159,6 +180,15 @@ Popup {
                 onChosen: {
                     modal.createMode = "modpack"
                     blaze.searchMods(modal.packPlatform, packQueryField.text, "modpack", "", "")
+                }
+            }
+            OptionBtn {
+                label: "Import Launcher"
+                activeOpt: modal.createMode === "launcher"
+                onChosen: {
+                    modal.createMode = "launcher"
+                    modal.selectedExternalLauncherId = ""
+                    blaze.scanDetectedLaunchers()
                 }
             }
         }
@@ -476,6 +506,209 @@ Popup {
                         }
                     }
                     ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                }
+            }
+        }
+
+        ColumnLayout {
+            visible: modal.createMode === "launcher"
+            Layout.fillWidth: true
+            spacing: 10
+
+            Text {
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+                text: "Import existing Minecraft instances from Prism Launcher, MultiMC, Modrinth App, CurseForge App, ATLauncher, Official Launcher, or any custom folder."
+                color: "#9AA2B5"
+                font.family: "Segoe UI"
+                font.pixelSize: 12
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 6
+
+                Flow {
+                    Layout.fillWidth: true
+                    spacing: 6
+
+                    Repeater {
+                        model: blaze.detectedLaunchers
+                        delegate: TactileButton {
+                            text: modelData.name + " (" + modelData.instanceCount + ")"
+                            variant: modal.selectedExternalLauncherId === modelData.id ? "primary" : "ghost"
+                            fontSize: 10
+                            implicitHeight: 32
+                            onClicked: {
+                                modal.selectedExternalLauncherId = modelData.id
+                                blaze.scanExternalLauncherFolder(modelData.id, modelData.rootDir)
+                            }
+                        }
+                    }
+
+                    TactileButton {
+                        text: "Browse Folder..."
+                        variant: modal.selectedExternalLauncherId === "custom" ? "primary" : "ghost"
+                        fontSize: 10
+                        implicitHeight: 32
+                        onClicked: browseLauncherFolderDlg.open()
+                    }
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 16
+
+                CheckBox {
+                    id: impSavesChk
+                    checked: modal.importCopySaves
+                    text: "Include worlds (saves/)"
+                    onCheckedChanged: modal.importCopySaves = checked
+                    indicator: Rectangle {
+                        implicitWidth: 18; implicitHeight: 18
+                        y: parent.height / 2 - height / 2
+                        color: "#050608"
+                        Rectangle {
+                            anchors.fill: parent; anchors.margins: 2
+                            color: impSavesChk.checked ? blaze.accentColor : "#141720"
+                            border.color: impSavesChk.checked ? blaze.accentSoft : "#343B4E"
+                            border.width: 1
+                        }
+                    }
+                    contentItem: Text { text: impSavesChk.text; color: "#D0D6E4"; font.family: "Segoe UI"; font.pixelSize: 12; leftPadding: 24; verticalAlignment: Text.AlignVCenter }
+                }
+
+                CheckBox {
+                    id: impShotsChk
+                    checked: modal.importCopyScreenshots
+                    text: "Include screenshots/"
+                    onCheckedChanged: modal.importCopyScreenshots = checked
+                    indicator: Rectangle {
+                        implicitWidth: 18; implicitHeight: 18
+                        y: parent.height / 2 - height / 2
+                        color: "#050608"
+                        Rectangle {
+                            anchors.fill: parent; anchors.margins: 2
+                            color: impShotsChk.checked ? blaze.accentColor : "#141720"
+                            border.color: impShotsChk.checked ? blaze.accentSoft : "#343B4E"
+                            border.width: 1
+                        }
+                    }
+                    contentItem: Text { text: impShotsChk.text; color: "#D0D6E4"; font.family: "Segoe UI"; font.pixelSize: 12; leftPadding: 24; verticalAlignment: Text.AlignVCenter }
+                }
+
+                Item { Layout.fillWidth: true }
+            }
+
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 248
+                color: "#050608"
+                Rectangle { anchors.fill: parent; anchors.margins: 2; color: "#0E1016"; border.color: "#262B3A"; border.width: 1 }
+
+                RowLayout {
+                    visible: blaze.externalImportBusy
+                    anchors.centerIn: parent
+                    spacing: 10
+                    BlazeSpinner { size: 20; running: blaze.externalImportBusy }
+                    Text {
+                        text: blaze.externalImportStatus || "Scanning..."
+                        color: "#A6AEBF"
+                        font.family: blaze.monoFontFamily
+                        font.pixelSize: 11
+                    }
+                }
+
+                ListView {
+                    id: extInstList
+                    visible: !blaze.externalImportBusy && blaze.externalInstances.length > 0
+                    anchors.fill: parent
+                    anchors.margins: 8
+                    spacing: 6
+                    clip: true
+                    model: blaze.externalInstances
+
+                    delegate: Rectangle {
+                        width: extInstList.width
+                        height: 62
+                        color: "#050608"
+                        Rectangle { anchors.fill: parent; anchors.margins: 2; color: "#181C26"; border.color: "#2B3144"; border.width: 1 }
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.margins: 10
+                            spacing: 10
+
+                            Rectangle {
+                                Layout.preferredWidth: 38
+                                Layout.preferredHeight: 38
+                                color: "#050608"
+                                clip: true
+                                Image {
+                                    anchors.fill: parent
+                                    anchors.margins: 2
+                                    source: modelData.iconUrl || "qrc:/qt/qml/BlazeLauncher/assets/icons/default_mc_icon.png"
+                                    fillMode: Image.PreserveAspectFit
+                                    smooth: true
+                                }
+                            }
+
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 2
+                                Text {
+                                    text: modelData.name || "Instance"
+                                    color: "#F4F5F8"
+                                    font.family: blaze.pixelFontFamily
+                                    font.pixelSize: 11
+                                    elide: Text.ElideRight
+                                    Layout.fillWidth: true
+                                }
+                                Text {
+                                    text: (modelData.loader || "Vanilla") + " " + (modelData.mcVersion || "") +
+                                          "  |  " + modelData.modCount + (modelData.modCount === 1 ? " mod" : " mods") +
+                                          "  |  " + modelData.worldCount + (modelData.worldCount === 1 ? " world" : " worlds")
+                                    color: "#8E96AA"
+                                    font.family: blaze.monoFontFamily
+                                    font.pixelSize: 10
+                                    elide: Text.ElideRight
+                                    Layout.fillWidth: true
+                                }
+                            }
+
+                            TactileButton {
+                                text: "Import"
+                                variant: "emerald"
+                                fontSize: 10
+                                enabledButton: !blaze.modsBusy
+                                implicitHeight: 32
+                                onClicked: {
+                                    blaze.importExternalInstanceById(modelData.id, modal.importCopySaves, modal.importCopyScreenshots)
+                                    modal.close()
+                                }
+                            }
+                        }
+                    }
+                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                }
+
+                ColumnLayout {
+                    visible: !blaze.externalImportBusy && blaze.externalInstances.length === 0
+                    anchors.centerIn: parent
+                    width: parent.width - 48
+                    spacing: 6
+                    Text {
+                        Layout.alignment: Qt.AlignHCenter
+                        Layout.fillWidth: true
+                        horizontalAlignment: Text.AlignHCenter
+                        wrapMode: Text.WordWrap
+                        text: blaze.externalImportStatus.length > 0
+                              ? blaze.externalImportStatus
+                              : "Select a detected launcher above or click 'Browse Folder...' to import an instance."
+                        color: "#8E96AA"
+                        font.family: "Segoe UI"
+                        font.pixelSize: 12
+                    }
                 }
             }
         }

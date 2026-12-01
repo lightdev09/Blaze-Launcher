@@ -320,13 +320,84 @@ bool SkinCapeService::EquipOwnedCape(const std::string& cape_id,
         {{"Authorization", "Bearer " + in_out_account.mc_access_token}});
 
     if (!resp.Ok()) {
-        out_error = resp.error.empty()
-                        ? ("Failed to equip cape (HTTP " + std::to_string(resp.status_code) + "): " + resp.body)
-                        : resp.error;
+        if (!resp.error.empty()) {
+            out_error = resp.error;
+        } else if (resp.status_code == 429) {
+            out_error = "Mojang rate-limited cape changes (too many requests in a short time). Wait ~60 seconds and try again.";
+        } else if (resp.status_code == 401) {
+            out_error = "Your Microsoft session expired. Sign in again to change your cape.";
+        } else {
+            out_error = "Failed to equip cape (HTTP " + std::to_string(resp.status_code) + ").";
+        }
         return false;
     }
 
-    return MicrosoftAuth::RefreshMinecraftProfile(in_out_account, out_error);
+    // Apply the updated cape state directly from Mojang's PUT response (avoids a redundant
+    // GET /minecraft/profile + skin re-download on every cape change).
+    in_out_account.active_cape_id = cape_id;
+    in_out_account.cape_url.clear();
+    in_out_account.cached_cape_path.clear();
+
+    try {
+        if (!resp.body.empty()) {
+            auto j = json::parse(resp.body);
+            if (j.contains("capes") && j["capes"].is_array()) {
+                std::vector<CapeInfo> updated_capes;
+                for (const auto& c : j["capes"]) {
+                    CapeInfo ci;
+                    ci.id = c.value("id", "");
+                    ci.alias = c.value("alias", "Cape");
+                    ci.url = c.value("url", "");
+                    ci.state = c.value("state", "INACTIVE");
+                    if (ci.id.empty()) continue;
+                    for (const auto& prev : in_out_account.capes) {
+                        if (prev.id == ci.id && !prev.cached_path.empty()) {
+                            ci.cached_path = prev.cached_path;
+                            break;
+                        }
+                    }
+                    updated_capes.push_back(std::move(ci));
+                }
+                if (!updated_capes.empty()) {
+                    in_out_account.capes = std::move(updated_capes);
+                }
+            }
+        }
+    } catch (...) {}
+
+    bool need_download = false;
+    std::error_code ec;
+    for (auto& cape : in_out_account.capes) {
+        const bool is_target = (cape.id == cape_id);
+        cape.state = is_target ? "ACTIVE" : "INACTIVE";
+        if (is_target) {
+            in_out_account.cape_url = cape.url;
+            if (!cape.cached_path.empty() && std::filesystem::exists(cape.cached_path, ec)) {
+                in_out_account.cached_cape_path = cape.cached_path;
+            } else if (!cape.url.empty()) {
+                need_download = true;
+            }
+        }
+    }
+
+    if (need_download) {
+        std::filesystem::create_directories(paths::SkinsCacheDir(), ec);
+        for (auto& cape : in_out_account.capes) {
+            if (cape.id != cape_id || cape.url.empty()) continue;
+            std::string safe_id;
+            for (char ch : cape.id) {
+                if (ch != '-') safe_id.push_back(ch);
+            }
+            auto cdest = paths::SkinsCacheDir() / ("cape_" + safe_id + ".png");
+            std::string dl_err;
+            if (std::filesystem::exists(cdest, ec) || http::Client::DownloadFile(cape.url, cdest, dl_err)) {
+                cape.cached_path = cdest.string();
+                in_out_account.cached_cape_path = cape.cached_path;
+            }
+            break;
+        }
+    }
+    return true;
 }
 
 bool SkinCapeService::UnequipCape(const std::string& ms_client_id,
@@ -347,13 +418,25 @@ bool SkinCapeService::UnequipCape(const std::string& ms_client_id,
         {{"Authorization", "Bearer " + in_out_account.mc_access_token}});
 
     if (!resp.Ok() && resp.status_code != 204) {
-        out_error = resp.error.empty()
-                        ? ("Failed to unequip cape (HTTP " + std::to_string(resp.status_code) + ")")
-                        : resp.error;
+        if (!resp.error.empty()) {
+            out_error = resp.error;
+        } else if (resp.status_code == 429) {
+            out_error = "Mojang rate-limited cape changes (too many requests in a short time). Wait ~60 seconds and try again.";
+        } else if (resp.status_code == 401) {
+            out_error = "Your Microsoft session expired. Sign in again to change your cape.";
+        } else {
+            out_error = "Failed to unequip cape (HTTP " + std::to_string(resp.status_code) + ").";
+        }
         return false;
     }
 
-    return MicrosoftAuth::RefreshMinecraftProfile(in_out_account, out_error);
+    in_out_account.active_cape_id.clear();
+    in_out_account.cape_url.clear();
+    in_out_account.cached_cape_path.clear();
+    for (auto& cape : in_out_account.capes) {
+        cape.state = "INACTIVE";
+    }
+    return true;
 }
 
 } // namespace blaze::auth

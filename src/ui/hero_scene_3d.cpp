@@ -554,10 +554,13 @@ public:
         draw_part(r_arm_base, r_arm_xf);
         draw_part(l_arm_base, l_arm_xf);
 
-        // Cape
+        // Cape (rotated 180 deg around Y so the outer cape face u=1..11 faces outward away from the back,
+        // matching official Minecraft's PlayerCapeModel orientation)
         if (show_cape_) {
             float cape_pitch = 0.18f + std::sin(time_sec_ * 2.4f) * 0.07f;
-            Mat4 cape_xform = Mat4::Multiply(Mat4::Translate(0, 24 * p, -2.2f * p), Mat4::RotateX(cape_pitch));
+            Mat4 cape_xform = Mat4::Multiply(
+                Mat4::Translate(0, 24 * p, -2.2f * p),
+                Mat4::Multiply(Mat4::RotateX(cape_pitch), Mat4::RotateY(kPi)));
             if (has_real_cape_tex_ && cape_tex_) {
                 glBindTexture(GL_TEXTURE_2D, cape_tex_);
                 draw_part(9, cape_xform, false);
@@ -723,10 +726,10 @@ private:
         parts[3] = BuildMinecraftPartBox(0, -10 * p, -2 * p, 4 * p, 2 * p, 2 * p, 32, 48, 4, 12, 4);
         parts[4] = BuildMinecraftPartBox(-2 * p, -12 * p, -2 * p, 2 * p, 0, 2 * p, 0, 16, 4, 12, 4);
         parts[5] = BuildMinecraftPartBox(-2 * p, -12 * p, -2 * p, 2 * p, 0, 2 * p, 16, 48, 4, 12, 4);
-        parts[6] = BuildMinecraftPartBox(-5 * p, -16 * p, -1 * p, 5 * p, 0, 0, 0, 0, 1, 1, 0, 1.0f, 1.0f);
+        parts[6] = BuildMinecraftPartBox(-5 * p, -16 * p, 0, 5 * p, 0, 1 * p, 0, 0, 1, 1, 0, 1.0f, 1.0f);
         parts[7] = BuildMinecraftPartBox(-3 * p, -10 * p, -2 * p, 0, 2 * p, 2 * p, 40, 16, 3, 12, 4);
         parts[8] = BuildMinecraftPartBox(0, -10 * p, -2 * p, 3 * p, 2 * p, 2 * p, 32, 48, 3, 12, 4);
-        parts[9] = BuildMinecraftPartBox(-5 * p, -16 * p, -1 * p, 5 * p, 0, 0, 0, 0, 10, 16, 1, 64.0f, 32.0f);
+        parts[9] = BuildMinecraftPartBox(-5 * p, -16 * p, 0, 5 * p, 0, 1 * p, 0, 0, 10, 16, 1, 64.0f, 32.0f);
 
         // Outer 2nd Layer (Hat/Crown, Jacket, Sleeves, Pants)
         parts[10] = BuildMinecraftPartBox(-4 * p - h_inf, -h_inf, -4 * p - h_inf, 4 * p + h_inf, 8 * p + h_inf, 4 * p + h_inf, 32, 0, 8, 8, 8);
@@ -1053,6 +1056,133 @@ QImage RenderSkinPortrait3D(const QImage& raw_skin, bool slim_arms) {
     return out;
 }
 
+QImage RenderCapePortrait3D(const QImage& raw_cape) {
+    constexpr int out_w = 180;
+    constexpr int out_h = 220;
+    QImage out(out_w, out_h, QImage::Format_RGBA8888);
+    out.fill(Qt::transparent);
+
+    if (raw_cape.isNull() || raw_cape.width() < 22 || raw_cape.height() < 17) {
+        return out;
+    }
+
+    QImage cape = raw_cape.convertToFormat(QImage::Format_RGBA8888);
+    const float scale_x = static_cast<float>(cape.width()) / 64.0f;
+    const float scale_y = static_cast<float>(cape.height()) / 32.0f;
+
+    // 10x16x1 Minecraft cape voxel box centered at origin
+    constexpr float x0 = -5.0f, x1 = 5.0f;
+    constexpr float y0 = -8.0f, y1 = 8.0f;
+    constexpr float z0 = -0.5f, z1 = 0.5f;
+
+    const float yaw = -16.0f * kPi / 180.0f;
+    const float pitch = 6.5f * kPi / 180.0f;
+    const float cy = std::cos(yaw), sy = std::sin(yaw);
+    const float cp = std::cos(pitch), sp = std::sin(pitch);
+
+    auto rot_cam_to_model = [&](float x, float y, float z, float& ox, float& oy, float& oz) {
+        float y1r = y * cp - z * sp;
+        float z1r = y * sp + z * cp;
+        ox = x * cy + z1r * sy;
+        oy = y1r;
+        oz = -x * sy + z1r * cy;
+    };
+
+    float cam_ox, cam_oy, cam_oz;
+    rot_cam_to_model(0.0f, 0.0f, 30.5f, cam_ox, cam_oy, cam_oz);
+
+    const float fov_scale = std::tan(20.5f * kPi / 180.0f);
+    const float aspect = static_cast<float>(out_w) / static_cast<float>(out_h);
+
+    for (int py = 0; py < out_h; ++py) {
+        float ndc_y = 1.0f - 2.0f * (static_cast<float>(py) + 0.5f) / static_cast<float>(out_h);
+        auto* scan = reinterpret_cast<uint8_t*>(out.scanLine(py));
+        for (int px = 0; px < out_w; ++px) {
+            float ndc_x = (2.0f * (static_cast<float>(px) + 0.5f) / static_cast<float>(out_w) - 1.0f) * aspect;
+            float rdx, rdy, rdz;
+            rot_cam_to_model(ndc_x * fov_scale, ndc_y * fov_scale, -1.0f, rdx, rdy, rdz);
+            float rl = std::sqrt(rdx * rdx + rdy * rdy + rdz * rdz);
+            rdx /= rl; rdy /= rl; rdz /= rl;
+
+            float inv_x = (std::abs(rdx) > 1e-6f) ? (1.0f / rdx) : 1e6f;
+            float inv_y = (std::abs(rdy) > 1e-6f) ? (1.0f / rdy) : 1e6f;
+            float inv_z = (std::abs(rdz) > 1e-6f) ? (1.0f / rdz) : 1e6f;
+
+            float tx1 = (x0 - cam_ox) * inv_x, tx2 = (x1 - cam_ox) * inv_x;
+            float ty1 = (y0 - cam_oy) * inv_y, ty2 = (y1 - cam_oy) * inv_y;
+            float tz1 = (z0 - cam_oz) * inv_z, tz2 = (z1 - cam_oz) * inv_z;
+
+            float tmin = std::max({std::min(tx1, tx2), std::min(ty1, ty2), std::min(tz1, tz2)});
+            float tmax = std::min({std::max(tx1, tx2), std::max(ty1, ty2), std::max(tz1, tz2)});
+            if (tmax < 0.0f || tmin > tmax || tmin <= 0.0f) continue;
+
+            float hx = cam_ox + rdx * tmin;
+            float hy = cam_oy + rdy * tmin;
+            float hz = cam_oz + rdz * tmin;
+
+            float fx = std::clamp((hx - x0) / (x1 - x0), 0.0f, 0.9999f);
+            float fy = std::clamp((y1 - hy) / (y1 - y0), 0.0f, 0.9999f);
+            float fz = std::clamp((hz - z0) / (z1 - z0), 0.0f, 0.9999f);
+
+            float dx_min = std::min(std::abs(hx - x0), std::abs(hx - x1));
+            float dy_min = std::min(std::abs(hy - y0), std::abs(hy - y1));
+            float dz_min = std::min(std::abs(hz - z0), std::abs(hz - z1));
+
+            float tu = 1.0f, tv = 1.0f;
+            float shade = 1.0f;
+            if (dz_min <= dx_min && dz_min <= dy_min) {
+                if (std::abs(hz - z1) < std::abs(hz - z0)) {
+                    // Outer front face (u=1..11, v=1..17)
+                    tu = 1.0f + fx * 10.0f;
+                    tv = 1.0f + fy * 16.0f;
+                    shade = 1.00f;
+                } else {
+                    // Inner back face (u=12..22, v=1..17)
+                    tu = 12.0f + (1.0f - fx) * 10.0f;
+                    tv = 1.0f + fy * 16.0f;
+                    shade = 0.72f;
+                }
+            } else if (dx_min <= dy_min) {
+                if (std::abs(hx - x0) < std::abs(hx - x1)) {
+                    // Left edge (u=0..1, v=1..17)
+                    tu = fz * 1.0f;
+                    tv = 1.0f + fy * 16.0f;
+                    shade = 0.80f;
+                } else {
+                    // Right edge (u=11..12, v=1..17)
+                    tu = 11.0f + (1.0f - fz) * 1.0f;
+                    tv = 1.0f + fy * 16.0f;
+                    shade = 0.76f;
+                }
+            } else {
+                if (std::abs(hy - y1) < std::abs(hy - y0)) {
+                    // Top edge (u=1..11, v=0..1)
+                    tu = 1.0f + fx * 10.0f;
+                    tv = fz * 1.0f;
+                    shade = 1.06f;
+                } else {
+                    // Bottom edge (u=11..21, v=0..1)
+                    tu = 11.0f + fx * 10.0f;
+                    tv = (1.0f - fz) * 1.0f;
+                    shade = 0.65f;
+                }
+            }
+
+            int sx = std::clamp(static_cast<int>(tu * scale_x), 0, cape.width() - 1);
+            int sy_px = std::clamp(static_cast<int>(tv * scale_y), 0, cape.height() - 1);
+            QColor c = cape.pixelColor(sx, sy_px);
+            if (c.alpha() < 20) continue;
+
+            scan[px * 4 + 0] = static_cast<uint8_t>(std::clamp(c.redF() * shade, 0.0f, 1.0f) * 255.0f);
+            scan[px * 4 + 1] = static_cast<uint8_t>(std::clamp(c.greenF() * shade, 0.0f, 1.0f) * 255.0f);
+            scan[px * 4 + 2] = static_cast<uint8_t>(std::clamp(c.blueF() * shade, 0.0f, 1.0f) * 255.0f);
+            scan[px * 4 + 3] = 255;
+        }
+    }
+
+    return out;
+}
+
 // -----------------------------------------------------------------------------
 // PlayerHeadProvider
 // -----------------------------------------------------------------------------
@@ -1074,6 +1204,31 @@ void PlayerHeadProvider::ClearPortraitCache() {
 }
 
 QImage PlayerHeadProvider::requestImage(const QString& id, QSize* size, const QSize&) {
+    if (id.startsWith(QStringLiteral("cape/"))) {
+        QString spec = id.mid(5);
+        QString cache_key = QStringLiteral("cape:") + spec;
+        {
+            QMutexLocker lk(&mutex_);
+            auto it = portrait_cache_.find(cache_key);
+            if (it != portrait_cache_.end()) {
+                if (size) *size = it->size();
+                return *it;
+            }
+        }
+
+        QByteArray decoded = QByteArray::fromBase64(spec.toUtf8(), QByteArray::Base64UrlEncoding);
+        QString file_path = QString::fromUtf8(decoded);
+        QImage cape_img(file_path);
+        QImage rendered = RenderCapePortrait3D(cape_img);
+        if (!cape_img.isNull()) {
+            QMutexLocker lk(&mutex_);
+            if (portrait_cache_.size() > 96) portrait_cache_.clear();
+            portrait_cache_.insert(cache_key, rendered);
+        }
+        if (size) *size = rendered.size();
+        return rendered;
+    }
+
     if (id.startsWith(QStringLiteral("portrait/"))) {
         QString spec = id.mid(9);
         {

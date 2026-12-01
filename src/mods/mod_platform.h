@@ -155,6 +155,22 @@ struct ProjectFullDetails {
 
 using ModProgressCallback = std::function<void(const std::string& stage, int percent)>;
 
+struct MrpackExportOptions {
+    std::string pack_name;
+    std::string version_id = "1.0.0";
+    std::string summary;
+    std::string mc_version;
+    std::string loader = "Vanilla";
+    std::string loader_version;
+    bool include_configs = true;
+    bool include_saves = false;
+};
+
+struct MrpackExportResult {
+    int indexed_files = 0;   // Resolved to official Modrinth CDN URLs in modrinth.index.json
+    int override_files = 0;  // Bundled inside overrides/
+};
+
 class ModPlatform {
 public:
     static std::string CategoryForProjectType(const std::string& project_type);
@@ -281,6 +297,16 @@ public:
                                       InstalledModpackSpec& out_spec,
                                       std::string& out_error,
                                       bool reconfigure_existing = false);
+
+    // Export any instance as a standard Modrinth .mrpack (formatVersion 1).
+    // Automatically resolves enabled mods/resourcepacks/shaderpacks against Modrinth's SHA-1 API
+    // so Modrinth files become lightweight index downloads and local/custom files go into overrides/.
+    static bool ExportModrinthMrpack(const std::filesystem::path& game_dir,
+                                     const std::filesystem::path& destination_mrpack,
+                                     const MrpackExportOptions& options,
+                                     ModProgressCallback on_progress,
+                                     MrpackExportResult& out_result,
+                                     std::string& out_error);
 };
 
 } // namespace blaze::mods

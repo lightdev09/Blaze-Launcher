@@ -1,3 +1,4 @@
+#include "core/paths.h"
 #include "ui/blaze_backend.h"
 #include "ui/hero_scene_3d.h"
 #include "ui/mod_icon_provider.h"
@@ -39,6 +40,8 @@ int main(int argc, char* argv[]) {
     app.setApplicationName(QStringLiteral("Blaze Launcher"));
     app.setOrganizationName(QStringLiteral("BlazeLauncher"));
     app.setWindowIcon(QIcon(QStringLiteral(":/qt/qml/BlazeLauncher/assets/icons/blaze_launcher.ico")));
+
+    blaze::paths::InitDataDir();
 
     qmlRegisterType<blaze::ui::HeroViewportItem>("BlazeLauncher", 1, 0, "HeroViewport");
 

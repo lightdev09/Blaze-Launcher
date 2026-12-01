@@ -1,6 +1,7 @@
 #pragma once
 
 #include <filesystem>
+#include <functional>
 #include <string>
 
 namespace blaze::paths {
@@ -8,8 +9,30 @@ namespace blaze::paths {
 // Directory containing the running BlazeLauncher.exe
 std::filesystem::path ExeDir();
 
-// Root data directory (%APPDATA%/BlazeLauncher on Windows)
+// Default OS data directory (%APPDATA%/BlazeLauncher on Windows)
+std::filesystem::path DefaultDataDir();
+
+// Bootstrap pointer file stored in DefaultDataDir() that remembers custom data_dir relocation
+std::filesystem::path StoragePointerFile();
+
+// Load custom storage location from storage_location.json (call once early in main())
+void InitDataDir();
+
+// Active root data directory (either DefaultDataDir() or user-relocated custom folder)
 std::filesystem::path DataDir();
+
+// True if active DataDir() differs from DefaultDataDir()
+bool IsCustomDataDir();
+
+// Persist and switch active DataDir() (empty path resets to DefaultDataDir())
+bool SetCustomDataDir(const std::filesystem::path& new_dir, std::string& out_error);
+
+// Relocate Blaze Launcher's data directory (optionally copying existing data & rewriting cached paths)
+bool RelocateDataDir(const std::filesystem::path& new_dir,
+                     bool copy_existing,
+                     bool remove_old_after_copy,
+                     std::function<void(const std::string& status, int percent)> on_progress,
+                     std::string& out_error);
 
 // UI assets directory next to the executable
 std::filesystem::path AssetsUiDir();

@@ -31,6 +31,15 @@ struct InstanceWorldsGroup {
     std::vector<WorldInfo> worlds;
 };
 
+struct WorldBackupInfo {
+    std::string file_name;
+    std::filesystem::path file_path;
+    uint64_t size_bytes = 0;
+    std::string size_label;
+    std::string created_label;
+    int64_t modified_epoch = 0;
+};
+
 class WorldScanner {
 public:
     static std::vector<WorldInfo> ScanInstanceWorlds(const instances::Instance& inst,
@@ -39,6 +48,34 @@ public:
     static std::vector<InstanceWorldsGroup> ScanAllGrouped(const instances::InstanceManager& manager);
 
     static bool DeleteWorld(const std::filesystem::path& world_dir, std::string& out_error);
+
+    static std::filesystem::path WorldBackupsDir(const std::filesystem::path& instance_game_dir,
+                                                 const std::string& world_folder);
+
+    static std::vector<WorldBackupInfo> ListWorldBackups(const std::filesystem::path& instance_game_dir,
+                                                         const std::string& world_folder);
+
+    static bool CreateWorldBackup(const std::filesystem::path& world_dir,
+                                  const std::filesystem::path& instance_game_dir,
+                                  const std::string& world_folder,
+                                  std::filesystem::path& out_backup_path,
+                                  std::string& out_error);
+
+    static bool RestoreWorldBackup(const std::filesystem::path& backup_zip,
+                                   const std::filesystem::path& instance_game_dir,
+                                   const std::string& world_folder,
+                                   std::string& out_error);
+
+    static bool DeleteWorldBackup(const std::filesystem::path& backup_zip, std::string& out_error);
+
+    static bool ExportWorldZip(const std::filesystem::path& world_dir,
+                               const std::filesystem::path& dest_zip,
+                               std::string& out_error);
+
+    static bool ImportWorldZip(const std::filesystem::path& source_zip,
+                               const std::filesystem::path& saves_dir,
+                               std::string& out_folder_name,
+                               std::string& out_error);
 };
 
 } // namespace blaze::mojang

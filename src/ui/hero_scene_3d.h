@@ -21,10 +21,14 @@ QImage ExtractHeadAvatar(const QImage& skin_64x64);
 // for skin selector cards — matches Modrinth's 3D portrait card aesthetic natively in C++.
 QImage RenderSkinPortrait3D(const QImage& skin_64x64, bool slim_arms);
 
+// Renders a crisp 3D-shaded angled voxel cape portrait for owned cape cards (matching SkinPortraitCard).
+QImage RenderCapePortrait3D(const QImage& cape_64x32);
+
 // Serves:
 //   `image://blaze/head/<rev>`                     -> 64x64 2-layer head avatar of active account
 //   `image://blaze/portrait/preset:<id>`           -> 3D shaded upper-body portrait of default preset
 //   `image://blaze/portrait/file:<slim>:<b64path>` -> 3D shaded upper-body portrait of any local PNG
+//   `image://blaze/cape/<b64path>`                 -> 3D shaded angled cape portrait of any local cape PNG
 class PlayerHeadProvider : public QQuickImageProvider {
 public:
     PlayerHeadProvider();
