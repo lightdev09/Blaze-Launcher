@@ -16,11 +16,25 @@ Rectangle {
     property bool defaultsExpanded: true
     property bool capesExpanded: true
 
-    FileDialog {
+    Loader {
         id: skinPngDlg
-        title: "Select Minecraft Skin (.png)"
-        nameFilters: ["Minecraft Skin PNG (*.png)"]
-        onAccepted: blaze.uploadAndEquipSkin(selectedFile.toString(), root.uploadAsSlim)
+        active: false
+        function open() { active = true; if (item) item.dlg.open() }
+        sourceComponent: Component {
+            Item {
+                property alias dlg: innerSkinDlg
+                FileDialog {
+                    id: innerSkinDlg
+                    title: "Select Minecraft Skin (.png)"
+                    nameFilters: ["Minecraft Skin PNG (*.png)"]
+                    onAccepted: {
+                        blaze.uploadAndEquipSkin(selectedFile.toString(), root.uploadAsSlim)
+                        Qt.callLater(function() { skinPngDlg.active = false })
+                    }
+                    onRejected: Qt.callLater(function() { skinPngDlg.active = false })
+                }
+            }
+        }
     }
 
     // Collapsible OreUI Pixel Section Header

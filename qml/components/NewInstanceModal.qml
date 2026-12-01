@@ -99,22 +99,46 @@ Popup {
         blaze.fetchLoaderVersions("Vanilla", "")
     }
 
-    FileDialog {
+    Loader {
         id: importPackFileDlg
-        title: "Select Modpack or Export (.mrpack / .zip)"
-        nameFilters: ["Modpacks & Exports (*.mrpack *.zip)", "All files (*)"]
-        onAccepted: {
-            blaze.importModpackFile(selectedFile.toString())
-            modal.close()
+        active: false
+        function open() { active = true; if (item) item.dlg.open() }
+        sourceComponent: Component {
+            Item {
+                property alias dlg: innerImpPackDlg
+                FileDialog {
+                    id: innerImpPackDlg
+                    title: "Select Modpack or Export (.mrpack / .zip)"
+                    nameFilters: ["Modpacks & Exports (*.mrpack *.zip)", "All files (*)"]
+                    onAccepted: {
+                        blaze.importModpackFile(selectedFile.toString())
+                        Qt.callLater(function() { importPackFileDlg.active = false })
+                        modal.close()
+                    }
+                    onRejected: Qt.callLater(function() { importPackFileDlg.active = false })
+                }
+            }
         }
     }
 
-    FolderDialog {
+    Loader {
         id: browseLauncherFolderDlg
-        title: "Select External Launcher or Instance Folder"
-        onAccepted: {
-            modal.selectedExternalLauncherId = "custom"
-            blaze.scanExternalLauncherFolder("custom", selectedFolder.toString())
+        active: false
+        function open() { active = true; if (item) item.dlg.open() }
+        sourceComponent: Component {
+            Item {
+                property alias dlg: innerBrowseDirDlg
+                FolderDialog {
+                    id: innerBrowseDirDlg
+                    title: "Select External Launcher or Instance Folder"
+                    onAccepted: {
+                        modal.selectedExternalLauncherId = "custom"
+                        blaze.scanExternalLauncherFolder("custom", selectedFolder.toString())
+                        Qt.callLater(function() { browseLauncherFolderDlg.active = false })
+                    }
+                    onRejected: Qt.callLater(function() { browseLauncherFolderDlg.active = false })
+                }
+            }
         }
     }
 

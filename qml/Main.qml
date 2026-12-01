@@ -1153,36 +1153,36 @@ ApplicationWindow {
                             }
                         }
 
-                        // Lazy-loaded on first instance open; kept warm afterward for instant Home <-> Instance switching
+                        // Lazy-loaded by URL on first instance open; kept warm afterward for instant Home <-> Instance switching
                         Loader {
                             id: homeViewLoader
                             anchors.fill: parent
                             active: win.hasVisitedInstance || (win.activeTab === "home" && win.viewingInstancePage)
                             visible: !win.viewingProjectDetail && win.activeTab === "home" && win.viewingInstancePage && !win.browsingInstanceContent
-                            sourceComponent: Component {
-                                HomeView {
-                                    objectName: "homeView"
-                                    onRequestBackToHome: win.viewingInstancePage = false
-                                    onRequestNewInstance: newInstanceModal.open()
-                                    onRequestOpenTab: function(tabId) {
-                                        win.projectNavStack = []
-                                        win.browsingInstanceContent = false
-                                        win.viewingInstancePage = false
-                                        win.activeTab = tabId
-                                        if (tabId === "worlds") blaze.refreshWorlds()
-                                    }
-                                    onRequestBrowseHub: function(projectType, worldFolder) {
-                                        win.openInstanceContentBrowser(projectType, worldFolder)
-                                    }
-                                    onRequestInstanceSettings: function(sec) {
-                                        instanceDetailModal.openSection(sec)
-                                    }
-                                    onRequestOpenProject: function(platform, projectId, title, iconKey, projectType) {
-                                        win.openProjectDetail(platform, projectId, title, iconKey, projectType, true)
-                                    }
-                                    onRequestOpenVersionChangelog: function(platform, projectId, versionId, projectTitle, versionNumber, iconKey, author, projectType) {
-                                        versionChangelogModal.openForVersion(platform, projectId, versionId, projectTitle, versionNumber, iconKey, author, projectType)
-                                    }
+                            source: active ? "components/HomeView.qml" : ""
+                            onLoaded: if (item) item.objectName = "homeView"
+                            Connections {
+                                target: homeViewLoader.item
+                                function onRequestBackToHome() { win.viewingInstancePage = false }
+                                function onRequestNewInstance() { newInstanceModal.open() }
+                                function onRequestOpenTab(tabId) {
+                                    win.projectNavStack = []
+                                    win.browsingInstanceContent = false
+                                    win.viewingInstancePage = false
+                                    win.activeTab = tabId
+                                    if (tabId === "worlds") blaze.refreshWorlds()
+                                }
+                                function onRequestBrowseHub(projectType, worldFolder) {
+                                    win.openInstanceContentBrowser(projectType, worldFolder)
+                                }
+                                function onRequestInstanceSettings(sec) {
+                                    instanceDetailModal.openSection(sec)
+                                }
+                                function onRequestOpenProject(platform, projectId, title, iconKey, projectType) {
+                                    win.openProjectDetail(platform, projectId, title, iconKey, projectType, true)
+                                }
+                                function onRequestOpenVersionChangelog(platform, projectId, versionId, projectTitle, versionNumber, iconKey, author, projectType) {
+                                    versionChangelogModal.openForVersion(platform, projectId, versionId, projectTitle, versionNumber, iconKey, author, projectType)
                                 }
                             }
                         }
@@ -1193,17 +1193,17 @@ ApplicationWindow {
                             anchors.fill: parent
                             active: win.activeTab === "home" && win.browsingInstanceContent
                             visible: !win.viewingProjectDetail && active
+                            source: active ? "components/InstanceContentBrowserView.qml" : ""
+                            onLoaded: if (item) item.objectName = "instanceContentBrowser"
                             onActiveChanged: if (!active) gcTimer.restart()
-                            sourceComponent: Component {
-                                InstanceContentBrowserView {
-                                    objectName: "instanceContentBrowser"
-                                    onRequestBackToInstance: {
-                                        win.browsingInstanceContent = false
-                                        win.viewingInstancePage = true
-                                    }
-                                    onRequestOpenProject: function(platform, projectId, title, iconKey, projectType) {
-                                        win.openProjectDetail(platform, projectId, title, iconKey, projectType, true)
-                                    }
+                            Connections {
+                                target: instanceContentBrowserLoader.item
+                                function onRequestBackToInstance() {
+                                    win.browsingInstanceContent = false
+                                    win.viewingInstancePage = true
+                                }
+                                function onRequestOpenProject(platform, projectId, title, iconKey, projectType) {
+                                    win.openProjectDetail(platform, projectId, title, iconKey, projectType, true)
                                 }
                             }
                         }
@@ -1214,16 +1214,16 @@ ApplicationWindow {
                             anchors.fill: parent
                             active: win.activeTab === "mods"
                             visible: !win.viewingProjectDetail && active
+                            source: active ? "components/ModsBrowserView.qml" : ""
+                            onLoaded: if (item) item.objectName = "modsHub"
                             onActiveChanged: if (!active) gcTimer.restart()
-                            sourceComponent: Component {
-                                ModsBrowserView {
-                                    objectName: "modsHub"
-                                    onRequestOpenProject: function(platform, projectId, title, iconKey, projectType) {
-                                        win.openProjectDetail(platform, projectId, title, iconKey, projectType, false)
-                                    }
-                                    onRequestPickInstanceInstall: function(platform, projectId, projectType, title, slug, iconKey, iconUrl) {
-                                        installTargetModal.openForProject(platform, projectId, projectType, "", title, slug, iconKey, iconUrl)
-                                    }
+                            Connections {
+                                target: modsHubLoader.item
+                                function onRequestOpenProject(platform, projectId, title, iconKey, projectType) {
+                                    win.openProjectDetail(platform, projectId, title, iconKey, projectType, false)
+                                }
+                                function onRequestPickInstanceInstall(platform, projectId, projectType, title, slug, iconKey, iconUrl) {
+                                    installTargetModal.openForProject(platform, projectId, projectType, "", title, slug, iconKey, iconUrl)
                                 }
                             }
                         }
@@ -1234,17 +1234,19 @@ ApplicationWindow {
                             anchors.fill: parent
                             active: win.viewingProjectDetail
                             visible: active
-                            sourceComponent: Component {
-                                ProjectDetailView {
-                                    objectName: "projectDetailView"
-                                    scopedToInstance: win.projectDetailScopedToInstance
-                                    onRequestBack: win.closeOrPopProjectDetail()
-                                    onRequestOpenProject: function(platform, projectId, title, iconKey, projectType) {
-                                        win.openProjectDetail(platform, projectId, title, iconKey, projectType, win.projectDetailScopedToInstance)
-                                    }
-                                    onRequestPickInstanceInstall: function(platform, projectId, projectType, versionId, title, slug, iconKey, iconUrl) {
-                                        installTargetModal.openForProject(platform, projectId, projectType, versionId, title, slug, iconKey, iconUrl)
-                                    }
+                            source: active ? "components/ProjectDetailView.qml" : ""
+                            onLoaded: if (item) {
+                                item.objectName = "projectDetailView"
+                                item.scopedToInstance = Qt.binding(function() { return win.projectDetailScopedToInstance })
+                            }
+                            Connections {
+                                target: projectDetailLoader.item
+                                function onRequestBack() { win.closeOrPopProjectDetail() }
+                                function onRequestOpenProject(platform, projectId, title, iconKey, projectType) {
+                                    win.openProjectDetail(platform, projectId, title, iconKey, projectType, win.projectDetailScopedToInstance)
+                                }
+                                function onRequestPickInstanceInstall(platform, projectId, projectType, versionId, title, slug, iconKey, iconUrl) {
+                                    installTargetModal.openForProject(platform, projectId, projectType, versionId, title, slug, iconKey, iconUrl)
                                 }
                             }
                         }
@@ -1255,10 +1257,8 @@ ApplicationWindow {
                             anchors.fill: parent
                             active: !win.viewingProjectDetail && win.activeTab === "skins"
                             visible: active
+                            source: active ? "components/SkinsView.qml" : ""
                             onActiveChanged: if (!active) gcTimer.restart()
-                            sourceComponent: Component {
-                                SkinsView {}
-                            }
                         }
 
                         Loader {
@@ -1266,13 +1266,13 @@ ApplicationWindow {
                             anchors.fill: parent
                             active: !win.viewingProjectDetail && win.activeTab === "worlds"
                             visible: active
+                            source: active ? "components/WorldsView.qml" : ""
                             onActiveChanged: if (!active) gcTimer.restart()
-                            sourceComponent: Component {
-                                WorldsView {
-                                    onRequestBrowseDatapacks: function(instanceId, worldFolder) {
-                                        blaze.selectInstance(instanceId)
-                                        win.openInstanceContentBrowser("datapack", worldFolder || "")
-                                    }
+                            Connections {
+                                target: worldsViewLoader.item
+                                function onRequestBrowseDatapacks(instanceId, worldFolder) {
+                                    blaze.selectInstance(instanceId)
+                                    win.openInstanceContentBrowser("datapack", worldFolder || "")
                                 }
                             }
                         }
@@ -1282,10 +1282,8 @@ ApplicationWindow {
                             anchors.fill: parent
                             active: !win.viewingProjectDetail && win.activeTab === "servers"
                             visible: active
+                            source: active ? "components/ServersView.qml" : ""
                             onActiveChanged: if (!active) gcTimer.restart()
-                            sourceComponent: Component {
-                                ServersView {}
-                            }
                         }
 
                         // Unloaded when not viewing Console so live JVM stdout never runs JS filtering while hidden
@@ -1294,9 +1292,7 @@ ApplicationWindow {
                             anchors.fill: parent
                             active: !win.viewingProjectDetail && win.activeTab === "console"
                             visible: active
-                            sourceComponent: Component {
-                                ConsoleView {}
-                            }
+                            source: active ? "components/ConsoleView.qml" : ""
                         }
 
                         Loader {
@@ -1304,10 +1300,8 @@ ApplicationWindow {
                             anchors.fill: parent
                             active: !win.viewingProjectDetail && win.activeTab === "settings"
                             visible: active
+                            source: active ? "components/SettingsView.qml" : ""
                             onActiveChanged: if (!active) gcTimer.restart()
-                            sourceComponent: Component {
-                                SettingsView {}
-                            }
                         }
                     }
 
@@ -1513,35 +1507,107 @@ ApplicationWindow {
         onPressed: win.startSystemResize(Qt.RightEdge | Qt.BottomEdge)
     }
 
-    AuthModal {
+    // =========================================================================
+    // TRUE LAZY-LOADED GLOBAL MODALS (Resolved via Qt.createComponent ONLY on open;
+    // keeps Qt6QuickDialogs2 & Windows Explorer DUI70.dll completely unloaded at startup!)
+    // =========================================================================
+    function createLazyModal(qmlPath, hostProxy, wireFn) {
+        if (hostProxy.popupObj) return hostProxy.popupObj
+        var comp = Qt.createComponent(qmlPath)
+        if (comp.status !== Component.Ready) {
+            console.warn("Failed to load modal", qmlPath, comp.errorString())
+            return null
+        }
+        var obj = comp.createObject(win, { parent: Overlay.overlay })
+        if (!obj) return null
+        hostProxy.popupObj = obj
+        if (wireFn) wireFn(obj)
+        obj.closed.connect(function() {
+            Qt.callLater(function() {
+                if (hostProxy.popupObj === obj && !obj.opened) {
+                    hostProxy.popupObj = null
+                    obj.destroy()
+                    gcTimer.restart()
+                }
+            })
+        })
+        return obj
+    }
+
+    QtObject {
         id: authModal
         objectName: "authModal"
+        property var popupObj: null
+        function open() {
+            var p = win.createLazyModal("components/AuthModal.qml", authModal, null)
+            if (p) p.open()
+        }
+        function close() { if (popupObj) popupObj.close() }
     }
-    NewInstanceModal {
+
+    QtObject {
         id: newInstanceModal
         objectName: "newInstanceModal"
+        property var popupObj: null
+        function open() {
+            var p = win.createLazyModal("components/NewInstanceModal.qml", newInstanceModal, null)
+            if (p) p.open()
+        }
+        function close() { if (popupObj) popupObj.close() }
     }
-    InstanceDetailModal {
+
+    QtObject {
         id: instanceDetailModal
         objectName: "instanceDetailModal"
-        onBrowseHubRequested: function(projectType) {
-            win.openInstanceContentBrowser(projectType, "")
+        property var popupObj: null
+        function openSection(sec) {
+            var p = win.createLazyModal("components/InstanceDetailModal.qml", instanceDetailModal, function(obj) {
+                obj.browseHubRequested.connect(function(projectType) {
+                    win.openInstanceContentBrowser(projectType, "")
+                })
+            })
+            if (p) p.openSection(sec)
         }
+        function open() { openSection("general") }
+        function close() { if (popupObj) popupObj.close() }
     }
-    InstallTargetInstanceModal {
+
+    QtObject {
         id: installTargetModal
         objectName: "installTargetModal"
-        onRequestCreateInstance: newInstanceModal.open()
+        property var popupObj: null
+        function openForProject(platform, projectId, projectType, versionId, title, slug, iconKey, iconUrl) {
+            var p = win.createLazyModal("components/InstallTargetInstanceModal.qml", installTargetModal, function(obj) {
+                obj.requestCreateInstance.connect(function() { newInstanceModal.open() })
+            })
+            if (p) p.openForProject(platform, projectId, projectType, versionId, title, slug, iconKey, iconUrl)
+        }
+        function close() { if (popupObj) popupObj.close() }
     }
-    DependencyPromptModal {
+
+    QtObject {
         id: dependencyPromptModal
         objectName: "dependencyPromptModal"
+        property var popupObj: null
+        function openWithData(data) {
+            var p = win.createLazyModal("components/DependencyPromptModal.qml", dependencyPromptModal, null)
+            if (p) p.openWithData(data)
+        }
+        function close() { if (popupObj) popupObj.close() }
     }
-    VersionChangelogModal {
+
+    QtObject {
         id: versionChangelogModal
         objectName: "versionChangelogModal"
-        onRequestOpenFullProject: function(platform, projectId, title, iconKey, projectType) {
-            win.openProjectDetail(platform, projectId, title, iconKey, projectType, true)
+        property var popupObj: null
+        function openForVersion(platform, projectId, versionId, projectTitle, versionNumber, iconKey, author, projectType) {
+            var p = win.createLazyModal("components/VersionChangelogModal.qml", versionChangelogModal, function(obj) {
+                obj.requestOpenFullProject.connect(function(pl, pid, t, ik, pt) {
+                    win.openProjectDetail(pl, pid, t, ik, pt, true)
+                })
+            })
+            if (p) p.openForVersion(platform, projectId, versionId, projectTitle, versionNumber, iconKey, author, projectType)
         }
+        function close() { if (popupObj) popupObj.close() }
     }
 }

@@ -161,32 +161,70 @@ Rectangle {
         }
     }
 
-    FileDialog {
+    Loader {
         id: worldDpImportDlg
-        title: "Add Data Pack (.zip)"
-        nameFilters: ["Data Packs (*.zip)", "All files (*)"]
-        onAccepted: blaze.importWorldDatapack(rootWrap.dpInstanceId, rootWrap.dpWorldFolder, selectedFile.toString())
-    }
-
-    FileDialog {
-        id: importWorldDlg
-        title: "Import Minecraft World (.zip)"
-        nameFilters: ["Minecraft World Archive (*.zip)", "All files (*)"]
-        onAccepted: {
-            if (rootWrap.importTargetInstanceId.length > 0) {
-                blaze.importWorldFromFile(rootWrap.importTargetInstanceId, selectedFile.toString())
+        active: false
+        function open() { active = true; if (item) item.dlg.open() }
+        sourceComponent: Component {
+            Item {
+                property alias dlg: innerWorldDpDlg
+                FileDialog {
+                    id: innerWorldDpDlg
+                    title: "Add Data Pack (.zip)"
+                    nameFilters: ["Data Packs (*.zip)", "All files (*)"]
+                    onAccepted: {
+                        blaze.importWorldDatapack(rootWrap.dpInstanceId, rootWrap.dpWorldFolder, selectedFile.toString())
+                        Qt.callLater(function() { worldDpImportDlg.active = false })
+                    }
+                    onRejected: Qt.callLater(function() { worldDpImportDlg.active = false })
+                }
             }
         }
     }
 
-    FileDialog {
+    Loader {
+        id: importWorldDlg
+        active: false
+        function open() { active = true; if (item) item.dlg.open() }
+        sourceComponent: Component {
+            Item {
+                property alias dlg: innerImpWorldDlg
+                FileDialog {
+                    id: innerImpWorldDlg
+                    title: "Import Minecraft World (.zip)"
+                    nameFilters: ["Minecraft World Archive (*.zip)", "All files (*)"]
+                    onAccepted: {
+                        if (rootWrap.importTargetInstanceId.length > 0) {
+                            blaze.importWorldFromFile(rootWrap.importTargetInstanceId, selectedFile.toString())
+                        }
+                        Qt.callLater(function() { importWorldDlg.active = false })
+                    }
+                    onRejected: Qt.callLater(function() { importWorldDlg.active = false })
+                }
+            }
+        }
+    }
+
+    Loader {
         id: exportWorldDlg
-        fileMode: FileDialog.SaveFile
-        title: "Export World Archive (.zip)"
-        nameFilters: ["World Archive (*.zip)"]
-        onAccepted: {
-            if (rootWrap.bkInstanceId.length > 0 && rootWrap.bkWorldFolder.length > 0) {
-                blaze.exportWorldToFile(rootWrap.bkInstanceId, rootWrap.bkWorldFolder, selectedFile.toString())
+        active: false
+        function open() { active = true; if (item) item.dlg.open() }
+        sourceComponent: Component {
+            Item {
+                property alias dlg: innerExpWorldDlg
+                FileDialog {
+                    id: innerExpWorldDlg
+                    fileMode: FileDialog.SaveFile
+                    title: "Export World Archive (.zip)"
+                    nameFilters: ["World Archive (*.zip)"]
+                    onAccepted: {
+                        if (rootWrap.bkInstanceId.length > 0 && rootWrap.bkWorldFolder.length > 0) {
+                            blaze.exportWorldToFile(rootWrap.bkInstanceId, rootWrap.bkWorldFolder, selectedFile.toString())
+                        }
+                        Qt.callLater(function() { exportWorldDlg.active = false })
+                    }
+                    onRejected: Qt.callLater(function() { exportWorldDlg.active = false })
+                }
             }
         }
     }

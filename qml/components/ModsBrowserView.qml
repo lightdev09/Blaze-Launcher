@@ -203,11 +203,25 @@ Rectangle {
         }
     }
 
-    FileDialog {
+    Loader {
         id: localPackDialog
-        title: "Import Modpack or Instance (.mrpack / .zip)"
-        nameFilters: ["Modpacks & Exports (*.mrpack *.zip)", "All files (*)"]
-        onAccepted: blaze.importModpackFile(selectedFile.toString())
+        active: false
+        function open() { active = true; if (item) item.dlg.open() }
+        sourceComponent: Component {
+            Item {
+                property alias dlg: innerPackDlg
+                FileDialog {
+                    id: innerPackDlg
+                    title: "Import Modpack or Instance (.mrpack / .zip)"
+                    nameFilters: ["Modpacks & Exports (*.mrpack *.zip)", "All files (*)"]
+                    onAccepted: {
+                        blaze.importModpackFile(selectedFile.toString())
+                        Qt.callLater(function() { localPackDialog.active = false })
+                    }
+                    onRejected: Qt.callLater(function() { localPackDialog.active = false })
+                }
+            }
+        }
     }
 
     // Beveled OreUI Filter Chip

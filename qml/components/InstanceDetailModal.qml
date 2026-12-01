@@ -137,28 +137,68 @@ Popup {
         blaze.saveInstanceSettings(cur)
     }
 
-    FileDialog {
+    Loader {
         id: pickIconDlg
-        title: "Choose Instance Icon (.png, .jpg, .webp)"
-        nameFilters: ["Images (*.png *.jpg *.jpeg *.webp *.ico)", "All files (*)"]
-        onAccepted: imageCropModal.openFor("icon", selectedFile.toString())
+        active: false
+        function open() { active = true; if (item) item.dlg.open() }
+        sourceComponent: Component {
+            Item {
+                property alias dlg: innerIconDlg
+                FileDialog {
+                    id: innerIconDlg
+                    title: "Choose Instance Icon (.png, .jpg, .webp)"
+                    nameFilters: ["Images (*.png *.jpg *.jpeg *.webp *.ico)", "All files (*)"]
+                    onAccepted: {
+                        imageCropModal.openFor("icon", selectedFile.toString())
+                        Qt.callLater(function() { pickIconDlg.active = false })
+                    }
+                    onRejected: Qt.callLater(function() { pickIconDlg.active = false })
+                }
+            }
+        }
     }
 
-    FileDialog {
+    Loader {
         id: pickBannerDlg
-        title: "Choose Custom Hero Banner (.png, .jpg, .webp)"
-        nameFilters: ["Images (*.png *.jpg *.jpeg *.webp)", "All files (*)"]
-        onAccepted: imageCropModal.openFor("banner", selectedFile.toString())
+        active: false
+        function open() { active = true; if (item) item.dlg.open() }
+        sourceComponent: Component {
+            Item {
+                property alias dlg: innerBannerDlg
+                FileDialog {
+                    id: innerBannerDlg
+                    title: "Choose Custom Hero Banner (.png, .jpg, .webp)"
+                    nameFilters: ["Images (*.png *.jpg *.jpeg *.webp)", "All files (*)"]
+                    onAccepted: {
+                        imageCropModal.openFor("banner", selectedFile.toString())
+                        Qt.callLater(function() { pickBannerDlg.active = false })
+                    }
+                    onRejected: Qt.callLater(function() { pickBannerDlg.active = false })
+                }
+            }
+        }
     }
 
-    ImageCropModal {
+    Loader {
         id: imageCropModal
         objectName: "imageCropModal"
-        onCropApplied: function(mode, sourcePath, nx, ny, nw, nh) {
-            if (mode === "icon") {
-                blaze.setInstanceIconCropped(sourcePath, nx, ny, nw, nh)
-            } else {
-                blaze.setInstanceBannerCropped(sourcePath, nx, ny, nw, nh)
+        active: false
+        function openFor(mode, src) { active = true; if (item) item.popup.openFor(mode, src) }
+        sourceComponent: Component {
+            Item {
+                property alias popup: innerCropModal
+                ImageCropModal {
+                    id: innerCropModal
+                    parent: Overlay.overlay
+                    onCropApplied: function(mode, sourcePath, nx, ny, nw, nh) {
+                        if (mode === "icon") {
+                            blaze.setInstanceIconCropped(sourcePath, nx, ny, nw, nh)
+                        } else {
+                            blaze.setInstanceBannerCropped(sourcePath, nx, ny, nw, nh)
+                        }
+                    }
+                    onClosed: Qt.callLater(function() { if (!opened) imageCropModal.active = false })
+                }
             }
         }
     }
@@ -282,40 +322,78 @@ Popup {
         }
     }
 
-    FileDialog {
+    Loader {
         id: pickJavaExeDlg
-        title: "Select Java Executable (java.exe / javaw.exe)"
-        nameFilters: ["Java Executable (java.exe javaw.exe)", "All files (*)"]
-        onAccepted: {
-            var u = selectedFile.toString()
-            if (u.indexOf("file:///") === 0) u = u.substring(8)
-            javaPathEdit.text = decodeURIComponent(u)
+        active: false
+        function open() { active = true; if (item) item.dlg.open() }
+        sourceComponent: Component {
+            Item {
+                property alias dlg: innerJavaDlg
+                FileDialog {
+                    id: innerJavaDlg
+                    title: "Select Java Executable (java.exe / javaw.exe)"
+                    nameFilters: ["Java Executable (java.exe javaw.exe)", "All files (*)"]
+                    onAccepted: {
+                        var u = selectedFile.toString()
+                        if (u.indexOf("file:///") === 0) u = u.substring(8)
+                        javaPathEdit.text = decodeURIComponent(u)
+                        Qt.callLater(function() { pickJavaExeDlg.active = false })
+                    }
+                    onRejected: Qt.callLater(function() { pickJavaExeDlg.active = false })
+                }
+            }
         }
     }
 
-    FileDialog {
+    Loader {
         id: exportSaveDlg
-        fileMode: FileDialog.SaveFile
-        title: "Export Portable Instance (.zip)"
-        nameFilters: ["Blaze Portable Instance (*.zip)"]
-        onAccepted: blaze.exportInstanceToFile(selectedFile.toString(), modal.includeSavesInExport)
+        active: false
+        function open() { active = true; if (item) item.dlg.open() }
+        sourceComponent: Component {
+            Item {
+                property alias dlg: innerExportDlg
+                FileDialog {
+                    id: innerExportDlg
+                    fileMode: FileDialog.SaveFile
+                    title: "Export Portable Instance (.zip)"
+                    nameFilters: ["Blaze Portable Instance (*.zip)"]
+                    onAccepted: {
+                        blaze.exportInstanceToFile(selectedFile.toString(), modal.includeSavesInExport)
+                        Qt.callLater(function() { exportSaveDlg.active = false })
+                    }
+                    onRejected: Qt.callLater(function() { exportSaveDlg.active = false })
+                }
+            }
+        }
     }
 
-    FileDialog {
+    Loader {
         id: mrpackSaveDlg
-        fileMode: FileDialog.SaveFile
-        title: "Export Standard Modrinth Modpack (.mrpack)"
-        nameFilters: ["Modrinth Modpack (*.mrpack)"]
-        onAccepted: {
-            mrpackExportPopup.close()
-            blaze.exportInstanceAsMrpack(
-                selectedFile.toString(),
-                mrpackNameEdit.text,
-                mrpackVersionEdit.text,
-                mrpackSummaryEdit.text,
-                mrpackConfigsChk.checked,
-                mrpackSavesChk.checked
-            )
+        active: false
+        function open() { active = true; if (item) item.dlg.open() }
+        sourceComponent: Component {
+            Item {
+                property alias dlg: innerMrpackDlg
+                FileDialog {
+                    id: innerMrpackDlg
+                    fileMode: FileDialog.SaveFile
+                    title: "Export Standard Modrinth Modpack (.mrpack)"
+                    nameFilters: ["Modrinth Modpack (*.mrpack)"]
+                    onAccepted: {
+                        mrpackExportPopup.close()
+                        blaze.exportInstanceAsMrpack(
+                            selectedFile.toString(),
+                            mrpackNameEdit.text,
+                            mrpackVersionEdit.text,
+                            mrpackSummaryEdit.text,
+                            mrpackConfigsChk.checked,
+                            mrpackSavesChk.checked
+                        )
+                        Qt.callLater(function() { mrpackSaveDlg.active = false })
+                    }
+                    onRejected: Qt.callLater(function() { mrpackSaveDlg.active = false })
+                }
+            }
         }
     }
 

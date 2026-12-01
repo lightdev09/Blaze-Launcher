@@ -12,15 +12,27 @@ Rectangle {
     property bool relocateCopyExisting: true
     property bool relocateRemoveOld: false
 
-    FolderDialog {
+    Loader {
         id: pickStorageDirDlg
-        title: "Choose Blaze Launcher Storage / Data Directory"
-        onAccepted: {
-            settingsRoot.pendingRelocateTarget = selectedFolder.toString()
-            settingsRoot.pendingRelocateIsReset = false
-            settingsRoot.relocateCopyExisting = true
-            settingsRoot.relocateRemoveOld = false
-            relocateConfirmPopup.open()
+        active: false
+        function open() { active = true; if (item) item.dlg.open() }
+        sourceComponent: Component {
+            Item {
+                property alias dlg: innerStorageDlg
+                FolderDialog {
+                    id: innerStorageDlg
+                    title: "Choose Blaze Launcher Storage / Data Directory"
+                    onAccepted: {
+                        settingsRoot.pendingRelocateTarget = selectedFolder.toString()
+                        settingsRoot.pendingRelocateIsReset = false
+                        settingsRoot.relocateCopyExisting = true
+                        settingsRoot.relocateRemoveOld = false
+                        relocateConfirmPopup.open()
+                        Qt.callLater(function() { pickStorageDirDlg.active = false })
+                    }
+                    onRejected: Qt.callLater(function() { pickStorageDirDlg.active = false })
+                }
+            }
         }
     }
 

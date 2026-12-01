@@ -251,26 +251,68 @@ Rectangle {
         }
     }
 
-    FileDialog {
+    Loader {
         id: localDropFileDlg
         property string targetCategory: "mods"
-        title: "Add File to Instance"
-        nameFilters: targetCategory === "mods" ? ["Minecraft Mods (*.jar)", "All files (*)"] : ["Packs (*.zip)", "All files (*)"]
-        onAccepted: blaze.importLocalContentFile(targetCategory, selectedFile.toString())
+        active: false
+        function open() { active = true; if (item) item.dlg.open() }
+        sourceComponent: Component {
+            Item {
+                property alias dlg: innerDropDlg
+                FileDialog {
+                    id: innerDropDlg
+                    title: "Add File to Instance"
+                    nameFilters: localDropFileDlg.targetCategory === "mods" ? ["Minecraft Mods (*.jar)", "All files (*)"] : ["Packs (*.zip)", "All files (*)"]
+                    onAccepted: {
+                        blaze.importLocalContentFile(localDropFileDlg.targetCategory, selectedFile.toString())
+                        Qt.callLater(function() { localDropFileDlg.active = false })
+                    }
+                    onRejected: Qt.callLater(function() { localDropFileDlg.active = false })
+                }
+            }
+        }
     }
 
-    FileDialog {
+    Loader {
         id: instDpImportDlg
-        title: "Add Data Pack (.zip)"
-        nameFilters: ["Data Packs (*.zip)", "All files (*)"]
-        onAccepted: blaze.importWorldDatapack(blaze.selectedId, homeRoot.selectedDpWorldFolder, selectedFile.toString())
+        active: false
+        function open() { active = true; if (item) item.dlg.open() }
+        sourceComponent: Component {
+            Item {
+                property alias dlg: innerDpDlg
+                FileDialog {
+                    id: innerDpDlg
+                    title: "Add Data Pack (.zip)"
+                    nameFilters: ["Data Packs (*.zip)", "All files (*)"]
+                    onAccepted: {
+                        blaze.importWorldDatapack(blaze.selectedId, homeRoot.selectedDpWorldFolder, selectedFile.toString())
+                        Qt.callLater(function() { instDpImportDlg.active = false })
+                    }
+                    onRejected: Qt.callLater(function() { instDpImportDlg.active = false })
+                }
+            }
+        }
     }
 
-    FileDialog {
+    Loader {
         id: fileManagerImportDlg
-        title: "Import File into Current Folder"
-        nameFilters: ["All files (*)"]
-        onAccepted: blaze.importFileToCurrentDir(selectedFile.toString())
+        active: false
+        function open() { active = true; if (item) item.dlg.open() }
+        sourceComponent: Component {
+            Item {
+                property alias dlg: innerFmDlg
+                FileDialog {
+                    id: innerFmDlg
+                    title: "Import File into Current Folder"
+                    nameFilters: ["All files (*)"]
+                    onAccepted: {
+                        blaze.importFileToCurrentDir(selectedFile.toString())
+                        Qt.callLater(function() { fileManagerImportDlg.active = false })
+                    }
+                    onRejected: Qt.callLater(function() { fileManagerImportDlg.active = false })
+                }
+            }
+        }
     }
 
     // Beveled OreUI Sub-Tab Button (Optically Centered Text + Badge)
