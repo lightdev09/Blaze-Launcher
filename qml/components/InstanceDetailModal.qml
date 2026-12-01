@@ -647,18 +647,22 @@ Popup {
         Layout.fillWidth: true
         implicitHeight: 38
         color: blaze.themeBgFrame
+        radius: blaze.isModernTheme ? 10 : blaze.themeRadiusControl
 
         Rectangle {
             anchors.fill: parent
             anchors.margins: blaze.themeFrameWidth
-            radius: blaze.themeRadiusControl
-            color: msb.activeSec ? blaze.accentTint : (msbMouse.containsMouse ? blaze.themeBgCardHover : blaze.themeBgCardAlt)
-            border.width: 1
-            border.color: msb.activeSec ? blaze.accentBright : blaze.themeBorderSubtle
+            radius: blaze.isModernTheme ? 10 : blaze.themeRadiusControl
+            color: msb.activeSec ? blaze.accentTint : (msbMouse.containsMouse ? blaze.themeBgCardHover : (blaze.isModernTheme ? "transparent" : blaze.themeBgCardAlt))
+            border.width: blaze.isModernTheme ? (msb.activeSec ? 1 : 0) : 1
+            border.color: msb.activeSec
+                          ? (blaze.isModernTheme ? blaze.accentBorderMuted : blaze.accentBright)
+                          : blaze.themeBorderSubtle
             Behavior on color { ColorAnimation { duration: 110 } }
             Behavior on border.color { ColorAnimation { duration: 110 } }
 
             Rectangle {
+                visible: !blaze.isModernTheme
                 anchors.left: parent.left
                 anchors.verticalCenter: parent.verticalCenter
                 width: 3
@@ -691,15 +695,18 @@ Popup {
     Overlay.modal: Rectangle { color: blaze.themeOverlayScrim }
     background: Rectangle {
         color: blaze.themeBgFrame
+        radius: blaze.themeRadiusModal
         Rectangle {
             anchors.fill: parent; anchors.margins: blaze.themeFrameWidth
-            radius: blaze.themeRadiusCard
+            radius: blaze.themeRadiusModal
             color: blaze.themeBgCard; border.color: blaze.themeBorderStrong; border.width: 1
         }
     }
 
-    contentItem: ColumnLayout {
-        spacing: 14
+    contentItem: Item {
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 14
 
         // Modal Header
         RowLayout {
@@ -2253,6 +2260,7 @@ Popup {
                     }
                 }
             }
+        }
         }
     }
 }
