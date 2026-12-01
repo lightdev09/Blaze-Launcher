@@ -675,12 +675,12 @@ Popup {
                             Rectangle {
                                 Layout.preferredWidth: 38
                                 Layout.preferredHeight: 38
+                                radius: blaze.themeRadiusCard
                                 color: blaze.themeBgFrame
                                 clip: true
                                 Image {
                                     anchors.fill: parent
                                     anchors.margins: blaze.themeFrameWidth
-                                    radius: blaze.themeRadiusCard
                                     source: modelData.iconUrl || "qrc:/qt/qml/BlazeLauncher/assets/icons/default_mc_icon.png"
                                     fillMode: Image.PreserveAspectFit
                                     smooth: true

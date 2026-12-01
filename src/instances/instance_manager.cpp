@@ -253,7 +253,7 @@ void InstanceManager::Load() {
             std::string tid = LowerAscii(TrimAscii(cj.value("theme_id", "volcanic")));
             config_.theme_id = (tid == "classic" || tid == "modern" || tid == "volcanic") ? tid : "volcanic";
             std::string tmode = LowerAscii(TrimAscii(cj.value("theme_mode", "dark")));
-            config_.theme_mode = (tmode == "light" || tmode == "system" || tmode == "dark") ? tmode : "dark";
+            config_.theme_mode = (tmode == "light" || tmode == "system" || tmode == "high_contrast" || tmode == "dark") ? tmode : "dark";
             config_.default_settings_profile_id = TrimAscii(cj.value("default_settings_profile_id", ""));
             config_.discord_rpc_enabled = cj.value("discord_rpc_enabled", true);
             config_.discord_rpc_show_idle = cj.value("discord_rpc_show_idle", true);

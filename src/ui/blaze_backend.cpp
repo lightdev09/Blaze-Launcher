@@ -4230,6 +4230,18 @@ constexpr ThemePalette kClassicDark = {
     "#361B20", "#B33C46", "#F59CA3"
 };
 
+constexpr ThemePalette kClassicHighContrast = {
+    "#000000", "#050608", "#000000", "#000000",
+    "#0B0D12", "#07090D", "#171B24", "#000000", "#0C0E14", "#00000000",
+    "#7E8AA0", "#556074", "#C8D3E6",
+    "#FFFFFF", "#E4EAF5", "#B8C4DA", "#8F9CB5",
+    "#606B80", "#E0000000",
+    "#10131B", "#1E2432", "#FFFFFF",
+    "#141822", "#FFFFFF",
+    "#092B15", "#42F584", "#B8FFD2",
+    "#380910", "#FF5463", "#FFD6DA"
+};
+
 constexpr ThemePalette kClassicLight = {
     "#EFF1F5", "#F7F8FA", "#E6E9EF", "#E9ECF2",
     "#FFFFFF", "#F3F5F8", "#EAEFF6", "#FFFFFF", "#FFFFFF", "#00000000",
@@ -4266,8 +4278,11 @@ constexpr ThemePalette kModernLight = {
     "#D9FDE9EC", "#E08993", "#A11B27"
 };
 
-const ThemePalette& ResolvePalette(const std::string& theme_id, bool is_light) {
-    if (theme_id == "classic") return is_light ? kClassicLight : kClassicDark;
+const ThemePalette& ResolvePalette(const std::string& theme_id, const std::string& theme_mode, bool is_light) {
+    if (theme_id == "classic") {
+        if (theme_mode == "high_contrast") return kClassicHighContrast;
+        return is_light ? kClassicLight : kClassicDark;
+    }
     if (theme_id == "modern")  return is_light ? kModernLight : kModernDark;
     return kVolcanicDark;
 }
@@ -4329,8 +4344,11 @@ void BlazeBackend::setTheme(const QString& themeId, const QString& themeMode) {
     if (tid != "volcanic" && tid != "classic" && tid != "modern") tid = "volcanic";
 
     std::string tmode = themeMode.trimmed().toLower().toStdString();
-    if (tmode != "dark" && tmode != "light" && tmode != "system") {
+    if (tmode != "dark" && tmode != "light" && tmode != "system" && tmode != "high_contrast") {
         tmode = instances_.Config().theme_mode;
+    }
+    if (tid != "classic" && tmode == "high_contrast") {
+        tmode = "dark";
     }
 
     auto& cfg = instances_.Config();
@@ -4343,7 +4361,7 @@ void BlazeBackend::setTheme(const QString& themeId, const QString& themeMode) {
 
 #define BLAZE_THEME_GETTER(name, field) \
     QString BlazeBackend::name() const { \
-        return QString::fromLatin1(ResolvePalette(instances_.Config().theme_id, isLightTheme()).field); \
+        return QString::fromLatin1(ResolvePalette(instances_.Config().theme_id, instances_.Config().theme_mode, isLightTheme()).field); \
     }
 
 BLAZE_THEME_GETTER(themeBgWindow, bg_window)

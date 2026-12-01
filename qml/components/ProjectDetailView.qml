@@ -137,17 +137,22 @@ Rectangle {
         property int badgeCount: -1
         readonly property bool isActive: root.activeTab === tabId
 
-        implicitWidth: tabRow.implicitWidth + 28
-        implicitHeight: 38
+        implicitWidth: tabRow.implicitWidth + (blaze.isModernTheme ? 32 : 28)
+        implicitHeight: 36
         color: blaze.themeBgFrame
+        radius: blaze.isModernTheme ? Math.round(height / 2) : blaze.themeRadiusControl
 
         Rectangle {
             anchors.fill: parent
             anchors.margins: blaze.themeFrameWidth
-            radius: blaze.themeRadiusControl
-            color: tabPill.isActive ? blaze.accentTint : (tabHover.containsMouse ? blaze.themeBgCardHover : blaze.themeBgCard)
-            border.width: 1
-            border.color: tabPill.isActive ? blaze.accentBright : (tabHover.containsMouse ? blaze.themeBorderStrong : "#262B3B")
+            radius: blaze.isModernTheme ? Math.round(height / 2) : blaze.themeRadiusControl
+            color: tabPill.isActive
+                   ? blaze.accentTint
+                   : (tabHover.containsMouse ? blaze.themeBgCardHover : (blaze.isModernTheme ? "transparent" : blaze.themeBgCard))
+            border.width: blaze.isModernTheme ? (tabPill.isActive ? 1 : 0) : 1
+            border.color: tabPill.isActive
+                          ? (blaze.isModernTheme ? blaze.accentBorderMuted : blaze.accentBright)
+                          : (tabHover.containsMouse ? blaze.themeBorderStrong : blaze.themeBorder)
             Behavior on color { ColorAnimation { duration: 100 } }
             Behavior on border.color { ColorAnimation { duration: 100 } }
 
@@ -168,16 +173,17 @@ Rectangle {
                 Rectangle {
                     visible: tabPill.badgeCount >= 0
                     Layout.alignment: Qt.AlignVCenter
-                    color: tabPill.isActive ? blaze.accentColor : blaze.themeBorderSubtle
-                    border.width: 1
-                    border.color: tabPill.isActive ? blaze.accentSoft : "#32384A"
+                    radius: blaze.isModernTheme ? Math.round(height / 2) : blaze.themeRadiusSmall
+                    color: tabPill.isActive ? blaze.accentColor : blaze.themeBadgeBg
+                    border.width: blaze.isModernTheme ? 0 : 1
+                    border.color: tabPill.isActive ? blaze.accentSoft : blaze.themeBorder
                     implicitWidth: Math.max(20, tabBadgeTxt.implicitWidth + 10)
                     implicitHeight: 18
                     Text {
                         id: tabBadgeTxt
                         anchors.centerIn: parent
                         text: String(tabPill.badgeCount)
-                        color: "#FFFFFF"
+                        color: tabPill.isActive ? "#FFFFFF" : blaze.themeBadgeFg
                         font.family: blaze.monoFontFamily
                         font.pixelSize: 10
                         font.weight: Font.Bold
@@ -205,12 +211,13 @@ Rectangle {
         implicitWidth: mchipTxt.implicitWidth + 20
         implicitHeight: 30
         color: blaze.themeBgFrame
+        radius: blaze.isModernTheme ? Math.round(height / 2) : blaze.themeRadiusControl
 
         Rectangle {
             anchors.fill: parent
             anchors.margins: blaze.themeFrameWidth
-            radius: blaze.themeRadiusControl
-            color: mchip.active ? "#271A11" : (mchipHover.containsMouse ? blaze.themeBgCardHover : blaze.themeBgCard)
+            radius: blaze.isModernTheme ? Math.round(height / 2) : blaze.themeRadiusControl
+            color: mchip.active ? blaze.accentTint : (mchipHover.containsMouse ? blaze.themeBgCardHover : blaze.themeBgCard)
             border.width: 1
             border.color: mchip.active ? blaze.accentBright : (mchipHover.containsMouse ? blaze.themeBorderStrong : blaze.themeBorder)
             Behavior on color { ColorAnimation { duration: 100 } }
@@ -220,7 +227,7 @@ Rectangle {
             id: mchipTxt
             anchors.centerIn: parent
             text: mchip.label
-            color: mchip.active ? blaze.accentSoft : "#AEB5C6"
+            color: mchip.active ? blaze.accentSoft : blaze.themeTextSecondary
             font.family: blaze.monoFontFamily
             font.pixelSize: 11
             font.weight: Font.Medium
@@ -532,8 +539,9 @@ Rectangle {
                                 Repeater {
                                     model: root.categoriesList
                                     delegate: Rectangle {
-                                        color: "#1B202D"
-                                        border.color: "#2E364B"
+                                        radius: blaze.isModernTheme ? Math.round(height / 2) : blaze.themeRadiusSmall
+                                        color: blaze.themeBadgeBg
+                                        border.color: blaze.themeBorder
                                         border.width: 1
                                         implicitWidth: catTxt.implicitWidth + 14
                                         implicitHeight: 22
@@ -541,7 +549,7 @@ Rectangle {
                                             id: catTxt
                                             anchors.centerIn: parent
                                             text: modelData
-                                            color: "#A4ADBF"
+                                            color: blaze.themeBadgeFg
                                             font.family: blaze.monoFontFamily
                                             font.pixelSize: 10
                                         }
@@ -639,8 +647,17 @@ Rectangle {
 
                 Item {
                     id: detailTabStripWrap
-                    implicitWidth: detailTabPillsRow.implicitWidth
-                    implicitHeight: 38
+                    implicitWidth: detailTabPillsRow.implicitWidth + (blaze.isModernTheme ? 8 : 0)
+                    implicitHeight: blaze.isModernTheme ? 44 : 38
+
+                    Rectangle {
+                        visible: blaze.isModernTheme
+                        anchors.fill: parent
+                        radius: Math.round(height / 2)
+                        color: blaze.themeBgCard
+                        border.width: 1
+                        border.color: blaze.themeBorder
+                    }
 
                     readonly property Item activePillItem: {
                         if (root.activeTab === "description") return dtDesc
@@ -653,7 +670,8 @@ Rectangle {
                     RowLayout {
                         id: detailTabPillsRow
                         anchors.fill: parent
-                        spacing: 8
+                        anchors.margins: blaze.isModernTheme ? 4 : 0
+                        spacing: blaze.isModernTheme ? 4 : 8
 
                         DetailTabPill { id: dtDesc; tabId: "description"; label: "Description" }
                         DetailTabPill { id: dtGal;  tabId: "gallery";     label: "Gallery";   badgeCount: root.galleryList.length }
@@ -662,6 +680,7 @@ Rectangle {
                     }
 
                     Rectangle {
+                        visible: !blaze.isModernTheme
                         z: 5
                         x: detailTabStripWrap.activePillItem ? (detailTabStripWrap.activePillItem.x + 3) : 3
                         y: parent.height - 5

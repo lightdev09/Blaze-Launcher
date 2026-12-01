@@ -155,16 +155,17 @@ Popup {
             Layout.fillWidth: true
             Layout.preferredHeight: 348
             color: blaze.themeBgFrame
+            radius: blaze.themeRadiusCard
 
             Item {
                 id: cropStage
                 anchors.fill: parent
                 anchors.margins: blaze.themeFrameWidth
-                radius: blaze.themeRadiusCard
                 clip: true
 
                 Rectangle {
                     anchors.fill: parent
+                    radius: blaze.themeRadiusCard
                     color: blaze.themeBgWindow
                 }
 

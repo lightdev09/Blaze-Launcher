@@ -434,11 +434,18 @@ Rectangle {
                             opacity: blaze.isVolcanicTheme ? 0.45 : 1.0
 
                             Repeater {
-                                model: [
-                                    { id: "dark",   label: "Dark" },
-                                    { id: "light",  label: "Light" },
-                                    { id: "system", label: "System (" + (blaze.systemPrefersLight ? "Light" : "Dark") + ")" }
-                                ]
+                                model: blaze.isClassicTheme
+                                       ? [
+                                           { id: "dark",          label: "Dark" },
+                                           { id: "high_contrast", label: "High Contrast" },
+                                           { id: "light",         label: "Light" },
+                                           { id: "system",        label: "System (" + (blaze.systemPrefersLight ? "Light" : "Dark") + ")" }
+                                       ]
+                                       : [
+                                           { id: "dark",   label: "Dark" },
+                                           { id: "light",  label: "Light" },
+                                           { id: "system", label: "System (" + (blaze.systemPrefersLight ? "Light" : "Dark") + ")" }
+                                       ]
                                 delegate: Rectangle {
                                     readonly property bool isModeSel: !blaze.isVolcanicTheme && blaze.themeMode === modelData.id
                                     implicitWidth: modeLbl.implicitWidth + 24

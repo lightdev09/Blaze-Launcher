@@ -287,21 +287,28 @@ ApplicationWindow {
                                 ctx.moveTo(8.2, 16.4); ctx.lineTo(8.2, 11.6); ctx.lineTo(11.8, 11.6); ctx.lineTo(11.8, 16.4)
                                 ctx.stroke()
                             } else if (rbtn.iconKind === "mods") {
-                                // Smooth circular compass (Modrinth style)
+                                // Original Blaze Discover icon: Magnifying glass + 4-point sparkle star
                                 ctx.beginPath()
-                                ctx.arc(10, 10, 7.2, 0, Math.PI * 2)
+                                ctx.arc(8.6, 8.8, 4.9, 0, Math.PI * 2)
                                 ctx.stroke()
                                 ctx.beginPath()
-                                ctx.moveTo(13.2, 6.8); ctx.lineTo(11.2, 11.2); ctx.lineTo(6.8, 13.2); ctx.lineTo(8.8, 8.8)
-                                ctx.closePath()
+                                ctx.moveTo(12.2, 12.4); ctx.lineTo(16.4, 16.6)
+                                ctx.stroke()
+                                // Crisp 4-point discovery sparkle (top-right)
+                                ctx.lineWidth = 1.35
+                                ctx.beginPath()
+                                ctx.moveTo(15.6, 2.4); ctx.lineTo(15.6, 6.2)
+                                ctx.moveTo(13.7, 4.3); ctx.lineTo(17.5, 4.3)
                                 ctx.stroke()
                             } else if (rbtn.iconKind === "skins") {
+                                // Original Blaze Skins icon: Character avatar bust (head + shoulders silhouette)
                                 ctx.beginPath()
-                                ctx.moveTo(6.6, 4.0)
-                                ctx.quadraticCurveTo(10, 6.6, 13.4, 4.0)
-                                ctx.lineTo(17.0, 6.6); ctx.lineTo(15.2, 9.6); ctx.lineTo(13.8, 8.8); ctx.lineTo(13.8, 16.2)
-                                ctx.lineTo(6.2, 16.2); ctx.lineTo(6.2, 8.8); ctx.lineTo(4.8, 9.6); ctx.lineTo(3.0, 6.6)
-                                ctx.closePath()
+                                ctx.arc(10, 6.4, 3.1, 0, Math.PI * 2)
+                                ctx.stroke()
+                                ctx.beginPath()
+                                ctx.moveTo(3.8, 16.4)
+                                ctx.bezierCurveTo(3.8, 12.2, 6.6, 11.2, 10.0, 11.2)
+                                ctx.bezierCurveTo(13.4, 11.2, 16.2, 12.2, 16.2, 16.4)
                                 ctx.stroke()
                             } else if (rbtn.iconKind === "worlds") {
                                 // Clean globe icon
@@ -449,20 +456,22 @@ ApplicationWindow {
         spacing: 0
 
         // =====================================================================
-        // 1. UNIFIED OREUI TOP HEADER BAR (52px height, Volcanic Graphite)
+        // 1. UNIFIED OREUI TOP HEADER BAR (52px height, seamless flow in Modern)
         // =====================================================================
         Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: 52
-            color: blaze.themeBgWindow
+            color: blaze.isModernTheme ? "transparent" : blaze.themeBgWindow
 
             Rectangle {
+                visible: !blaze.isModernTheme
                 anchors.bottom: parent.bottom
                 width: parent.width
                 height: 2
                 color: blaze.themeBgFrame
             }
             Rectangle {
+                visible: !blaze.isModernTheme
                 anchors.bottom: parent.bottom
                 anchors.bottomMargin: 2
                 width: parent.width
@@ -534,11 +543,12 @@ ApplicationWindow {
                     Layout.preferredHeight: 36
                     implicitWidth: Math.min(310, Math.max(186, statusPillRow.implicitWidth + 28))
                     color: blaze.themeBgFrame
+                    radius: blaze.isModernTheme ? Math.round(height / 2) : blaze.themeRadiusCard
 
                     Rectangle {
                         anchors.fill: parent
                         anchors.margins: blaze.themeFrameWidth
-                        radius: blaze.themeRadiusCard
+                        radius: blaze.isModernTheme ? Math.round(height / 2) : blaze.themeRadiusCard
                         color: (blaze.isRunning || blaze.serverRunning)
                                ? blaze.themeSuccessBg
                                : (topActivityPill.taskBusy ? blaze.accentTint : blaze.themeBgPopup)
@@ -747,13 +757,14 @@ ApplicationWindow {
                     Layout.preferredHeight: 38
                     Layout.preferredWidth: Math.min(244, Math.max(168, accContentRow.implicitWidth + 28))
                     color: blaze.themeBgFrame
+                    radius: blaze.isModernTheme ? 10 : blaze.themeRadiusCard
 
                     Rectangle {
                         anchors.fill: parent
                         anchors.margins: blaze.themeFrameWidth
-                        radius: blaze.themeRadiusCard
+                        radius: blaze.isModernTheme ? 10 : blaze.themeRadiusCard
                         color: accHover.containsMouse ? blaze.themeBgCardHover : blaze.themeBgPopup
-                        border.color: accHover.containsMouse ? blaze.themeBorderStrong : "#292E3E"
+                        border.color: accHover.containsMouse ? blaze.themeBorderStrong : blaze.themeBorder
                         border.width: 1
                     }
 
@@ -857,15 +868,17 @@ ApplicationWindow {
             Rectangle {
                 Layout.preferredWidth: 66
                 Layout.fillHeight: true
-                color: blaze.themeBgWindow
+                color: blaze.isModernTheme ? "transparent" : blaze.themeBgWindow
 
                 Rectangle {
+                    visible: !blaze.isModernTheme
                     anchors.right: parent.right
                     height: parent.height
                     width: 2
                     color: blaze.themeBgFrame
                 }
                 Rectangle {
+                    visible: !blaze.isModernTheme
                     anchors.right: parent.right
                     anchors.rightMargin: 2
                     height: parent.height
@@ -1090,11 +1103,41 @@ ApplicationWindow {
                 }
             }
 
-            // Right Content Area + Toast Banners
-            ColumnLayout {
+            // Right Content Area + Toast Banners (Inset Rounded Top-Left Glass Stage in Modern)
+            Item {
+                id: stageShell
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                spacing: 0
+                clip: true
+
+                // Modern Seamless Inset Stage Surface (smooth 16px top-left curve; flush right & bottom)
+                Rectangle {
+                    visible: blaze.isModernTheme
+                    anchors.fill: parent
+                    anchors.rightMargin: -16
+                    anchors.bottomMargin: -16
+                    radius: 16
+                    color: blaze.isLightTheme ? "#D8F6F8FC" : "#B80D1016"
+                }
+
+                // Modern Continuous Top + Left Curved Hairline Border
+                Rectangle {
+                    visible: blaze.isModernTheme
+                    z: 80
+                    anchors.fill: parent
+                    anchors.rightMargin: -16
+                    anchors.bottomMargin: -16
+                    radius: 16
+                    color: "transparent"
+                    border.width: 1
+                    border.color: blaze.isLightTheme ? "#220F172A" : "#1CFFFFFF"
+                }
+
+                ColumnLayout {
+                    anchors.fill: parent
+                    anchors.topMargin: blaze.isModernTheme ? 1 : 0
+                    anchors.leftMargin: blaze.isModernTheme ? 1 : 0
+                    spacing: 0
 
                 // Global Error Banner (smooth slide-down & fade)
                 Rectangle {
@@ -1638,6 +1681,7 @@ ApplicationWindow {
                             }
                         }
                     }
+                }
                 }
             }
         }
