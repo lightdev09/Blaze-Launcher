@@ -26,6 +26,8 @@
 #include <unordered_map>
 #include <vector>
 
+class QQmlEngine;
+
 namespace blaze::ui {
 
 class PlayerHeadProvider;
@@ -182,6 +184,7 @@ public:
     ~BlazeBackend() override;
 
     void Initialize();
+    void SetQmlEngine(QQmlEngine* engine) { qml_engine_ = engine; }
     void SetPixelFontFamily(const QString& family) { pixel_font_family_ = family; }
     void SetMonoFontFamily(const QString& family) { mono_font_family_ = family; }
 
@@ -543,6 +546,8 @@ public:
     Q_INVOKABLE void clearLogs();
     Q_INVOKABLE void clearError();
     Q_INVOKABLE void clearNotice();
+    Q_INVOKABLE void trimUiMemory(bool clearPortraits = false);
+    Q_INVOKABLE void clearProjectDetailsCache();
 
     Q_INVOKABLE void selectServer(const QString& id);
     Q_INVOKABLE void createServer(const QString& name,
@@ -632,6 +637,7 @@ private:
                              bool launch_after = true);
 
     PlayerHeadProvider* head_provider_ = nullptr;
+    QQmlEngine* qml_engine_ = nullptr;
 
     auth::AccountStore accounts_;
     instances::InstanceManager instances_;

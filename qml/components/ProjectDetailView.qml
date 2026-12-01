@@ -1836,6 +1836,7 @@ Rectangle {
                                             anchors.fill: parent
                                             source: (mb.avatarKey || "").length > 0 ? ("image://modicon/" + mb.avatarKey) : ""
                                             sourceSize: Qt.size(64, 64)
+                                            cache: false
                                             asynchronous: true
                                             smooth: true
                                             fillMode: Image.PreserveAspectCrop
@@ -1911,6 +1912,7 @@ Rectangle {
                                             anchors.fill: parent
                                             source: (dep.iconKey || "").length > 0 ? ("image://modicon/" + dep.iconKey) : ""
                                             sourceSize: Qt.size(64, 64)
+                                            cache: false
                                             asynchronous: true
                                             smooth: true
                                             fillMode: Image.PreserveAspectCrop

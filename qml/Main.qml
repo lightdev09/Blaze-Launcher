@@ -17,7 +17,6 @@ ApplicationWindow {
 
     property string activeTab: "home"
     property bool viewingInstancePage: false
-    property bool hasVisitedInstance: false
     property bool browsingInstanceContent: false
     property bool projectDetailScopedToInstance: true
     property var projectNavStack: []
@@ -34,15 +33,16 @@ ApplicationWindow {
         return activeTab
     }
 
-    onViewingInstancePageChanged: {
-        if (viewingInstancePage) hasVisitedInstance = true
-    }
-
     Timer {
         id: gcTimer
-        interval: 350
+        interval: 320
         repeat: false
-        onTriggered: gc()
+        property bool pendingClearPortraits: false
+        onTriggered: {
+            var clr = pendingClearPortraits
+            pendingClearPortraits = false
+            blaze.trimUiMemory(clr)
+        }
     }
 
     function openInstanceContentBrowser(projectType, worldFolder) {
@@ -78,6 +78,7 @@ ApplicationWindow {
     function closeOrPopProjectDetail() {
         if (projectNavStack.length <= 1) {
             projectNavStack = []
+            blaze.clearProjectDetailsCache()
             gcTimer.restart()
             return
         }
@@ -92,6 +93,7 @@ ApplicationWindow {
 
     function clearProjectDetail() {
         projectNavStack = []
+        blaze.clearProjectDetailsCache()
         gcTimer.restart()
     }
 
@@ -1153,14 +1155,15 @@ ApplicationWindow {
                             }
                         }
 
-                        // Lazy-loaded by URL on first instance open; kept warm afterward for instant Home <-> Instance switching
+                        // Loaded while inside an instance; unloaded on returning to Home or switching main tabs
                         Loader {
                             id: homeViewLoader
                             anchors.fill: parent
-                            active: win.hasVisitedInstance || (win.activeTab === "home" && win.viewingInstancePage)
-                            visible: !win.viewingProjectDetail && win.activeTab === "home" && win.viewingInstancePage && !win.browsingInstanceContent
+                            active: win.activeTab === "home" && win.viewingInstancePage
+                            visible: !win.viewingProjectDetail && active && !win.browsingInstanceContent
                             source: active ? "components/HomeView.qml" : ""
                             onLoaded: if (item) item.objectName = "homeView"
+                            onActiveChanged: if (!active) gcTimer.restart()
                             Connections {
                                 target: homeViewLoader.item
                                 function onRequestBackToHome() { win.viewingInstancePage = false }
@@ -1258,7 +1261,7 @@ ApplicationWindow {
                             active: !win.viewingProjectDetail && win.activeTab === "skins"
                             visible: active
                             source: active ? "components/SkinsView.qml" : ""
-                            onActiveChanged: if (!active) gcTimer.restart()
+                            onActiveChanged: if (!active) { gcTimer.pendingClearPortraits = true; gcTimer.restart() }
                         }
 
                         Loader {

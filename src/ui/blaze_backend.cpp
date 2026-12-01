@@ -14,6 +14,7 @@
 #include <QImage>
 #include <QImageReader>
 #include <QMetaObject>
+#include <QQmlEngine>
 #include <QRegularExpression>
 #include <QUrl>
 #include <QVariantMap>
@@ -4949,6 +4950,36 @@ void BlazeBackend::clearError() {
 void BlazeBackend::clearNotice() {
     notice_banner_.clear();
     emit stateChanged();
+}
+
+void BlazeBackend::clearProjectDetailsCache() {
+    if (!project_details_raw_.isEmpty() || !project_details_error_.isEmpty()) {
+        project_details_raw_.clear();
+        project_details_error_.clear();
+    }
+}
+
+void BlazeBackend::trimUiMemory(bool clearPortraits) {
+    if (clearPortraits && head_provider_) {
+        head_provider_->ClearPortraitCache();
+    }
+    if (qml_engine_) {
+        qml_engine_->collectGarbage();
+        qml_engine_->trimComponentCache();
+        qml_engine_->collectGarbage();
+    }
+#ifdef _WIN32
+    DWORD num_heaps = GetProcessHeaps(0, nullptr);
+    if (num_heaps > 0 && num_heaps <= 128) {
+        std::vector<HANDLE> heaps(num_heaps);
+        DWORD got = GetProcessHeaps(num_heaps, heaps.data());
+        for (DWORD i = 0; i < got && i < num_heaps; ++i) {
+            if (heaps[i]) {
+                HeapCompact(heaps[i], 0);
+            }
+        }
+    }
+#endif
 }
 
 void BlazeBackend::selectServer(const QString& id) {

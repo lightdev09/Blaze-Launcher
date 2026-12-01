@@ -595,6 +595,7 @@ Rectangle {
                                                 anchors.margins: 1
                                                 source: worldTile.w.hasIcon ? worldTile.w.iconUrl : ""
                                                 sourceSize: Qt.size(192, 192)
+                                                cache: false
                                                 asynchronous: true
                                                 smooth: false
                                                 fillMode: Image.PreserveAspectCrop
