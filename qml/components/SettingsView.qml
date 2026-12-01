@@ -718,6 +718,92 @@ Rectangle {
                 }
             }
 
+            // Discord Rich Presence Card
+            Rectangle {
+                Layout.fillWidth: true
+                implicitHeight: discordRpcCol.implicitHeight + 36
+                color: "#050608"
+                Rectangle {
+                    anchors.fill: parent; anchors.margins: 2
+                    color: "#161922"; border.color: "#282E3E"; border.width: 1
+                }
+
+                ColumnLayout {
+                    id: discordRpcCol
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.margins: 18
+                    spacing: 10
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+                        Text {
+                            text: "Discord Rich Presence"
+                            color: "#F4F5F8"
+                            font.family: blaze.pixelFontFamily
+                            font.pixelSize: 13
+                            Layout.fillWidth: true
+                        }
+                        Rectangle {
+                            color: "#050608"
+                            implicitWidth: drpcBadgeLbl.implicitWidth + 14
+                            implicitHeight: 22
+                            Rectangle {
+                                anchors.fill: parent; anchors.margins: 2
+                                color: blaze.discordRpcEnabled ? "#13291B" : "#181C26"
+                                border.color: blaze.discordRpcEnabled ? "#286640" : "#2D3446"
+                                border.width: 1
+                            }
+                            Text {
+                                id: drpcBadgeLbl
+                                anchors.centerIn: parent
+                                text: blaze.discordRpcEnabled ? "ENABLED" : "DISABLED"
+                                color: blaze.discordRpcEnabled ? "#68E89A" : "#8E96AA"
+                                font.family: blaze.monoFontFamily
+                                font.pixelSize: 10
+                                font.weight: Font.Bold
+                            }
+                        }
+                    }
+
+                    Text {
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        text: "Show your active Minecraft session, mod loader, and playtime on your Discord profile automatically."
+                        color: "#8E96AA"
+                        font.family: "Segoe UI"
+                        font.pixelSize: 12
+                    }
+
+                    SettingsCheck {
+                        id: discordEnabledChk
+                        checked: blaze.discordRpcEnabled
+                        text: "Enable Discord Rich Presence"
+                        onToggled: blaze.setDiscordRpcSettings(checked, discordIdleChk.checked, discordInstNameChk.checked)
+                    }
+
+                    SettingsCheck {
+                        id: discordIdleChk
+                        enabled: blaze.discordRpcEnabled
+                        opacity: enabled ? 1.0 : 0.45
+                        checked: blaze.discordRpcShowIdle
+                        text: "Show status while idle in Blaze Launcher"
+                        onToggled: blaze.setDiscordRpcSettings(discordEnabledChk.checked, checked, discordInstNameChk.checked)
+                    }
+
+                    SettingsCheck {
+                        id: discordInstNameChk
+                        enabled: blaze.discordRpcEnabled
+                        opacity: enabled ? 1.0 : 0.45
+                        checked: blaze.discordRpcShowInstanceName
+                        text: "Display instance name in Discord status"
+                        onToggled: blaze.setDiscordRpcSettings(discordEnabledChk.checked, discordIdleChk.checked, checked)
+                    }
+                }
+            }
+
             // Settings Profiles & Cross-Instance Sync Card
             Rectangle {
                 Layout.fillWidth: true

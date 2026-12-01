@@ -2,6 +2,7 @@
 
 #include "auth/microsoft_auth.h"
 #include "auth/skin_cape_service.h"
+#include "core/discord_rpc.h"
 #include "core/process.h"
 #include "instances/instance_content.h"
 #include "instances/instance_manager.h"
@@ -131,6 +132,9 @@ class BlazeBackend : public QObject {
 
     Q_PROPERTY(QVariantList settingsProfiles READ settingsProfiles NOTIFY settingsProfilesChanged)
     Q_PROPERTY(QString defaultSettingsProfileId READ defaultSettingsProfileId NOTIFY settingsProfilesChanged)
+    Q_PROPERTY(bool discordRpcEnabled READ discordRpcEnabled NOTIFY settingsChanged)
+    Q_PROPERTY(bool discordRpcShowIdle READ discordRpcShowIdle NOTIFY settingsChanged)
+    Q_PROPERTY(bool discordRpcShowInstanceName READ discordRpcShowInstanceName NOTIFY settingsChanged)
 
     Q_PROPERTY(QVariantList modSearchResults READ modSearchResults NOTIFY modsChanged)
     Q_PROPERTY(bool modsBusy READ modsBusy NOTIFY modsChanged)
@@ -286,6 +290,9 @@ public:
     int storageRelocateProgress() const { return storage_relocate_progress_; }
     QVariantList settingsProfiles() const;
     QString defaultSettingsProfileId() const;
+    bool discordRpcEnabled() const { return instances_.Config().discord_rpc_enabled; }
+    bool discordRpcShowIdle() const { return instances_.Config().discord_rpc_show_idle; }
+    bool discordRpcShowInstanceName() const { return instances_.Config().discord_rpc_show_instance_name; }
 
     QVariantList modSearchResults() const;
     bool modsBusy() const { return mods_busy_; }
@@ -508,6 +515,7 @@ public:
     Q_INVOKABLE void cancelPendingInstall();
     Q_INVOKABLE void setDependencyInstallPolicy(const QString& policy);
     Q_INVOKABLE void setAccentColor(const QString& hexColor);
+    Q_INVOKABLE void setDiscordRpcSettings(bool enabled, bool showIdle, bool showInstanceName);
     Q_INVOKABLE void installProjectToSelected(const QString& platform,
                                               const QString& projectId,
                                               const QString& projectType,
@@ -652,6 +660,7 @@ private:
     void FlushPendingLogs();
     bool IsInstanceRunning(const std::string& id) const;
     void UpdateRunningStatusText();
+    void UpdateDiscordPresence();
     void RefreshSkinPreview(bool clear_portrait_cache = true);
     void FlushPendingCapeEquip();
     void LoadTrackedContentFast();
@@ -673,6 +682,9 @@ private:
     auth::AccountStore accounts_;
     instances::InstanceManager instances_;
     instances::SettingsProfileManager settings_profiles_;
+    core::DiscordRpcClient discord_rpc_;
+    int64_t discord_launcher_start_ts_ = 0;
+    int64_t discord_play_start_ts_ = 0;
     mojang::VersionManifest manifest_;
     std::vector<mojang::JavaRuntime> java_runtimes_;
     std::vector<mojang::InstanceWorldsGroup> world_groups_;

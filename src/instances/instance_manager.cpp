@@ -251,6 +251,9 @@ void InstanceManager::Load() {
                 config_.accent_color = "#DC4E02";
             }
             config_.default_settings_profile_id = TrimAscii(cj.value("default_settings_profile_id", ""));
+            config_.discord_rpc_enabled = cj.value("discord_rpc_enabled", true);
+            config_.discord_rpc_show_idle = cj.value("discord_rpc_show_idle", true);
+            config_.discord_rpc_show_instance_name = cj.value("discord_rpc_show_instance_name", true);
         } catch (...) {}
     }
 
@@ -337,7 +340,10 @@ void InstanceManager::SaveConfig() const {
         {"show_snapshots", config_.show_snapshots},
         {"dependency_install_policy", config_.dependency_install_policy},
         {"accent_color", config_.accent_color},
-        {"default_settings_profile_id", config_.default_settings_profile_id}
+        {"default_settings_profile_id", config_.default_settings_profile_id},
+        {"discord_rpc_enabled", config_.discord_rpc_enabled},
+        {"discord_rpc_show_idle", config_.discord_rpc_show_idle},
+        {"discord_rpc_show_instance_name", config_.discord_rpc_show_instance_name}
     };
     std::ofstream ofs(paths::ConfigFile(), std::ios::trunc);
     if (ofs) ofs << cj.dump(2);

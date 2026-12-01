@@ -89,6 +89,7 @@ qt_add_executable(BlazeLauncher
     src/core/zip_util.cpp
     src/core/process.cpp
     src/core/shortcut.cpp
+    src/core/discord_rpc.cpp
     src/auth/microsoft_auth.cpp
     src/auth/skin_cape_service.cpp
     src/mojang/java_finder.cpp

@@ -57,6 +57,7 @@ BlazeBackend::BlazeBackend(PlayerHeadProvider* head_provider, QObject* parent)
 }
 
 BlazeBackend::~BlazeBackend() {
+    discord_rpc_.Shutdown();
     cape_debounce_timer_.stop();
     log_flush_timer_.stop();
     cancel_download_.store(true);
@@ -97,6 +98,12 @@ void BlazeBackend::Initialize() {
     instances_.Load();
     settings_profiles_.Load();
     servers_.Load();
+
+    discord_launcher_start_ts_ = std::chrono::duration_cast<std::chrono::seconds>(
+                                     std::chrono::system_clock::now().time_since_epoch())
+                                     .count();
+    discord_rpc_.Start();
+    UpdateDiscordPresence();
 
     AppendLog("[BLAZE] Blaze Launcher v" BLAZE_VERSION_STRING " started (C++20 + Qt 6 Quick + OpenGL 3.3).");
     AppendLog("[BLAZE] Data directory: " + paths::DataDir().string());
@@ -1370,20 +1377,114 @@ QVariantList BlazeBackend::runningInstances() const {
 }
 
 void BlazeBackend::UpdateRunningStatusText() {
-    if (is_busy_) return;
-    if (running_processes_.empty()) {
-        status_text_ = QStringLiteral("Ready to play");
-        progress_pct_ = 0;
+    if (!is_busy_) {
+        if (running_processes_.empty()) {
+            status_text_ = QStringLiteral("Ready to play");
+            progress_pct_ = 0;
+        } else if (running_processes_.size() == 1) {
+            const std::string& only_id = running_processes_.begin()->first;
+            const auto* inst = instances_.FindById(only_id);
+            status_text_ = QString::fromStdString("Playing " + (inst ? inst->name : only_id));
+            progress_pct_ = 100;
+        } else {
+            status_text_ = QString("%1 instances running").arg(running_processes_.size());
+            progress_pct_ = 100;
+        }
+    }
+    UpdateDiscordPresence();
+}
+
+void BlazeBackend::UpdateDiscordPresence() {
+    const auto& cfg = instances_.Config();
+    discord_rpc_.SetEnabled(cfg.discord_rpc_enabled);
+    if (!cfg.discord_rpc_enabled) {
         return;
     }
-    if (running_processes_.size() == 1) {
-        const std::string& only_id = running_processes_.begin()->first;
-        const auto* inst = instances_.FindById(only_id);
-        status_text_ = QString::fromStdString("Playing " + (inst ? inst->name : only_id));
-    } else {
-        status_text_ = QString("%1 instances running").arg(running_processes_.size());
+
+    auto now_sec = []() -> int64_t {
+        return std::chrono::duration_cast<std::chrono::seconds>(
+                   std::chrono::system_clock::now().time_since_epoch())
+            .count();
+    };
+
+    if (!running_processes_.empty()) {
+        if (discord_play_start_ts_ == 0) {
+            discord_play_start_ts_ = now_sec();
+        }
+
+        // Prefer the currently selected instance if running, else first running instance
+        const instances::Instance* active = nullptr;
+        if (const auto* sel = instances_.SelectedInstance(); sel && IsInstanceRunning(sel->id)) {
+            active = sel;
+        } else {
+            active = instances_.FindById(running_processes_.begin()->first);
+        }
+
+        core::DiscordActivity act;
+        const size_t extra = running_processes_.size() > 1 ? (running_processes_.size() - 1) : 0;
+        if (active) {
+            if (cfg.discord_rpc_show_instance_name) {
+                act.details = "Playing " + active->name;
+            } else {
+                act.details = "Playing Minecraft";
+            }
+            if (extra > 0) {
+                act.details += " (+" + std::to_string(extra) + " more)";
+            }
+            act.state = active->loader + " " + active->mc_version;
+        } else {
+            act.details = "Playing Minecraft";
+            act.state = "Blaze Launcher";
+        }
+        act.start_timestamp = discord_play_start_ts_;
+        act.large_text = "Blaze Launcher";
+        discord_rpc_.SetActivity(act);
+        return;
     }
-    progress_pct_ = 100;
+
+    discord_play_start_ts_ = 0;
+
+    if (is_busy_ && !launching_instance_id_.isEmpty()) {
+        const auto* launching = instances_.FindById(launching_instance_id_.toStdString());
+        core::DiscordActivity act;
+        if (launching) {
+            act.details = cfg.discord_rpc_show_instance_name
+                              ? ("Launching " + launching->name)
+                              : "Launching Minecraft";
+            act.state = launching->loader + " " + launching->mc_version;
+        } else {
+            act.details = "Launching Minecraft";
+            act.state = "Blaze Launcher";
+        }
+        act.large_text = "Blaze Launcher";
+        discord_rpc_.SetActivity(act);
+        return;
+    }
+
+    if (cfg.discord_rpc_show_idle) {
+        const size_t cnt = instances_.Instances().size();
+        core::DiscordActivity act;
+        act.details = "In Blaze Launcher";
+        act.state = "Browsing " + std::to_string(cnt) + (cnt == 1 ? " instance" : " instances");
+        act.start_timestamp = discord_launcher_start_ts_;
+        act.large_text = "Blaze Launcher";
+        discord_rpc_.SetActivity(act);
+    } else {
+        discord_rpc_.ClearActivity();
+    }
+}
+
+void BlazeBackend::setDiscordRpcSettings(bool enabled, bool showIdle, bool showInstanceName) {
+    auto& cfg = instances_.Config();
+    cfg.discord_rpc_enabled = enabled;
+    cfg.discord_rpc_show_idle = showIdle;
+    cfg.discord_rpc_show_instance_name = showInstanceName;
+    instances_.SaveConfig();
+    UpdateDiscordPresence();
+    settings_notice_ = enabled
+                           ? QStringLiteral("Discord Rich Presence updated.")
+                           : QStringLiteral("Discord Rich Presence disabled.");
+    emit settingsChanged();
 }
 
 void BlazeBackend::AppendLog(const std::string& line, const std::string& instance_id) {
@@ -1895,6 +1996,7 @@ void BlazeBackend::createCustomInstance(const QString& name,
                               QString::fromStdString(inst.group),
                               default_profile_note);
     refreshWorlds();
+    UpdateDiscordPresence();
     emit stateChanged();
 }
 
@@ -2880,6 +2982,7 @@ void BlazeBackend::StartLaunchWorkflow(const std::string& instance_id,
     progress_pct_ = 2;
     status_text_ = QString::fromStdString("Preparing " + inst_copy.name + " (" + inst_copy.mc_version + ")...");
     cancel_download_.store(false);
+    UpdateDiscordPresence();
     emit stateChanged();
     emit launchProgressChanged();
 
