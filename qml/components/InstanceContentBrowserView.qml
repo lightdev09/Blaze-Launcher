@@ -12,6 +12,7 @@ Rectangle {
     property string activePlatform: "modrinth"
     // Instance-scoped only: "mod", "resourcepack", "shader", "datapack" (NO modpacks!)
     property string activeType: "mod"
+    onActiveTypeChanged: if (visible) blaze.setDiscordUiContext("instance_browse", activeType)
     property bool filterToInstance: true
     property string activeSort: "downloads"
     property string activeEnvironment: ""

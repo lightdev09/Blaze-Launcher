@@ -217,6 +217,7 @@ Rectangle {
     readonly property var subTabOrder: ["mods", "resourcepacks", "shaderpacks", "datapacks", "screenshots", "files", "logs"]
 
     onActiveSubTabChanged: {
+        if (visible) blaze.setDiscordUiContext("instance", activeSubTab)
         var nextIdx = subTabOrder.indexOf(activeSubTab)
         if (nextIdx < 0) nextIdx = 0
         var dir = (nextIdx >= lastSubTabIdx) ? 1 : -1

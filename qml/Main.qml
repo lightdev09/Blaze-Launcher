@@ -33,6 +33,38 @@ ApplicationWindow {
         return activeTab
     }
 
+    function syncDiscordUiContext() {
+        if (viewingProjectDetail && projectNavStack.length > 0) {
+            var top = projectNavStack[projectNavStack.length - 1]
+            blaze.setDiscordUiContext("project", top.projectType || "mod", top.title || "")
+            return
+        }
+        if (activeTab === "home") {
+            if (browsingInstanceContent) {
+                var bt = (instanceContentBrowserLoader.item && instanceContentBrowserLoader.item.activeType)
+                         ? instanceContentBrowserLoader.item.activeType : "mod"
+                blaze.setDiscordUiContext("instance_browse", bt)
+            } else if (viewingInstancePage) {
+                var st = (homeViewLoader.item && homeViewLoader.item.activeSubTab)
+                         ? homeViewLoader.item.activeSubTab : "mods"
+                blaze.setDiscordUiContext("instance", st)
+            } else {
+                blaze.setDiscordUiContext("home")
+            }
+            return
+        }
+        if (activeTab === "mods") {
+            var dt = (modsHubLoader.item && modsHubLoader.item.activeType)
+                     ? modsHubLoader.item.activeType : "mod"
+            blaze.setDiscordUiContext("discover", dt)
+            return
+        }
+        blaze.setDiscordUiContext(activeTab)
+    }
+
+    onCurrentPageKeyChanged: syncDiscordUiContext()
+    Component.onCompleted: syncDiscordUiContext()
+
     Timer {
         id: gcTimer
         interval: 320

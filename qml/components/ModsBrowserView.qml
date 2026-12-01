@@ -12,6 +12,7 @@ Rectangle {
 
     property string activePlatform: "modrinth"
     property string activeType: "mod"
+    onActiveTypeChanged: if (visible) blaze.setDiscordUiContext("discover", activeType)
     property string activeSort: "downloads"
     property string activeMcVersion: ""
     property string activeLoader: ""

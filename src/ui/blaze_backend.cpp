@@ -110,6 +110,7 @@ void BlazeBackend::Initialize() {
 
     RefreshSkinPreview();
     LoadTrackedContentFast();
+    UpdateDiscordPresence();
     emit stateChanged();
     emit launchProgressChanged();
     emit contentChanged();
@@ -1462,16 +1463,125 @@ void BlazeBackend::UpdateDiscordPresence() {
     }
 
     if (cfg.discord_rpc_show_idle) {
-        const size_t cnt = instances_.Instances().size();
         core::DiscordActivity act;
-        act.details = "In Blaze Launcher";
-        act.state = "Browsing " + std::to_string(cnt) + (cnt == 1 ? " instance" : " instances");
         act.start_timestamp = discord_launcher_start_ts_;
         act.large_text = "Blaze Launcher";
+
+        const std::string& sec = discord_ui_section_;
+        const std::string& det = discord_ui_detail_;
+        const std::string& ext = discord_ui_extra_;
+
+        if (sec == "discover" || sec == "instance_browse") {
+            if (det == "modpack") {
+                act.details = "Browsing Modpacks";
+            } else if (det == "datapack") {
+                act.details = "Browsing Data Packs";
+            } else if (det == "shader") {
+                act.details = "Looking for Shaders";
+            } else if (det == "resourcepack") {
+                act.details = "Looking for Resource Packs";
+            } else {
+                act.details = "Browsing Mods";
+            }
+
+            if (sec == "instance_browse") {
+                const auto* sel = instances_.SelectedInstance();
+                if (sel && cfg.discord_rpc_show_instance_name) {
+                    act.state = "Upgrading " + sel->name;
+                } else {
+                    act.state = "Upgrading an instance";
+                }
+            } else {
+                act.state = "Discovering on Modrinth & CurseForge";
+            }
+        } else if (sec == "project") {
+            if (det == "modpack") {
+                act.details = "Checking Out a Modpack";
+            } else if (det == "datapack") {
+                act.details = "Checking Out a Data Pack";
+            } else if (det == "shader") {
+                act.details = "Previewing Shaders";
+            } else if (det == "resourcepack") {
+                act.details = "Previewing a Resource Pack";
+            } else {
+                act.details = "Checking Out a Mod";
+            }
+            act.state = !ext.empty() ? ext : "Reading project details";
+        } else if (sec == "skins") {
+            act.details = "Dressing Up for the Show";
+            act.state = "Trying on skins & capes in 3D";
+        } else if (sec == "worlds") {
+            const int wc = totalWorldCount();
+            act.details = "Revisiting Old Worlds";
+            act.state = wc > 0
+                            ? (std::to_string(wc) + (wc == 1 ? " singleplayer world" : " singleplayer worlds"))
+                            : "Exploring singleplayer saves";
+        } else if (sec == "servers") {
+            if (server_running_) {
+                act.details = "Hosting a Minecraft Server";
+                act.state = "Server online & ready for players";
+            } else {
+                act.details = "Managing Local Servers";
+                act.state = "Spinning up multiplayer worlds";
+            }
+        } else if (sec == "console") {
+            act.details = "Watching the Matrix";
+            act.state = "Reading live launcher logs";
+        } else if (sec == "settings") {
+            act.details = "Tweaking Launcher Settings";
+            act.state = "Fine-tuning Blaze Launcher";
+        } else if (sec == "instance") {
+            if (det == "resourcepacks" || det == "rpacks") {
+                act.details = "Sorting Resource Packs";
+            } else if (det == "shaderpacks" || det == "shaders") {
+                act.details = "Picking Shader Presets";
+            } else if (det == "datapacks") {
+                act.details = "Configuring Data Packs";
+            } else if (det == "screenshots") {
+                act.details = "Admiring Screenshots";
+            } else if (det == "files") {
+                act.details = "Exploring Instance Files";
+            } else if (det == "logs") {
+                act.details = "Inspecting Game Logs";
+            } else {
+                act.details = "Tuning Mod Loadout";
+            }
+            if (const auto* sel = instances_.SelectedInstance()) {
+                if (cfg.discord_rpc_show_instance_name) {
+                    act.state = sel->name + " (" + sel->loader + " " + sel->mc_version + ")";
+                } else {
+                    act.state = sel->loader + " " + sel->mc_version;
+                }
+            } else {
+                act.state = "Preparing an instance";
+            }
+        } else {
+            const size_t cnt = instances_.Instances().size();
+            act.details = "Picking an Adventure";
+            act.state = cnt > 0
+                            ? (std::to_string(cnt) + (cnt == 1 ? " instance ready to launch" : " instances ready to launch"))
+                            : "Ready to craft a new instance";
+        }
+
         discord_rpc_.SetActivity(act);
     } else {
         discord_rpc_.ClearActivity();
     }
+}
+
+void BlazeBackend::setDiscordUiContext(const QString& section,
+                                       const QString& detail,
+                                       const QString& extra) {
+    const std::string sec = section.trimmed().toLower().toStdString();
+    const std::string det = detail.trimmed().toLower().toStdString();
+    const std::string ext = extra.trimmed().toStdString();
+    if (sec == discord_ui_section_ && det == discord_ui_detail_ && ext == discord_ui_extra_) {
+        return;
+    }
+    discord_ui_section_ = sec.empty() ? "home" : sec;
+    discord_ui_detail_ = det;
+    discord_ui_extra_ = ext;
+    UpdateDiscordPresence();
 }
 
 void BlazeBackend::setDiscordRpcSettings(bool enabled, bool showIdle, bool showInstanceName) {
@@ -1800,6 +1910,7 @@ void BlazeBackend::selectInstance(const QString& id) {
     emit modpackVersionsChanged();
     emit screenshotsChanged();
     LoadTrackedContentFast();
+    UpdateDiscordPresence();
     emit stateChanged();
     emit contentChanged();
     emit modsChanged();

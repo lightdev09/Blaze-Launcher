@@ -516,6 +516,9 @@ public:
     Q_INVOKABLE void setDependencyInstallPolicy(const QString& policy);
     Q_INVOKABLE void setAccentColor(const QString& hexColor);
     Q_INVOKABLE void setDiscordRpcSettings(bool enabled, bool showIdle, bool showInstanceName);
+    Q_INVOKABLE void setDiscordUiContext(const QString& section,
+                                         const QString& detail = QString(),
+                                         const QString& extra = QString());
     Q_INVOKABLE void installProjectToSelected(const QString& platform,
                                               const QString& projectId,
                                               const QString& projectType,
@@ -685,6 +688,9 @@ private:
     core::DiscordRpcClient discord_rpc_;
     int64_t discord_launcher_start_ts_ = 0;
     int64_t discord_play_start_ts_ = 0;
+    std::string discord_ui_section_ = "home";
+    std::string discord_ui_detail_;
+    std::string discord_ui_extra_;
     mojang::VersionManifest manifest_;
     std::vector<mojang::JavaRuntime> java_runtimes_;
     std::vector<mojang::InstanceWorldsGroup> world_groups_;
