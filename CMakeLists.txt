@@ -12,13 +12,60 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-option(BLAZE_ENABLE_DEV_OFFLINE "Enable local offline test accounts (development builds only)" OFF)
-set(BLAZE_DEFAULT_MS_CLIENT_ID "" CACHE STRING "Built-in Microsoft Entra Application (client) ID")
-set(BLAZE_DEFAULT_CF_API_KEY "" CACHE STRING "Built-in CurseForge Eternal API key")
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/cmake/local_secrets.cmake")
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/cmake/local_secrets.cmake")
-    include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/local_secrets.cmake")
+option(BLAZE_OFFICIAL_RELEASE
+    "Official Release build: embed built-in Microsoft/CurseForge credentials, hide API key fields in Settings, and allow only verified Microsoft/Mojang accounts"
+    OFF
+)
+option(BLAZE_ENABLE_DEV_OFFLINE
+    "Enable local offline test accounts (developer builds only; forced OFF in official release builds)"
+    OFF
+)
+set(BLAZE_DEFAULT_MS_CLIENT_ID "" CACHE STRING "Built-in Microsoft Entra Application (client) ID (Official Release only)")
+set(BLAZE_DEFAULT_CF_API_KEY "" CACHE STRING "Built-in CurseForge Eternal API key (Official Release only)")
+
+if(BLAZE_OFFICIAL_RELEASE)
+    # Official release builds strictly disallow offline accounts.
+    set(BLAZE_ENABLE_DEV_OFFLINE OFF CACHE BOOL "Disabled in official release builds" FORCE)
+
+    # Load gitignored local secrets file if present (never used for source/dev builds).
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/cmake/local_secrets.cmake")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/cmake/local_secrets.cmake")
+        include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/local_secrets.cmake")
+    endif()
+    if(NOT BLAZE_DEFAULT_MS_CLIENT_ID AND DEFINED ENV{BLAZE_DEFAULT_MS_CLIENT_ID})
+        set(BLAZE_DEFAULT_MS_CLIENT_ID "$ENV{BLAZE_DEFAULT_MS_CLIENT_ID}")
+    endif()
+    if(NOT BLAZE_DEFAULT_CF_API_KEY AND DEFINED ENV{BLAZE_DEFAULT_CF_API_KEY})
+        set(BLAZE_DEFAULT_CF_API_KEY "$ENV{BLAZE_DEFAULT_CF_API_KEY}")
+    endif()
+    if(NOT BLAZE_DEFAULT_MS_CLIENT_ID)
+        message(FATAL_ERROR
+            "BLAZE_OFFICIAL_RELEASE=ON requires BLAZE_DEFAULT_MS_CLIENT_ID "
+            "(provide via cmake/local_secrets.cmake, -DBLAZE_DEFAULT_MS_CLIENT_ID=..., or environment variable)."
+        )
+    endif()
+    if(NOT BLAZE_DEFAULT_CF_API_KEY)
+        message(WARNING "BLAZE_OFFICIAL_RELEASE=ON without BLAZE_DEFAULT_CF_API_KEY: CurseForge search will be unavailable.")
+    endif()
+
+    set(BLAZE_OFFICIAL_RELEASE_INT 1)
+    set(BLAZE_DEV_OFFLINE_INT 0)
+    message(STATUS "[Blaze] Build Mode: OFFICIAL RELEASE (built-in keys embedded, API key settings hidden, verified Microsoft/Mojang accounts only)")
+else()
+    # GitHub source builds and Developer builds never embed local_secrets.cmake:
+    # users supply their own Microsoft Azure Client ID and CurseForge API key in Settings.
+    set(BLAZE_DEFAULT_MS_CLIENT_ID "")
+    set(BLAZE_DEFAULT_CF_API_KEY "")
+    set(BLAZE_OFFICIAL_RELEASE_INT 0)
+    if(BLAZE_ENABLE_DEV_OFFLINE)
+        set(BLAZE_DEV_OFFLINE_INT 1)
+        message(STATUS "[Blaze] Build Mode: DEVELOPER BUILD (user-supplied API keys in Settings, offline test accounts ENABLED)")
+    else()
+        set(BLAZE_DEV_OFFLINE_INT 0)
+        message(STATUS "[Blaze] Build Mode: OPEN-SOURCE BUILD (user-supplied API keys in Settings, verified Microsoft/Mojang accounts only)")
+    endif()
 endif()
+
 configure_file(
     "${CMAKE_CURRENT_SOURCE_DIR}/cmake/blaze_build_secrets.h.in"
     "${CMAKE_CURRENT_BINARY_DIR}/generated/blaze_build_secrets.h"
@@ -171,6 +218,7 @@ target_compile_definitions(BlazeLauncher PRIVATE
     NOMINMAX
     WIN32_LEAN_AND_MEAN
     BLAZE_VERSION_STRING="${PROJECT_VERSION}"
+    $<$<BOOL:${BLAZE_OFFICIAL_RELEASE}>:BLAZE_OFFICIAL_RELEASE_BUILD=1>
     $<$<BOOL:${BLAZE_ENABLE_DEV_OFFLINE}>:BLAZE_DEV_OFFLINE=1>
 )
 

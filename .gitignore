@@ -1,4 +1,6 @@
 build/
+build-*/
+dist/
 out/
 .cache/
 .agent/

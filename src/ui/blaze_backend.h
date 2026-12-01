@@ -109,6 +109,8 @@ class BlazeBackend : public QObject {
 
     Q_PROPERTY(QString msClientId READ msClientId NOTIFY settingsChanged)
     Q_PROPERTY(QString cfApiKey READ cfApiKey NOTIFY settingsChanged)
+    Q_PROPERTY(bool isOfficialRelease READ isOfficialRelease CONSTANT)
+    Q_PROPERTY(bool showApiKeySettings READ showApiKeySettings CONSTANT)
     Q_PROPERTY(bool hasBuiltinMsClientId READ hasBuiltinMsClientId CONSTANT)
     Q_PROPERTY(bool hasBuiltinCfApiKey READ hasBuiltinCfApiKey CONSTANT)
     Q_PROPERTY(int defaultMinRamMb READ defaultMinRamMb NOTIFY settingsChanged)
@@ -329,6 +331,8 @@ public:
 
     QString msClientId() const { return QString::fromStdString(instances_.Config().ms_client_id); }
     QString cfApiKey() const { return QString::fromStdString(instances_.Config().cf_api_key); }
+    bool isOfficialRelease() const { return blaze::build_config::kIsOfficialRelease; }
+    bool showApiKeySettings() const { return !blaze::build_config::kIsOfficialRelease; }
     bool hasBuiltinMsClientId() const { return blaze::build_config::kDefaultMsClientId[0] != '\0'; }
     bool hasBuiltinCfApiKey() const { return blaze::build_config::kDefaultCfApiKey[0] != '\0'; }
     int defaultMinRamMb() const { return instances_.Config().default_min_ram_mb; }

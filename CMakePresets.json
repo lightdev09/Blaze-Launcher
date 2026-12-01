@@ -1,0 +1,52 @@
+{
+  "version": 6,
+  "configurePresets": [
+    {
+      "name": "source",
+      "displayName": "Open-Source Build (User API Keys, Mojang Accounts Only)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "BLAZE_OFFICIAL_RELEASE": "OFF",
+        "BLAZE_ENABLE_DEV_OFFLINE": "OFF"
+      }
+    },
+    {
+      "name": "dev",
+      "displayName": "Developer Build (User API Keys + Offline Accounts)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build-dev",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "BLAZE_OFFICIAL_RELEASE": "OFF",
+        "BLAZE_ENABLE_DEV_OFFLINE": "ON"
+      }
+    },
+    {
+      "name": "official-release",
+      "displayName": "Official Release Build (Built-in Keys, Hidden API Fields, Mojang Only)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build-release",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "BLAZE_OFFICIAL_RELEASE": "ON",
+        "BLAZE_ENABLE_DEV_OFFLINE": "OFF"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "source",
+      "configurePreset": "source"
+    },
+    {
+      "name": "dev",
+      "configurePreset": "dev"
+    },
+    {
+      "name": "official-release",
+      "configurePreset": "official-release"
+    }
+  ]
+}

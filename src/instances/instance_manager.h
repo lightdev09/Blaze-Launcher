@@ -41,9 +41,15 @@ struct LauncherConfig {
     bool discord_rpc_show_instance_name = true;
 
     std::string EffectiveMsClientId() const {
+        if constexpr (blaze::build_config::kIsOfficialRelease) {
+            return std::string(blaze::build_config::kDefaultMsClientId);
+        }
         return !ms_client_id.empty() ? ms_client_id : std::string(blaze::build_config::kDefaultMsClientId);
     }
     std::string EffectiveCfApiKey() const {
+        if constexpr (blaze::build_config::kIsOfficialRelease) {
+            return std::string(blaze::build_config::kDefaultCfApiKey);
+        }
         return !cf_api_key.empty() ? cf_api_key : std::string(blaze::build_config::kDefaultCfApiKey);
     }
 };

@@ -994,19 +994,23 @@ QVariantMap BlazeBackend::projectDetails() const {
 }
 
 QString BlazeBackend::accountName() const {
-    if (const auto* a = accounts_.ActiveAccount()) return QString::fromStdString(a->username);
+    if (const auto* a = accounts_.ActiveAccount()) {
+        if (devOfflineEnabled() || a->is_microsoft) return QString::fromStdString(a->username);
+    }
     return QStringLiteral("Guest");
 }
 
 QString BlazeBackend::accountType() const {
     if (const auto* a = accounts_.ActiveAccount()) {
-        return a->is_microsoft ? QStringLiteral("Microsoft Account") : QStringLiteral("Dev Offline Profile");
+        if (a->is_microsoft) return QStringLiteral("Microsoft Account");
+        if (devOfflineEnabled()) return QStringLiteral("Dev Offline Profile");
     }
     return QStringLiteral("Sign in to play");
 }
 
 bool BlazeBackend::hasAccount() const {
-    return accounts_.ActiveAccount() != nullptr;
+    const auto* a = accounts_.ActiveAccount();
+    return a != nullptr && (devOfflineEnabled() || a->is_microsoft);
 }
 
 QString BlazeBackend::activeCapeId() const {
@@ -1274,7 +1278,9 @@ int BlazeBackend::totalWorldCount() const {
 QVariantList BlazeBackend::accounts() const {
     QVariantList list;
     const auto* active = accounts_.ActiveAccount();
+    const bool allow_offline = devOfflineEnabled();
     for (const auto& acc : accounts_.Accounts()) {
+        if (!allow_offline && !acc.is_microsoft) continue;
         QVariantMap m;
         m["id"] = QString::fromStdString(acc.id);
         m["username"] = QString::fromStdString(acc.username);
@@ -3591,6 +3597,17 @@ void BlazeBackend::addOfflineAccount(const QString& username) {
 }
 
 void BlazeBackend::selectAccount(const QString& id) {
+    if (!devOfflineEnabled()) {
+        bool valid_ms = false;
+        const std::string target = id.toStdString();
+        for (const auto& acc : accounts_.Accounts()) {
+            if (acc.id == target && acc.is_microsoft) {
+                valid_ms = true;
+                break;
+            }
+        }
+        if (!valid_ms) return;
+    }
     cape_debounce_timer_.stop();
     has_pending_cape_ = false;
     pending_cape_id_.clear();
@@ -5484,6 +5501,9 @@ void BlazeBackend::setJavaOverride(const QString& customJava) {
 }
 
 void BlazeBackend::setPlatformKeys(const QString& clientId, const QString& cfApiKey) {
+    if constexpr (blaze::build_config::kIsOfficialRelease) {
+        return;
+    }
     instances_.Config().ms_client_id = clientId.trimmed().toStdString();
     instances_.Config().cf_api_key = cfApiKey.trimmed().toStdString();
     instances_.SaveConfig();

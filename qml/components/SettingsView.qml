@@ -1312,9 +1312,10 @@ Rectangle {
                                     }
                                 }
 
-                                Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: blaze.themeDivider }
+                                Rectangle { visible: blaze.showApiKeySettings; Layout.fillWidth: true; Layout.preferredHeight: 1; color: blaze.themeDivider }
 
                                 Text {
+                                    visible: blaze.showApiKeySettings
                                     text: "CURSEFORGE ETERNAL API KEY (MODRINTH REQUIRES ZERO KEY)"
                                     color: blaze.themeTextMuted
                                     font.family: blaze.pixelFontFamily
@@ -1322,6 +1323,7 @@ Rectangle {
                                 }
 
                                 RowLayout {
+                                    visible: blaze.showApiKeySettings
                                     Layout.fillWidth: true
                                     spacing: 8
 
@@ -1329,9 +1331,7 @@ Rectangle {
                                         id: cfKeyField
                                         Layout.fillWidth: true; implicitHeight: 38
                                         echoMode: TextInput.PasswordEchoOnEdit
-                                        placeholderText: blaze.hasBuiltinCfApiKey
-                                                         ? "Built-in CurseForge API key active (optional custom override)"
-                                                         : "Paste CurseForge x-api-key..."
+                                        placeholderText: "Paste CurseForge x-api-key..."
                                         placeholderTextColor: blaze.themeTextDim
                                         color: blaze.themeTextPrimary
                                         font.family: blaze.monoFontFamily
@@ -1638,7 +1638,7 @@ Rectangle {
                                         Layout.fillWidth: true
                                         spacing: 2
                                         Text {
-                                            text: "Linked Microsoft & Offline Accounts"
+                                            text: blaze.devOfflineEnabled ? "Linked Microsoft & Offline Accounts" : "Linked Microsoft Accounts"
                                             color: blaze.themeTextPrimary
                                             font.family: blaze.pixelFontFamily
                                             font.pixelSize: 13
@@ -1785,25 +1785,25 @@ Rectangle {
                                     }
                                 }
 
-                                Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: blaze.themeDivider }
+                                Rectangle { visible: blaze.showApiKeySettings; Layout.fillWidth: true; Layout.preferredHeight: 1; color: blaze.themeDivider }
 
                                 Text {
-                                    text: "CUSTOM MICROSOFT AZURE CLIENT ID (OPTIONAL OVERRIDE)"
+                                    visible: blaze.showApiKeySettings
+                                    text: "MICROSOFT AZURE APPLICATION (CLIENT) ID"
                                     color: blaze.themeTextMuted
                                     font.family: blaze.pixelFontFamily
                                     font.pixelSize: 10
                                 }
 
                                 RowLayout {
+                                    visible: blaze.showApiKeySettings
                                     Layout.fillWidth: true
                                     spacing: 8
 
                                     TextField {
                                         id: clientIdField
                                         Layout.fillWidth: true; implicitHeight: 38
-                                        placeholderText: blaze.hasBuiltinMsClientId
-                                                         ? "Built-in Microsoft Client ID active (optional custom override)"
-                                                         : "Azure Application (client) ID"
+                                        placeholderText: "Azure Application (client) ID"
                                         placeholderTextColor: blaze.themeTextDim
                                         color: blaze.themeTextPrimary
                                         font.family: blaze.monoFontFamily
