@@ -167,7 +167,16 @@ Rectangle {
         }
     }
 
+    property int lastSubTabIdx: 0
+    readonly property var subTabOrder: ["mods", "resourcepacks", "shaderpacks", "datapacks", "screenshots", "files", "logs"]
+
     onActiveSubTabChanged: {
+        var nextIdx = subTabOrder.indexOf(activeSubTab)
+        if (nextIdx < 0) nextIdx = 0
+        var dir = (nextIdx >= lastSubTabIdx) ? 1 : -1
+        lastSubTabIdx = nextIdx
+        subTabAnim.stop()
+        subTabSlideX.from = dir * 16
         subTabAnim.restart()
     }
 
@@ -237,19 +246,8 @@ Rectangle {
             color: stp.activePill ? blaze.accentTint : (stpMouse.containsMouse ? "#1D2230" : "#151822")
             border.width: 1
             border.color: stp.activePill ? blaze.accentBright : (stpMouse.containsMouse ? "#384056" : "#262B3B")
-            Behavior on color { ColorAnimation { duration: 120 } }
-            Behavior on border.color { ColorAnimation { duration: 120 } }
-
-            Rectangle {
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.bottom: parent.bottom
-                height: stp.activePill ? 2 : 0
-                opacity: stp.activePill ? 1.0 : 0.0
-                color: blaze.accentBright
-                Behavior on height { NumberAnimation { duration: 130; easing.type: Easing.OutCubic } }
-                Behavior on opacity { NumberAnimation { duration: 130 } }
-            }
+            Behavior on color { ColorAnimation { duration: 100 } }
+            Behavior on border.color { ColorAnimation { duration: 100 } }
 
             RowLayout {
                 id: stpRow
@@ -1998,19 +1996,54 @@ Rectangle {
             }
 
             // =================================================================
-            // 2. MODRINTH-STYLE INSTANCE WORKSPACE TABS (Mods, Resource Packs, Shaders, Files, Logs)
+            // 2. MODRINTH-STYLE INSTANCE WORKSPACE TABS (with gliding active bar)
             // =================================================================
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 6
 
-                SubTabPill { tabId: "mods";          label: "Mods";           badgeCount: blaze.instanceMods.length }
-                SubTabPill { tabId: "resourcepacks"; label: "Resource Packs"; badgeCount: blaze.instanceResourcePacks.length }
-                SubTabPill { tabId: "shaderpacks";   label: "Shaders";        badgeCount: blaze.instanceShaderPacks.length }
-                SubTabPill { tabId: "datapacks";     label: "Data Packs";     badgeCount: homeRoot.selectedWorldDatapacks.length }
-                SubTabPill { tabId: "screenshots";   label: "Screenshots";    badgeCount: blaze.instanceScreenshots.length }
-                SubTabPill { tabId: "files";         label: "Files";          badgeCount: -1 }
-                SubTabPill { tabId: "logs";          label: "Logs";           badgeCount: -1 }
+                Item {
+                    id: subTabStripWrap
+                    implicitWidth: subTabPillsRow.implicitWidth
+                    implicitHeight: 38
+
+                    readonly property Item activePillItem: {
+                        if (homeRoot.activeSubTab === "mods") return pillMods
+                        if (homeRoot.activeSubTab === "resourcepacks") return pillRpacks
+                        if (homeRoot.activeSubTab === "shaderpacks") return pillShaders
+                        if (homeRoot.activeSubTab === "datapacks") return pillDatapacks
+                        if (homeRoot.activeSubTab === "screenshots") return pillShots
+                        if (homeRoot.activeSubTab === "files") return pillFiles
+                        if (homeRoot.activeSubTab === "logs") return pillLogs
+                        return pillMods
+                    }
+
+                    RowLayout {
+                        id: subTabPillsRow
+                        anchors.fill: parent
+                        spacing: 6
+
+                        SubTabPill { id: pillMods;      tabId: "mods";          label: "Mods";           badgeCount: blaze.instanceMods.length }
+                        SubTabPill { id: pillRpacks;    tabId: "resourcepacks"; label: "Resource Packs"; badgeCount: blaze.instanceResourcePacks.length }
+                        SubTabPill { id: pillShaders;   tabId: "shaderpacks";   label: "Shaders";        badgeCount: blaze.instanceShaderPacks.length }
+                        SubTabPill { id: pillDatapacks; tabId: "datapacks";     label: "Data Packs";     badgeCount: homeRoot.selectedWorldDatapacks.length }
+                        SubTabPill { id: pillShots;     tabId: "screenshots";   label: "Screenshots";    badgeCount: blaze.instanceScreenshots.length }
+                        SubTabPill { id: pillFiles;     tabId: "files";         label: "Files";          badgeCount: -1 }
+                        SubTabPill { id: pillLogs;      tabId: "logs";          label: "Logs";           badgeCount: -1 }
+                    }
+
+                    // Single gliding molten underline indicator
+                    Rectangle {
+                        z: 5
+                        x: subTabStripWrap.activePillItem ? (subTabStripWrap.activePillItem.x + 3) : 3
+                        y: parent.height - 5
+                        width: subTabStripWrap.activePillItem ? Math.max(0, subTabStripWrap.activePillItem.width - 6) : 0
+                        height: 2
+                        color: blaze.accentBright
+                        Behavior on x { NumberAnimation { duration: 155; easing.type: Easing.OutQuart } }
+                        Behavior on width { NumberAnimation { duration: 155; easing.type: Easing.OutQuart } }
+                    }
+                }
 
                 Item { Layout.fillWidth: true }
 
@@ -2064,25 +2097,26 @@ Rectangle {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 clip: true
-                transform: Translate { id: subTabSlide; y: 0 }
+                transform: Translate { id: subTabSlide; x: 0 }
 
                 ParallelAnimation {
                     id: subTabAnim
                     NumberAnimation {
                         target: subTabStage
                         property: "opacity"
-                        from: 0.0
+                        from: 0.74
                         to: 1.0
-                        duration: 155
+                        duration: 110
                         easing.type: Easing.OutCubic
                     }
                     NumberAnimation {
+                        id: subTabSlideX
                         target: subTabSlide
-                        property: "y"
-                        from: 8
+                        property: "x"
+                        from: 16
                         to: 0
-                        duration: 165
-                        easing.type: Easing.OutCubic
+                        duration: 145
+                        easing.type: Easing.OutQuart
                     }
                 }
 
@@ -3554,13 +3588,10 @@ Rectangle {
         focus: true
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
         enter: Transition {
-            ParallelAnimation {
-                NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 150; easing.type: Easing.OutCubic }
-                NumberAnimation { property: "scale"; from: 0.96; to: 1.0; duration: 165; easing.type: Easing.OutCubic }
-            }
+            NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 115; easing.type: Easing.OutCubic }
         }
         exit: Transition {
-            NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 95; easing.type: Easing.InQuad }
+            NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 85; easing.type: Easing.InQuad }
         }
 
         Overlay.modal: Rectangle { color: "#CC050608" }
@@ -3834,13 +3865,10 @@ Rectangle {
         focus: true
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
         enter: Transition {
-            ParallelAnimation {
-                NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 155; easing.type: Easing.OutCubic }
-                NumberAnimation { property: "scale"; from: 0.96; to: 1.0; duration: 170; easing.type: Easing.OutCubic }
-            }
+            NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 115; easing.type: Easing.OutCubic }
         }
         exit: Transition {
-            NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 95; easing.type: Easing.InQuad }
+            NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 85; easing.type: Easing.InQuad }
         }
 
         readonly property var curShot: {

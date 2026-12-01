@@ -12,7 +12,17 @@ Rectangle {
 
     property bool scopedToInstance: true
     property string activeTab: "description"
-    onActiveTabChanged: detailTabAnim.restart()
+    property int lastDetailTabIdx: 0
+    readonly property var detailTabOrder: ["description", "gallery", "changelog", "versions"]
+    onActiveTabChanged: {
+        var nextIdx = detailTabOrder.indexOf(activeTab)
+        if (nextIdx < 0) nextIdx = 0
+        var dir = (nextIdx >= lastDetailTabIdx) ? 1 : -1
+        lastDetailTabIdx = nextIdx
+        detailTabAnim.stop()
+        detailTabSlideX.from = dir * 16
+        detailTabAnim.restart()
+    }
     property string channelFilter: "all"
     property string loaderFilter: "all"
     property bool compatibleOnly: false
@@ -137,18 +147,8 @@ Rectangle {
             color: tabPill.isActive ? blaze.accentTint : (tabHover.containsMouse ? "#1D2230" : "#151822")
             border.width: 1
             border.color: tabPill.isActive ? blaze.accentBright : (tabHover.containsMouse ? "#384056" : "#262B3B")
-            Behavior on color { ColorAnimation { duration: 110 } }
-            Behavior on border.color { ColorAnimation { duration: 110 } }
-
-            Rectangle {
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.bottom: parent.bottom
-                height: tabPill.isActive ? 2 : 0
-                opacity: tabPill.isActive ? 1.0 : 0.0
-                color: blaze.accentBright
-                Behavior on height { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
-            }
+            Behavior on color { ColorAnimation { duration: 100 } }
+            Behavior on border.color { ColorAnimation { duration: 100 } }
 
             RowLayout {
                 id: tabRow
@@ -623,16 +623,47 @@ Rectangle {
             }
 
             // =================================================================
-            // 2. CONTENT TABS BAR + TARGET INSTANCE CONTEXT
+            // 2. CONTENT TABS BAR + TARGET INSTANCE CONTEXT (with gliding active bar)
             // =================================================================
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 8
 
-                DetailTabPill { tabId: "description"; label: "Description" }
-                DetailTabPill { tabId: "gallery";     label: "Gallery";   badgeCount: root.galleryList.length }
-                DetailTabPill { tabId: "changelog";   label: "Changelog"; badgeCount: root.changelogsList.length }
-                DetailTabPill { tabId: "versions";    label: "Versions";  badgeCount: root.versionsList.length }
+                Item {
+                    id: detailTabStripWrap
+                    implicitWidth: detailTabPillsRow.implicitWidth
+                    implicitHeight: 38
+
+                    readonly property Item activePillItem: {
+                        if (root.activeTab === "description") return dtDesc
+                        if (root.activeTab === "gallery") return dtGal
+                        if (root.activeTab === "changelog") return dtChg
+                        if (root.activeTab === "versions") return dtVer
+                        return dtDesc
+                    }
+
+                    RowLayout {
+                        id: detailTabPillsRow
+                        anchors.fill: parent
+                        spacing: 8
+
+                        DetailTabPill { id: dtDesc; tabId: "description"; label: "Description" }
+                        DetailTabPill { id: dtGal;  tabId: "gallery";     label: "Gallery";   badgeCount: root.galleryList.length }
+                        DetailTabPill { id: dtChg;  tabId: "changelog";   label: "Changelog"; badgeCount: root.changelogsList.length }
+                        DetailTabPill { id: dtVer;  tabId: "versions";    label: "Versions";  badgeCount: root.versionsList.length }
+                    }
+
+                    Rectangle {
+                        z: 5
+                        x: detailTabStripWrap.activePillItem ? (detailTabStripWrap.activePillItem.x + 3) : 3
+                        y: parent.height - 5
+                        width: detailTabStripWrap.activePillItem ? Math.max(0, detailTabStripWrap.activePillItem.width - 6) : 0
+                        height: 2
+                        color: blaze.accentBright
+                        Behavior on x { NumberAnimation { duration: 155; easing.type: Easing.OutQuart } }
+                        Behavior on width { NumberAnimation { duration: 155; easing.type: Easing.OutQuart } }
+                    }
+                }
 
                 Item { Layout.fillWidth: true }
 
@@ -720,12 +751,12 @@ Rectangle {
                     anchors.rightMargin: 16
                     anchors.top: parent.top
                     spacing: 14
-                    transform: Translate { id: detailTabSlide; y: 0 }
+                    transform: Translate { id: detailTabSlide; x: 0 }
 
                     ParallelAnimation {
                         id: detailTabAnim
-                        NumberAnimation { target: mainStageCol; property: "opacity"; from: 0.0; to: 1.0; duration: 155; easing.type: Easing.OutCubic }
-                        NumberAnimation { target: detailTabSlide; property: "y"; from: 8; to: 0; duration: 165; easing.type: Easing.OutCubic }
+                        NumberAnimation { target: mainStageCol; property: "opacity"; from: 0.74; to: 1.0; duration: 110; easing.type: Easing.OutCubic }
+                        NumberAnimation { id: detailTabSlideX; target: detailTabSlide; property: "x"; from: 16; to: 0; duration: 145; easing.type: Easing.OutQuart }
                     }
 
                     // --- TAB 1: DESCRIPTION ---

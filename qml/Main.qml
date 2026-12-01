@@ -137,16 +137,17 @@ ApplicationWindow {
         Layout.preferredHeight: 44
         Layout.alignment: Qt.AlignHCenter
 
-        // Active Molten Blaze bar on left rail edge (smoothly expands on select)
+        // Active Molten Blaze bar on left rail edge (only for bottom settings button; top rail uses shared gliding bar)
         Rectangle {
+            visible: rbtn.tabId === "settings"
             x: -11
             anchors.verticalCenter: parent.verticalCenter
             width: 3
             height: rbtn.selected ? 26 : 0
             opacity: rbtn.selected ? 1.0 : 0.0
             color: blaze.accentBright
-            Behavior on height { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
-            Behavior on opacity { NumberAnimation { duration: 130 } }
+            Behavior on height { NumberAnimation { duration: 130; easing.type: Easing.OutQuart } }
+            Behavior on opacity { NumberAnimation { duration: 100 } }
         }
 
         Rectangle {
@@ -746,6 +747,28 @@ ApplicationWindow {
                     color: "#1E2330"
                 }
 
+                // Gliding Active Rail Indicator Bar (slides vertically between the 6 top rail tabs)
+                Rectangle {
+                    readonly property int topRailIndex: {
+                        if (win.viewingProjectDetail) return -1
+                        if (win.activeTab === "home") return (!win.viewingInstancePage && !win.browsingInstanceContent) ? 0 : -1
+                        if (win.activeTab === "mods") return 1
+                        if (win.activeTab === "skins") return 2
+                        if (win.activeTab === "worlds") return 3
+                        if (win.activeTab === "servers") return 4
+                        if (win.activeTab === "console") return 5
+                        return -1
+                    }
+                    x: 0
+                    y: topRailIndex >= 0 ? (10 + topRailIndex * 50 + 9) : y
+                    width: 3
+                    height: 26
+                    opacity: topRailIndex >= 0 ? 1.0 : 0.0
+                    color: blaze.accentBright
+                    Behavior on y { NumberAnimation { duration: 155; easing.type: Easing.OutQuart } }
+                    Behavior on opacity { NumberAnimation { duration: 110 } }
+                }
+
                 ColumnLayout {
                     anchors.fill: parent
                     anchors.topMargin: 10
@@ -1031,16 +1054,52 @@ ApplicationWindow {
                     }
                 }
 
-                // Fluid GPU-Accelerated Animated Page Stage (single-trigger Translate + Opacity)
+                // Crisp Directional GPU Page Stage (horizontal depth nav, subtle vertical rail switch, zero black-flash)
                 Item {
                     id: pageStage
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     clip: true
 
+                    property string prevPageKey: "home:dash"
+
+                    function pageMeta(key) {
+                        if (key.indexOf("detail:") === 0) return { depth: 2 + parseInt(key.substring(7), 10), rail: -1 }
+                        if (key === "home:browse") return { depth: 2, rail: 0 }
+                        if (key === "home:instance") return { depth: 1, rail: 0 }
+                        if (key === "home:dash") return { depth: 0, rail: 0 }
+                        if (key === "mods") return { depth: 0, rail: 1 }
+                        if (key === "skins") return { depth: 0, rail: 2 }
+                        if (key === "worlds") return { depth: 0, rail: 3 }
+                        if (key === "servers") return { depth: 0, rail: 4 }
+                        if (key === "console") return { depth: 0, rail: 5 }
+                        if (key === "settings") return { depth: 0, rail: 6 }
+                        return { depth: 0, rail: 0 }
+                    }
+
                     Connections {
                         target: win
                         function onCurrentPageKeyChanged() {
+                            var cur = pageStage.pageMeta(win.currentPageKey)
+                            var prev = pageStage.pageMeta(pageStage.prevPageKey)
+                            pageStage.prevPageKey = win.currentPageKey
+
+                            stageFade.stop()
+                            stageSlide.x = 0
+                            stageSlide.y = 0
+
+                            if (cur.depth !== prev.depth) {
+                                // Forward / Back spatial navigation
+                                stageSlideX.from = (cur.depth > prev.depth) ? 18 : -18
+                                stageSlideY.from = 0
+                            } else if (cur.rail !== prev.rail) {
+                                // Rail tab switch: subtle directional nudge matching rail order
+                                stageSlideX.from = 0
+                                stageSlideY.from = (cur.rail > prev.rail) ? 9 : -9
+                            } else {
+                                stageSlideX.from = 0
+                                stageSlideY.from = 0
+                            }
                             stageFade.restart()
                         }
                     }
@@ -1050,25 +1109,35 @@ ApplicationWindow {
                         NumberAnimation {
                             target: stageInner
                             property: "opacity"
-                            from: 0.0
+                            from: 0.74
                             to: 1.0
-                            duration: 165
+                            duration: 110
                             easing.type: Easing.OutCubic
                         }
                         NumberAnimation {
+                            id: stageSlideX
+                            target: stageSlide
+                            property: "x"
+                            from: 0
+                            to: 0
+                            duration: 140
+                            easing.type: Easing.OutQuart
+                        }
+                        NumberAnimation {
+                            id: stageSlideY
                             target: stageSlide
                             property: "y"
-                            from: 8
+                            from: 0
                             to: 0
-                            duration: 175
-                            easing.type: Easing.OutCubic
+                            duration: 125
+                            easing.type: Easing.OutQuart
                         }
                     }
 
                     Item {
                         id: stageInner
                         anchors.fill: parent
-                        transform: Translate { id: stageSlide; y: 0 }
+                        transform: Translate { id: stageSlide; x: 0; y: 0 }
 
                         HomeDashboardView {
                             id: homeDashboard

@@ -217,8 +217,6 @@ Rectangle {
                     // Squared Instance Icon Grid (Prism-style centered square icons + labels)
                     Flow {
                         visible: !groupBlock.isCollapsed && groupBlock.gCount > 0
-                        opacity: visible ? 1.0 : 0.0
-                        Behavior on opacity { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
                         Layout.fillWidth: true
                         spacing: 16
 
@@ -229,8 +227,6 @@ Rectangle {
                                 id: instTile
                                 width: 122
                                 height: tileCol.implicitHeight + 18
-                                scale: tileMouse.pressed ? 0.97 : (tileMouse.containsMouse ? 1.03 : 1.0)
-                                Behavior on scale { NumberAnimation { duration: 130; easing.type: Easing.OutCubic } }
 
                                 readonly property bool isRun: Boolean(modelData.running)
                                 readonly property bool hasCustom: Boolean(modelData.hasCustomIcon)
