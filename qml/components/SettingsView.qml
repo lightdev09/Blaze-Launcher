@@ -160,6 +160,38 @@ Rectangle {
         }
     }
 
+    component SettingsMenuRow: Rectangle {
+        id: smr
+        property string label: ""
+        property bool dangerItem: false
+        signal triggered()
+        Layout.fillWidth: true
+        implicitHeight: 32
+        color: smrArea.containsMouse ? (dangerItem ? "#2D1418" : "#222736") : "transparent"
+
+        Text {
+            anchors.verticalCenter: parent.verticalCenter
+            anchors.left: parent.left
+            anchors.leftMargin: 10
+            anchors.right: parent.right
+            anchors.rightMargin: 10
+            text: smr.label
+            color: smr.dangerItem ? "#FF8A93" : (smrArea.containsMouse ? "#FFFFFF" : "#D6DCE8")
+            font.family: "Segoe UI"
+            font.pixelSize: 12
+            font.weight: smr.dangerItem ? Font.DemiBold : Font.Normal
+            elide: Text.ElideRight
+        }
+
+        MouseArea {
+            id: smrArea
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: smr.triggered()
+        }
+    }
+
     ScrollView {
         id: root
         anchors.fill: parent
@@ -738,146 +770,17 @@ Rectangle {
                     Text {
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
-                        text: "Save named presets (keybinds, controls, video, audio, servers.dat, RAM/JVM) from any instance, apply them in one click, or sync settings across every non-running instance. Existing files are backed up as .blaze-bak automatically."
+                        text: "Manage saved settings presets or sync settings across all stopped instances."
                         color: "#8E96AA"
                         font.family: "Segoe UI"
                         font.pixelSize: 12
                     }
 
-                    // Source Instance Picker + Scope Checkboxes
-                    Rectangle {
-                        Layout.fillWidth: true
-                        implicitHeight: syncBuilderCol.implicitHeight + 24
-                        color: "#050608"
-                        Rectangle {
-                            anchors.fill: parent; anchors.margins: 2
-                            color: "#0E1016"; border.color: "#262B3A"; border.width: 1
-                        }
-
-                        ColumnLayout {
-                            id: syncBuilderCol
-                            anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
-                            anchors.margins: 12
-                            spacing: 10
-
-                            RowLayout {
-                                Layout.fillWidth: true
-                                spacing: 10
-
-                                OreComboBox {
-                                    id: syncSourceCombo
-                                    Layout.fillWidth: true
-                                    implicitHeight: 46
-                                    label: "SOURCE INSTANCE"
-                                    displayValue: settingsRoot.effectiveSyncSourceLabel
-                                    model: settingsRoot.syncSourceLabels
-                                    onActivated: function(idx) {
-                                        var list = blaze.instances || []
-                                        if (idx >= 0 && idx < list.length) {
-                                            settingsRoot.syncSourceInstanceId = list[idx].id
-                                        }
-                                    }
-                                }
-
-                                TactileButton {
-                                    text: "Sync to All Instances"
-                                    variant: "emerald"
-                                    fontSize: 10
-                                    implicitWidth: 186
-                                    implicitHeight: 46
-                                    enabledButton: blaze.instances.length > 1
-                                    ToolTip.visible: isHovered
-                                    ToolTip.delay: 250
-                                    ToolTip.text: "Merge checked settings categories from the source instance into all other stopped instances"
-                                    onClicked: blaze.syncSettingsFromInstanceToAll(
-                                        settingsRoot.effectiveSyncSourceId,
-                                        setScopeKeybinds.checked,
-                                        setScopeControls.checked,
-                                        setScopeVideo.checked,
-                                        setScopeAudio.checked,
-                                        setScopeServers.checked,
-                                        setScopeLauncher.checked)
-                                }
-                            }
-
-                            GridLayout {
-                                Layout.fillWidth: true
-                                columns: 3
-                                columnSpacing: 14
-                                rowSpacing: 4
-
-                                SettingsCheck { id: setScopeKeybinds; text: "Keybinds (key_*)"; checked: true }
-                                SettingsCheck { id: setScopeControls; text: "Controls & Mouse"; checked: true }
-                                SettingsCheck { id: setScopeVideo; text: "Video & Graphics"; checked: true }
-                                SettingsCheck { id: setScopeAudio; text: "Audio & Subtitles"; checked: true }
-                                SettingsCheck { id: setScopeServers; text: "Servers (servers.dat)"; checked: true }
-                                SettingsCheck { id: setScopeLauncher; text: "RAM, JVM & Window"; checked: false }
-                            }
-
-                            Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: "#232836" }
-
-                            RowLayout {
-                                Layout.fillWidth: true
-                                spacing: 8
-
-                                TextField {
-                                    id: setNewProfileNameField
-                                    Layout.fillWidth: true
-                                    implicitHeight: 38
-                                    color: "#F4F5F8"
-                                    font.family: blaze.monoFontFamily
-                                    font.pixelSize: 12
-                                    leftPadding: 12
-                                    placeholderText: "New profile name (e.g. PvP, Shaders Ultra, Low-End FPS)..."
-                                    placeholderTextColor: "#656C7E"
-                                    background: OreFieldBg { focused: setNewProfileNameField.activeFocus }
-                                    onAccepted: {
-                                        if (blaze.saveSettingsProfileFromInstance(
-                                                settingsRoot.effectiveSyncSourceId,
-                                                setNewProfileNameField.text,
-                                                "",
-                                                setScopeKeybinds.checked,
-                                                setScopeControls.checked,
-                                                setScopeVideo.checked,
-                                                setScopeAudio.checked,
-                                                setScopeServers.checked,
-                                                setScopeLauncher.checked)) {
-                                            setNewProfileNameField.text = ""
-                                        }
-                                    }
-                                }
-
-                                TactileButton {
-                                    text: "Save Profile"
-                                    variant: "primary"
-                                    fontSize: 10
-                                    implicitWidth: 142
-                                    implicitHeight: 38
-                                    enabledButton: setNewProfileNameField.text.trim().length > 0 && settingsRoot.effectiveSyncSourceId.length > 0
-                                    onClicked: {
-                                        if (blaze.saveSettingsProfileFromInstance(
-                                                settingsRoot.effectiveSyncSourceId,
-                                                setNewProfileNameField.text,
-                                                "",
-                                                setScopeKeybinds.checked,
-                                                setScopeControls.checked,
-                                                setScopeVideo.checked,
-                                                setScopeAudio.checked,
-                                                setScopeServers.checked,
-                                                setScopeLauncher.checked)) {
-                                            setNewProfileNameField.text = ""
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // Saved Profiles List
+                    // Saved Profiles List (shown first)
                     Text {
                         visible: blaze.settingsProfiles.length === 0
                         Layout.fillWidth: true
-                        text: "No saved profiles yet. Enter a name above and click Save Profile to capture your first preset."
+                        text: "No saved profiles yet. Click + below to create a profile from an instance or sync settings."
                         color: "#7E869A"
                         font.family: "Segoe UI"
                         font.pixelSize: 12
@@ -900,57 +803,161 @@ Rectangle {
                                 id: setProfRowCol
                                 anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
                                 anchors.margins: 10
-                                spacing: 7
+                                spacing: 8
 
                                 RowLayout {
                                     Layout.fillWidth: true
-                                    spacing: 8
+                                    spacing: 10
 
-                                    Text {
-                                        text: modelData.name || "Profile"
-                                        color: "#F4F5F8"
-                                        font.family: "Segoe UI"
-                                        font.pixelSize: 13
-                                        font.weight: Font.Bold
-                                        elide: Text.ElideRight
+                                    ColumnLayout {
                                         Layout.fillWidth: true
-                                    }
+                                        spacing: 3
 
-                                    Rectangle {
-                                        visible: Boolean(modelData.isDefault)
-                                        color: blaze.accentTint
-                                        border.color: blaze.accentBorderMuted
-                                        border.width: 1
-                                        implicitWidth: setDefBadgeLbl.implicitWidth + 10
-                                        implicitHeight: 18
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 8
+
+                                            Text {
+                                                text: modelData.name || "Profile"
+                                                color: "#F4F5F8"
+                                                font.family: "Segoe UI"
+                                                font.pixelSize: 13
+                                                font.weight: Font.Bold
+                                                elide: Text.ElideRight
+                                                Layout.fillWidth: true
+                                            }
+
+                                            Rectangle {
+                                                visible: Boolean(modelData.isDefault)
+                                                color: blaze.accentTint
+                                                border.color: blaze.accentBorderMuted
+                                                border.width: 1
+                                                implicitWidth: setDefBadgeLbl.implicitWidth + 10
+                                                implicitHeight: 18
+                                                Text {
+                                                    id: setDefBadgeLbl
+                                                    anchors.centerIn: parent
+                                                    text: "DEFAULT FOR NEW INSTANCES"
+                                                    color: blaze.accentSoft
+                                                    font.family: blaze.monoFontFamily
+                                                    font.pixelSize: 9
+                                                    font.weight: Font.Bold
+                                                }
+                                            }
+
+                                            Text {
+                                                text: modelData.updatedAt || ""
+                                                color: "#767E94"
+                                                font.family: blaze.monoFontFamily
+                                                font.pixelSize: 10
+                                            }
+                                        }
+
                                         Text {
-                                            id: setDefBadgeLbl
-                                            anchors.centerIn: parent
-                                            text: "DEFAULT FOR NEW INSTANCES"
-                                            color: blaze.accentSoft
+                                            Layout.fillWidth: true
+                                            text: ((modelData.tags && modelData.tags.length > 0) ? modelData.tags.join(" | ") : "Saved preset") +
+                                                  (modelData.optionKeyCount > 0 ? (" | " + modelData.optionKeyCount + " keys") : "") +
+                                                  (modelData.sourceInstanceName ? ("  --  from " + modelData.sourceInstanceName) : "")
+                                            color: "#8E96AA"
                                             font.family: blaze.monoFontFamily
-                                            font.pixelSize: 9
-                                            font.weight: Font.Bold
+                                            font.pixelSize: 10
+                                            elide: Text.ElideRight
                                         }
                                     }
 
-                                    Text {
-                                        text: modelData.updatedAt || ""
-                                        color: "#767E94"
-                                        font.family: blaze.monoFontFamily
-                                        font.pixelSize: 10
+                                    TactileButton {
+                                        text: "Sync All"
+                                        variant: "primary"
+                                        fontSize: 10
+                                        implicitWidth: 96
+                                        implicitHeight: 32
+                                        ToolTip.visible: isHovered
+                                        ToolTip.delay: 250
+                                        ToolTip.text: "Apply this profile across all stopped instances"
+                                        onClicked: blaze.applySettingsProfileToAllInstances(modelData.id)
                                     }
-                                }
 
-                                Text {
-                                    Layout.fillWidth: true
-                                    text: ((modelData.tags && modelData.tags.length > 0) ? modelData.tags.join("  |  ") : "Saved preset") +
-                                          (modelData.optionKeyCount > 0 ? ("  |  " + modelData.optionKeyCount + " keys") : "") +
-                                          (modelData.sourceInstanceName ? ("   --   from " + modelData.sourceInstanceName) : "")
-                                    color: "#8E96AA"
-                                    font.family: blaze.monoFontFamily
-                                    font.pixelSize: 10
-                                    elide: Text.ElideRight
+                                    Item {
+                                        implicitWidth: 32
+                                        implicitHeight: 32
+
+                                        TactileButton {
+                                            id: setProfDotsBtn
+                                            anchors.fill: parent
+                                            text: ""
+                                            iconKind: "dots"
+                                            variant: "ghost"
+                                            implicitHeight: 32
+                                            onClicked: {
+                                                settingsRoot.confirmDeleteProfileId = ""
+                                                setProfMenu.open()
+                                            }
+                                        }
+
+                                        Popup {
+                                            id: setProfMenu
+                                            x: setProfDotsBtn.width - width
+                                            y: setProfDotsBtn.height + 4
+                                            width: 190
+                                            padding: 6
+                                            closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+                                            enter: Transition {
+                                                NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 100; easing.type: Easing.OutCubic }
+                                            }
+                                            exit: Transition {
+                                                NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 75; easing.type: Easing.InQuad }
+                                            }
+
+                                            background: Rectangle {
+                                                color: "#050608"
+                                                Rectangle {
+                                                    anchors.fill: parent; anchors.margins: 2
+                                                    color: "#141720"; border.color: "#343B50"; border.width: 1
+                                                }
+                                            }
+
+                                            contentItem: ColumnLayout {
+                                                spacing: 2
+
+                                                SettingsMenuRow {
+                                                    label: modelData.isDefault ? "Clear Default" : "Set Default for New"
+                                                    onTriggered: {
+                                                        setProfMenu.close()
+                                                        blaze.setDefaultSettingsProfile(modelData.isDefault ? "" : modelData.id)
+                                                    }
+                                                }
+
+                                                SettingsMenuRow {
+                                                    label: "Rename"
+                                                    onTriggered: {
+                                                        setProfMenu.close()
+                                                        settingsRoot.confirmDeleteProfileId = ""
+                                                        settingsRoot.renamingProfileId = modelData.id
+                                                    }
+                                                }
+
+                                                Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: "#262B3A"; Layout.topMargin: 2; Layout.bottomMargin: 2 }
+
+                                                SettingsMenuRow {
+                                                    visible: settingsRoot.confirmDeleteProfileId !== modelData.id
+                                                    label: "Delete"
+                                                    dangerItem: true
+                                                    onTriggered: settingsRoot.confirmDeleteProfileId = modelData.id
+                                                }
+
+                                                SettingsMenuRow {
+                                                    visible: settingsRoot.confirmDeleteProfileId === modelData.id
+                                                    label: "Confirm Delete?"
+                                                    dangerItem: true
+                                                    onTriggered: {
+                                                        settingsRoot.confirmDeleteProfileId = ""
+                                                        setProfMenu.close()
+                                                        blaze.deleteSettingsProfile(modelData.id)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
 
                                 RowLayout {
@@ -994,89 +1001,36 @@ Rectangle {
                                         onClicked: settingsRoot.renamingProfileId = ""
                                     }
                                 }
-
-                                RowLayout {
-                                    Layout.fillWidth: true
-                                    spacing: 6
-
-                                    TactileButton {
-                                        text: "Apply to Selected"
-                                        variant: "primary"
-                                        fontSize: 10
-                                        implicitHeight: 30
-                                        enabledButton: !blaze.selectedRunning && blaze.selectedId.length > 0
-                                        ToolTip.visible: isHovered
-                                        ToolTip.delay: 250
-                                        ToolTip.text: "Quick-apply to " + blaze.selectedName
-                                        onClicked: blaze.applySettingsProfileToInstance(modelData.id, blaze.selectedId)
-                                    }
-
-                                    TactileButton {
-                                        text: "Sync All"
-                                        variant: "ghost"
-                                        fontSize: 10
-                                        implicitHeight: 30
-                                        onClicked: blaze.applySettingsProfileToAllInstances(modelData.id)
-                                    }
-
-                                    TactileButton {
-                                        text: modelData.isDefault ? "Clear Default" : "Set Default"
-                                        variant: "ghost"
-                                        fontSize: 10
-                                        implicitHeight: 30
-                                        onClicked: blaze.setDefaultSettingsProfile(modelData.isDefault ? "" : modelData.id)
-                                    }
-
-                                    TactileButton {
-                                        text: "Update"
-                                        variant: "ghost"
-                                        fontSize: 10
-                                        implicitHeight: 30
-                                        ToolTip.visible: isHovered
-                                        ToolTip.delay: 250
-                                        ToolTip.text: "Overwrite this profile using the selected source instance and checked categories above"
-                                        onClicked: blaze.saveSettingsProfileFromInstance(
-                                            settingsRoot.effectiveSyncSourceId,
-                                            modelData.name,
-                                            modelData.description || "",
-                                            setScopeKeybinds.checked,
-                                            setScopeControls.checked,
-                                            setScopeVideo.checked,
-                                            setScopeAudio.checked,
-                                            setScopeServers.checked,
-                                            setScopeLauncher.checked,
-                                            modelData.id)
-                                    }
-
-                                    TactileButton {
-                                        text: "Rename"
-                                        variant: "ghost"
-                                        fontSize: 10
-                                        implicitHeight: 30
-                                        onClicked: {
-                                            settingsRoot.confirmDeleteProfileId = ""
-                                            settingsRoot.renamingProfileId = (settingsRoot.renamingProfileId === modelData.id) ? "" : modelData.id
-                                        }
-                                    }
-
-                                    Item { Layout.fillWidth: true }
-
-                                    TactileButton {
-                                        text: settingsRoot.confirmDeleteProfileId === modelData.id ? "Confirm?" : "Delete"
-                                        variant: settingsRoot.confirmDeleteProfileId === modelData.id ? "danger" : "ghost"
-                                        fontSize: 10
-                                        implicitHeight: 30
-                                        onClicked: {
-                                            if (settingsRoot.confirmDeleteProfileId === modelData.id) {
-                                                settingsRoot.confirmDeleteProfileId = ""
-                                                blaze.deleteSettingsProfile(modelData.id)
-                                            } else {
-                                                settingsRoot.confirmDeleteProfileId = modelData.id
-                                            }
-                                        }
-                                    }
-                                }
                             }
+                        }
+                    }
+
+                    // Plus button below profiles to open Profile Creation & Sync menu
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 10
+
+                        TactileButton {
+                            text: ""
+                            iconKind: "plus"
+                            variant: "ghost"
+                            implicitWidth: 38
+                            implicitHeight: 38
+                            ToolTip.visible: isHovered
+                            ToolTip.delay: 250
+                            ToolTip.text: "Create a profile from an instance or sync settings across all instances"
+                            onClicked: {
+                                setNewProfileNameField.text = ""
+                                profileBuilderPopup.open()
+                            }
+                        }
+
+                        Text {
+                            text: "Create a profile from an instance or sync settings"
+                            color: "#7E869A"
+                            font.family: "Segoe UI"
+                            font.pixelSize: 12
+                            Layout.fillWidth: true
                         }
                     }
                 }
@@ -1277,6 +1231,198 @@ Rectangle {
                             blaze.relocateDataDir(settingsRoot.pendingRelocateTarget, settingsRoot.relocateCopyExisting, settingsRoot.relocateRemoveOld)
                         }
                     }
+                }
+            }
+        }
+    }
+
+    // Create Settings Profile & Cross-Instance Sync Modal
+    Popup {
+        id: profileBuilderPopup
+        anchors.centerIn: Overlay.overlay
+        width: 580
+        padding: 20
+        modal: true
+        focus: true
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        enter: Transition {
+            NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 115; easing.type: Easing.OutCubic }
+        }
+        exit: Transition {
+            NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 85; easing.type: Easing.InQuad }
+        }
+
+        Overlay.modal: Rectangle { color: "#D4050608" }
+        background: Rectangle {
+            color: "#050608"
+            Rectangle {
+                anchors.fill: parent; anchors.margins: 2
+                color: "#161922"; border.color: "#343B50"; border.width: 1
+            }
+        }
+
+        contentItem: ColumnLayout {
+            spacing: 14
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 10
+                Text {
+                    text: "Create Profile & Sync Settings"
+                    color: "#F4F5F8"
+                    font.family: blaze.pixelFontFamily
+                    font.pixelSize: 14
+                    Layout.fillWidth: true
+                }
+                TactileButton {
+                    text: ""
+                    iconKind: "close"
+                    variant: "ghost"
+                    implicitWidth: 32
+                    implicitHeight: 32
+                    onClicked: profileBuilderPopup.close()
+                }
+            }
+
+            Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: "#272C3D" }
+
+            OreComboBox {
+                id: syncSourceCombo
+                Layout.fillWidth: true
+                implicitHeight: 46
+                label: "SOURCE INSTANCE"
+                displayValue: settingsRoot.effectiveSyncSourceLabel
+                model: settingsRoot.syncSourceLabels
+                onActivated: function(idx) {
+                    var list = blaze.instances || []
+                    if (idx >= 0 && idx < list.length) {
+                        settingsRoot.syncSourceInstanceId = list[idx].id
+                    }
+                }
+            }
+
+            Text {
+                text: "SETTINGS CATEGORIES"
+                color: "#9AA2B5"
+                font.family: blaze.pixelFontFamily
+                font.pixelSize: 10
+            }
+
+            GridLayout {
+                Layout.fillWidth: true
+                columns: 2
+                columnSpacing: 16
+                rowSpacing: 6
+
+                SettingsCheck { id: setScopeKeybinds; text: "Keybinds (key_*)"; checked: true }
+                SettingsCheck { id: setScopeControls; text: "Controls & Mouse Sensitivity"; checked: true }
+                SettingsCheck { id: setScopeVideo; text: "Video, FOV & Graphics"; checked: true }
+                SettingsCheck { id: setScopeAudio; text: "Audio & Subtitles"; checked: true }
+                SettingsCheck { id: setScopeServers; text: "Multiplayer Servers (servers.dat)"; checked: true }
+                SettingsCheck { id: setScopeLauncher; text: "RAM, JVM Args & Window Size"; checked: false }
+            }
+
+            Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: "#272C3D" }
+
+            Text {
+                text: "SAVE AS NEW PROFILE"
+                color: "#9AA2B5"
+                font.family: blaze.pixelFontFamily
+                font.pixelSize: 10
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+
+                TextField {
+                    id: setNewProfileNameField
+                    Layout.fillWidth: true
+                    implicitHeight: 38
+                    color: "#F4F5F8"
+                    font.family: blaze.monoFontFamily
+                    font.pixelSize: 12
+                    leftPadding: 12
+                    placeholderText: "Profile name (e.g. PvP, Ultra Shaders, Low-End FPS)..."
+                    placeholderTextColor: "#656C7E"
+                    background: OreFieldBg { focused: setNewProfileNameField.activeFocus }
+                    onAccepted: {
+                        if (blaze.saveSettingsProfileFromInstance(
+                                settingsRoot.effectiveSyncSourceId,
+                                setNewProfileNameField.text,
+                                "",
+                                setScopeKeybinds.checked,
+                                setScopeControls.checked,
+                                setScopeVideo.checked,
+                                setScopeAudio.checked,
+                                setScopeServers.checked,
+                                setScopeLauncher.checked)) {
+                            setNewProfileNameField.text = ""
+                            profileBuilderPopup.close()
+                        }
+                    }
+                }
+
+                TactileButton {
+                    text: "Save Profile"
+                    variant: "primary"
+                    fontSize: 11
+                    implicitWidth: 136
+                    implicitHeight: 38
+                    enabledButton: setNewProfileNameField.text.trim().length > 0 && settingsRoot.effectiveSyncSourceId.length > 0
+                    onClicked: {
+                        if (blaze.saveSettingsProfileFromInstance(
+                                settingsRoot.effectiveSyncSourceId,
+                                setNewProfileNameField.text,
+                                "",
+                                setScopeKeybinds.checked,
+                                setScopeControls.checked,
+                                setScopeVideo.checked,
+                                setScopeAudio.checked,
+                                setScopeServers.checked,
+                                setScopeLauncher.checked)) {
+                            setNewProfileNameField.text = ""
+                            profileBuilderPopup.close()
+                        }
+                    }
+                }
+            }
+
+            Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: "#272C3D" }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+
+                TactileButton {
+                    text: "Sync Source to All Instances"
+                    variant: "emerald"
+                    fontSize: 10
+                    implicitWidth: 214
+                    implicitHeight: 38
+                    enabledButton: blaze.instances.length > 1
+                    onClicked: {
+                        if (blaze.syncSettingsFromInstanceToAll(
+                                settingsRoot.effectiveSyncSourceId,
+                                setScopeKeybinds.checked,
+                                setScopeControls.checked,
+                                setScopeVideo.checked,
+                                setScopeAudio.checked,
+                                setScopeServers.checked,
+                                setScopeLauncher.checked)) {
+                            profileBuilderPopup.close()
+                        }
+                    }
+                }
+
+                Item { Layout.fillWidth: true }
+
+                TactileButton {
+                    text: "Close"
+                    variant: "ghost"
+                    fontSize: 11
+                    implicitHeight: 38
+                    onClicked: profileBuilderPopup.close()
                 }
             }
         }

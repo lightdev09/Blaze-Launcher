@@ -587,6 +587,38 @@ Popup {
         }
     }
 
+    component ModalMenuRow: Rectangle {
+        id: mmr
+        property string label: ""
+        property bool dangerItem: false
+        signal triggered()
+        Layout.fillWidth: true
+        implicitHeight: 32
+        color: mmrArea.containsMouse ? (dangerItem ? "#2D1418" : "#222736") : "transparent"
+
+        Text {
+            anchors.verticalCenter: parent.verticalCenter
+            anchors.left: parent.left
+            anchors.leftMargin: 10
+            anchors.right: parent.right
+            anchors.rightMargin: 10
+            text: mmr.label
+            color: mmr.dangerItem ? "#FF8A93" : (mmrArea.containsMouse ? "#FFFFFF" : "#D6DCE8")
+            font.family: "Segoe UI"
+            font.pixelSize: 12
+            font.weight: mmr.dangerItem ? Font.DemiBold : Font.Normal
+            elide: Text.ElideRight
+        }
+
+        MouseArea {
+            id: mmrArea
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: mmr.triggered()
+        }
+    }
+
     component ModalSidebarBtn: Rectangle {
         id: msb
         property string secId: ""
@@ -722,7 +754,7 @@ Popup {
                 ModalSidebarBtn { secId: "java";         label: "Java & Memory" }
                 ModalSidebarBtn { secId: "window";       label: "Window" }
                 ModalSidebarBtn { secId: "hooks";        label: "Launch Hooks" }
-                ModalSidebarBtn { secId: "profiles";     label: "Profiles & Sync" }
+                ModalSidebarBtn { secId: "profiles";     label: "Profiles" }
 
                 Item { Layout.fillHeight: true }
             }
@@ -1768,14 +1800,14 @@ Popup {
                     }
 
                     // =========================================================
-                    // TAB 6: SETTINGS PROFILES & CROSS-INSTANCE SYNC
+                    // TAB 6: INSTANCE SETTINGS PROFILES
                     // =========================================================
                     ColumnLayout {
                         visible: modal.currentSection === "profiles"
                         Layout.fillWidth: true
                         spacing: 14
 
-                        // Card 1: Quick Apply & Manage Saved Profiles
+                        // Card 1: Saved Settings Profiles (Instance-Specific Actions)
                         Rectangle {
                             Layout.fillWidth: true
                             implicitHeight: savedProfCol.implicitHeight + 28
@@ -1801,7 +1833,7 @@ Popup {
                                         Layout.fillWidth: true
                                     }
                                     Text {
-                                        text: "Auto-backup (.blaze-bak) before apply"
+                                        text: "Auto-backup (.blaze-bak)"
                                         color: "#7E869A"
                                         font.family: blaze.monoFontFamily
                                         font.pixelSize: 10
@@ -1812,7 +1844,7 @@ Popup {
                                     visible: blaze.settingsProfiles.length === 0
                                     Layout.fillWidth: true
                                     wrapMode: Text.WordWrap
-                                    text: "No saved profiles yet. Snapshot this instance below to create reusable presets (e.g. PvP, Shaders, Low-End FPS)."
+                                    text: "No saved profiles yet. Save this instance below to create reusable presets."
                                     color: "#8E96AA"
                                     font.family: "Segoe UI"
                                     font.pixelSize: 12
@@ -1835,56 +1867,163 @@ Popup {
                                             id: profItemCol
                                             anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
                                             anchors.margins: 10
-                                            spacing: 7
+                                            spacing: 8
 
                                             RowLayout {
                                                 Layout.fillWidth: true
-                                                spacing: 8
+                                                spacing: 10
 
-                                                Text {
-                                                    text: modelData.name || "Profile"
-                                                    color: "#FFFFFF"
-                                                    font.family: "Segoe UI"
-                                                    font.pixelSize: 13
-                                                    font.weight: Font.Bold
-                                                    elide: Text.ElideRight
+                                                ColumnLayout {
                                                     Layout.fillWidth: true
-                                                }
+                                                    spacing: 3
 
-                                                Rectangle {
-                                                    visible: Boolean(modelData.isDefault)
-                                                    color: blaze.accentTint
-                                                    border.color: blaze.accentBorderMuted
-                                                    border.width: 1
-                                                    implicitWidth: modDefLbl.implicitWidth + 10
-                                                    implicitHeight: 18
+                                                    RowLayout {
+                                                        Layout.fillWidth: true
+                                                        spacing: 8
+                                                        Text {
+                                                            text: modelData.name || "Profile"
+                                                            color: "#FFFFFF"
+                                                            font.family: "Segoe UI"
+                                                            font.pixelSize: 13
+                                                            font.weight: Font.Bold
+                                                            elide: Text.ElideRight
+                                                            Layout.fillWidth: true
+                                                        }
+                                                        Rectangle {
+                                                            visible: Boolean(modelData.isDefault)
+                                                            color: blaze.accentTint
+                                                            border.color: blaze.accentBorderMuted
+                                                            border.width: 1
+                                                            implicitWidth: modDefLbl.implicitWidth + 8
+                                                            implicitHeight: 16
+                                                            Text {
+                                                                id: modDefLbl
+                                                                anchors.centerIn: parent
+                                                                text: "DEFAULT"
+                                                                color: blaze.accentSoft
+                                                                font.family: blaze.monoFontFamily
+                                                                font.pixelSize: 9
+                                                                font.weight: Font.Bold
+                                                            }
+                                                        }
+                                                    }
+
                                                     Text {
-                                                        id: modDefLbl
-                                                        anchors.centerIn: parent
-                                                        text: "NEW INSTANCE DEFAULT"
-                                                        color: blaze.accentSoft
+                                                        Layout.fillWidth: true
+                                                        text: ((modelData.tags && modelData.tags.length > 0) ? modelData.tags.join(" | ") : "Preset") +
+                                                              (modelData.sourceInstanceName ? ("  --  " + modelData.sourceInstanceName) : "")
+                                                        color: "#8E96AA"
                                                         font.family: blaze.monoFontFamily
-                                                        font.pixelSize: 9
-                                                        font.weight: Font.Bold
+                                                        font.pixelSize: 10
+                                                        elide: Text.ElideRight
                                                     }
                                                 }
 
-                                                Text {
-                                                    text: modelData.updatedAt || ""
-                                                    color: "#767E94"
-                                                    font.family: blaze.monoFontFamily
-                                                    font.pixelSize: 10
+                                                TactileButton {
+                                                    text: "Apply Here"
+                                                    variant: "primary"
+                                                    fontSize: 10
+                                                    implicitWidth: 104
+                                                    implicitHeight: 32
+                                                    enabledButton: !blaze.selectedRunning
+                                                    onClicked: {
+                                                        if (blaze.applySettingsProfileToInstance(modelData.id, blaze.selectedId)) {
+                                                            modal.loadFieldsFromBackend()
+                                                        }
+                                                    }
                                                 }
-                                            }
 
-                                            Text {
-                                                Layout.fillWidth: true
-                                                text: ((modelData.tags && modelData.tags.length > 0) ? modelData.tags.join("  |  ") : "Preset") +
-                                                      (modelData.sourceInstanceName ? ("   --   from " + modelData.sourceInstanceName) : "")
-                                                color: "#8E96AA"
-                                                font.family: blaze.monoFontFamily
-                                                font.pixelSize: 10
-                                                elide: Text.ElideRight
+                                                Item {
+                                                    implicitWidth: 32
+                                                    implicitHeight: 32
+
+                                                    TactileButton {
+                                                        id: modProfDotsBtn
+                                                        anchors.fill: parent
+                                                        text: ""
+                                                        iconKind: "dots"
+                                                        variant: "ghost"
+                                                        implicitHeight: 32
+                                                        onClicked: {
+                                                            modal.confirmDeleteProfileId = ""
+                                                            modProfMenu.open()
+                                                        }
+                                                    }
+
+                                                    Popup {
+                                                        id: modProfMenu
+                                                        x: modProfDotsBtn.width - width
+                                                        y: modProfDotsBtn.height + 4
+                                                        width: 186
+                                                        padding: 6
+                                                        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+                                                        enter: Transition {
+                                                            NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 100; easing.type: Easing.OutCubic }
+                                                        }
+                                                        exit: Transition {
+                                                            NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 75; easing.type: Easing.InQuad }
+                                                        }
+
+                                                        background: Rectangle {
+                                                            color: "#050608"
+                                                            Rectangle {
+                                                                anchors.fill: parent; anchors.margins: 2
+                                                                color: "#141720"; border.color: "#343B50"; border.width: 1
+                                                            }
+                                                        }
+
+                                                        contentItem: ColumnLayout {
+                                                            spacing: 2
+
+                                                            ModalMenuRow {
+                                                                label: "Update from Instance"
+                                                                onTriggered: {
+                                                                    modProfMenu.close()
+                                                                    blaze.saveSettingsProfileFromInstance(
+                                                                        blaze.selectedId,
+                                                                        modelData.name,
+                                                                        modelData.description || "",
+                                                                        Boolean(modelData.keybinds),
+                                                                        Boolean(modelData.controls),
+                                                                        Boolean(modelData.video),
+                                                                        Boolean(modelData.audio),
+                                                                        Boolean(modelData.serversDat),
+                                                                        Boolean(modelData.launcherSettings),
+                                                                        modelData.id)
+                                                                }
+                                                            }
+
+                                                            ModalMenuRow {
+                                                                label: "Rename"
+                                                                onTriggered: {
+                                                                    modProfMenu.close()
+                                                                    modal.confirmDeleteProfileId = ""
+                                                                    modal.editingProfileId = modelData.id
+                                                                }
+                                                            }
+
+                                                            Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: "#262B3A"; Layout.topMargin: 2; Layout.bottomMargin: 2 }
+
+                                                            ModalMenuRow {
+                                                                visible: modal.confirmDeleteProfileId !== modelData.id
+                                                                label: "Delete"
+                                                                dangerItem: true
+                                                                onTriggered: modal.confirmDeleteProfileId = modelData.id
+                                                            }
+
+                                                            ModalMenuRow {
+                                                                visible: modal.confirmDeleteProfileId === modelData.id
+                                                                label: "Confirm Delete?"
+                                                                dangerItem: true
+                                                                onTriggered: {
+                                                                    modal.confirmDeleteProfileId = ""
+                                                                    modProfMenu.close()
+                                                                    blaze.deleteSettingsProfile(modelData.id)
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
                                             }
 
                                             // Inline rename row when editing this profile
@@ -1929,100 +2068,13 @@ Popup {
                                                     onClicked: modal.editingProfileId = ""
                                                 }
                                             }
-
-                                            RowLayout {
-                                                Layout.fillWidth: true
-                                                spacing: 6
-
-                                                TactileButton {
-                                                    text: "Apply Here"
-                                                    variant: "primary"
-                                                    fontSize: 10
-                                                    implicitHeight: 30
-                                                    enabledButton: !blaze.selectedRunning
-                                                    onClicked: {
-                                                        if (blaze.applySettingsProfileToInstance(modelData.id, blaze.selectedId)) {
-                                                            modal.loadFieldsFromBackend()
-                                                        }
-                                                    }
-                                                }
-
-                                                TactileButton {
-                                                    text: "Sync All"
-                                                    variant: "ghost"
-                                                    fontSize: 10
-                                                    implicitHeight: 30
-                                                    onClicked: {
-                                                        if (blaze.applySettingsProfileToAllInstances(modelData.id)) {
-                                                            modal.loadFieldsFromBackend()
-                                                        }
-                                                    }
-                                                }
-
-                                                TactileButton {
-                                                    text: "Update"
-                                                    variant: "ghost"
-                                                    fontSize: 10
-                                                    implicitHeight: 30
-                                                    ToolTip.visible: isHovered
-                                                    ToolTip.delay: 250
-                                                    ToolTip.text: "Overwrite this profile using " + blaze.selectedName + "'s current settings"
-                                                    onClicked: blaze.saveSettingsProfileFromInstance(
-                                                        blaze.selectedId,
-                                                        modelData.name,
-                                                        modelData.description || "",
-                                                        Boolean(modelData.keybinds),
-                                                        Boolean(modelData.controls),
-                                                        Boolean(modelData.video),
-                                                        Boolean(modelData.audio),
-                                                        Boolean(modelData.serversDat),
-                                                        Boolean(modelData.launcherSettings),
-                                                        modelData.id)
-                                                }
-
-                                                TactileButton {
-                                                    text: modelData.isDefault ? "Clear Def" : "Set Def"
-                                                    variant: "ghost"
-                                                    fontSize: 10
-                                                    implicitHeight: 30
-                                                    onClicked: blaze.setDefaultSettingsProfile(modelData.isDefault ? "" : modelData.id)
-                                                }
-
-                                                TactileButton {
-                                                    text: "Rename"
-                                                    variant: "ghost"
-                                                    fontSize: 10
-                                                    implicitHeight: 30
-                                                    onClicked: {
-                                                        modal.confirmDeleteProfileId = ""
-                                                        modal.editingProfileId = (modal.editingProfileId === modelData.id) ? "" : modelData.id
-                                                    }
-                                                }
-
-                                                Item { Layout.fillWidth: true }
-
-                                                TactileButton {
-                                                    text: modal.confirmDeleteProfileId === modelData.id ? "Confirm?" : "Delete"
-                                                    variant: modal.confirmDeleteProfileId === modelData.id ? "danger" : "ghost"
-                                                    fontSize: 10
-                                                    implicitHeight: 30
-                                                    onClicked: {
-                                                        if (modal.confirmDeleteProfileId === modelData.id) {
-                                                            modal.confirmDeleteProfileId = ""
-                                                            blaze.deleteSettingsProfile(modelData.id)
-                                                        } else {
-                                                            modal.confirmDeleteProfileId = modelData.id
-                                                        }
-                                                    }
-                                                }
-                                            }
                                         }
                                     }
                                 }
                             }
                         }
 
-                        // Card 2: Save Current Instance as Profile + Sync Across All Instances
+                        // Card 2: Save Current Instance as Profile
                         Rectangle {
                             Layout.fillWidth: true
                             implicitHeight: saveSyncCol.implicitHeight + 28
@@ -2039,7 +2091,7 @@ Popup {
                                 spacing: 10
 
                                 Text {
-                                    text: "SNAPSHOT OR SYNC '" + blaze.selectedName.toUpperCase() + "'"
+                                    text: "SAVE '" + blaze.selectedName.toUpperCase() + "' AS PROFILE"
                                     color: "#F4F5F8"
                                     font.family: blaze.pixelFontFamily
                                     font.pixelSize: 11
@@ -2048,7 +2100,7 @@ Popup {
                                 Text {
                                     Layout.fillWidth: true
                                     wrapMode: Text.WordWrap
-                                    text: "Choose which settings categories to include. Resource packs, last server, and Minecraft data version are never overwritten."
+                                    text: "Choose which settings categories to include."
                                     color: "#8E96AA"
                                     font.family: "Segoe UI"
                                     font.pixelSize: 12
@@ -2069,8 +2121,6 @@ Popup {
                                 }
 
                                 Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: "#252B3B" }
-
-                                Text { text: "SAVE AS NEW PROFILE"; color: "#9AA2B5"; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
 
                                 RowLayout {
                                     Layout.fillWidth: true
@@ -2124,51 +2174,6 @@ Popup {
                                                 modNewProfileName.text = ""
                                             }
                                         }
-                                    }
-                                }
-
-                                Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: "#252B3B" }
-
-                                RowLayout {
-                                    Layout.fillWidth: true
-                                    spacing: 10
-
-                                    ColumnLayout {
-                                        Layout.fillWidth: true
-                                        spacing: 2
-                                        Text {
-                                            text: "SYNC DIRECTLY TO ALL OTHER INSTANCES"
-                                            color: "#F4F5F8"
-                                            font.family: blaze.pixelFontFamily
-                                            font.pixelSize: 10
-                                        }
-                                        Text {
-                                            Layout.fillWidth: true
-                                            wrapMode: Text.WordWrap
-                                            text: "Copies checked categories from this instance to all other stopped instances (" +
-                                                  Math.max(0, blaze.instances.length - 1) + " target" +
-                                                  (Math.max(0, blaze.instances.length - 1) === 1 ? "" : "s") + ")."
-                                            color: "#7E869A"
-                                            font.family: "Segoe UI"
-                                            font.pixelSize: 11
-                                        }
-                                    }
-
-                                    TactileButton {
-                                        text: "Sync to All"
-                                        variant: "emerald"
-                                        fontSize: 11
-                                        implicitWidth: 132
-                                        implicitHeight: 38
-                                        enabledButton: blaze.instances.length > 1
-                                        onClicked: blaze.syncSettingsFromInstanceToAll(
-                                            blaze.selectedId,
-                                            modScopeKeybinds.checked,
-                                            modScopeControls.checked,
-                                            modScopeVideo.checked,
-                                            modScopeAudio.checked,
-                                            modScopeServers.checked,
-                                            modScopeLauncher.checked)
                                     }
                                 }
                             }
