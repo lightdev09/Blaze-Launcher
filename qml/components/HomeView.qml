@@ -1990,7 +1990,7 @@ Rectangle {
 
                                 Text {
                                     text: blaze.instanceMods.length + (blaze.instanceMods.length === 1 ? " mod" : " mods") +
-                                          "  |  " + blaze.selectedPlayTime +
+                                          (blaze.showPlaytime ? ("  |  " + blaze.selectedPlayTime) : "") +
                                           "  |  Last played: " + blaze.selectedLastPlayed
                                     color: blaze.selectedBannerUrl.length > 0 ? "#D6DCE8" : blaze.themeTextMuted
                                     font.family: blaze.monoFontFamily

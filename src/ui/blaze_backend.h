@@ -111,8 +111,21 @@ class BlazeBackend : public QObject {
     Q_PROPERTY(QString cfApiKey READ cfApiKey NOTIFY settingsChanged)
     Q_PROPERTY(bool hasBuiltinMsClientId READ hasBuiltinMsClientId CONSTANT)
     Q_PROPERTY(bool hasBuiltinCfApiKey READ hasBuiltinCfApiKey CONSTANT)
+    Q_PROPERTY(int defaultMinRamMb READ defaultMinRamMb NOTIFY settingsChanged)
     Q_PROPERTY(int defaultRamMb READ defaultRamMb NOTIFY settingsChanged)
     Q_PROPERTY(QString customJavaPath READ customJavaPath NOTIFY settingsChanged)
+    Q_PROPERTY(QString defaultExtraJvmArgs READ defaultExtraJvmArgs NOTIFY settingsChanged)
+    Q_PROPERTY(bool defaultFullscreen READ defaultFullscreen NOTIFY settingsChanged)
+    Q_PROPERTY(bool defaultCustomWindowSize READ defaultCustomWindowSize NOTIFY settingsChanged)
+    Q_PROPERTY(int defaultWindowWidth READ defaultWindowWidth NOTIFY settingsChanged)
+    Q_PROPERTY(int defaultWindowHeight READ defaultWindowHeight NOTIFY settingsChanged)
+    Q_PROPERTY(QString defaultPreLaunchCmd READ defaultPreLaunchCmd NOTIFY settingsChanged)
+    Q_PROPERTY(QString defaultWrapperCmd READ defaultWrapperCmd NOTIFY settingsChanged)
+    Q_PROPERTY(QString defaultPostExitCmd READ defaultPostExitCmd NOTIFY settingsChanged)
+    Q_PROPERTY(QString onLaunchBehavior READ onLaunchBehavior NOTIFY settingsChanged)
+    Q_PROPERTY(bool refocusOnExit READ refocusOnExit NOTIFY settingsChanged)
+    Q_PROPERTY(bool showPlaytime READ showPlaytime NOTIFY settingsChanged)
+    Q_PROPERTY(bool autoOpenLogsOnCrash READ autoOpenLogsOnCrash NOTIFY settingsChanged)
     Q_PROPERTY(bool showSnapshots READ showSnapshots NOTIFY settingsChanged)
     Q_PROPERTY(QString dependencyInstallPolicy READ dependencyInstallPolicy NOTIFY settingsChanged)
     Q_PROPERTY(QString accentColor READ accentColor NOTIFY settingsChanged)
@@ -318,8 +331,21 @@ public:
     QString cfApiKey() const { return QString::fromStdString(instances_.Config().cf_api_key); }
     bool hasBuiltinMsClientId() const { return blaze::build_config::kDefaultMsClientId[0] != '\0'; }
     bool hasBuiltinCfApiKey() const { return blaze::build_config::kDefaultCfApiKey[0] != '\0'; }
+    int defaultMinRamMb() const { return instances_.Config().default_min_ram_mb; }
     int defaultRamMb() const { return instances_.Config().default_ram_mb; }
     QString customJavaPath() const { return QString::fromStdString(instances_.Config().custom_java_path); }
+    QString defaultExtraJvmArgs() const { return QString::fromStdString(instances_.Config().default_extra_jvm_args); }
+    bool defaultFullscreen() const { return instances_.Config().default_fullscreen; }
+    bool defaultCustomWindowSize() const { return instances_.Config().default_custom_window_size; }
+    int defaultWindowWidth() const { return instances_.Config().default_window_width; }
+    int defaultWindowHeight() const { return instances_.Config().default_window_height; }
+    QString defaultPreLaunchCmd() const { return QString::fromStdString(instances_.Config().default_pre_launch_cmd); }
+    QString defaultWrapperCmd() const { return QString::fromStdString(instances_.Config().default_wrapper_cmd); }
+    QString defaultPostExitCmd() const { return QString::fromStdString(instances_.Config().default_post_exit_cmd); }
+    QString onLaunchBehavior() const { return QString::fromStdString(instances_.Config().on_launch_behavior); }
+    bool refocusOnExit() const { return instances_.Config().refocus_on_exit; }
+    bool showPlaytime() const { return instances_.Config().show_playtime; }
+    bool autoOpenLogsOnCrash() const { return instances_.Config().auto_open_logs_on_crash; }
     bool showSnapshots() const { return instances_.Config().show_snapshots; }
     QString dependencyInstallPolicy() const { return QString::fromStdString(instances_.Config().dependency_install_policy); }
     QString accentColor() const;
@@ -674,6 +700,24 @@ public:
                                   const QString& customJava,
                                   bool showSnapshots,
                                   const QString& dependencyPolicy = QString());
+    Q_INVOKABLE void setLauncherBehavior(const QString& onLaunchBehavior,
+                                         bool refocusOnExit,
+                                         bool showPlaytime,
+                                         bool autoOpenLogsOnCrash,
+                                         bool showSnapshots,
+                                         const QString& dependencyPolicy);
+    Q_INVOKABLE void setMemoryAndWindowDefaults(int minRamMb,
+                                                int maxRamMb,
+                                                const QString& extraJvmArgs,
+                                                bool fullscreen,
+                                                bool customWindowSize,
+                                                int windowWidth,
+                                                int windowHeight);
+    Q_INVOKABLE void setGlobalLaunchHooks(const QString& preLaunchCmd,
+                                          const QString& wrapperCmd,
+                                          const QString& postExitCmd);
+    Q_INVOKABLE void setJavaOverride(const QString& customJava);
+    Q_INVOKABLE void setPlatformKeys(const QString& clientId, const QString& cfApiKey);
     Q_INVOKABLE void rescanJava();
     Q_INVOKABLE void refreshVersions();
     Q_INVOKABLE void openDataDir();
@@ -727,6 +771,9 @@ signals:
     void serversChanged();
     void serverLogsChanged();
     void requestAuthModal();
+    void requestMinimizeWindow();
+    void requestRefocusWindow();
+    void requestOpenConsoleTab();
     void authSucceeded();
     void dependencyPromptReady(const QVariantMap& promptData);
 

@@ -150,6 +150,22 @@ ApplicationWindow {
         function onRequestAuthModal() {
             authModal.open()
         }
+        function onRequestMinimizeWindow() {
+            win.showMinimized()
+        }
+        function onRequestRefocusWindow() {
+            if (win.visibility === Window.Minimized) {
+                win.showNormal()
+            }
+            win.raise()
+            win.requestActivate()
+        }
+        function onRequestOpenConsoleTab() {
+            win.projectNavStack = []
+            win.browsingInstanceContent = false
+            win.viewingInstancePage = false
+            win.activeTab = "console"
+        }
         function onDependencyPromptReady(promptData) {
             dependencyPromptModal.openWithData(promptData)
         }
@@ -424,7 +440,7 @@ ApplicationWindow {
         }
     }
 
-    // Subtle translucent ambient backdrop glow for Modern glass theme
+    // Translucent ambient backdrop glow for Modern glass theme (dynamically matches active accent color)
     Canvas {
         visible: blaze.themeGlassMode
         anchors.fill: parent
@@ -437,14 +453,30 @@ ApplicationWindow {
         onPaint: {
             var ctx = getContext("2d")
             ctx.clearRect(0, 0, width, height)
-            var g1 = ctx.createRadialGradient(width * 0.14, height * 0.08, 10, width * 0.14, height * 0.08, width * 0.52)
-            g1.addColorStop(0.0, light ? "rgba(220, 78, 2, 0.09)" : "rgba(220, 78, 2, 0.14)")
+
+            var hex = (acc || "#DC4E02").replace("#", "")
+            var r = 220, g = 78, b = 2
+            if (hex.length === 6) {
+                var pr = parseInt(hex.substring(0, 2), 16)
+                var pg = parseInt(hex.substring(2, 4), 16)
+                var pb = parseInt(hex.substring(4, 6), 16)
+                if (!isNaN(pr) && !isNaN(pg) && !isNaN(pb)) {
+                    r = pr; g = pg; b = pb
+                }
+            }
+
+            var g1 = ctx.createRadialGradient(width * 0.14, height * 0.08, 10, width * 0.14, height * 0.08, width * 0.56)
+            g1.addColorStop(0.0, "rgba(" + r + "," + g + "," + b + "," + (light ? "0.14" : "0.22") + ")")
+            g1.addColorStop(0.55, "rgba(" + r + "," + g + "," + b + "," + (light ? "0.05" : "0.08") + ")")
             g1.addColorStop(1.0, "rgba(0, 0, 0, 0.0)")
             ctx.fillStyle = g1
             ctx.fillRect(0, 0, width, height)
 
-            var g2 = ctx.createRadialGradient(width * 0.88, height * 0.82, 10, width * 0.88, height * 0.82, width * 0.45)
-            g2.addColorStop(0.0, light ? "rgba(59, 130, 246, 0.07)" : "rgba(56, 189, 248, 0.07)")
+            var r2 = Math.min(255, Math.round(r * 0.85 + 32))
+            var g2c = Math.min(255, Math.round(g * 0.85 + 32))
+            var b2 = Math.min(255, Math.round(b * 0.85 + 32))
+            var g2 = ctx.createRadialGradient(width * 0.88, height * 0.82, 10, width * 0.88, height * 0.82, width * 0.48)
+            g2.addColorStop(0.0, "rgba(" + r2 + "," + g2c + "," + b2 + "," + (light ? "0.10" : "0.14") + ")")
             g2.addColorStop(1.0, "rgba(0, 0, 0, 0.0)")
             ctx.fillStyle = g2
             ctx.fillRect(0, 0, width, height)
@@ -1488,6 +1520,10 @@ ApplicationWindow {
                             visible: active
                             source: active ? "components/SettingsView.qml" : ""
                             onActiveChanged: if (!active) gcTimer.restart()
+                            Connections {
+                                target: settingsViewLoader.item
+                                function onRequestOpenAuthModal() { authModal.open() }
+                            }
                         }
                     }
 

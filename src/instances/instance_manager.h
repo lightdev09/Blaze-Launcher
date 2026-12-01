@@ -15,13 +15,26 @@ namespace blaze::instances {
 struct LauncherConfig {
     std::string ms_client_id;
     std::string cf_api_key;
+    int default_min_ram_mb = 512;
     int default_ram_mb = 4096;
     std::string custom_java_path;
+    std::string default_extra_jvm_args;
+    bool default_fullscreen = false;
+    bool default_custom_window_size = false;
+    int default_window_width = 854;
+    int default_window_height = 480;
+    std::string default_pre_launch_cmd;
+    std::string default_wrapper_cmd;
+    std::string default_post_exit_cmd;
+    std::string on_launch_behavior = "stay";       // "stay", "minimize"
+    bool refocus_on_exit = true;
+    bool show_playtime = true;
+    bool auto_open_logs_on_crash = false;
     bool show_snapshots = false;
     std::string dependency_install_policy = "ask"; // "ask", "always", "never"
     std::string accent_color = "#DC4E02";          // Hex #RRGGBB (default matches Blaze icon)
     std::string theme_id = "volcanic";             // "volcanic", "classic", "modern"
-    std::string theme_mode = "dark";               // "dark", "light", "system"
+    std::string theme_mode = "dark";               // "dark", "light", "system", "high_contrast"
     std::string default_settings_profile_id;       // Optional settings profile auto-applied to new instances
     bool discord_rpc_enabled = true;
     bool discord_rpc_show_idle = true;

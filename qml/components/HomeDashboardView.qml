@@ -371,7 +371,8 @@ Rectangle {
                                 ToolTip.visible: tileMouse.containsMouse
                                 ToolTip.delay: 300
                                 ToolTip.text: (modelData.name || "") + " (" + (modelData.loader || "Vanilla") + " " +
-                                              (modelData.mcVersion || "") + " | " + (modelData.playTime || "0m played") + ")" +
+                                              (modelData.mcVersion || "") +
+                                              (blaze.showPlaytime ? (" | " + (modelData.playTime || "0m played")) : "") + ")" +
                                               (instTile.hasMpUpd ? (" — Modpack update available: " + (modelData.modpackLatestVersion || "new version")) : "")
                             }
                         }

@@ -735,7 +735,8 @@ Popup {
                     Layout.fillWidth: true
                 }
                 Text {
-                    text: blaze.selectedLoader + " " + blaze.selectedVersion + "  |  " + blaze.selectedPlayTime
+                    text: blaze.selectedLoader + " " + blaze.selectedVersion +
+                          (blaze.showPlaytime ? ("  |  " + blaze.selectedPlayTime) : "")
                     color: blaze.themeTextMuted
                     font.family: blaze.monoFontFamily
                     font.pixelSize: 11

@@ -228,8 +228,25 @@ void InstanceManager::Load() {
             ifs >> cj;
             config_.ms_client_id = cj.value("ms_client_id", "");
             config_.cf_api_key = cj.value("cf_api_key", "");
+            config_.default_min_ram_mb = std::clamp(cj.value("default_min_ram_mb", 512), 256, 32768);
             config_.default_ram_mb = std::clamp(cj.value("default_ram_mb", 4096), 1024, 32768);
+            if (config_.default_min_ram_mb > config_.default_ram_mb) {
+                config_.default_min_ram_mb = config_.default_ram_mb;
+            }
             config_.custom_java_path = cj.value("custom_java_path", "");
+            config_.default_extra_jvm_args = cj.value("default_extra_jvm_args", "");
+            config_.default_fullscreen = cj.value("default_fullscreen", false);
+            config_.default_custom_window_size = cj.value("default_custom_window_size", false);
+            config_.default_window_width = std::clamp(cj.value("default_window_width", 854), 320, 7680);
+            config_.default_window_height = std::clamp(cj.value("default_window_height", 480), 240, 4320);
+            config_.default_pre_launch_cmd = cj.value("default_pre_launch_cmd", "");
+            config_.default_wrapper_cmd = cj.value("default_wrapper_cmd", "");
+            config_.default_post_exit_cmd = cj.value("default_post_exit_cmd", "");
+            std::string launch_beh = LowerAscii(TrimAscii(cj.value("on_launch_behavior", "stay")));
+            config_.on_launch_behavior = (launch_beh == "minimize") ? "minimize" : "stay";
+            config_.refocus_on_exit = cj.value("refocus_on_exit", true);
+            config_.show_playtime = cj.value("show_playtime", true);
+            config_.auto_open_logs_on_crash = cj.value("auto_open_logs_on_crash", false);
             config_.show_snapshots = cj.value("show_snapshots", false);
             std::string dep_pol = LowerAscii(TrimAscii(cj.value("dependency_install_policy", "ask")));
             if (dep_pol == "always" || dep_pol == "never" || dep_pol == "ask") {
@@ -339,8 +356,21 @@ void InstanceManager::SaveConfig() const {
     json cj = {
         {"ms_client_id", config_.ms_client_id},
         {"cf_api_key", config_.cf_api_key},
+        {"default_min_ram_mb", config_.default_min_ram_mb},
         {"default_ram_mb", config_.default_ram_mb},
         {"custom_java_path", config_.custom_java_path},
+        {"default_extra_jvm_args", config_.default_extra_jvm_args},
+        {"default_fullscreen", config_.default_fullscreen},
+        {"default_custom_window_size", config_.default_custom_window_size},
+        {"default_window_width", config_.default_window_width},
+        {"default_window_height", config_.default_window_height},
+        {"default_pre_launch_cmd", config_.default_pre_launch_cmd},
+        {"default_wrapper_cmd", config_.default_wrapper_cmd},
+        {"default_post_exit_cmd", config_.default_post_exit_cmd},
+        {"on_launch_behavior", config_.on_launch_behavior},
+        {"refocus_on_exit", config_.refocus_on_exit},
+        {"show_playtime", config_.show_playtime},
+        {"auto_open_logs_on_crash", config_.auto_open_logs_on_crash},
         {"show_snapshots", config_.show_snapshots},
         {"dependency_install_policy", config_.dependency_install_policy},
         {"accent_color", config_.accent_color},
@@ -461,6 +491,12 @@ Instance& InstanceManager::CreateInstance(const std::string& name,
     }
     inst.group = canon_group;
     inst.ram_mb = std::clamp(ram_mb, 1024, 32768);
+    inst.min_ram_mb = std::clamp(config_.default_min_ram_mb, 256, inst.ram_mb);
+    inst.extra_jvm_args = config_.default_extra_jvm_args;
+    inst.fullscreen = config_.default_fullscreen;
+    inst.custom_window_size = config_.default_custom_window_size;
+    inst.window_width = config_.default_window_width;
+    inst.window_height = config_.default_window_height;
     inst.last_played = "Ready to play";
     inst.badge = MakeBadge(inst.name);
 
@@ -680,9 +716,12 @@ bool InstanceManager::BuildLaunchCommand(const Instance& inst,
         out_cmd.args.push_back("-Dfml.debugExit=true");
     }
 
-    // Optional custom user JVM flags
-    if (!inst.extra_jvm_args.empty()) {
-        std::stringstream ss(inst.extra_jvm_args);
+    // Optional custom user JVM flags (instance override or global default)
+    const std::string& effective_jvm_args = !inst.extra_jvm_args.empty()
+                                                ? inst.extra_jvm_args
+                                                : config_.default_extra_jvm_args;
+    if (!effective_jvm_args.empty()) {
+        std::stringstream ss(effective_jvm_args);
         std::string tok;
         while (ss >> tok) out_cmd.args.push_back(tok);
     }

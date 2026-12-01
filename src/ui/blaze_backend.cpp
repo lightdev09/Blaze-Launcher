@@ -3287,12 +3287,23 @@ void BlazeBackend::StartLaunchWorkflow(const std::string& instance_id,
         }
 
         // 5. Pre-launch command hook, optional wrapper command, and start Minecraft
-        if (!inst_copy.pre_launch_cmd.empty()) {
+        const auto& global_cfg = instances_.Config();
+        const std::string effective_pre_cmd = !inst_copy.pre_launch_cmd.empty()
+                                                  ? inst_copy.pre_launch_cmd
+                                                  : global_cfg.default_pre_launch_cmd;
+        const std::string effective_wrapper_cmd = !inst_copy.wrapper_cmd.empty()
+                                                      ? inst_copy.wrapper_cmd
+                                                      : global_cfg.default_wrapper_cmd;
+        const std::string effective_post_cmd = !inst_copy.post_exit_cmd.empty()
+                                                   ? inst_copy.post_exit_cmd
+                                                   : global_cfg.default_post_exit_cmd;
+
+        if (!effective_pre_cmd.empty()) {
             set_status("Running pre-launch command...", 96);
-            AppendLog("[PRE-LAUNCH] " + inst_copy.pre_launch_cmd, inst_copy.id);
+            AppendLog("[PRE-LAUNCH] " + effective_pre_cmd, inst_copy.id);
             int hook_code = 0;
             if (!proc::RunShellCommand(
-                    inst_copy.pre_launch_cmd,
+                    effective_pre_cmd,
                     instances_.InstanceGameDir(inst_copy),
                     [this, iid = inst_copy.id](const std::string& l) { AppendLog("[PRE] " + l, iid); },
                     hook_code)) {
@@ -3310,8 +3321,8 @@ void BlazeBackend::StartLaunchWorkflow(const std::string& instance_id,
 
         std::filesystem::path launch_exe = cmd.java_exe;
         std::vector<std::string> launch_args = cmd.args;
-        if (!inst_copy.wrapper_cmd.empty()) {
-            std::stringstream wss(inst_copy.wrapper_cmd);
+        if (!effective_wrapper_cmd.empty()) {
+            std::stringstream wss(effective_wrapper_cmd);
             std::vector<std::string> wtokens;
             std::string wt;
             while (wss >> wt) wtokens.push_back(wt);
@@ -3321,7 +3332,7 @@ void BlazeBackend::StartLaunchWorkflow(const std::string& instance_id,
                 combined.push_back(cmd.java_exe.string());
                 combined.insert(combined.end(), cmd.args.begin(), cmd.args.end());
                 launch_args = std::move(combined);
-                AppendLog("[WRAPPER] Using wrapper command: " + inst_copy.wrapper_cmd, inst_copy.id);
+                AppendLog("[WRAPPER] Using wrapper command: " + effective_wrapper_cmd, inst_copy.id);
             }
         }
 
@@ -3356,7 +3367,7 @@ void BlazeBackend::StartLaunchWorkflow(const std::string& instance_id,
                 }
                 AppendLog("[" + iname + "] " + line, iid);
             },
-            [this, inst_id = inst_copy.id, inst_name = inst_copy.name, post_cmd = inst_copy.post_exit_cmd, gdir = cmd.game_dir, runner, last_err_line, last_err_mtx, launch_started_at](int exit_code) {
+            [this, inst_id = inst_copy.id, inst_name = inst_copy.name, post_cmd = effective_post_cmd, gdir = cmd.game_dir, runner, last_err_line, last_err_mtx, launch_started_at](int exit_code) {
                 int64_t session_secs = std::max<int64_t>(1, std::chrono::duration_cast<std::chrono::seconds>(
                     std::chrono::steady_clock::now() - launch_started_at).count());
                 AppendLog("[BLAZE] '" + inst_name + "' exited with code " + std::to_string(exit_code), inst_id);
@@ -3394,6 +3405,12 @@ void BlazeBackend::StartLaunchWorkflow(const std::string& instance_id,
                     refreshInstanceScreenshots();
                     emit stateChanged();
                     emit launchProgressChanged();
+                    if (instances_.Config().refocus_on_exit) {
+                        emit requestRefocusWindow();
+                    }
+                    if (exit_code != 0 && instances_.Config().auto_open_logs_on_crash) {
+                        emit requestOpenConsoleTab();
+                    }
                 }, Qt::QueuedConnection);
             },
             err);
@@ -3417,6 +3434,9 @@ void BlazeBackend::StartLaunchWorkflow(const std::string& instance_id,
             refreshInstanceLogs();
             emit stateChanged();
             emit launchProgressChanged();
+            if (instances_.Config().on_launch_behavior == "minimize") {
+                emit requestMinimizeWindow();
+            }
         }, Qt::QueuedConnection);
     });
 }
@@ -5393,6 +5413,82 @@ void BlazeBackend::saveSettings(const QString& clientId,
     settings_notice_ = QStringLiteral("Settings saved.");
     emit settingsChanged();
     emit stateChanged();
+}
+
+void BlazeBackend::setLauncherBehavior(const QString& onLaunchBehavior,
+                                       bool refocusOnExit,
+                                       bool showPlaytime,
+                                       bool autoOpenLogsOnCrash,
+                                       bool showSnapshots,
+                                       const QString& dependencyPolicy) {
+    auto& cfg = instances_.Config();
+    std::string beh = ToLowerAscii(onLaunchBehavior.trimmed().toStdString());
+    cfg.on_launch_behavior = (beh == "minimize") ? "minimize" : "stay";
+    cfg.refocus_on_exit = refocusOnExit;
+    cfg.show_playtime = showPlaytime;
+    cfg.auto_open_logs_on_crash = autoOpenLogsOnCrash;
+    cfg.show_snapshots = showSnapshots;
+    if (!dependencyPolicy.trimmed().isEmpty()) {
+        std::string dp = ToLowerAscii(dependencyPolicy.trimmed().toStdString());
+        if (dp == "ask" || dp == "always" || dp == "never") {
+            cfg.dependency_install_policy = dp;
+        }
+    }
+    instances_.SaveConfig();
+    settings_notice_ = QStringLiteral("Launcher behaviour saved.");
+    emit settingsChanged();
+    emit stateChanged();
+}
+
+void BlazeBackend::setMemoryAndWindowDefaults(int minRamMb,
+                                              int maxRamMb,
+                                              const QString& extraJvmArgs,
+                                              bool fullscreen,
+                                              bool customWindowSize,
+                                              int windowWidth,
+                                              int windowHeight) {
+    auto& cfg = instances_.Config();
+    cfg.default_ram_mb = std::clamp(maxRamMb, 1024, 32768);
+    cfg.default_min_ram_mb = std::clamp(minRamMb, 256, cfg.default_ram_mb);
+    cfg.default_extra_jvm_args = extraJvmArgs.trimmed().toStdString();
+    cfg.default_fullscreen = fullscreen;
+    cfg.default_custom_window_size = customWindowSize;
+    cfg.default_window_width = std::clamp(windowWidth, 320, 7680);
+    cfg.default_window_height = std::clamp(windowHeight, 240, 4320);
+    instances_.SaveConfig();
+    settings_notice_ = QStringLiteral("Memory and window defaults saved.");
+    emit settingsChanged();
+}
+
+void BlazeBackend::setGlobalLaunchHooks(const QString& preLaunchCmd,
+                                        const QString& wrapperCmd,
+                                        const QString& postExitCmd) {
+    auto& cfg = instances_.Config();
+    cfg.default_pre_launch_cmd = preLaunchCmd.trimmed().toStdString();
+    cfg.default_wrapper_cmd = wrapperCmd.trimmed().toStdString();
+    cfg.default_post_exit_cmd = postExitCmd.trimmed().toStdString();
+    instances_.SaveConfig();
+    settings_notice_ = QStringLiteral("Global launch hooks saved.");
+    emit settingsChanged();
+}
+
+void BlazeBackend::setJavaOverride(const QString& customJava) {
+    QUrl qurl(customJava);
+    QString pathStr = qurl.isLocalFile() ? qurl.toLocalFile() : customJava.trimmed();
+    instances_.Config().custom_java_path = pathStr.toStdString();
+    instances_.SaveConfig();
+    settings_notice_ = pathStr.isEmpty()
+                           ? QStringLiteral("Java override cleared (auto-match enabled).")
+                           : QStringLiteral("Global Java path saved.");
+    emit settingsChanged();
+}
+
+void BlazeBackend::setPlatformKeys(const QString& clientId, const QString& cfApiKey) {
+    instances_.Config().ms_client_id = clientId.trimmed().toStdString();
+    instances_.Config().cf_api_key = cfApiKey.trimmed().toStdString();
+    instances_.SaveConfig();
+    settings_notice_ = QStringLiteral("Authentication and platform keys saved.");
+    emit settingsChanged();
 }
 
 void BlazeBackend::openDataDir() {
