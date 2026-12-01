@@ -250,6 +250,7 @@ void InstanceManager::Load() {
             } else {
                 config_.accent_color = "#DC4E02";
             }
+            config_.default_settings_profile_id = TrimAscii(cj.value("default_settings_profile_id", ""));
         } catch (...) {}
     }
 
@@ -335,7 +336,8 @@ void InstanceManager::SaveConfig() const {
         {"custom_java_path", config_.custom_java_path},
         {"show_snapshots", config_.show_snapshots},
         {"dependency_install_policy", config_.dependency_install_policy},
-        {"accent_color", config_.accent_color}
+        {"accent_color", config_.accent_color},
+        {"default_settings_profile_id", config_.default_settings_profile_id}
     };
     std::ofstream ofs(paths::ConfigFile(), std::ios::trunc);
     if (ofs) ofs << cj.dump(2);

@@ -428,6 +428,7 @@ std::filesystem::path VersionsDir() { return DataDir() / "versions"; }
 std::filesystem::path LibrariesDir() { return DataDir() / "libraries"; }
 std::filesystem::path AssetsDir() { return DataDir() / "assets"; }
 std::filesystem::path InstancesDir() { return DataDir() / "instances"; }
+std::filesystem::path SettingsProfilesDir() { return DataDir() / "settings_profiles"; }
 std::filesystem::path RuntimesDir() { return DataDir() / "runtime"; }
 std::filesystem::path SkinsCacheDir() { return DataDir() / "cache" / "skins"; }
 
@@ -443,6 +444,7 @@ void EnsureBaseDirs() {
     std::filesystem::create_directories(AssetsDir() / "indexes", ec);
     std::filesystem::create_directories(AssetsDir() / "objects", ec);
     std::filesystem::create_directories(InstancesDir(), ec);
+    std::filesystem::create_directories(SettingsProfilesDir(), ec);
     std::filesystem::create_directories(RuntimesDir(), ec);
     std::filesystem::create_directories(SkinsCacheDir(), ec);
 }

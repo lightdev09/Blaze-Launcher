@@ -20,6 +20,7 @@ struct LauncherConfig {
     bool show_snapshots = false;
     std::string dependency_install_policy = "ask"; // "ask", "always", "never"
     std::string accent_color = "#DC4E02";          // Hex #RRGGBB (default matches Blaze icon)
+    std::string default_settings_profile_id;       // Optional settings profile auto-applied to new instances
 
     std::string EffectiveMsClientId() const {
         return !ms_client_id.empty() ? ms_client_id : std::string(blaze::build_config::kDefaultMsClientId);

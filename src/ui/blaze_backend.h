@@ -6,6 +6,7 @@
 #include "instances/instance_content.h"
 #include "instances/instance_manager.h"
 #include "instances/launcher_importer.h"
+#include "instances/settings_profile_manager.h"
 #include "mods/mod_platform.h"
 #include "mojang/java_finder.h"
 #include "mojang/version_manifest.h"
@@ -127,6 +128,9 @@ class BlazeBackend : public QObject {
     Q_PROPERTY(bool storageRelocating READ storageRelocating NOTIFY storageChanged)
     Q_PROPERTY(QString storageRelocateStatus READ storageRelocateStatus NOTIFY storageChanged)
     Q_PROPERTY(int storageRelocateProgress READ storageRelocateProgress NOTIFY storageChanged)
+
+    Q_PROPERTY(QVariantList settingsProfiles READ settingsProfiles NOTIFY settingsProfilesChanged)
+    Q_PROPERTY(QString defaultSettingsProfileId READ defaultSettingsProfileId NOTIFY settingsProfilesChanged)
 
     Q_PROPERTY(QVariantList modSearchResults READ modSearchResults NOTIFY modsChanged)
     Q_PROPERTY(bool modsBusy READ modsBusy NOTIFY modsChanged)
@@ -280,6 +284,8 @@ public:
     bool storageRelocating() const { return storage_relocating_; }
     QString storageRelocateStatus() const { return storage_relocate_status_; }
     int storageRelocateProgress() const { return storage_relocate_progress_; }
+    QVariantList settingsProfiles() const;
+    QString defaultSettingsProfileId() const;
 
     QVariantList modSearchResults() const;
     bool modsBusy() const { return mods_busy_; }
@@ -433,6 +439,30 @@ public:
     Q_INVOKABLE void importExternalInstanceById(const QString& extId, bool copySaves, bool copyScreenshots);
     Q_INVOKABLE void relocateDataDir(const QString& targetFolderUrlOrPath, bool copyExisting, bool removeOldAfterCopy);
     Q_INVOKABLE void resetDataDirToDefault(bool copyExisting, bool removeOldAfterCopy);
+
+    // Settings Profiles & Cross-Instance Settings Sync
+    Q_INVOKABLE bool saveSettingsProfileFromInstance(const QString& instanceId,
+                                                     const QString& profileName,
+                                                     const QString& description,
+                                                     bool keybinds,
+                                                     bool controls,
+                                                     bool video,
+                                                     bool audio,
+                                                     bool serversDat,
+                                                     bool launcherSettings,
+                                                     const QString& overwriteId = QString());
+    Q_INVOKABLE bool renameSettingsProfile(const QString& profileId, const QString& newName);
+    Q_INVOKABLE bool deleteSettingsProfile(const QString& profileId);
+    Q_INVOKABLE void setDefaultSettingsProfile(const QString& profileId);
+    Q_INVOKABLE bool applySettingsProfileToInstance(const QString& profileId, const QString& instanceId);
+    Q_INVOKABLE bool applySettingsProfileToAllInstances(const QString& profileId);
+    Q_INVOKABLE bool syncSettingsFromInstanceToAll(const QString& sourceInstanceId,
+                                                   bool keybinds,
+                                                   bool controls,
+                                                   bool video,
+                                                   bool audio,
+                                                   bool serversDat,
+                                                   bool launcherSettings);
     Q_INVOKABLE void fetchSelectedModpackVersions();
     Q_INVOKABLE void reinstallOrSwitchModpack(const QString& targetVersionId);
     Q_INVOKABLE void setModpackUnlocked(bool unlocked);
@@ -587,6 +617,7 @@ signals:
     void datapacksChanged();
     void screenshotsChanged();
     void settingsChanged();
+    void settingsProfilesChanged();
     void logsChanged();
     void serversChanged();
     void serverLogsChanged();
@@ -641,6 +672,7 @@ private:
 
     auth::AccountStore accounts_;
     instances::InstanceManager instances_;
+    instances::SettingsProfileManager settings_profiles_;
     mojang::VersionManifest manifest_;
     std::vector<mojang::JavaRuntime> java_runtimes_;
     std::vector<mojang::InstanceWorldsGroup> world_groups_;

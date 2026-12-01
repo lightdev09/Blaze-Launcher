@@ -95,6 +95,7 @@ void BlazeBackend::Initialize() {
     paths::EnsureBaseDirs();
     accounts_.Load();
     instances_.Load();
+    settings_profiles_.Load();
     servers_.Load();
 
     AppendLog("[BLAZE] Blaze Launcher v" BLAZE_VERSION_STRING " started (C++20 + Qt 6 Quick + OpenGL 3.3).");
@@ -108,6 +109,7 @@ void BlazeBackend::Initialize() {
     emit skinsChanged();
     emit serversChanged();
     emit settingsChanged();
+    emit settingsProfilesChanged();
 
     refreshWorlds();
     SyncInstalledContentAsync();
@@ -1871,11 +1873,27 @@ void BlazeBackend::createCustomInstance(const QString& name,
     auto& inst = instances_.CreateInstance(name.trimmed().toStdString(), ver, ramMb, ldr, ldr_ver, grp);
     std::string ldr_desc = ldr + (ldr_ver.empty() ? "" : (" " + ldr_ver));
     AppendLog("[BLAZE] Created instance '" + inst.name + "' (" + ldr_desc + " / MC " + ver + ", group: " + inst.group + ")");
-    notice_banner_ = QString("Created instance '%1' (%2 %3) in %4.")
+
+    QString default_profile_note;
+    const std::string& def_prof_id = instances_.Config().default_settings_profile_id;
+    if (!def_prof_id.empty()) {
+        if (const auto* def_prof = settings_profiles_.FindById(def_prof_id)) {
+            bool cfg_changed = false;
+            std::string prof_err;
+            if (settings_profiles_.ApplyProfileToInstance(def_prof_id, inst, instances_.InstanceGameDir(inst), cfg_changed, prof_err)) {
+                if (cfg_changed) instances_.Save();
+                AppendLog("[PROFILES] Auto-applied default settings profile '" + def_prof->name + "' to '" + inst.name + "'.");
+                default_profile_note = QString(" Applied default profile '%1'.").arg(QString::fromStdString(def_prof->name));
+            }
+        }
+    }
+
+    notice_banner_ = QString("Created instance '%1' (%2 %3) in %4.%5")
                          .arg(QString::fromStdString(inst.name),
                               QString::fromStdString(ldr_desc),
                               QString::fromStdString(ver),
-                              QString::fromStdString(inst.group));
+                              QString::fromStdString(inst.group),
+                              default_profile_note);
     refreshWorlds();
     emit stateChanged();
 }
@@ -7208,6 +7226,7 @@ void BlazeBackend::relocateDataDir(const QString& targetFolderUrlOrPath, bool co
             if (ok) {
                 accounts_.Load();
                 instances_.Load();
+                settings_profiles_.Load();
                 servers_.Load();
                 RefreshSkinPreview(true);
                 refreshWorlds();
@@ -7224,6 +7243,7 @@ void BlazeBackend::relocateDataDir(const QString& targetFolderUrlOrPath, bool co
             }
             emit storageChanged();
             emit settingsChanged();
+            emit settingsProfilesChanged();
             emit skinsChanged();
             emit serversChanged();
             emit contentChanged();
@@ -7234,6 +7254,325 @@ void BlazeBackend::relocateDataDir(const QString& targetFolderUrlOrPath, bool co
 
 void BlazeBackend::resetDataDirToDefault(bool copyExisting, bool removeOldAfterCopy) {
     relocateDataDir(defaultDataDirPath(), copyExisting, removeOldAfterCopy);
+}
+
+QVariantList BlazeBackend::settingsProfiles() const {
+    QVariantList list;
+    const std::string& def_id = instances_.Config().default_settings_profile_id;
+    for (const auto& p : settings_profiles_.Profiles()) {
+        QVariantMap m;
+        m["id"] = QString::fromStdString(p.id);
+        m["name"] = QString::fromStdString(p.name);
+        m["description"] = QString::fromStdString(p.description);
+        m["sourceInstanceName"] = QString::fromStdString(p.source_instance_name);
+        m["createdAt"] = QString::fromStdString(p.created_at);
+        m["updatedAt"] = QString::fromStdString(p.updated_at);
+        m["isDefault"] = (!def_id.empty() && p.id == def_id);
+
+        m["keybinds"] = p.scope.keybinds;
+        m["controls"] = p.scope.controls;
+        m["video"] = p.scope.video;
+        m["audio"] = p.scope.audio;
+        m["serversDat"] = p.scope.servers_dat;
+        m["launcherSettings"] = p.scope.launcher_settings;
+
+        m["hasOptionsTxt"] = p.has_options_txt;
+        m["hasServersDat"] = p.has_servers_dat;
+        m["optionKeyCount"] = p.option_key_count;
+        m["ramMb"] = p.ram_mb;
+        m["minRamMb"] = p.min_ram_mb;
+
+        QStringList tags;
+        if (p.scope.keybinds && p.has_options_txt) tags << QStringLiteral("KEYBINDS");
+        if (p.scope.controls && p.has_options_txt) tags << QStringLiteral("CONTROLS");
+        if (p.scope.video && p.has_options_txt) tags << QStringLiteral("VIDEO");
+        if (p.scope.audio && p.has_options_txt) tags << QStringLiteral("AUDIO");
+        if (p.scope.servers_dat && p.has_servers_dat) tags << QStringLiteral("SERVERS");
+        if (p.scope.launcher_settings) tags << QString("%1G JVM").arg(p.ram_mb / 1024.0, 0, 'f', 1);
+        m["tags"] = tags;
+        list.push_back(m);
+    }
+    return list;
+}
+
+QString BlazeBackend::defaultSettingsProfileId() const {
+    return QString::fromStdString(instances_.Config().default_settings_profile_id);
+}
+
+bool BlazeBackend::saveSettingsProfileFromInstance(const QString& instanceId,
+                                                   const QString& profileName,
+                                                   const QString& description,
+                                                   bool keybinds,
+                                                   bool controls,
+                                                   bool video,
+                                                   bool audio,
+                                                   bool serversDat,
+                                                   bool launcherSettings,
+                                                   const QString& overwriteId) {
+    const std::string iid = instanceId.trimmed().isEmpty()
+                                ? instances_.SelectedInstanceId()
+                                : instanceId.trimmed().toStdString();
+    const auto* src = instances_.FindById(iid);
+    if (!src) {
+        error_banner_ = QStringLiteral("Select a valid source instance first.");
+        emit stateChanged();
+        return false;
+    }
+
+    instances::SettingsSyncScope scope;
+    scope.keybinds = keybinds;
+    scope.controls = controls;
+    scope.video = video;
+    scope.audio = audio;
+    scope.servers_dat = serversDat;
+    scope.launcher_settings = launcherSettings;
+
+    instances::SettingsProfile saved;
+    std::string err;
+    const std::string ov = overwriteId.trimmed().toStdString();
+    if (!settings_profiles_.SaveProfileFromInstance(
+            profileName.toStdString(),
+            description.toStdString(),
+            *src,
+            instances_.InstanceGameDir(*src),
+            scope,
+            ov,
+            saved,
+            err)) {
+        error_banner_ = QString::fromStdString(err);
+        emit stateChanged();
+        return false;
+    }
+
+    error_banner_.clear();
+    const QString action = ov.empty() ? QStringLiteral("Saved settings profile") : QStringLiteral("Updated settings profile");
+    const QString msg = QString("%1 '%2' from '%3' (%4 option keys%5%6).")
+                            .arg(action,
+                                 QString::fromStdString(saved.name),
+                                 QString::fromStdString(src->name))
+                            .arg(saved.option_key_count)
+                            .arg(saved.has_servers_dat ? QStringLiteral(", servers.dat") : QString())
+                            .arg(saved.scope.launcher_settings ? QStringLiteral(", RAM/JVM") : QString());
+    notice_banner_ = msg;
+    settings_notice_ = msg;
+    AppendLog("[PROFILES] " + msg.toStdString());
+    emit settingsProfilesChanged();
+    emit settingsChanged();
+    emit stateChanged();
+    return true;
+}
+
+bool BlazeBackend::renameSettingsProfile(const QString& profileId, const QString& newName) {
+    std::string err;
+    if (!settings_profiles_.RenameProfile(profileId.toStdString(), newName.toStdString(), err)) {
+        error_banner_ = QString::fromStdString(err);
+        emit stateChanged();
+        return false;
+    }
+    error_banner_.clear();
+    notice_banner_ = QString("Renamed settings profile to '%1'.").arg(newName.trimmed());
+    settings_notice_ = notice_banner_;
+    AppendLog("[PROFILES] " + notice_banner_.toStdString());
+    emit settingsProfilesChanged();
+    emit settingsChanged();
+    emit stateChanged();
+    return true;
+}
+
+bool BlazeBackend::deleteSettingsProfile(const QString& profileId) {
+    const std::string pid = profileId.toStdString();
+    QString old_name = profileId;
+    if (const auto* p = settings_profiles_.FindById(pid)) {
+        old_name = QString::fromStdString(p->name);
+    }
+
+    std::string err;
+    if (!settings_profiles_.DeleteProfile(pid, err)) {
+        error_banner_ = QString::fromStdString(err);
+        emit stateChanged();
+        return false;
+    }
+
+    if (instances_.Config().default_settings_profile_id == pid) {
+        instances_.Config().default_settings_profile_id.clear();
+        instances_.SaveConfig();
+    }
+
+    error_banner_.clear();
+    notice_banner_ = QString("Deleted settings profile '%1'.").arg(old_name);
+    settings_notice_ = notice_banner_;
+    AppendLog("[PROFILES] " + notice_banner_.toStdString());
+    emit settingsProfilesChanged();
+    emit settingsChanged();
+    emit stateChanged();
+    return true;
+}
+
+void BlazeBackend::setDefaultSettingsProfile(const QString& profileId) {
+    const std::string pid = profileId.trimmed().toStdString();
+    if (!pid.empty() && settings_profiles_.FindById(pid) == nullptr) {
+        error_banner_ = QStringLiteral("Settings profile not found.");
+        emit stateChanged();
+        return;
+    }
+
+    instances_.Config().default_settings_profile_id = pid;
+    instances_.SaveConfig();
+
+    error_banner_.clear();
+    if (pid.empty()) {
+        notice_banner_ = QStringLiteral("Cleared default settings profile for new instances.");
+    } else {
+        const auto* p = settings_profiles_.FindById(pid);
+        notice_banner_ = QString("Set '%1' as default settings profile for new instances.")
+                             .arg(QString::fromStdString(p ? p->name : pid));
+    }
+    settings_notice_ = notice_banner_;
+    AppendLog("[PROFILES] " + notice_banner_.toStdString());
+    emit settingsProfilesChanged();
+    emit settingsChanged();
+    emit stateChanged();
+}
+
+bool BlazeBackend::applySettingsProfileToInstance(const QString& profileId, const QString& instanceId) {
+    const std::string pid = profileId.toStdString();
+    const std::string iid = instanceId.trimmed().isEmpty()
+                                ? instances_.SelectedInstanceId()
+                                : instanceId.trimmed().toStdString();
+
+    const auto* prof = settings_profiles_.FindById(pid);
+    auto* target = instances_.FindById(iid);
+    if (!prof || !target) {
+        error_banner_ = QStringLiteral("Invalid settings profile or target instance.");
+        emit stateChanged();
+        return false;
+    }
+
+    if (IsInstanceRunning(target->id)) {
+        error_banner_ = QString("Cannot apply profile to '%1' while it is running. Stop the instance first.")
+                            .arg(QString::fromStdString(target->name));
+        emit stateChanged();
+        return false;
+    }
+
+    bool cfg_changed = false;
+    std::string err;
+    if (!settings_profiles_.ApplyProfileToInstance(pid, *target, instances_.InstanceGameDir(*target), cfg_changed, err)) {
+        error_banner_ = QString::fromStdString(err);
+        emit stateChanged();
+        return false;
+    }
+
+    if (cfg_changed) {
+        instances_.Save();
+    }
+
+    error_banner_.clear();
+    notice_banner_ = QString("Applied settings profile '%1' to '%2'.")
+                         .arg(QString::fromStdString(prof->name),
+                              QString::fromStdString(target->name));
+    settings_notice_ = notice_banner_;
+    AppendLog("[PROFILES] " + notice_banner_.toStdString());
+    emit settingsChanged();
+    emit stateChanged();
+    return true;
+}
+
+bool BlazeBackend::applySettingsProfileToAllInstances(const QString& profileId) {
+    const std::string pid = profileId.toStdString();
+    const auto* prof = settings_profiles_.FindById(pid);
+    if (!prof) {
+        error_banner_ = QStringLiteral("Settings profile not found.");
+        emit stateChanged();
+        return false;
+    }
+
+    std::set<std::string> running_ids;
+    for (const auto& [rid, runner] : running_processes_) {
+        if (runner) running_ids.insert(rid);
+    }
+
+    instances::SettingsSyncResult res;
+    if (!settings_profiles_.ApplyProfileToAllInstances(pid, instances_, running_ids, res)) {
+        error_banner_ = QString::fromStdString(res.error);
+        emit stateChanged();
+        return false;
+    }
+
+    error_banner_.clear();
+    QString msg = QString("Applied profile '%1' to %2 %3.")
+                      .arg(QString::fromStdString(prof->name))
+                      .arg(res.updated_count)
+                      .arg(res.updated_count == 1 ? QStringLiteral("instance") : QStringLiteral("instances"));
+    if (res.skipped_running_count > 0) {
+        msg += QString(" Skipped %1 running.").arg(res.skipped_running_count);
+    }
+    notice_banner_ = msg;
+    settings_notice_ = msg;
+    AppendLog("[PROFILES] " + msg.toStdString());
+    emit settingsChanged();
+    emit stateChanged();
+    return true;
+}
+
+bool BlazeBackend::syncSettingsFromInstanceToAll(const QString& sourceInstanceId,
+                                                 bool keybinds,
+                                                 bool controls,
+                                                 bool video,
+                                                 bool audio,
+                                                 bool serversDat,
+                                                 bool launcherSettings) {
+    const std::string sid = sourceInstanceId.trimmed().isEmpty()
+                                ? instances_.SelectedInstanceId()
+                                : sourceInstanceId.trimmed().toStdString();
+    const auto* src = instances_.FindById(sid);
+    if (!src) {
+        error_banner_ = QStringLiteral("Select a valid source instance to sync from.");
+        emit stateChanged();
+        return false;
+    }
+
+    if (instances_.Instances().size() <= 1) {
+        error_banner_ = QStringLiteral("Create at least one other instance to sync settings across instances.");
+        emit stateChanged();
+        return false;
+    }
+
+    instances::SettingsSyncScope scope;
+    scope.keybinds = keybinds;
+    scope.controls = controls;
+    scope.video = video;
+    scope.audio = audio;
+    scope.servers_dat = serversDat;
+    scope.launcher_settings = launcherSettings;
+
+    std::set<std::string> running_ids;
+    for (const auto& [rid, runner] : running_processes_) {
+        if (runner) running_ids.insert(rid);
+    }
+
+    const std::string src_name = src->name;
+    instances::SettingsSyncResult res;
+    if (!settings_profiles_.SyncFromInstanceToAll(*src, instances_, running_ids, scope, res)) {
+        error_banner_ = QString::fromStdString(res.error);
+        emit stateChanged();
+        return false;
+    }
+
+    error_banner_.clear();
+    QString msg = QString("Synced settings from '%1' to %2 other %3.")
+                      .arg(QString::fromStdString(src_name))
+                      .arg(res.updated_count)
+                      .arg(res.updated_count == 1 ? QStringLiteral("instance") : QStringLiteral("instances"));
+    if (res.skipped_running_count > 0) {
+        msg += QString(" Skipped %1 running.").arg(res.skipped_running_count);
+    }
+    notice_banner_ = msg;
+    settings_notice_ = msg;
+    AppendLog("[SYNC] " + msg.toStdString());
+    emit settingsChanged();
+    emit stateChanged();
+    return true;
 }
 
 } // namespace blaze::ui
