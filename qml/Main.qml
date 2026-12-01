@@ -251,22 +251,33 @@ ApplicationWindow {
                                 ctx.stroke()
                                 ctx.strokeRect(8.5, 11.5, 3, 5)
                             } else if (rbtn.iconKind === "mods") {
-                                ctx.strokeRect(3, 3, 14, 14)
+                                // Volcanic voxel magnifying glass + pixel discovery sparkle
+                                ctx.strokeRect(3.2, 3.4, 8.8, 8.8)
                                 ctx.beginPath()
-                                ctx.moveTo(13, 7); ctx.lineTo(11, 11); ctx.lineTo(7, 13); ctx.lineTo(9, 9)
-                                ctx.closePath()
+                                ctx.moveTo(12.2, 12.4); ctx.lineTo(16.6, 16.8)
                                 ctx.stroke()
+                                ctx.fillRect(15.0, 2.2, 1.8, 4.6)
+                                ctx.fillRect(13.6, 3.6, 4.6, 1.8)
                             } else if (rbtn.iconKind === "skins") {
+                                // Volcanic blocky Minecraft player head + shoulders bust
+                                ctx.strokeRect(6.5, 3.0, 7.0, 6.6)
+                                ctx.fillRect(8.1, 5.5, 1.4, 1.4)
+                                ctx.fillRect(10.5, 5.5, 1.4, 1.4)
                                 ctx.beginPath()
-                                ctx.moveTo(6.5, 4); ctx.lineTo(8.2, 5.5); ctx.lineTo(11.8, 5.5); ctx.lineTo(13.5, 4)
-                                ctx.lineTo(17, 6.5); ctx.lineTo(15.2, 9.5); ctx.lineTo(13.8, 8.6); ctx.lineTo(13.8, 16)
-                                ctx.lineTo(6.2, 16); ctx.lineTo(6.2, 8.6); ctx.lineTo(4.8, 9.5); ctx.lineTo(3, 6.5)
-                                ctx.closePath()
+                                ctx.moveTo(3.6, 16.8); ctx.lineTo(3.6, 12.2); ctx.lineTo(16.4, 12.2); ctx.lineTo(16.4, 16.8)
                                 ctx.stroke()
                             } else if (rbtn.iconKind === "worlds") {
-                                ctx.strokeRect(3, 3, 14, 14)
-                                ctx.fillRect(3, 3, 14, 5)
-                                ctx.fillRect(6, 11, 4, 3)
+                                // Volcanic angular voxel globe
+                                ctx.beginPath()
+                                ctx.moveTo(6.6, 3.0); ctx.lineTo(13.4, 3.0); ctx.lineTo(17.0, 6.6); ctx.lineTo(17.0, 13.4)
+                                ctx.lineTo(13.4, 17.0); ctx.lineTo(6.6, 17.0); ctx.lineTo(3.0, 13.4); ctx.lineTo(3.0, 6.6)
+                                ctx.closePath()
+                                ctx.stroke()
+                                ctx.beginPath()
+                                ctx.moveTo(3.4, 10.0); ctx.lineTo(16.6, 10.0)
+                                ctx.moveTo(8.5, 3.4); ctx.lineTo(7.4, 10.0); ctx.lineTo(8.5, 16.6)
+                                ctx.moveTo(11.5, 3.4); ctx.lineTo(12.6, 10.0); ctx.lineTo(11.5, 16.6)
+                                ctx.stroke()
                             } else if (rbtn.iconKind === "servers") {
                                 ctx.strokeRect(3, 3.5, 14, 5)
                                 ctx.strokeRect(3, 11.5, 14, 5)
