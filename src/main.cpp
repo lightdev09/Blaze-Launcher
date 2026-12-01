@@ -15,6 +15,7 @@
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QStringList>
+#include <QStyleHints>
 #include <QSurfaceFormat>
 #include <QTimer>
 #include <QUrl>
@@ -68,6 +69,32 @@ int main(int argc, char* argv[]) {
         if (!mono_families.isEmpty()) {
             backend.SetMonoFontFamily(mono_families.first());
         }
+    }
+
+    int plex_reg_id = QFontDatabase::addApplicationFont(
+        QStringLiteral(":/qt/qml/BlazeLauncher/assets/fonts/IBMPlexSans-Regular.ttf"));
+    QFontDatabase::addApplicationFont(
+        QStringLiteral(":/qt/qml/BlazeLauncher/assets/fonts/IBMPlexSans-SemiBold.ttf"));
+    if (plex_reg_id >= 0) {
+        const QStringList plex_families = QFontDatabase::applicationFontFamilies(plex_reg_id);
+        if (!plex_families.isEmpty()) {
+            backend.SetClassicFontFamily(plex_families.first());
+        }
+    }
+
+    int rubik_id = QFontDatabase::addApplicationFont(
+        QStringLiteral(":/qt/qml/BlazeLauncher/assets/fonts/Rubik-Variable.ttf"));
+    if (rubik_id >= 0) {
+        const QStringList rubik_families = QFontDatabase::applicationFontFamilies(rubik_id);
+        if (!rubik_families.isEmpty()) {
+            backend.SetModernFontFamily(rubik_families.first());
+        }
+    }
+
+    if (auto* hints = QGuiApplication::styleHints()) {
+        QObject::connect(hints, &QStyleHints::colorSchemeChanged, &backend, [&backend](Qt::ColorScheme) {
+            backend.NotifySystemColorSchemeChanged();
+        });
     }
 
     QQmlApplicationEngine engine;

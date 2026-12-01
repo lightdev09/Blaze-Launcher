@@ -25,7 +25,7 @@ ComboBox {
         width: 12
         height: 8
         property bool openState: control.isOpen
-        property color fg: control.isOpen ? blaze.accentBright : (control.isHovered ? "#F4F5F8" : "#969EB2")
+        property color fg: control.isOpen ? blaze.accentBright : (control.isHovered ? blaze.themeTextPrimary : blaze.themeTextMuted)
         onOpenStateChanged: requestPaint()
         onFgChanged: requestPaint()
         onPaint: {
@@ -64,10 +64,10 @@ ComboBox {
             Text {
                 visible: control.label.length > 0
                 text: control.label
-                color: control.isOpen ? blaze.accentSoft : "#8A92A6"
+                color: control.isOpen ? blaze.accentSoft : blaze.themeTextMuted
                 font.family: blaze.pixelFontFamily
                 font.pixelSize: 10
-                font.weight: Font.Normal
+                font.weight: blaze.isVolcanicTheme ? Font.Normal : Font.DemiBold
                 font.hintingPreference: Font.PreferFullHinting
                 elide: Text.ElideRight
                 Layout.fillWidth: true
@@ -75,8 +75,8 @@ ComboBox {
 
             Text {
                 text: control.displayValue.length > 0 ? control.displayValue : control.displayText
-                color: control.enabled ? "#F4F5F8" : "#7A8194"
-                font.family: blaze.monoFontFamily
+                color: control.enabled ? blaze.themeTextPrimary : blaze.themeTextDim
+                font.family: blaze.isVolcanicTheme ? blaze.monoFontFamily : blaze.uiFontFamily
                 font.pixelSize: 13
                 font.weight: Font.Medium
                 elide: Text.ElideRight
@@ -86,19 +86,22 @@ ComboBox {
     }
 
     background: Rectangle {
-        color: "#050608"
+        color: blaze.themeBgFrame
+        radius: blaze.themeRadiusControl
 
         Rectangle {
             anchors.fill: parent
-            anchors.margins: 2
-            color: control.isOpen ? "#1D212E" : (control.isHovered ? "#181C27" : "#13161F")
+            anchors.margins: blaze.themeFrameWidth
+            radius: blaze.themeRadiusControl
+            color: control.isOpen ? blaze.themeBgCardHover : (control.isHovered ? blaze.themeBgCardAlt : blaze.themeBgInput)
             border.width: 1
-            border.color: control.isOpen ? blaze.accentBright : (control.isHovered ? "#3D455C" : "#292E3E")
+            border.color: control.isOpen ? blaze.accentBright : (control.isHovered ? blaze.themeBorderStrong : blaze.themeBorder)
             Behavior on color { ColorAnimation { duration: 110 } }
             Behavior on border.color { ColorAnimation { duration: 110 } }
 
-            // Subtle dark recessed bottom shadow inside dropdown box
+            // Subtle dark recessed bottom shadow inside dropdown box (Volcanic only)
             Rectangle {
+                visible: blaze.isVolcanicTheme
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
@@ -128,8 +131,8 @@ ComboBox {
             Item { width: 6 }
             Text {
                 text: itemDel.rowText
-                color: itemDel.isCurrentRow ? blaze.accentSoft : (itemDel.highlighted ? "#FFFFFF" : "#D6DCEB")
-                font.family: blaze.monoFontFamily
+                color: itemDel.isCurrentRow ? blaze.accentSoft : (itemDel.highlighted ? blaze.themeTextPrimary : blaze.themeTextSecondary)
+                font.family: blaze.isVolcanicTheme ? blaze.monoFontFamily : blaze.uiFontFamily
                 font.pixelSize: 12
                 font.weight: itemDel.isCurrentRow ? Font.Bold : Font.Medium
                 verticalAlignment: Text.AlignVCenter
@@ -139,9 +142,10 @@ ComboBox {
         }
 
         background: Rectangle {
+            radius: blaze.themeRadiusSmall
             color: itemDel.highlighted
                    ? blaze.accentTint
-                   : (itemDel.isCurrentRow ? blaze.accentTint : "#141720")
+                   : (itemDel.isCurrentRow ? blaze.accentTint : blaze.themeBgPopup)
             border.width: itemDel.highlighted ? 1 : 0
             border.color: blaze.accentBorderMuted
 
@@ -151,7 +155,7 @@ ComboBox {
                 anchors.top: parent.top
                 anchors.bottom: parent.bottom
                 width: 3
-                color: itemDel.isCurrentRow ? blaze.accentBright : "#6E7791"
+                color: itemDel.isCurrentRow ? blaze.accentBright : blaze.themeBorderStrong
             }
         }
     }
@@ -182,19 +186,22 @@ ComboBox {
                 policy: ScrollBar.AsNeeded
                 contentItem: Rectangle {
                     implicitWidth: 6
-                    color: "#3A4156"
+                    radius: blaze.themeRadiusSmall
+                    color: blaze.themeBorderStrong
                 }
             }
         }
 
         background: Rectangle {
-            color: "#050608"
+            color: blaze.themeBgFrame
+            radius: blaze.themeRadiusControl
             Rectangle {
                 anchors.fill: parent
-                anchors.margins: 2
-                color: "#141720"
+                anchors.margins: blaze.themeFrameWidth
+                radius: blaze.themeRadiusControl
+                color: blaze.themeBgPopup
                 border.width: 1
-                border.color: "#343B50"
+                border.color: blaze.themeBorderStrong
             }
         }
     }

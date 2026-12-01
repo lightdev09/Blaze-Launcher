@@ -31,11 +31,12 @@ RowLayout {
 
     component OreFieldBg: Rectangle {
         property bool focused: false
-        color: "#050608"
+        color: blaze.themeBgFrame
         Rectangle {
-            anchors.fill: parent; anchors.margins: 2
-            color: "#0E1016"
-            border.color: parent.focused ? blaze.accentBright : "#292F40"
+            anchors.fill: parent; anchors.margins: blaze.themeFrameWidth
+            radius: blaze.themeRadiusControl
+            color: blaze.themeBgInput
+            border.color: parent.focused ? blaze.accentBright : blaze.themeBorder
             border.width: 1
         }
     }
@@ -45,11 +46,12 @@ RowLayout {
         indicator: Rectangle {
             implicitWidth: 20; implicitHeight: 20
             y: parent.height / 2 - height / 2
-            color: "#050608"
+            color: blaze.themeBgFrame
             Rectangle {
-                anchors.fill: parent; anchors.margins: 2
-                color: chk.checked ? blaze.accentColor : "#141720"
-                border.color: chk.checked ? blaze.accentSoft : "#343B4E"
+                anchors.fill: parent; anchors.margins: blaze.themeFrameWidth
+                radius: blaze.themeRadiusControl
+                color: chk.checked ? blaze.accentColor : blaze.themeBgPopup
+                border.color: chk.checked ? blaze.accentSoft : blaze.themeBorderStrong
                 border.width: 1
                 Canvas {
                     visible: chk.checked
@@ -66,8 +68,8 @@ RowLayout {
         }
         contentItem: Text {
             text: chk.text
-            color: "#D6DCE8"
-            font.family: "Segoe UI"
+            color: blaze.themeTextSecondary
+            font.family: blaze.uiFontFamily
             font.pixelSize: 12
             leftPadding: chk.indicator.width + 8
             verticalAlignment: Text.AlignVCenter
@@ -80,8 +82,8 @@ RowLayout {
         Layout.fillHeight: true
         color: "#0D0F15"
 
-        Rectangle { anchors.right: parent.right; height: parent.height; width: 2; color: "#050608" }
-        Rectangle { anchors.right: parent.right; anchors.rightMargin: 2; height: parent.height; width: 1; color: "#1E2330" }
+        Rectangle { anchors.right: parent.right; height: parent.height; width: 2; color: blaze.themeBgFrame }
+        Rectangle { anchors.right: parent.right; anchors.rightMargin: 2; height: parent.height; width: 1; color: blaze.themeBgCardHover }
 
         ColumnLayout {
             anchors.fill: parent
@@ -92,7 +94,7 @@ RowLayout {
                 Layout.fillWidth: true
                 Text {
                     text: "LOCAL SERVERS"
-                    color: "#9AA2B5"
+                    color: blaze.themeTextMuted
                     font.family: blaze.pixelFontFamily
                     font.pixelSize: 10
                     Layout.fillWidth: true
@@ -117,16 +119,17 @@ RowLayout {
                 delegate: Rectangle {
                     width: srvList.width
                     height: 60
-                    color: "#050608"
+                    color: blaze.themeBgFrame
                     readonly property bool isSel: Boolean(modelData.selected)
                     readonly property bool isRun: Boolean(modelData.running)
 
                     Rectangle {
                         anchors.fill: parent
-                        anchors.margins: 2
-                        color: parent.isSel ? blaze.accentTint : (srvMouse.containsMouse ? "#1B202C" : "#141720")
+                        anchors.margins: blaze.themeFrameWidth
+                        radius: blaze.themeRadiusCard
+                        color: parent.isSel ? blaze.accentTint : (srvMouse.containsMouse ? blaze.themeBgCardHover : blaze.themeBgPopup)
                         border.width: parent.isSel ? 2 : 1
-                        border.color: parent.isRun ? "#2AE86E" : (parent.isSel ? blaze.accentBright : "#262B3A")
+                        border.color: parent.isRun ? "#2AE86E" : (parent.isSel ? blaze.accentBright : blaze.themeBorder)
                     }
 
                     RowLayout {
@@ -137,16 +140,17 @@ RowLayout {
                         Rectangle {
                             Layout.preferredWidth: 34
                             Layout.preferredHeight: 34
-                            color: "#050608"
+                            color: blaze.themeBgFrame
                             Rectangle {
-                                anchors.fill: parent; anchors.margins: 2
+                                anchors.fill: parent; anchors.margins: blaze.themeFrameWidth
+                                radius: blaze.themeRadiusCard
                                 color: isRun ? "#122B1B" : "#261A10"
                                 border.color: isRun ? "#29D66B" : blaze.accentBorderMuted
                                 border.width: 1
                                 Text {
                                     anchors.centerIn: parent
                                     text: (modelData.platform || "SV").substring(0, 2).toUpperCase()
-                                    color: isRun ? "#6AF29D" : "#FFB067"
+                                    color: isRun ? "#6AF29D" : blaze.accentSoft
                                     font.family: blaze.pixelFontFamily
                                     font.pixelSize: 10
                                 }
@@ -158,7 +162,7 @@ RowLayout {
                             spacing: 2
                             Text {
                                 text: modelData.name
-                                color: "#F4F5F8"
+                                color: blaze.themeTextPrimary
                                 font.family: blaze.pixelFontFamily
                                 font.pixelSize: 11
                                 elide: Text.ElideRight
@@ -168,7 +172,7 @@ RowLayout {
                                 text: isRun
                                       ? ("ONLINE  |  :" + modelData.port)
                                       : (modelData.platform + " " + modelData.mcVersion + "  |  :" + modelData.port)
-                                color: isRun ? "#2AE86E" : "#8A92A6"
+                                color: isRun ? "#2AE86E" : blaze.themeTextMuted
                                 font.family: blaze.monoFontFamily
                                 font.pixelSize: 10
                                 elide: Text.ElideRight
@@ -196,7 +200,7 @@ RowLayout {
     Rectangle {
         Layout.fillWidth: true
         Layout.fillHeight: true
-        color: "#111318"
+        color: blaze.themeBgPage
 
         ColumnLayout {
             visible: blaze.servers.length === 0
@@ -207,7 +211,7 @@ RowLayout {
             Text {
                 Layout.alignment: Qt.AlignHCenter
                 text: "Create & Host a Server"
-                color: "#F4F5F8"
+                color: blaze.themeTextPrimary
                 font.family: blaze.pixelFontFamily
                 font.pixelSize: 18
             }
@@ -216,8 +220,8 @@ RowLayout {
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.WordWrap
                 text: "Pick Vanilla, Fabric, Paper, or Purpur. Blaze downloads the server JAR, writes eula.txt & server.properties, and gives you a live interactive console."
-                color: "#939AAC"
-                font.family: "Segoe UI"
+                color: blaze.themeTextMuted
+                font.family: blaze.uiFontFamily
                 font.pixelSize: 13
             }
             TactileButton {
@@ -234,20 +238,22 @@ RowLayout {
         ColumnLayout {
             visible: blaze.servers.length > 0
             anchors.fill: parent
-            anchors.margins: 22
+            anchors.margins: blaze.themeFrameWidth2
+            radius: blaze.themeRadiusCard
             spacing: 14
 
             // Top Server Header Beveled Card
             Rectangle {
                 Layout.fillWidth: true
                 implicitHeight: 88
-                color: "#050608"
+                color: blaze.themeBgFrame
 
                 Rectangle {
                     anchors.fill: parent
-                    anchors.margins: 2
-                    color: "#161922"
-                    border.color: blaze.serverRunning ? "#2AE86E" : "#282E3E"
+                    anchors.margins: blaze.themeFrameWidth
+                    radius: blaze.themeRadiusCard
+                    color: blaze.themeBgCard
+                    border.color: blaze.serverRunning ? "#2AE86E" : blaze.themeBorder
                     border.width: 1
                 }
 
@@ -265,16 +271,17 @@ RowLayout {
                             spacing: 10
                             Text {
                                 text: blaze.selectedServerConfig.name || "Server"
-                                color: "#F4F5F8"
+                                color: blaze.themeTextPrimary
                                 font.family: blaze.pixelFontFamily
                                 font.pixelSize: 16
                             }
                             Rectangle {
-                                color: "#050608"
+                                color: blaze.themeBgFrame
                                 implicitWidth: srvStatusRow.implicitWidth + 16
                                 implicitHeight: 26
                                 Rectangle {
-                                    anchors.fill: parent; anchors.margins: 2
+                                    anchors.fill: parent; anchors.margins: blaze.themeFrameWidth
+                                    radius: blaze.themeRadiusControl
                                     color: blaze.serverRunning ? "#11291A" : (blaze.serverBusy ? blaze.accentTint : "#222634")
                                     border.color: blaze.serverRunning ? "#29D66B" : (blaze.serverBusy ? blaze.accentBright : "#32384C")
                                     border.width: 1
@@ -304,18 +311,19 @@ RowLayout {
                                 text: (blaze.selectedServerConfig.platform || "Vanilla") + " " +
                                       (blaze.selectedServerConfig.mcVersion || "") + "  |  " +
                                       (blaze.selectedServerConfig.ramMb || 4096) + " MB  |  Address:"
-                                color: "#939AAC"
+                                color: blaze.themeTextMuted
                                 font.family: blaze.monoFontFamily
                                 font.pixelSize: 11
                             }
                             Rectangle {
-                                color: "#050608"
+                                color: blaze.themeBgFrame
                                 implicitWidth: ipTxt.implicitWidth + 16
                                 implicitHeight: 24
                                 Rectangle {
-                                    anchors.fill: parent; anchors.margins: 2
-                                    color: "#0E1016"
-                                    border.color: "#2E3547"
+                                    anchors.fill: parent; anchors.margins: blaze.themeFrameWidth
+                                    radius: blaze.themeRadiusControl
+                                    color: blaze.themeBgInput
+                                    border.color: blaze.themeBorder
                                     border.width: 1
                                     Text {
                                         id: ipTxt
@@ -441,13 +449,14 @@ RowLayout {
                 Rectangle {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    color: "#050608"
+                    color: blaze.themeBgFrame
 
                     Rectangle {
                         anchors.fill: parent
-                        anchors.margins: 2
+                        anchors.margins: blaze.themeFrameWidth
+                        radius: blaze.themeRadiusCard
                         color: "#090B0F"
-                        border.color: "#252A3A"
+                        border.color: blaze.themeBorderSubtle
                         border.width: 1
                     }
 
@@ -490,7 +499,7 @@ RowLayout {
                                          ? "Send command (op " + blaze.accountName + ", gamemode creative, whitelist, stop)..."
                                          : "Start the server to type console commands..."
                         placeholderTextColor: "#62687A"
-                        color: "#F4F5F8"
+                        color: blaze.themeTextPrimary
                         font.family: blaze.monoFontFamily
                         font.pixelSize: 12
                         leftPadding: 14
@@ -537,20 +546,22 @@ RowLayout {
                 Rectangle {
                     width: Math.min(800, parent.width)
                     implicitHeight: propsCol.implicitHeight + 40
-                    color: "#050608"
+                    color: blaze.themeBgFrame
 
                     Rectangle {
                         anchors.fill: parent
-                        anchors.margins: 2
-                        color: "#161922"
-                        border.color: "#282E3E"
+                        anchors.margins: blaze.themeFrameWidth
+                        radius: blaze.themeRadiusCard
+                        color: blaze.themeBgCard
+                        border.color: blaze.themeBorder
                         border.width: 1
                     }
 
                     ColumnLayout {
                         id: propsCol
                         anchors.fill: parent
-                        anchors.margins: 20
+                        anchors.margins: blaze.themeFrameWidth0
+                        radius: blaze.themeRadiusCard
                         spacing: 12
 
                         RowLayout {
@@ -560,30 +571,30 @@ RowLayout {
                             ColumnLayout {
                                 Layout.preferredWidth: 140
                                 spacing: 5
-                                Text { text: "PORT"; color: "#9AA2B5"; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
+                                Text { text: "PORT"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
                                 TextField {
                                     id: srvPortField
-                                    Layout.fillWidth: true; implicitHeight: 38; color: "#F4F5F8"; font.family: blaze.monoFontFamily; leftPadding: 10
+                                    Layout.fillWidth: true; implicitHeight: 38; color: blaze.themeTextPrimary; font.family: blaze.monoFontFamily; leftPadding: 10
                                     background: OreFieldBg { focused: srvPortField.activeFocus }
                                 }
                             }
                             ColumnLayout {
                                 Layout.preferredWidth: 140
                                 spacing: 5
-                                Text { text: "MAX PLAYERS"; color: "#9AA2B5"; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
+                                Text { text: "MAX PLAYERS"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
                                 TextField {
                                     id: srvMaxPlayersField
-                                    Layout.fillWidth: true; implicitHeight: 38; color: "#F4F5F8"; font.family: blaze.monoFontFamily; leftPadding: 10
+                                    Layout.fillWidth: true; implicitHeight: 38; color: blaze.themeTextPrimary; font.family: blaze.monoFontFamily; leftPadding: 10
                                     background: OreFieldBg { focused: srvMaxPlayersField.activeFocus }
                                 }
                             }
                             ColumnLayout {
                                 Layout.fillWidth: true
                                 spacing: 5
-                                Text { text: "MOTD"; color: "#9AA2B5"; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
+                                Text { text: "MOTD"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
                                 TextField {
                                     id: srvMotdField
-                                    Layout.fillWidth: true; implicitHeight: 38; color: "#F4F5F8"; font.family: blaze.monoFontFamily; leftPadding: 10
+                                    Layout.fillWidth: true; implicitHeight: 38; color: blaze.themeTextPrimary; font.family: blaze.monoFontFamily; leftPadding: 10
                                     background: OreFieldBg { focused: srvMotdField.activeFocus }
                                 }
                             }
@@ -594,7 +605,7 @@ RowLayout {
                             spacing: 18
                             ColumnLayout {
                                 spacing: 5
-                                Text { text: "GAMEMODE"; color: "#9AA2B5"; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
+                                Text { text: "GAMEMODE"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
                                 RowLayout {
                                     spacing: 6
                                     Repeater {
@@ -611,7 +622,7 @@ RowLayout {
                             }
                             ColumnLayout {
                                 spacing: 5
-                                Text { text: "DIFFICULTY"; color: "#9AA2B5"; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
+                                Text { text: "DIFFICULTY"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
                                 RowLayout {
                                     spacing: 6
                                     Repeater {
@@ -630,7 +641,7 @@ RowLayout {
 
                         RowLayout {
                             Layout.fillWidth: true
-                            Text { text: "SERVER MEMORY"; color: "#9AA2B5"; font.family: blaze.pixelFontFamily; font.pixelSize: 10; Layout.fillWidth: true }
+                            Text { text: "SERVER MEMORY"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 10; Layout.fillWidth: true }
                             Text { text: Math.round(srvRamSlider.value) + " MB"; color: blaze.accentSoft; font.family: blaze.monoFontFamily; font.weight: Font.Bold }
                         }
                         Slider {
@@ -638,17 +649,18 @@ RowLayout {
                             background: Rectangle {
                                 x: srvRamSlider.leftPadding
                                 y: srvRamSlider.topPadding + srvRamSlider.availableHeight / 2 - 5
-                                width: srvRamSlider.availableWidth; height: 10; color: "#050608"
+                                width: srvRamSlider.availableWidth; height: 10; color: blaze.themeBgFrame
                                 Rectangle {
-                                    anchors.fill: parent; anchors.margins: 2; color: "#0E1016"
+                                    anchors.fill: parent; anchors.margins: blaze.themeFrameWidth; color: blaze.themeBgInput
+                                    radius: blaze.themeRadiusCard
                                     Rectangle { width: srvRamSlider.visualPosition * parent.width; height: parent.height; color: blaze.accentColor }
                                 }
                             }
                             handle: Rectangle {
                                 x: srvRamSlider.leftPadding + srvRamSlider.visualPosition * (srvRamSlider.availableWidth - width)
                                 y: srvRamSlider.topPadding + srvRamSlider.availableHeight / 2 - height / 2
-                                implicitWidth: 14; implicitHeight: 22; color: "#050608"
-                                Rectangle { anchors.fill: parent; anchors.margins: 2; color: "#F4F5F8"; border.color: blaze.accentBright; border.width: 1 }
+                                implicitWidth: 14; implicitHeight: 22; color: blaze.themeBgFrame
+                                Rectangle { anchors.fill: parent; anchors.margins: blaze.themeFrameWidth; color: blaze.themeTextPrimary; border.color: blaze.accentBright; border.width: 1; radius: blaze.themeRadiusControl }
                             }
                         }
 
@@ -705,10 +717,11 @@ RowLayout {
 
         Overlay.modal: Rectangle { color: "#C0050608" }
         background: Rectangle {
-            color: "#050608"
+            color: blaze.themeBgFrame
             Rectangle {
-                anchors.fill: parent; anchors.margins: 2
-                color: "#161922"; border.color: "#343B50"; border.width: 1
+                anchors.fill: parent; anchors.margins: blaze.themeFrameWidth
+                radius: blaze.themeRadiusCard
+                color: blaze.themeBgCard; border.color: blaze.themeBorderStrong; border.width: 1
             }
         }
 
@@ -718,7 +731,7 @@ RowLayout {
 
             RowLayout {
                 Layout.fillWidth: true
-                Text { text: "Create Local Server"; color: "#F4F5F8"; font.family: blaze.pixelFontFamily; font.pixelSize: 15; Layout.fillWidth: true }
+                Text { text: "Create Local Server"; color: blaze.themeTextPrimary; font.family: blaze.pixelFontFamily; font.pixelSize: 15; Layout.fillWidth: true }
                 TactileButton {
                     text: ""
                     iconKind: "close"
@@ -732,13 +745,13 @@ RowLayout {
                 }
             }
 
-            Text { text: "SERVER NAME"; color: "#9AA2B5"; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
+            Text { text: "SERVER NAME"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
             TextField {
-                id: newSrvName; Layout.fillWidth: true; implicitHeight: 38; color: "#F4F5F8"; font.family: blaze.monoFontFamily; leftPadding: 12
+                id: newSrvName; Layout.fillWidth: true; implicitHeight: 38; color: blaze.themeTextPrimary; font.family: blaze.monoFontFamily; leftPadding: 12
                 background: OreFieldBg { focused: newSrvName.activeFocus }
             }
 
-            Text { text: "PLATFORM"; color: "#9AA2B5"; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
+            Text { text: "PLATFORM"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
             RowLayout {
                 Layout.fillWidth: true; spacing: 6
                 Repeater {
@@ -765,9 +778,9 @@ RowLayout {
                 }
                 ColumnLayout {
                     Layout.preferredWidth: 128; spacing: 4
-                    Text { text: "PORT"; color: "#9AA2B5"; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
+                    Text { text: "PORT"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
                     TextField {
-                        id: newSrvPort; Layout.fillWidth: true; implicitHeight: 34; text: "25565"; color: "#F4F5F8"; font.family: blaze.monoFontFamily; leftPadding: 10
+                        id: newSrvPort; Layout.fillWidth: true; implicitHeight: 34; text: "25565"; color: blaze.themeTextPrimary; font.family: blaze.monoFontFamily; leftPadding: 10
                         background: OreFieldBg { focused: newSrvPort.activeFocus }
                     }
                 }
@@ -775,7 +788,7 @@ RowLayout {
 
             RowLayout {
                 Layout.fillWidth: true
-                Text { text: "SERVER RAM"; color: "#9AA2B5"; font.family: blaze.pixelFontFamily; font.pixelSize: 10; Layout.fillWidth: true }
+                Text { text: "SERVER RAM"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 10; Layout.fillWidth: true }
                 Text { text: Math.round(newSrvRam.value) + " MB"; color: blaze.accentSoft; font.family: blaze.monoFontFamily; font.weight: Font.Bold }
             }
             Slider {
@@ -783,17 +796,18 @@ RowLayout {
                 background: Rectangle {
                     x: newSrvRam.leftPadding
                     y: newSrvRam.topPadding + newSrvRam.availableHeight / 2 - 5
-                    width: newSrvRam.availableWidth; height: 10; color: "#050608"
+                    width: newSrvRam.availableWidth; height: 10; color: blaze.themeBgFrame
                     Rectangle {
-                        anchors.fill: parent; anchors.margins: 2; color: "#0E1016"
+                        anchors.fill: parent; anchors.margins: blaze.themeFrameWidth; color: blaze.themeBgInput
+                        radius: blaze.themeRadiusCard
                         Rectangle { width: newSrvRam.visualPosition * parent.width; height: parent.height; color: blaze.accentColor }
                     }
                 }
                 handle: Rectangle {
                     x: newSrvRam.leftPadding + newSrvRam.visualPosition * (newSrvRam.availableWidth - width)
                     y: newSrvRam.topPadding + newSrvRam.availableHeight / 2 - height / 2
-                    implicitWidth: 14; implicitHeight: 22; color: "#050608"
-                    Rectangle { anchors.fill: parent; anchors.margins: 2; color: "#F4F5F8"; border.color: blaze.accentBright; border.width: 1 }
+                    implicitWidth: 14; implicitHeight: 22; color: blaze.themeBgFrame
+                    Rectangle { anchors.fill: parent; anchors.margins: blaze.themeFrameWidth; color: blaze.themeTextPrimary; border.color: blaze.accentBright; border.width: 1; radius: blaze.themeRadiusControl }
                 }
             }
 

@@ -28,18 +28,20 @@ Item {
 
     readonly property bool isPressed: mouseArea.pressed && root.enabledButton
     readonly property bool isHovered: mouseArea.containsMouse && root.enabledButton
-    readonly property int lipDepth: root.implicitHeight >= 42 ? 4 : 3
-    property real activePressOffset: isPressed ? 2.0 : 0.0
+    readonly property bool flatMode: blaze.themeButtonFlat
+    readonly property int btnRadius: root.cornerRadius > 0 ? root.cornerRadius : blaze.themeRadiusControl
+    readonly property int lipDepth: flatMode ? 0 : (root.implicitHeight >= 42 ? 4 : 3)
+    property real activePressOffset: (!flatMode && isPressed) ? 2.0 : 0.0
     Behavior on activePressOffset { NumberAnimation { duration: 70; easing.type: Easing.OutQuad } }
 
     readonly property color faceColor: {
-        if (variant === "primary")   return isHovered ? blaze.accentHover : blaze.accentColor
-        if (variant === "emerald")   return isHovered ? "#28BE56" : "#1FA347"
-        if (variant === "amber")     return isHovered ? "#EB9621" : "#D68213"
-        if (variant === "danger")    return isHovered ? "#DF3E4B" : "#C62D39"
-        if (variant === "installed") return "#13291B"
+        if (variant === "primary")   return isPressed && flatMode ? Qt.darker(blaze.accentColor, 1.12) : (isHovered ? blaze.accentHover : blaze.accentColor)
+        if (variant === "emerald")   return isPressed && flatMode ? "#188A3B" : (isHovered ? "#28BE56" : "#1FA347")
+        if (variant === "amber")     return isPressed && flatMode ? "#B96E0D" : (isHovered ? "#EB9621" : "#D68213")
+        if (variant === "danger")    return isPressed && flatMode ? "#A8232E" : (isHovered ? "#DF3E4B" : "#C62D39")
+        if (variant === "installed") return blaze.themeSuccessBg
         if (variant === "link")      return "transparent"
-        return isHovered ? "#242937" : "#1A1E28"
+        return isHovered ? blaze.themeButtonGhostHover : blaze.themeButtonGhostBg
     }
 
     readonly property color topBevelColor: {
@@ -70,15 +72,15 @@ Item {
     }
 
     readonly property color contentFg: {
-        if (isLink)                  return isHovered ? blaze.accentBright : "#B8BFCE"
-        if (variant === "installed") return "#68E89A"
-        if (variant === "ghost")     return isHovered ? "#FFFFFF" : "#E4E7F0"
+        if (isLink)                  return isHovered ? blaze.accentBright : blaze.themeTextSecondary
+        if (variant === "installed") return blaze.themeSuccessFg
+        if (variant === "ghost")     return isHovered ? blaze.themeTextPrimary : blaze.themeButtonGhostFg
         return "#FFFFFF"
     }
 
     opacity: (enabledButton || variant === "installed") ? 1.0 : 0.45
 
-    // Outer 2px solid black OreUI / Horizon voxel frame
+    // Outer frame (2px black OreUI voxel frame in Volcanic; transparent flat/rounded container in Classic & Modern)
     Rectangle {
         id: outerFrame
         visible: !root.isLink
@@ -87,10 +89,12 @@ Item {
         anchors.top: parent.top
         anchors.topMargin: root.activePressOffset
         anchors.bottom: parent.bottom
-        color: "#050608"
+        color: root.flatMode ? "transparent" : blaze.themeBgFrame
+        radius: root.btnRadius
 
-        // Bottom 3D bevel lip (depresses when clicked)
+        // Bottom 3D bevel lip (Volcanic only)
         Rectangle {
+            visible: !root.flatMode
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.bottom: parent.bottom
@@ -99,22 +103,28 @@ Item {
             color: root.lipColor
         }
 
-        // Main flat in-game button face (content centers directly inside this face!)
+        // Main button face
         Rectangle {
             id: mainFace
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.top: parent.top
             anchors.bottom: parent.bottom
-            anchors.leftMargin: 2
-            anchors.rightMargin: 2
-            anchors.topMargin: 2
-            anchors.bottomMargin: 2 + Math.max(1, root.lipDepth - root.activePressOffset)
+            anchors.leftMargin: root.flatMode ? 0 : 2
+            anchors.rightMargin: root.flatMode ? 0 : 2
+            anchors.topMargin: root.flatMode ? 0 : 2
+            anchors.bottomMargin: root.flatMode ? 0 : (2 + Math.max(1, root.lipDepth - root.activePressOffset))
+            radius: root.btnRadius
             color: root.faceColor
+            border.width: root.flatMode ? (root.isSolid ? 0 : 1) : 0
+            border.color: root.variant === "installed"
+                          ? blaze.themeSuccessBorder
+                          : (root.isHovered ? blaze.themeBorderStrong : blaze.themeBorder)
             Behavior on color { ColorAnimation { duration: 90 } }
 
-            // Crisp 2px top inner specular highlight strip
+            // Crisp 2px top inner specular highlight strip (Volcanic only)
             Rectangle {
+                visible: !root.flatMode
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.top: parent.top
@@ -123,8 +133,9 @@ Item {
                 Behavior on color { ColorAnimation { duration: 100 } }
             }
 
-            // Crisp 2px left inner bevel strip
+            // Crisp 2px left inner bevel strip (Volcanic only)
             Rectangle {
+                visible: !root.flatMode
                 anchors.left: parent.left
                 anchors.top: parent.top
                 anchors.bottom: parent.bottom
@@ -134,8 +145,9 @@ Item {
                 Behavior on color { ColorAnimation { duration: 100 } }
             }
 
-            // Crisp 2px right inner shade strip
+            // Crisp 2px right inner shade strip (Volcanic only)
             Rectangle {
+                visible: !root.flatMode
                 anchors.right: parent.right
                 anchors.top: parent.top
                 anchors.bottom: parent.bottom
@@ -154,13 +166,13 @@ Item {
         anchors.bottom: rowContent.bottom
         anchors.bottomMargin: -2
         height: 1
-        color: root.isHovered ? "#FF9838" : "#50576B"
+        color: root.isHovered ? blaze.accentBright : blaze.themeBorderStrong
     }
 
     RowLayout {
         id: rowContent
         anchors.centerIn: parent
-        anchors.verticalCenterOffset: root.isLink
+        anchors.verticalCenterOffset: (root.isLink || root.flatMode)
             ? 0
             : ((root.activePressOffset + 2 - Math.max(1, root.lipDepth - root.activePressOffset)) * 0.5)
         spacing: root.text.length > 0 ? 9 : 0
@@ -279,9 +291,9 @@ Item {
             visible: root.text.length > 0
             text: root.text
             color: root.contentFg
-            font.family: root.pixelFont ? blaze.pixelFontFamily : "Segoe UI"
-            font.pixelSize: root.fontSize
-            font.weight: root.pixelFont ? Font.Normal : Font.DemiBold
+            font.family: root.pixelFont ? blaze.pixelFontFamily : blaze.uiFontFamily
+            font.pixelSize: root.fontSize + (blaze.isVolcanicTheme ? 0 : 1)
+            font.weight: (root.pixelFont && blaze.isVolcanicTheme) ? Font.Normal : Font.DemiBold
             font.hintingPreference: Font.PreferFullHinting
             Layout.alignment: Qt.AlignVCenter
         }

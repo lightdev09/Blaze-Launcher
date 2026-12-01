@@ -222,13 +222,14 @@ Popup {
             NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 85; easing.type: Easing.InQuad }
         }
 
-        Overlay.modal: Rectangle { color: "#D4050608" }
+        Overlay.modal: Rectangle { color: blaze.themeOverlayScrim }
         background: Rectangle {
-            color: "#050608"
+            color: blaze.themeBgFrame
             Rectangle {
                 anchors.fill: parent
-                anchors.margins: 2
-                color: "#161922"
+                anchors.margins: blaze.themeFrameWidth
+                radius: blaze.themeRadiusCard
+                color: blaze.themeBgCard
                 border.color: "#C62D39"
                 border.width: 1
             }
@@ -242,7 +243,7 @@ Popup {
                 spacing: 10
                 Text {
                     text: "Revert to Vanilla & Delete Mods?"
-                    color: "#FF9BA3"
+                    color: blaze.themeDangerFg
                     font.family: blaze.pixelFontFamily
                     font.pixelSize: 14
                     Layout.fillWidth: true
@@ -263,12 +264,13 @@ Popup {
             Rectangle {
                 Layout.fillWidth: true
                 implicitHeight: warnBodyCol.implicitHeight + 24
-                color: "#050608"
+                color: blaze.themeBgFrame
                 Rectangle {
                     anchors.fill: parent
-                    anchors.margins: 2
-                    color: "#281115"
-                    border.color: "#9E2630"
+                    anchors.margins: blaze.themeFrameWidth
+                    radius: blaze.themeRadiusCard
+                    color: blaze.themeDangerBg
+                    border.color: blaze.themeDangerBorder
                     border.width: 1
                 }
                 ColumnLayout {
@@ -284,7 +286,7 @@ Popup {
                               (blaze.instanceMods.length === 1 ? " installed mod" : " installed mods") +
                               " in this instance's .minecraft/mods/ folder."
                         color: "#FFD8DC"
-                        font.family: "Segoe UI"
+                        font.family: blaze.uiFontFamily
                         font.pixelSize: 13
                         font.weight: Font.DemiBold
                     }
@@ -293,7 +295,7 @@ Popup {
                         wrapMode: Text.WordWrap
                         text: "Any singleplayer worlds that depend on those mods may break, lose modded items/blocks, or fail to load."
                         color: "#F0A8AE"
-                        font.family: "Segoe UI"
+                        font.family: blaze.uiFontFamily
                         font.pixelSize: 12
                     }
                 }
@@ -416,13 +418,14 @@ Popup {
             NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 85; easing.type: Easing.InQuad }
         }
 
-        Overlay.modal: Rectangle { color: "#D4050608" }
+        Overlay.modal: Rectangle { color: blaze.themeOverlayScrim }
         background: Rectangle {
-            color: "#050608"
+            color: blaze.themeBgFrame
             Rectangle {
                 anchors.fill: parent
-                anchors.margins: 2
-                color: "#161922"
+                anchors.margins: blaze.themeFrameWidth
+                radius: blaze.themeRadiusCard
+                color: blaze.themeBgCard
                 border.color: blaze.accentBright
                 border.width: 1
             }
@@ -435,7 +438,7 @@ Popup {
                 Layout.fillWidth: true
                 Text {
                     text: "Export as Modrinth .mrpack"
-                    color: "#F4F5F8"
+                    color: blaze.themeTextPrimary
                     font.family: blaze.pixelFontFamily
                     font.pixelSize: 14
                     Layout.fillWidth: true
@@ -454,8 +457,8 @@ Popup {
                 Layout.fillWidth: true
                 wrapMode: Text.WordWrap
                 text: "Creates a standard Modrinth Modpack (.mrpack) compatible with Modrinth App, Prism Launcher, ATLauncher, and Blaze Launcher. Enabled Modrinth mods are linked via CDN hashes; custom mods and configs are bundled in overrides/."
-                color: "#9AA2B5"
-                font.family: "Segoe UI"
+                color: blaze.themeTextMuted
+                font.family: blaze.uiFontFamily
                 font.pixelSize: 12
             }
 
@@ -465,12 +468,12 @@ Popup {
                 ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 4
-                    Text { text: "PACK NAME"; color: "#9AA2B5"; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
+                    Text { text: "PACK NAME"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
                     TextField {
                         id: mrpackNameEdit
                         Layout.fillWidth: true
                         implicitHeight: 36
-                        color: "#F4F5F8"
+                        color: blaze.themeTextPrimary
                         font.family: blaze.monoFontFamily
                         font.pixelSize: 12
                         leftPadding: 10
@@ -480,13 +483,13 @@ Popup {
                 ColumnLayout {
                     Layout.preferredWidth: 132
                     spacing: 4
-                    Text { text: "PACK VERSION"; color: "#9AA2B5"; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
+                    Text { text: "PACK VERSION"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
                     TextField {
                         id: mrpackVersionEdit
                         Layout.fillWidth: true
                         implicitHeight: 36
                         text: "1.0.0"
-                        color: "#F4F5F8"
+                        color: blaze.themeTextPrimary
                         font.family: blaze.monoFontFamily
                         font.pixelSize: 12
                         leftPadding: 10
@@ -498,15 +501,15 @@ Popup {
             ColumnLayout {
                 Layout.fillWidth: true
                 spacing: 4
-                Text { text: "SUMMARY (OPTIONAL)"; color: "#9AA2B5"; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
+                Text { text: "SUMMARY (OPTIONAL)"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
                 TextField {
                     id: mrpackSummaryEdit
                     Layout.fillWidth: true
                     implicitHeight: 36
                     placeholderText: "Short description of this modpack..."
-                    placeholderTextColor: "#656D80"
-                    color: "#F4F5F8"
-                    font.family: "Segoe UI"
+                    placeholderTextColor: blaze.themeTextDim
+                    color: blaze.themeTextPrimary
+                    font.family: blaze.uiFontFamily
                     font.pixelSize: 12
                     leftPadding: 10
                     background: OreFieldBg { focused: mrpackSummaryEdit.activeFocus }
@@ -544,11 +547,12 @@ Popup {
 
     component OreFieldBg: Rectangle {
         property bool focused: false
-        color: "#050608"
+        color: blaze.themeBgFrame
         Rectangle {
-            anchors.fill: parent; anchors.margins: 2
-            color: "#0E1016"
-            border.color: parent.focused ? blaze.accentBright : "#292F40"
+            anchors.fill: parent; anchors.margins: blaze.themeFrameWidth
+            radius: blaze.themeRadiusControl
+            color: blaze.themeBgInput
+            border.color: parent.focused ? blaze.accentBright : blaze.themeBorder
             border.width: 1
         }
     }
@@ -558,11 +562,12 @@ Popup {
         indicator: Rectangle {
             implicitWidth: 20; implicitHeight: 20
             y: parent.height / 2 - height / 2
-            color: "#050608"
+            color: blaze.themeBgFrame
             Rectangle {
-                anchors.fill: parent; anchors.margins: 2
-                color: chk.checked ? blaze.accentColor : "#141720"
-                border.color: chk.checked ? blaze.accentSoft : "#343B4E"
+                anchors.fill: parent; anchors.margins: blaze.themeFrameWidth
+                radius: blaze.themeRadiusControl
+                color: chk.checked ? blaze.accentColor : blaze.themeBgPopup
+                border.color: chk.checked ? blaze.accentSoft : blaze.themeBorderStrong
                 border.width: 1
                 Canvas {
                     visible: chk.checked
@@ -579,8 +584,8 @@ Popup {
         }
         contentItem: Text {
             text: chk.text
-            color: "#D6DCE8"
-            font.family: "Segoe UI"
+            color: blaze.themeTextSecondary
+            font.family: blaze.uiFontFamily
             font.pixelSize: 12
             leftPadding: chk.indicator.width + 8
             verticalAlignment: Text.AlignVCenter
@@ -594,7 +599,7 @@ Popup {
         signal triggered()
         Layout.fillWidth: true
         implicitHeight: 32
-        color: mmrArea.containsMouse ? (dangerItem ? "#2D1418" : "#222736") : "transparent"
+        color: mmrArea.containsMouse ? (dangerItem ? blaze.themeDangerBg : blaze.themeBgCardHover) : "transparent"
 
         Text {
             anchors.verticalCenter: parent.verticalCenter
@@ -603,8 +608,8 @@ Popup {
             anchors.right: parent.right
             anchors.rightMargin: 10
             text: mmr.label
-            color: mmr.dangerItem ? "#FF8A93" : (mmrArea.containsMouse ? "#FFFFFF" : "#D6DCE8")
-            font.family: "Segoe UI"
+            color: mmr.dangerItem ? blaze.themeDangerFg : (mmrArea.containsMouse ? blaze.themeTextPrimary : blaze.themeTextSecondary)
+            font.family: blaze.uiFontFamily
             font.pixelSize: 12
             font.weight: mmr.dangerItem ? Font.DemiBold : Font.Normal
             elide: Text.ElideRight
@@ -627,14 +632,15 @@ Popup {
 
         Layout.fillWidth: true
         implicitHeight: 38
-        color: "#050608"
+        color: blaze.themeBgFrame
 
         Rectangle {
             anchors.fill: parent
-            anchors.margins: 2
-            color: msb.activeSec ? blaze.accentTint : (msbMouse.containsMouse ? "#1B202C" : "#12151E")
+            anchors.margins: blaze.themeFrameWidth
+            radius: blaze.themeRadiusControl
+            color: msb.activeSec ? blaze.accentTint : (msbMouse.containsMouse ? blaze.themeBgCardHover : blaze.themeBgCardAlt)
             border.width: 1
-            border.color: msb.activeSec ? blaze.accentBright : "#252A3A"
+            border.color: msb.activeSec ? blaze.accentBright : blaze.themeBorderSubtle
             Behavior on color { ColorAnimation { duration: 110 } }
             Behavior on border.color { ColorAnimation { duration: 110 } }
 
@@ -652,7 +658,7 @@ Popup {
                 anchors.left: parent.left
                 anchors.leftMargin: 12
                 text: msb.label
-                color: msb.activeSec ? blaze.accentSoft : (msbMouse.containsMouse ? "#FFFFFF" : "#A6AEBF")
+                color: msb.activeSec ? blaze.accentSoft : (msbMouse.containsMouse ? blaze.themeTextPrimary : blaze.themeTextMuted)
                 Behavior on color { ColorAnimation { duration: 100 } }
                 font.family: blaze.pixelFontFamily
                 font.pixelSize: 11
@@ -668,12 +674,13 @@ Popup {
         }
     }
 
-    Overlay.modal: Rectangle { color: "#C8050608" }
+    Overlay.modal: Rectangle { color: blaze.themeOverlayScrim }
     background: Rectangle {
-        color: "#050608"
+        color: blaze.themeBgFrame
         Rectangle {
-            anchors.fill: parent; anchors.margins: 2
-            color: "#161922"; border.color: "#343B50"; border.width: 1
+            anchors.fill: parent; anchors.margins: blaze.themeFrameWidth
+            radius: blaze.themeRadiusCard
+            color: blaze.themeBgCard; border.color: blaze.themeBorderStrong; border.width: 1
         }
     }
 
@@ -688,10 +695,11 @@ Popup {
             Rectangle {
                 Layout.preferredWidth: 34
                 Layout.preferredHeight: 34
-                color: "#050608"
+                color: blaze.themeBgFrame
                 Rectangle {
-                    anchors.fill: parent; anchors.margins: 2
-                    color: "#1B1F2B"; border.color: "#343C52"; border.width: 1
+                    anchors.fill: parent; anchors.margins: blaze.themeFrameWidth
+                    radius: blaze.themeRadiusCard
+                    color: blaze.themeBgCardAlt; border.color: blaze.themeBorderStrong; border.width: 1
                     Image {
                         anchors.centerIn: parent
                         width: 24; height: 24
@@ -706,7 +714,7 @@ Popup {
                 spacing: 2
                 Text {
                     text: blaze.selectedName + " - Instance Settings"
-                    color: "#F4F5F8"
+                    color: blaze.themeTextPrimary
                     font.family: blaze.pixelFontFamily
                     font.pixelSize: 15
                     elide: Text.ElideRight
@@ -714,7 +722,7 @@ Popup {
                 }
                 Text {
                     text: blaze.selectedLoader + " " + blaze.selectedVersion + "  |  " + blaze.selectedPlayTime
-                    color: "#8E96AA"
+                    color: blaze.themeTextMuted
                     font.family: blaze.monoFontFamily
                     font.pixelSize: 11
                 }
@@ -733,7 +741,7 @@ Popup {
             }
         }
 
-        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: "#272C3D" }
+        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: blaze.themeBorder }
 
         // Body: Left Section Nav | Right Section Content
         RowLayout {
@@ -759,7 +767,7 @@ Popup {
                 Item { Layout.fillHeight: true }
             }
 
-            Rectangle { Layout.preferredWidth: 1; Layout.minimumWidth: 1; Layout.maximumWidth: 1; Layout.fillHeight: true; color: "#272C3D" }
+            Rectangle { Layout.preferredWidth: 1; Layout.minimumWidth: 1; Layout.maximumWidth: 1; Layout.fillHeight: true; color: blaze.themeBorder }
 
             // Right Settings Stage
             Item {
@@ -799,12 +807,12 @@ Popup {
                         Layout.fillWidth: true
                         spacing: 10
 
-                        Text { text: "INSTANCE NAME"; color: "#9AA2B5"; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
+                        Text { text: "INSTANCE NAME"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
                         TextField {
                             id: instNameEdit
                             Layout.fillWidth: true
                             implicitHeight: 38
-                            color: "#F4F5F8"
+                            color: blaze.themeTextPrimary
                             font.family: blaze.monoFontFamily
                             font.pixelSize: 13
                             leftPadding: 12
@@ -859,8 +867,8 @@ Popup {
                                 Layout.fillWidth: true
                                 implicitHeight: 36
                                 placeholderText: "New group name..."
-                                placeholderTextColor: "#656D80"
-                                color: "#F4F5F8"
+                                placeholderTextColor: blaze.themeTextDim
+                                color: blaze.themeTextPrimary
                                 font.family: blaze.monoFontFamily
                                 font.pixelSize: 12
                                 leftPadding: 12
@@ -896,25 +904,27 @@ Popup {
                             Rectangle {
                                 Layout.preferredWidth: 236
                                 implicitHeight: 142
-                                color: "#050608"
+                                color: blaze.themeBgFrame
                                 Rectangle {
-                                    anchors.fill: parent; anchors.margins: 2
-                                    color: "#12151E"; border.color: "#272C3D"; border.width: 1
+                                    anchors.fill: parent; anchors.margins: blaze.themeFrameWidth
+                                    radius: blaze.themeRadiusCard
+                                    color: blaze.themeBgCardAlt; border.color: blaze.themeBorder; border.width: 1
                                 }
                                 ColumnLayout {
                                     anchors.fill: parent; anchors.margins: 12; spacing: 8
-                                    Text { text: "INSTANCE ICON"; color: "#9AA2B5"; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
+                                    Text { text: "INSTANCE ICON"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
 
                                     RowLayout {
                                         Layout.fillWidth: true
                                         spacing: 12
                                         Rectangle {
                                             Layout.preferredWidth: 62; Layout.preferredHeight: 62
-                                            color: "#050608"
+                                            color: blaze.themeBgFrame
                                             Rectangle {
-                                                anchors.fill: parent; anchors.margins: 2
+                                                anchors.fill: parent; anchors.margins: blaze.themeFrameWidth
+                                                radius: blaze.themeRadiusCard
                                                 color: "#1A1E2A"
-                                                border.color: iconThumbHover.containsMouse ? blaze.accentBright : "#343C52"
+                                                border.color: iconThumbHover.containsMouse ? blaze.accentBright : blaze.themeBorderStrong
                                                 border.width: 1
                                                 clip: true
                                                 Image {
@@ -948,12 +958,12 @@ Popup {
                                             Layout.fillWidth: true; spacing: 3
                                             Text {
                                                 text: Boolean(blaze.selectedInstanceConfig.hasCustomIcon) ? "Custom icon" : "Default MC logo"
-                                                color: "#D0D6E4"; font.family: blaze.monoFontFamily; font.pixelSize: 11
+                                                color: blaze.themeTextSecondary; font.family: blaze.monoFontFamily; font.pixelSize: 11
                                                 elide: Text.ElideRight; Layout.fillWidth: true
                                             }
                                             Text {
                                                 text: "1:1 square crop"
-                                                color: "#767E94"; font.family: "Segoe UI"; font.pixelSize: 11
+                                                color: blaze.themeTextDim; font.family: blaze.uiFontFamily; font.pixelSize: 11
                                             }
                                         }
                                     }
@@ -974,20 +984,21 @@ Popup {
                             Rectangle {
                                 Layout.fillWidth: true
                                 implicitHeight: 142
-                                color: "#050608"
+                                color: blaze.themeBgFrame
                                 Rectangle {
-                                    anchors.fill: parent; anchors.margins: 2
-                                    color: "#12151E"; border.color: "#272C3D"; border.width: 1
+                                    anchors.fill: parent; anchors.margins: blaze.themeFrameWidth
+                                    radius: blaze.themeRadiusCard
+                                    color: blaze.themeBgCardAlt; border.color: blaze.themeBorder; border.width: 1
                                 }
                                 ColumnLayout {
                                     anchors.fill: parent; anchors.margins: 12; spacing: 8
 
                                     RowLayout {
                                         Layout.fillWidth: true
-                                        Text { text: "HERO BANNER IMAGE"; color: "#9AA2B5"; font.family: blaze.pixelFontFamily; font.pixelSize: 10; Layout.fillWidth: true }
+                                        Text { text: "HERO BANNER IMAGE"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 10; Layout.fillWidth: true }
                                         Text {
                                             text: Boolean(blaze.selectedInstanceConfig.hasCustomBanner) ? "Custom" : "Default"
-                                            color: Boolean(blaze.selectedInstanceConfig.hasCustomBanner) ? blaze.accentSoft : "#767E94"
+                                            color: Boolean(blaze.selectedInstanceConfig.hasCustomBanner) ? blaze.accentSoft : blaze.themeTextDim
                                             font.family: blaze.monoFontFamily; font.pixelSize: 10
                                         }
                                     }
@@ -996,13 +1007,14 @@ Popup {
                                     Rectangle {
                                         Layout.fillWidth: true
                                         Layout.preferredHeight: 62
-                                        color: "#050608"
+                                        color: blaze.themeBgFrame
 
                                         Rectangle {
                                             anchors.fill: parent
-                                            anchors.margins: 2
-                                            color: "#151821"
-                                            border.color: bannerThumbHover.containsMouse ? blaze.accentBright : "#343C52"
+                                            anchors.margins: blaze.themeFrameWidth
+                                            radius: blaze.themeRadiusCard
+                                            color: blaze.themeBgCard
+                                            border.color: bannerThumbHover.containsMouse ? blaze.accentBright : blaze.themeBorderStrong
                                             border.width: 1
                                             clip: true
 
@@ -1091,9 +1103,9 @@ Popup {
                             }
                         }
 
-                        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: "#272C3D" }
+                        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: blaze.themeBorder }
 
-                        Text { text: "INSTANCE MANAGEMENT & SHORTCUTS"; color: "#9AA2B5"; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
+                        Text { text: "INSTANCE MANAGEMENT & SHORTCUTS"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
 
                         Flow {
                             Layout.fillWidth: true
@@ -1179,11 +1191,12 @@ Popup {
                             visible: modal.isModpackInst
                             Layout.fillWidth: true
                             implicitHeight: mpUnlockRow.implicitHeight + 24
-                            color: "#050608"
+                            color: blaze.themeBgFrame
 
                             Rectangle {
                                 anchors.fill: parent
-                                anchors.margins: 2
+                                anchors.margins: blaze.themeFrameWidth
+                                radius: blaze.themeRadiusCard
                                 color: blaze.selectedModpackUnlocked ? "#16241B" : blaze.accentTint
                                 border.color: blaze.selectedModpackUnlocked ? "#2F8A4D" : blaze.accentBorderMuted
                                 border.width: 1
@@ -1216,7 +1229,7 @@ Popup {
                                         spacing: 8
                                         Text {
                                             text: "EDIT MODPACK AS INSTANCE"
-                                            color: "#F4F5F8"
+                                            color: blaze.themeTextPrimary
                                             font.family: blaze.pixelFontFamily
                                             font.pixelSize: 11
                                         }
@@ -1244,8 +1257,8 @@ Popup {
                                         text: blaze.selectedModpackUnlocked
                                               ? "All settings are unlocked. You can change mod loader, Minecraft version, and modify or remove bundled modpack content freely."
                                               : "Mod loader, Minecraft version, and bundled modpack content are locked. You can still add/remove your own mods or turn this on to unlock everything."
-                                        color: "#C4CCDE"
-                                        font.family: "Segoe UI"
+                                        color: blaze.themeBadgeFg
+                                        font.family: blaze.uiFontFamily
                                         font.pixelSize: 12
                                     }
                                 }
@@ -1256,14 +1269,15 @@ Popup {
                                     Layout.preferredWidth: 50
                                     Layout.preferredHeight: 28
                                     Layout.alignment: Qt.AlignVCenter
-                                    color: "#050608"
+                                    color: blaze.themeBgFrame
 
                                     Rectangle {
                                         anchors.fill: parent
-                                        anchors.margins: 2
+                                        anchors.margins: blaze.themeFrameWidth
+                                        radius: blaze.themeRadiusCard
                                         color: blaze.selectedModpackUnlocked
                                                ? (unlockSwMouse.containsMouse ? "#25BA52" : "#1FA347")
-                                               : (unlockSwMouse.containsMouse ? "#2C3346" : "#232836")
+                                               : (unlockSwMouse.containsMouse ? blaze.themeBorder : blaze.themeBorderSubtle)
                                         border.width: 1
                                         border.color: blaze.selectedModpackUnlocked ? "#5CE083" : "#3A4259"
                                         Behavior on color { ColorAnimation { duration: 150 } }
@@ -1276,7 +1290,7 @@ Popup {
                                         height: 20
                                         x: blaze.selectedModpackUnlocked ? (parent.width - width - 4) : 4
                                         color: "#FFFFFF"
-                                        border.color: "#050608"
+                                        border.color: blaze.themeBgFrame
                                         border.width: 1
                                         Behavior on x { NumberAnimation { duration: 170; easing.type: Easing.OutCubic } }
                                     }
@@ -1292,7 +1306,7 @@ Popup {
                             }
                         }
 
-                        Text { text: "MOD LOADER"; color: "#9AA2B5"; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
+                        Text { text: "MOD LOADER"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
                         RowLayout {
                             spacing: 6
                             Repeater {
@@ -1324,8 +1338,8 @@ Popup {
                             wrapMode: Text.WordWrap
                             text: "Switching directly from " + modal.savedLoader +
                                   " to another mod loader is disabled to prevent broken mods. To change loaders, revert to Vanilla first (this deletes installed mods)."
-                            color: "#8E96AA"
-                            font.family: "Segoe UI"
+                            color: blaze.themeTextMuted
+                            font.family: blaze.uiFontFamily
                             font.pixelSize: 12
                         }
 
@@ -1334,11 +1348,12 @@ Popup {
                             visible: modal.revertingToVanilla
                             Layout.fillWidth: true
                             implicitHeight: revertWarnCol.implicitHeight + 24
-                            color: "#050608"
+                            color: blaze.themeBgFrame
 
                             Rectangle {
                                 anchors.fill: parent
-                                anchors.margins: 2
+                                anchors.margins: blaze.themeFrameWidth
+                                radius: blaze.themeRadiusCard
                                 color: "#2A1216"
                                 border.color: "#D93B47"
                                 border.width: 1
@@ -1362,7 +1377,7 @@ Popup {
 
                                 Text {
                                     text: "WARNING: ALL INSTALLED MODS WILL BE DELETED"
-                                    color: "#FF9BA3"
+                                    color: blaze.themeDangerFg
                                     font.family: blaze.pixelFontFamily
                                     font.pixelSize: 10
                                 }
@@ -1373,7 +1388,7 @@ Popup {
                                           blaze.instanceMods.length + (blaze.instanceMods.length === 1 ? " mod" : " mods") +
                                           " in this instance's mods/ folder. Worlds using those mods may break or fail to load."
                                     color: "#FFD8DC"
-                                    font.family: "Segoe UI"
+                                    font.family: blaze.uiFontFamily
                                     font.pixelSize: 12
                                 }
                             }
@@ -1393,11 +1408,12 @@ Popup {
                             visible: modal.changingModdedVersion
                             Layout.fillWidth: true
                             implicitHeight: verWarnTxt.implicitHeight + 20
-                            color: "#050608"
+                            color: blaze.themeBgFrame
 
                             Rectangle {
                                 anchors.fill: parent
-                                anchors.margins: 2
+                                anchors.margins: blaze.themeFrameWidth
+                                radius: blaze.themeRadiusCard
                                 color: "#261A10"
                                 border.color: blaze.accentBright
                                 border.width: 1
@@ -1422,14 +1438,14 @@ Popup {
                                       " on a " + modal.savedLoader + " instance may break installed mods (" +
                                       blaze.instanceMods.length + ") until they are updated for the new version."
                                 color: "#FFD8B0"
-                                font.family: "Segoe UI"
+                                font.family: blaze.uiFontFamily
                                 font.pixelSize: 12
                             }
                         }
 
-                        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: "#272C3D" }
+                        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: blaze.themeBorder }
 
-                        Text { text: "MODPACK VERSION & REINSTALL"; color: "#9AA2B5"; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
+                        Text { text: "MODPACK VERSION & REINSTALL"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
 
                         // Linked Online Modpack Controls
                         ColumnLayout {
@@ -1449,10 +1465,11 @@ Popup {
                                 visible: Boolean(blaze.selectedInstanceConfig.hasModpackUpdate)
                                 Layout.fillWidth: true
                                 implicitHeight: mpUpdRow.implicitHeight + 18
-                                color: "#050608"
+                                color: blaze.themeBgFrame
                                 Rectangle {
                                     anchors.fill: parent
-                                    anchors.margins: 2
+                                    anchors.margins: blaze.themeFrameWidth
+                                    radius: blaze.themeRadiusCard
                                     color: "#291D0F"
                                     border.color: "#E0972E"
                                     border.width: 1
@@ -1485,7 +1502,7 @@ Popup {
                                             text: "New release " + (blaze.selectedInstanceConfig.modpackLatestVersion || "latest") +
                                                   " is available. Worlds, settings, and added mods are preserved."
                                             color: "#E8D5BA"
-                                            font.family: "Segoe UI"
+                                            font.family: blaze.uiFontFamily
                                             font.pixelSize: 12
                                             wrapMode: Text.WordWrap
                                             Layout.fillWidth: true
@@ -1511,7 +1528,7 @@ Popup {
                                 BlazeSpinner { size: 22; running: blaze.modpackVersionsBusy }
                                 Text {
                                     text: "Loading available modpack versions..."
-                                    color: "#9AA2B5"
+                                    color: blaze.themeTextMuted
                                     font.family: blaze.monoFontFamily
                                     font.pixelSize: 11
                                 }
@@ -1576,8 +1593,8 @@ Popup {
 
                             Text {
                                 text: "This is a standalone custom instance (not linked to an online modpack)."
-                                color: "#939AAC"
-                                font.family: "Segoe UI"
+                                color: blaze.themeTextMuted
+                                font.family: blaze.uiFontFamily
                                 font.pixelSize: 12
                             }
 
@@ -1605,58 +1622,60 @@ Popup {
 
                         RowLayout {
                             Layout.fillWidth: true
-                            Text { text: "MAXIMUM MEMORY ALLOCATION (-Xmx)"; color: "#9AA2B5"; font.family: blaze.pixelFontFamily; font.pixelSize: 10; Layout.fillWidth: true }
+                            Text { text: "MAXIMUM MEMORY ALLOCATION (-Xmx)"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 10; Layout.fillWidth: true }
                             Text { text: Math.round(maxRamSlider.value) + " MB"; color: blaze.accentSoft; font.family: blaze.monoFontFamily; font.weight: Font.Bold }
                         }
                         Slider {
                             id: maxRamSlider; Layout.fillWidth: true; from: 1024; to: 16384; stepSize: 512
                             background: Rectangle {
                                 x: maxRamSlider.leftPadding; y: maxRamSlider.topPadding + maxRamSlider.availableHeight / 2 - 5
-                                width: maxRamSlider.availableWidth; height: 10; color: "#050608"
+                                width: maxRamSlider.availableWidth; height: 10; color: blaze.themeBgFrame
                                 Rectangle {
-                                    anchors.fill: parent; anchors.margins: 2; color: "#0E1016"
+                                    anchors.fill: parent; anchors.margins: blaze.themeFrameWidth; color: blaze.themeBgInput
+                                    radius: blaze.themeRadiusCard
                                     Rectangle { width: maxRamSlider.visualPosition * parent.width; height: parent.height; color: blaze.accentColor }
                                 }
                             }
                             handle: Rectangle {
                                 x: maxRamSlider.leftPadding + maxRamSlider.visualPosition * (maxRamSlider.availableWidth - width)
                                 y: maxRamSlider.topPadding + maxRamSlider.availableHeight / 2 - height / 2
-                                implicitWidth: 14; implicitHeight: 22; color: "#050608"
-                                Rectangle { anchors.fill: parent; anchors.margins: 2; color: "#F4F5F8"; border.color: blaze.accentBright; border.width: 1 }
+                                implicitWidth: 14; implicitHeight: 22; color: blaze.themeBgFrame
+                                Rectangle { anchors.fill: parent; anchors.margins: blaze.themeFrameWidth; color: blaze.themeTextPrimary; border.color: blaze.accentBright; border.width: 1; radius: blaze.themeRadiusControl }
                             }
                         }
 
                         RowLayout {
                             Layout.fillWidth: true
-                            Text { text: "INITIAL MEMORY (-Xms)"; color: "#9AA2B5"; font.family: blaze.pixelFontFamily; font.pixelSize: 10; Layout.fillWidth: true }
-                            Text { text: Math.round(minRamSlider.value) + " MB"; color: "#C4CCDE"; font.family: blaze.monoFontFamily }
+                            Text { text: "INITIAL MEMORY (-Xms)"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 10; Layout.fillWidth: true }
+                            Text { text: Math.round(minRamSlider.value) + " MB"; color: blaze.themeBadgeFg; font.family: blaze.monoFontFamily }
                         }
                         Slider {
                             id: minRamSlider; Layout.fillWidth: true; from: 256; to: 8192; stepSize: 256
                             background: Rectangle {
                                 x: minRamSlider.leftPadding; y: minRamSlider.topPadding + minRamSlider.availableHeight / 2 - 5
-                                width: minRamSlider.availableWidth; height: 10; color: "#050608"
+                                width: minRamSlider.availableWidth; height: 10; color: blaze.themeBgFrame
                                 Rectangle {
-                                    anchors.fill: parent; anchors.margins: 2; color: "#0E1016"
+                                    anchors.fill: parent; anchors.margins: blaze.themeFrameWidth; color: blaze.themeBgInput
+                                    radius: blaze.themeRadiusCard
                                     Rectangle { width: minRamSlider.visualPosition * parent.width; height: parent.height; color: "#3D465E" }
                                 }
                             }
                             handle: Rectangle {
                                 x: minRamSlider.leftPadding + minRamSlider.visualPosition * (minRamSlider.availableWidth - width)
                                 y: minRamSlider.topPadding + minRamSlider.availableHeight / 2 - height / 2
-                                implicitWidth: 14; implicitHeight: 22; color: "#050608"
-                                Rectangle { anchors.fill: parent; anchors.margins: 2; color: "#F4F5F8"; border.color: "#6E7791"; border.width: 1 }
+                                implicitWidth: 14; implicitHeight: 22; color: blaze.themeBgFrame
+                                Rectangle { anchors.fill: parent; anchors.margins: blaze.themeFrameWidth; color: blaze.themeTextPrimary; border.color: "#6E7791"; border.width: 1; radius: blaze.themeRadiusControl }
                             }
                         }
 
-                        Text { text: "JAVA INSTALLATION (BLANK = AUTO-MATCH PER MINECRAFT VERSION)"; color: "#9AA2B5"; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
+                        Text { text: "JAVA INSTALLATION (BLANK = AUTO-MATCH PER MINECRAFT VERSION)"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
                         RowLayout {
                             Layout.fillWidth: true; spacing: 8
                             TextField {
                                 id: javaPathEdit
                                 Layout.fillWidth: true; implicitHeight: 38
                                 placeholderText: "Auto-detect compatible Java runtime"
-                                placeholderTextColor: "#656C7E"; color: "#F4F5F8"; font.family: blaze.monoFontFamily; font.pixelSize: 12; leftPadding: 12
+                                placeholderTextColor: blaze.themeTextDim; color: blaze.themeTextPrimary; font.family: blaze.monoFontFamily; font.pixelSize: 12; leftPadding: 12
                                 background: OreFieldBg { focused: javaPathEdit.activeFocus }
                             }
                             TactileButton { text: "Browse..."; variant: "ghost"; fontSize: 10; implicitHeight: 38; onClicked: pickJavaExeDlg.open() }
@@ -1677,22 +1696,22 @@ Popup {
                             }
                         }
 
-                        Text { text: "LAUNCH-TIME JVM ARGUMENTS"; color: "#9AA2B5"; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
+                        Text { text: "LAUNCH-TIME JVM ARGUMENTS"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
                         TextField {
                             id: jvmArgsEdit
                             Layout.fillWidth: true; implicitHeight: 38
                             placeholderText: "-XX:+UnlockExperimentalVMOptions"
-                            placeholderTextColor: "#656C7E"; color: "#F4F5F8"; font.family: blaze.monoFontFamily; font.pixelSize: 12; leftPadding: 12
+                            placeholderTextColor: blaze.themeTextDim; color: blaze.themeTextPrimary; font.family: blaze.monoFontFamily; font.pixelSize: 12; leftPadding: 12
                             background: OreFieldBg { focused: jvmArgsEdit.activeFocus }
                         }
 
                         RowLayout {
                             Layout.fillWidth: true; spacing: 12
                             OreCheck { id: jdwpCheck; text: "Enable JDWP Remote Java Debugger" }
-                            Text { text: "PORT:"; color: "#9AA2B5"; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
+                            Text { text: "PORT:"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
                             TextField {
                                 id: jdwpPortField; Layout.preferredWidth: 84; implicitHeight: 34; text: "5005"
-                                color: "#F4F5F8"; font.family: blaze.monoFontFamily; leftPadding: 10
+                                color: blaze.themeTextPrimary; font.family: blaze.monoFontFamily; leftPadding: 10
                                 background: OreFieldBg { focused: jdwpPortField.activeFocus }
                             }
                         }
@@ -1726,24 +1745,24 @@ Popup {
 
                             ColumnLayout {
                                 Layout.preferredWidth: 160; spacing: 5
-                                Text { text: "WINDOW WIDTH"; color: "#9AA2B5"; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
+                                Text { text: "WINDOW WIDTH"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
                                 TextField {
                                     id: winWidthEdit
                                     enabled: customWinCheck.checked && !fullscreenCheck.checked
                                     Layout.fillWidth: true; implicitHeight: 38; text: "854"
-                                    color: "#F4F5F8"; font.family: blaze.monoFontFamily; leftPadding: 12
+                                    color: blaze.themeTextPrimary; font.family: blaze.monoFontFamily; leftPadding: 12
                                     background: OreFieldBg { focused: winWidthEdit.activeFocus }
                                 }
                             }
 
                             ColumnLayout {
                                 Layout.preferredWidth: 160; spacing: 5
-                                Text { text: "WINDOW HEIGHT"; color: "#9AA2B5"; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
+                                Text { text: "WINDOW HEIGHT"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
                                 TextField {
                                     id: winHeightEdit
                                     enabled: customWinCheck.checked && !fullscreenCheck.checked
                                     Layout.fillWidth: true; implicitHeight: 38; text: "480"
-                                    color: "#F4F5F8"; font.family: blaze.monoFontFamily; leftPadding: 12
+                                    color: blaze.themeTextPrimary; font.family: blaze.monoFontFamily; leftPadding: 12
                                     background: OreFieldBg { focused: winHeightEdit.activeFocus }
                                 }
                             }
@@ -1777,23 +1796,23 @@ Popup {
                         Layout.fillWidth: true
                         spacing: 12
 
-                        Text { text: "PRE-LAUNCH COMMAND (RUNS IN .MINECRAFT BEFORE JVM)"; color: "#9AA2B5"; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
+                        Text { text: "PRE-LAUNCH COMMAND (RUNS IN .MINECRAFT BEFORE JVM)"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
                         TextField {
-                            id: preCmdField; Layout.fillWidth: true; implicitHeight: 38; color: "#F4F5F8"; font.family: blaze.monoFontFamily; font.pixelSize: 12; leftPadding: 12
+                            id: preCmdField; Layout.fillWidth: true; implicitHeight: 38; color: blaze.themeTextPrimary; font.family: blaze.monoFontFamily; font.pixelSize: 12; leftPadding: 12
                             placeholderText: "Optional shell command before game launch..."; placeholderTextColor: "#656C7E"
                             background: OreFieldBg { focused: preCmdField.activeFocus }
                         }
 
-                        Text { text: "WRAPPER COMMAND (PREPENDED BEFORE JAVA.EXE)"; color: "#9AA2B5"; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
+                        Text { text: "WRAPPER COMMAND (PREPENDED BEFORE JAVA.EXE)"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
                         TextField {
-                            id: wrapCmdField; Layout.fillWidth: true; implicitHeight: 38; color: "#F4F5F8"; font.family: blaze.monoFontFamily; font.pixelSize: 12; leftPadding: 12
+                            id: wrapCmdField; Layout.fillWidth: true; implicitHeight: 38; color: blaze.themeTextPrimary; font.family: blaze.monoFontFamily; font.pixelSize: 12; leftPadding: 12
                             placeholderText: "Optional wrapper binary..."; placeholderTextColor: "#656C7E"
                             background: OreFieldBg { focused: wrapCmdField.activeFocus }
                         }
 
-                        Text { text: "POST-EXIT COMMAND (RUNS AFTER MINECRAFT CLOSES)"; color: "#9AA2B5"; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
+                        Text { text: "POST-EXIT COMMAND (RUNS AFTER MINECRAFT CLOSES)"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
                         TextField {
-                            id: postCmdField; Layout.fillWidth: true; implicitHeight: 38; color: "#F4F5F8"; font.family: blaze.monoFontFamily; font.pixelSize: 12; leftPadding: 12
+                            id: postCmdField; Layout.fillWidth: true; implicitHeight: 38; color: blaze.themeTextPrimary; font.family: blaze.monoFontFamily; font.pixelSize: 12; leftPadding: 12
                             placeholderText: "Optional post-exit backup or cleanup script..."; placeholderTextColor: "#656C7E"
                             background: OreFieldBg { focused: postCmdField.activeFocus }
                         }
@@ -1811,10 +1830,11 @@ Popup {
                         Rectangle {
                             Layout.fillWidth: true
                             implicitHeight: savedProfCol.implicitHeight + 28
-                            color: "#050608"
+                            color: blaze.themeBgFrame
                             Rectangle {
-                                anchors.fill: parent; anchors.margins: 2
-                                color: "#12151E"; border.color: "#293042"; border.width: 1
+                                anchors.fill: parent; anchors.margins: blaze.themeFrameWidth
+                                radius: blaze.themeRadiusCard
+                                color: blaze.themeBgCardAlt; border.color: blaze.themeBorder; border.width: 1
                             }
 
                             ColumnLayout {
@@ -1827,14 +1847,14 @@ Popup {
                                     Layout.fillWidth: true
                                     Text {
                                         text: "SAVED SETTINGS PROFILES (" + blaze.settingsProfiles.length + ")"
-                                        color: "#F4F5F8"
+                                        color: blaze.themeTextPrimary
                                         font.family: blaze.pixelFontFamily
                                         font.pixelSize: 11
                                         Layout.fillWidth: true
                                     }
                                     Text {
                                         text: "Auto-backup (.blaze-bak)"
-                                        color: "#7E869A"
+                                        color: blaze.themeTextMuted
                                         font.family: blaze.monoFontFamily
                                         font.pixelSize: 10
                                     }
@@ -1845,8 +1865,8 @@ Popup {
                                     Layout.fillWidth: true
                                     wrapMode: Text.WordWrap
                                     text: "No saved profiles yet. Save this instance below to create reusable presets."
-                                    color: "#8E96AA"
-                                    font.family: "Segoe UI"
+                                    color: blaze.themeTextMuted
+                                    font.family: blaze.uiFontFamily
                                     font.pixelSize: 12
                                 }
 
@@ -1855,11 +1875,12 @@ Popup {
                                     delegate: Rectangle {
                                         Layout.fillWidth: true
                                         implicitHeight: profItemCol.implicitHeight + 18
-                                        color: "#050608"
+                                        color: blaze.themeBgFrame
                                         Rectangle {
-                                            anchors.fill: parent; anchors.margins: 2
-                                            color: modelData.isDefault ? "#161C28" : "#0D1016"
-                                            border.color: modelData.isDefault ? blaze.accentBorderMuted : "#252B3B"
+                                            anchors.fill: parent; anchors.margins: blaze.themeFrameWidth
+                                            radius: blaze.themeRadiusCard
+                                            color: modelData.isDefault ? "#161C28" : blaze.themeBgInput
+                                            border.color: modelData.isDefault ? blaze.accentBorderMuted : blaze.themeBorderSubtle
                                             border.width: 1
                                         }
 
@@ -1882,8 +1903,8 @@ Popup {
                                                         spacing: 8
                                                         Text {
                                                             text: modelData.name || "Profile"
-                                                            color: "#FFFFFF"
-                                                            font.family: "Segoe UI"
+                                                            color: blaze.themeTextPrimary
+                                                            font.family: blaze.uiFontFamily
                                                             font.pixelSize: 13
                                                             font.weight: Font.Bold
                                                             elide: Text.ElideRight
@@ -1912,7 +1933,7 @@ Popup {
                                                         Layout.fillWidth: true
                                                         text: ((modelData.tags && modelData.tags.length > 0) ? modelData.tags.join(" | ") : "Preset") +
                                                               (modelData.sourceInstanceName ? ("  --  " + modelData.sourceInstanceName) : "")
-                                                        color: "#8E96AA"
+                                                        color: blaze.themeTextMuted
                                                         font.family: blaze.monoFontFamily
                                                         font.pixelSize: 10
                                                         elide: Text.ElideRight
@@ -1965,10 +1986,11 @@ Popup {
                                                         }
 
                                                         background: Rectangle {
-                                                            color: "#050608"
+                                                            color: blaze.themeBgFrame
                                                             Rectangle {
-                                                                anchors.fill: parent; anchors.margins: 2
-                                                                color: "#141720"; border.color: "#343B50"; border.width: 1
+                                                                anchors.fill: parent; anchors.margins: blaze.themeFrameWidth
+                                                                radius: blaze.themeRadiusCard
+                                                                color: blaze.themeBgPopup; border.color: blaze.themeBorderStrong; border.width: 1
                                                             }
                                                         }
 
@@ -2002,7 +2024,7 @@ Popup {
                                                                 }
                                                             }
 
-                                                            Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: "#262B3A"; Layout.topMargin: 2; Layout.bottomMargin: 2 }
+                                                            Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: blaze.themeBorder; Layout.topMargin: 2; Layout.bottomMargin: 2 }
 
                                                             ModalMenuRow {
                                                                 visible: modal.confirmDeleteProfileId !== modelData.id
@@ -2036,7 +2058,7 @@ Popup {
                                                     Layout.fillWidth: true
                                                     implicitHeight: 32
                                                     text: modelData.name || ""
-                                                    color: "#F4F5F8"
+                                                    color: blaze.themeTextPrimary
                                                     font.family: blaze.monoFontFamily
                                                     font.pixelSize: 11
                                                     leftPadding: 10
@@ -2078,10 +2100,11 @@ Popup {
                         Rectangle {
                             Layout.fillWidth: true
                             implicitHeight: saveSyncCol.implicitHeight + 28
-                            color: "#050608"
+                            color: blaze.themeBgFrame
                             Rectangle {
-                                anchors.fill: parent; anchors.margins: 2
-                                color: "#12151E"; border.color: "#293042"; border.width: 1
+                                anchors.fill: parent; anchors.margins: blaze.themeFrameWidth
+                                radius: blaze.themeRadiusCard
+                                color: blaze.themeBgCardAlt; border.color: blaze.themeBorder; border.width: 1
                             }
 
                             ColumnLayout {
@@ -2092,7 +2115,7 @@ Popup {
 
                                 Text {
                                     text: "SAVE '" + blaze.selectedName.toUpperCase() + "' AS PROFILE"
-                                    color: "#F4F5F8"
+                                    color: blaze.themeTextPrimary
                                     font.family: blaze.pixelFontFamily
                                     font.pixelSize: 11
                                 }
@@ -2101,8 +2124,8 @@ Popup {
                                     Layout.fillWidth: true
                                     wrapMode: Text.WordWrap
                                     text: "Choose which settings categories to include."
-                                    color: "#8E96AA"
-                                    font.family: "Segoe UI"
+                                    color: blaze.themeTextMuted
+                                    font.family: blaze.uiFontFamily
                                     font.pixelSize: 12
                                 }
 
@@ -2120,7 +2143,7 @@ Popup {
                                     OreCheck { id: modScopeLauncher; text: "RAM, JVM Args & Window Size"; checked: false }
                                 }
 
-                                Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: "#252B3B" }
+                                Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: blaze.themeBorderSubtle }
 
                                 RowLayout {
                                     Layout.fillWidth: true
@@ -2130,12 +2153,12 @@ Popup {
                                         id: modNewProfileName
                                         Layout.fillWidth: true
                                         implicitHeight: 38
-                                        color: "#F4F5F8"
+                                        color: blaze.themeTextPrimary
                                         font.family: blaze.monoFontFamily
                                         font.pixelSize: 12
                                         leftPadding: 12
                                         placeholderText: "Profile name (e.g. PvP, Ultra Shaders, Low-End FPS)..."
-                                        placeholderTextColor: "#656C7E"
+                                        placeholderTextColor: blaze.themeTextDim
                                         background: OreFieldBg { focused: modNewProfileName.activeFocus }
                                         onAccepted: {
                                             if (blaze.saveSettingsProfileFromInstance(
@@ -2184,7 +2207,7 @@ Popup {
             }
         }
 
-        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: "#272C3D" }
+        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: blaze.themeBorder }
 
         // Bottom Save Bar
         RowLayout {

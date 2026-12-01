@@ -71,7 +71,8 @@ class BlazeBackend : public QObject {
     Q_PROPERTY(QStringList availableLoaderVersions READ availableLoaderVersions NOTIFY loaderVersionsChanged)
     Q_PROPERTY(bool loaderVersionsBusy READ loaderVersionsBusy NOTIFY loaderVersionsChanged)
     Q_PROPERTY(QString loaderVersionsError READ loaderVersionsError NOTIFY loaderVersionsChanged)
-    Q_PROPERTY(QString pixelFontFamily READ pixelFontFamily CONSTANT)
+    Q_PROPERTY(QString pixelFontFamily READ pixelFontFamily NOTIFY settingsChanged)
+    Q_PROPERTY(QString uiFontFamily READ uiFontFamily NOTIFY settingsChanged)
     Q_PROPERTY(QString monoFontFamily READ monoFontFamily CONSTANT)
 
     Q_PROPERTY(QString accountName READ accountName NOTIFY stateChanged)
@@ -121,6 +122,49 @@ class BlazeBackend : public QObject {
     Q_PROPERTY(QString accentLip READ accentLip NOTIFY settingsChanged)
     Q_PROPERTY(QString accentTint READ accentTint NOTIFY settingsChanged)
     Q_PROPERTY(QString accentBorderMuted READ accentBorderMuted NOTIFY settingsChanged)
+    Q_PROPERTY(QString themeId READ themeId NOTIFY settingsChanged)
+    Q_PROPERTY(QString themeMode READ themeMode NOTIFY settingsChanged)
+    Q_PROPERTY(bool isLightTheme READ isLightTheme NOTIFY settingsChanged)
+    Q_PROPERTY(bool systemPrefersLight READ systemPrefersLight NOTIFY settingsChanged)
+    Q_PROPERTY(bool isVolcanicTheme READ isVolcanicTheme NOTIFY settingsChanged)
+    Q_PROPERTY(bool isClassicTheme READ isClassicTheme NOTIFY settingsChanged)
+    Q_PROPERTY(bool isModernTheme READ isModernTheme NOTIFY settingsChanged)
+    Q_PROPERTY(int themeFrameWidth READ themeFrameWidth NOTIFY settingsChanged)
+    Q_PROPERTY(int themeRadiusCard READ themeRadiusCard NOTIFY settingsChanged)
+    Q_PROPERTY(int themeRadiusControl READ themeRadiusControl NOTIFY settingsChanged)
+    Q_PROPERTY(int themeRadiusSmall READ themeRadiusSmall NOTIFY settingsChanged)
+    Q_PROPERTY(int themeRadiusModal READ themeRadiusModal NOTIFY settingsChanged)
+    Q_PROPERTY(bool themeButtonFlat READ themeButtonFlat NOTIFY settingsChanged)
+    Q_PROPERTY(QString themeBgWindow READ themeBgWindow NOTIFY settingsChanged)
+    Q_PROPERTY(QString themeBgPage READ themeBgPage NOTIFY settingsChanged)
+    Q_PROPERTY(QString themeBgRail READ themeBgRail NOTIFY settingsChanged)
+    Q_PROPERTY(QString themeBgTopbar READ themeBgTopbar NOTIFY settingsChanged)
+    Q_PROPERTY(QString themeBgCard READ themeBgCard NOTIFY settingsChanged)
+    Q_PROPERTY(QString themeBgCardAlt READ themeBgCardAlt NOTIFY settingsChanged)
+    Q_PROPERTY(QString themeBgCardHover READ themeBgCardHover NOTIFY settingsChanged)
+    Q_PROPERTY(QString themeBgInput READ themeBgInput NOTIFY settingsChanged)
+    Q_PROPERTY(QString themeBgPopup READ themeBgPopup NOTIFY settingsChanged)
+    Q_PROPERTY(QString themeBgFrame READ themeBgFrame NOTIFY settingsChanged)
+    Q_PROPERTY(QString themeBorder READ themeBorder NOTIFY settingsChanged)
+    Q_PROPERTY(QString themeBorderSubtle READ themeBorderSubtle NOTIFY settingsChanged)
+    Q_PROPERTY(QString themeBorderStrong READ themeBorderStrong NOTIFY settingsChanged)
+    Q_PROPERTY(QString themeTextPrimary READ themeTextPrimary NOTIFY settingsChanged)
+    Q_PROPERTY(QString themeTextSecondary READ themeTextSecondary NOTIFY settingsChanged)
+    Q_PROPERTY(QString themeTextMuted READ themeTextMuted NOTIFY settingsChanged)
+    Q_PROPERTY(QString themeTextDim READ themeTextDim NOTIFY settingsChanged)
+    Q_PROPERTY(QString themeDivider READ themeDivider NOTIFY settingsChanged)
+    Q_PROPERTY(QString themeOverlayScrim READ themeOverlayScrim NOTIFY settingsChanged)
+    Q_PROPERTY(QString themeButtonGhostBg READ themeButtonGhostBg NOTIFY settingsChanged)
+    Q_PROPERTY(QString themeButtonGhostHover READ themeButtonGhostHover NOTIFY settingsChanged)
+    Q_PROPERTY(QString themeButtonGhostFg READ themeButtonGhostFg NOTIFY settingsChanged)
+    Q_PROPERTY(QString themeBadgeBg READ themeBadgeBg NOTIFY settingsChanged)
+    Q_PROPERTY(QString themeBadgeFg READ themeBadgeFg NOTIFY settingsChanged)
+    Q_PROPERTY(QString themeSuccessBg READ themeSuccessBg NOTIFY settingsChanged)
+    Q_PROPERTY(QString themeSuccessBorder READ themeSuccessBorder NOTIFY settingsChanged)
+    Q_PROPERTY(QString themeSuccessFg READ themeSuccessFg NOTIFY settingsChanged)
+    Q_PROPERTY(QString themeDangerBg READ themeDangerBg NOTIFY settingsChanged)
+    Q_PROPERTY(QString themeDangerBorder READ themeDangerBorder NOTIFY settingsChanged)
+    Q_PROPERTY(QString themeDangerFg READ themeDangerFg NOTIFY settingsChanged)
     Q_PROPERTY(QString settingsNotice READ settingsNotice NOTIFY settingsChanged)
     Q_PROPERTY(QString dataDirPath READ dataDirPath NOTIFY settingsChanged)
     Q_PROPERTY(QString defaultDataDirPath READ defaultDataDirPath CONSTANT)
@@ -195,6 +239,9 @@ public:
     void SetQmlEngine(QQmlEngine* engine) { qml_engine_ = engine; }
     void SetPixelFontFamily(const QString& family) { pixel_font_family_ = family; }
     void SetMonoFontFamily(const QString& family) { mono_font_family_ = family; }
+    void SetClassicFontFamily(const QString& family) { classic_font_family_ = family; }
+    void SetModernFontFamily(const QString& family) { modern_font_family_ = family; }
+    void NotifySystemColorSchemeChanged();
 
     QString selectedId() const;
     QString selectedName() const;
@@ -230,7 +277,8 @@ public:
     QStringList availableLoaderVersions() const { return available_loader_versions_; }
     bool loaderVersionsBusy() const { return loader_versions_busy_; }
     QString loaderVersionsError() const { return loader_versions_error_; }
-    QString pixelFontFamily() const { return pixel_font_family_; }
+    QString pixelFontFamily() const;
+    QString uiFontFamily() const;
     QString monoFontFamily() const { return mono_font_family_; }
 
     QString accountName() const;
@@ -280,6 +328,49 @@ public:
     QString accentLip() const;
     QString accentTint() const;
     QString accentBorderMuted() const;
+    QString themeId() const { return QString::fromStdString(instances_.Config().theme_id); }
+    QString themeMode() const { return QString::fromStdString(instances_.Config().theme_mode); }
+    bool isLightTheme() const;
+    bool systemPrefersLight() const;
+    bool isVolcanicTheme() const { return instances_.Config().theme_id == "volcanic"; }
+    bool isClassicTheme() const { return instances_.Config().theme_id == "classic"; }
+    bool isModernTheme() const { return instances_.Config().theme_id == "modern"; }
+    int themeFrameWidth() const { return isVolcanicTheme() ? 2 : 0; }
+    int themeRadiusCard() const { return isModernTheme() ? 12 : (isClassicTheme() ? 4 : 0); }
+    int themeRadiusControl() const { return isModernTheme() ? 8 : (isClassicTheme() ? 3 : 0); }
+    int themeRadiusSmall() const { return isModernTheme() ? 6 : (isClassicTheme() ? 2 : 0); }
+    int themeRadiusModal() const { return isModernTheme() ? 14 : (isClassicTheme() ? 4 : 0); }
+    bool themeButtonFlat() const { return !isVolcanicTheme(); }
+    QString themeBgWindow() const;
+    QString themeBgPage() const;
+    QString themeBgRail() const;
+    QString themeBgTopbar() const;
+    QString themeBgCard() const;
+    QString themeBgCardAlt() const;
+    QString themeBgCardHover() const;
+    QString themeBgInput() const;
+    QString themeBgPopup() const;
+    QString themeBgFrame() const;
+    QString themeBorder() const;
+    QString themeBorderSubtle() const;
+    QString themeBorderStrong() const;
+    QString themeTextPrimary() const;
+    QString themeTextSecondary() const;
+    QString themeTextMuted() const;
+    QString themeTextDim() const;
+    QString themeDivider() const;
+    QString themeOverlayScrim() const;
+    QString themeButtonGhostBg() const;
+    QString themeButtonGhostHover() const;
+    QString themeButtonGhostFg() const;
+    QString themeBadgeBg() const;
+    QString themeBadgeFg() const;
+    QString themeSuccessBg() const;
+    QString themeSuccessBorder() const;
+    QString themeSuccessFg() const;
+    QString themeDangerBg() const;
+    QString themeDangerBorder() const;
+    QString themeDangerFg() const;
     QString settingsNotice() const { return settings_notice_; }
     QString dataDirPath() const;
     QString defaultDataDirPath() const;
@@ -515,6 +606,7 @@ public:
     Q_INVOKABLE void cancelPendingInstall();
     Q_INVOKABLE void setDependencyInstallPolicy(const QString& policy);
     Q_INVOKABLE void setAccentColor(const QString& hexColor);
+    Q_INVOKABLE void setTheme(const QString& themeId, const QString& themeMode);
     Q_INVOKABLE void setDiscordRpcSettings(bool enabled, bool showIdle, bool showInstanceName);
     Q_INVOKABLE void setDiscordUiContext(const QString& section,
                                          const QString& detail = QString(),
@@ -770,6 +862,8 @@ private:
     QString notice_banner_;
     QString pixel_font_family_ = QStringLiteral("Minecraft Seven");
     QString mono_font_family_ = QStringLiteral("Consolas");
+    QString classic_font_family_ = QStringLiteral("IBM Plex Sans");
+    QString modern_font_family_ = QStringLiteral("Rubik");
     QString pending_cli_launch_id_;
     int progress_pct_ = 0;
     QString manifest_status_ = QStringLiteral("Loading Mojang versions...");

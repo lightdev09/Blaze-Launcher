@@ -45,14 +45,15 @@ Popup {
         }
     }
 
-    Overlay.modal: Rectangle { color: "#C8050608" }
+    Overlay.modal: Rectangle { color: blaze.themeOverlayScrim }
     background: Rectangle {
-        color: "#050608"
+        color: blaze.themeBgFrame
         Rectangle {
             anchors.fill: parent
-            anchors.margins: 2
-            color: "#161922"
-            border.color: "#343B50"
+            anchors.margins: blaze.themeFrameWidth
+            radius: blaze.themeRadiusCard
+            color: blaze.themeBgCard
+            border.color: blaze.themeBorderStrong
             border.width: 1
         }
     }
@@ -68,11 +69,12 @@ Popup {
             Rectangle {
                 Layout.preferredWidth: 44
                 Layout.preferredHeight: 44
-                color: "#050608"
+                color: blaze.themeBgFrame
                 Rectangle {
                     anchors.fill: parent
-                    anchors.margins: 2
-                    color: "#1E2332"
+                    anchors.margins: blaze.themeFrameWidth
+                    radius: blaze.themeRadiusCard
+                    color: blaze.themeBgCardHover
                     border.color: "#363E56"
                     border.width: 1
                     clip: true
@@ -137,7 +139,7 @@ Popup {
                            ? (modal.d.name || modal.d.versionNumber)
                            : "Release Notes") +
                           ((modal.d.author || "").length > 0 ? ("  |  by " + modal.d.author) : "")
-                    color: "#9AA2B5"
+                    color: blaze.themeTextMuted
                     font.family: blaze.monoFontFamily
                     font.pixelSize: 11
                     elide: Text.ElideRight
@@ -163,8 +165,8 @@ Popup {
         Rectangle {
             Layout.fillWidth: true
             implicitHeight: 34
-            color: "#0E1017"
-            border.color: "#252B3C"
+            color: blaze.themeBgInput
+            border.color: blaze.themeBorderSubtle
             border.width: 1
 
             RowLayout {
@@ -197,12 +199,13 @@ Popup {
         Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            color: "#050608"
+            color: blaze.themeBgFrame
 
             Rectangle {
                 anchors.fill: parent
-                anchors.margins: 2
-                color: "#0E1016"
+                anchors.margins: blaze.themeFrameWidth
+                radius: blaze.themeRadiusCard
+                color: blaze.themeBgInput
                 border.color: "#272D3E"
                 border.width: 1
             }
@@ -249,7 +252,7 @@ Popup {
                     wrapMode: Text.WordWrap
                     color: blaze.versionChangelogError.length > 0 ? "#FF9AA2" : "#D6DDEC"
                     linkColor: blaze.accentSoft
-                    font.family: "Segoe UI"
+                    font.family: blaze.uiFontFamily
                     font.pixelSize: 13
                     lineHeight: 1.45
                     onLinkActivated: function(link) { blaze.openUrl(link) }

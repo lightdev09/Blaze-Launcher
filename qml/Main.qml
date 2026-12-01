@@ -12,7 +12,7 @@ ApplicationWindow {
     minimumWidth: 1060
     minimumHeight: 680
     title: "Blaze Launcher"
-    color: "#0B0D12"
+    color: blaze.themeBgWindow
     flags: Qt.Window | Qt.FramelessWindowHint
 
     property string activeTab: "home"
@@ -192,10 +192,11 @@ ApplicationWindow {
             Rectangle {
                 id: navFace
                 anchors.fill: parent
-                anchors.margins: 2
+                anchors.margins: blaze.themeFrameWidth
+                radius: blaze.themeRadiusCard
                 color: rbtn.selected
                        ? blaze.accentTint
-                       : (rMouse.containsMouse ? "#1B202C" : "transparent")
+                       : (rMouse.containsMouse ? blaze.themeBgCardHover : "transparent")
                 border.width: (rbtn.selected || rMouse.containsMouse) ? 1 : 0
                 border.color: rbtn.selected ? blaze.accentBright : "#343C50"
                 Behavior on color { ColorAnimation { duration: 110 } }
@@ -207,7 +208,7 @@ ApplicationWindow {
                     height: 20
                     property color fg: rbtn.selected
                                        ? blaze.accentSoft
-                                       : (rMouse.containsMouse ? "#F4F5F8" : "#8A92A6")
+                                       : (rMouse.containsMouse ? blaze.themeTextPrimary : blaze.themeTextMuted)
                     onFgChanged: requestPaint()
                     onPaint: {
                         var ctx = getContext("2d")
@@ -367,20 +368,20 @@ ApplicationWindow {
         Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: 52
-            color: "#0B0D12"
+            color: blaze.themeBgWindow
 
             Rectangle {
                 anchors.bottom: parent.bottom
                 width: parent.width
                 height: 2
-                color: "#050608"
+                color: blaze.themeBgFrame
             }
             Rectangle {
                 anchors.bottom: parent.bottom
                 anchors.bottomMargin: 2
                 width: parent.width
                 height: 1
-                color: "#1F2432"
+                color: blaze.themeBgCardHover
             }
 
             RowLayout {
@@ -405,7 +406,7 @@ ApplicationWindow {
 
                     Text {
                         text: "BLAZE LAUNCHER"
-                        color: "#F6F7FA"
+                        color: blaze.themeTextPrimary
                         font.family: blaze.monoFontFamily
                         font.pixelSize: 16
                         font.weight: Font.Bold
@@ -414,11 +415,11 @@ ApplicationWindow {
                     }
                 }
 
-                Rectangle { Layout.preferredWidth: 2; Layout.preferredHeight: 18; color: "#232836"; Layout.leftMargin: 2; Layout.rightMargin: 2 }
+                Rectangle { Layout.preferredWidth: 2; Layout.preferredHeight: 18; color: blaze.themeBorderSubtle; Layout.leftMargin: 2; Layout.rightMargin: 2 }
 
                 Text {
                     text: win.pageTitle
-                    color: "#969EB2"
+                    color: blaze.themeTextMuted
                     font.family: blaze.pixelFontFamily
                     font.pixelSize: 10
                     font.hintingPreference: Font.PreferFullHinting
@@ -446,18 +447,19 @@ ApplicationWindow {
                     readonly property int taskPct: blaze.downloadActive ? blaze.modsProgress : (blaze.isBusy ? blaze.progressPercent : -1)
                     Layout.preferredHeight: 36
                     implicitWidth: Math.min(310, Math.max(186, statusPillRow.implicitWidth + 28))
-                    color: "#050608"
+                    color: blaze.themeBgFrame
 
                     Rectangle {
                         anchors.fill: parent
-                        anchors.margins: 2
+                        anchors.margins: blaze.themeFrameWidth
+                        radius: blaze.themeRadiusCard
                         color: (blaze.isRunning || blaze.serverRunning)
-                               ? "#11281A"
-                               : (topActivityPill.taskBusy ? blaze.accentTint : "#141720")
+                               ? blaze.themeSuccessBg
+                               : (topActivityPill.taskBusy ? blaze.accentTint : blaze.themeBgPopup)
                         border.width: 1
                         border.color: (blaze.isRunning || blaze.serverRunning)
                                       ? "#25B85B"
-                                      : (topActivityPill.taskBusy ? blaze.accentBright : "#262B3A")
+                                      : (topActivityPill.taskBusy ? blaze.accentBright : blaze.themeBorder)
                         clip: true
 
                         // Subtle embedded bottom progress fill strip inside header pill
@@ -523,7 +525,7 @@ ApplicationWindow {
                             }
                             color: (blaze.isRunning || blaze.serverRunning)
                                    ? "#8BF5B1"
-                                   : (topActivityPill.taskBusy ? blaze.accentSoft : "#969EB2")
+                                   : (topActivityPill.taskBusy ? blaze.accentSoft : blaze.themeTextMuted)
                             font.family: blaze.monoFontFamily
                             font.pixelSize: 11
                             font.weight: Font.Medium
@@ -557,11 +559,12 @@ ApplicationWindow {
                         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
                         background: Rectangle {
-                            color: "#050608"
+                            color: blaze.themeBgFrame
                             Rectangle {
                                 anchors.fill: parent
-                                anchors.margins: 2
-                                color: "#141720"
+                                anchors.margins: blaze.themeFrameWidth
+                                radius: blaze.themeRadiusCard
+                                color: blaze.themeBgPopup
                                 border.color: "#25B85B"
                                 border.width: 1
                             }
@@ -597,12 +600,13 @@ ApplicationWindow {
                                 delegate: Rectangle {
                                     Layout.fillWidth: true
                                     implicitHeight: 46
-                                    color: "#050608"
+                                    color: blaze.themeBgFrame
                                     Rectangle {
                                         anchors.fill: parent
-                                        anchors.margins: 2
-                                        color: "#1B202C"
-                                        border.color: "#2C3346"
+                                        anchors.margins: blaze.themeFrameWidth
+                                        radius: blaze.themeRadiusControl
+                                        color: blaze.themeBgCardHover
+                                        border.color: blaze.themeBorder
                                         border.width: 1
                                     }
                                     RowLayout {
@@ -621,7 +625,7 @@ ApplicationWindow {
                                             spacing: 1
                                             Text {
                                                 text: modelData.name || "Instance"
-                                                color: "#F4F5F8"
+                                                color: blaze.themeTextPrimary
                                                 font.family: blaze.pixelFontFamily
                                                 font.pixelSize: 10
                                                 elide: Text.ElideRight
@@ -629,7 +633,7 @@ ApplicationWindow {
                                             }
                                             Text {
                                                 text: (modelData.loader || "Vanilla") + " " + (modelData.mcVersion || "")
-                                                color: "#8E96AA"
+                                                color: blaze.themeTextMuted
                                                 font.family: blaze.monoFontFamily
                                                 font.pixelSize: 10
                                             }
@@ -655,13 +659,14 @@ ApplicationWindow {
                 Rectangle {
                     Layout.preferredHeight: 38
                     Layout.preferredWidth: Math.min(244, Math.max(168, accContentRow.implicitWidth + 28))
-                    color: "#050608"
+                    color: blaze.themeBgFrame
 
                     Rectangle {
                         anchors.fill: parent
-                        anchors.margins: 2
-                        color: accHover.containsMouse ? "#1D212E" : "#141720"
-                        border.color: accHover.containsMouse ? "#3D455C" : "#292E3E"
+                        anchors.margins: blaze.themeFrameWidth
+                        radius: blaze.themeRadiusCard
+                        color: accHover.containsMouse ? blaze.themeBgCardHover : blaze.themeBgPopup
+                        border.color: accHover.containsMouse ? blaze.themeBorderStrong : "#292E3E"
                         border.width: 1
                     }
 
@@ -676,7 +681,7 @@ ApplicationWindow {
                             Layout.preferredWidth: 24
                             Layout.preferredHeight: 24
                             Layout.alignment: Qt.AlignVCenter
-                            color: "#050608"
+                            color: blaze.themeBgFrame
                             clip: true
 
                             Image {
@@ -695,7 +700,7 @@ ApplicationWindow {
 
                             Text {
                                 text: blaze.accountName
-                                color: "#F4F5F8"
+                                color: blaze.themeTextPrimary
                                 font.family: blaze.pixelFontFamily
                                 font.pixelSize: 11
                                 font.hintingPreference: Font.PreferFullHinting
@@ -765,20 +770,20 @@ ApplicationWindow {
             Rectangle {
                 Layout.preferredWidth: 66
                 Layout.fillHeight: true
-                color: "#0B0D12"
+                color: blaze.themeBgWindow
 
                 Rectangle {
                     anchors.right: parent.right
                     height: parent.height
                     width: 2
-                    color: "#050608"
+                    color: blaze.themeBgFrame
                 }
                 Rectangle {
                     anchors.right: parent.right
                     anchors.rightMargin: 2
                     height: parent.height
                     width: 1
-                    color: "#1E2330"
+                    color: blaze.themeBgCardHover
                 }
 
                 // Gliding Active Rail Indicator Bar (slides vertically between the 6 top rail tabs)
@@ -822,7 +827,7 @@ ApplicationWindow {
                         Layout.bottomMargin: 4
                         Layout.preferredWidth: 32
                         Layout.preferredHeight: 2
-                        color: "#1E2330"
+                        color: blaze.themeBgCardHover
                     }
 
                     // Single Canonical Instance Sidebar (Displays Official MC Logo or Custom Instance Logo!)
@@ -859,18 +864,19 @@ ApplicationWindow {
                                 anchors.centerIn: parent
                                 width: 42
                                 height: 42
-                                color: "#050608"
+                                color: blaze.themeBgFrame
 
                                 Rectangle {
                                     anchors.fill: parent
-                                    anchors.margins: 2
+                                    anchors.margins: blaze.themeFrameWidth
+                                    radius: blaze.themeRadiusCard
                                     color: railDel.isSel
                                            ? blaze.accentTint
-                                           : (instRailMouse.containsMouse ? "#1E2330" : "#151821")
+                                           : (instRailMouse.containsMouse ? blaze.themeBgCardHover : blaze.themeBgCard)
                                     border.width: railDel.isSel ? 2 : 1
                                     border.color: railDel.isRun
                                                   ? "#2AE86E"
-                                                  : (railDel.isSel ? blaze.accentBright : (instRailMouse.containsMouse ? "#3B4359" : "#292F40"))
+                                                  : (railDel.isSel ? blaze.accentBright : (instRailMouse.containsMouse ? "#3B4359" : blaze.themeBorder))
                                     Behavior on color { ColorAnimation { duration: 110 } }
                                     Behavior on border.color { ColorAnimation { duration: 110 } }
 
@@ -893,7 +899,7 @@ ApplicationWindow {
                                     width: 10
                                     height: 10
                                     color: "#2AE86E"
-                                    border.color: "#050608"
+                                    border.color: blaze.themeBgFrame
                                     border.width: 2
                                 }
 
@@ -904,7 +910,7 @@ ApplicationWindow {
                                     width: 10
                                     height: 10
                                     color: "#F09B24"
-                                    border.color: "#050608"
+                                    border.color: blaze.themeBgFrame
                                     border.width: 2
                                 }
                             }
@@ -939,20 +945,21 @@ ApplicationWindow {
 
                         Rectangle {
                             anchors.fill: parent
-                            color: "#050608"
+                            color: blaze.themeBgFrame
 
                             Rectangle {
                                 anchors.fill: parent
-                                anchors.margins: 2
-                                color: plusMouse.containsMouse ? "#242A3A" : "#151821"
-                                border.color: plusMouse.containsMouse ? blaze.accentBright : "#292F40"
+                                anchors.margins: blaze.themeFrameWidth
+                                radius: blaze.themeRadiusCard
+                                color: plusMouse.containsMouse ? "#242A3A" : blaze.themeBgCard
+                                border.color: plusMouse.containsMouse ? blaze.accentBright : blaze.themeBorder
                                 border.width: 1
 
                                 Canvas {
                                     anchors.centerIn: parent
                                     width: 16
                                     height: 16
-                                    property color fg: plusMouse.containsMouse ? blaze.accentSoft : "#A6AEBF"
+                                    property color fg: plusMouse.containsMouse ? blaze.accentSoft : blaze.themeTextMuted
                                     onFgChanged: requestPaint()
                                     onPaint: {
                                         var ctx = getContext("2d")
@@ -1378,12 +1385,13 @@ ApplicationWindow {
 
                         width: 404
                         height: dockCol.implicitHeight + 28
-                        color: "#050608"
+                        color: blaze.themeBgFrame
 
                         Rectangle {
                             anchors.fill: parent
-                            anchors.margins: 2
-                            color: "#141822"
+                            anchors.margins: blaze.themeFrameWidth
+                            radius: blaze.themeRadiusCard
+                            color: blaze.themeBgPopup
                             border.width: 1
                             border.color: blaze.accentBright
 
@@ -1472,13 +1480,14 @@ ApplicationWindow {
                                 id: progTrack
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: 12
-                                color: "#050608"
+                                color: blaze.themeBgFrame
 
                                 Rectangle {
                                     anchors.fill: parent
-                                    anchors.margins: 2
+                                    anchors.margins: blaze.themeFrameWidth
+                                    radius: blaze.themeRadiusCard
                                     color: "#0C0E15"
-                                    border.color: "#252B3B"
+                                    border.color: blaze.themeBorderSubtle
                                     border.width: 1
                                     clip: true
 

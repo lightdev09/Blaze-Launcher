@@ -141,6 +141,9 @@ qt_add_qml_module(BlazeLauncher
         assets/fonts/MinecraftOfficial.ttf
         assets/fonts/JetBrainsMono-Medium.ttf
         assets/fonts/JetBrainsMono-Bold.ttf
+        assets/fonts/IBMPlexSans-Regular.ttf
+        assets/fonts/IBMPlexSans-SemiBold.ttf
+        assets/fonts/Rubik-Variable.ttf
         assets/icons/blaze_launcher.png
         assets/icons/blaze_launcher.ico
         assets/icons/default_mc_icon.png

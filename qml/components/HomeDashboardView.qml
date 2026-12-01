@@ -4,7 +4,7 @@ import QtQuick.Layouts
 
 Rectangle {
     id: homeDash
-    color: "#111318"
+    color: blaze.themeBgPage
 
     signal requestOpenInstance(string instanceId)
     signal requestNewInstance()
@@ -138,7 +138,7 @@ Rectangle {
 
                                 Text {
                                     text: groupBlock.gName
-                                    color: grpHdrHover.hovered ? "#FFFFFF" : "#ECEFF6"
+                                    color: grpHdrHover.hovered ? blaze.themeTextPrimary : blaze.themeTextPrimary
                                     Behavior on color { ColorAnimation { duration: 100 } }
                                     font.family: blaze.pixelFontFamily
                                     font.pixelSize: 13
@@ -148,8 +148,8 @@ Rectangle {
 
                                 Rectangle {
                                     Layout.alignment: Qt.AlignVCenter
-                                    color: "#171B26"
-                                    border.color: "#2C3346"
+                                    color: blaze.themeBgCard
+                                    border.color: blaze.themeBorder
                                     border.width: 1
                                     implicitWidth: Math.max(22, cntTxt.implicitWidth + 10)
                                     implicitHeight: 18
@@ -170,7 +170,7 @@ Rectangle {
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: 1
                                 Layout.alignment: Qt.AlignVCenter
-                                color: "#252B3B"
+                                color: blaze.themeBorderSubtle
                             }
 
                             // Custom group actions (Rename / Delete) — built-in groups cannot be renamed/deleted
@@ -240,7 +240,8 @@ Rectangle {
 
                                     Rectangle {
                                         anchors.fill: parent
-                                        anchors.margins: 2
+                                        anchors.margins: blaze.themeFrameWidth
+                                        radius: blaze.themeRadiusCard
                                         color: tileMouse.containsMouse ? "#191E2B" : "transparent"
                                         border.width: tileMouse.containsMouse ? 1 : 0
                                         border.color: instTile.isRun ? "#29D66B" : blaze.accentBright
@@ -261,16 +262,17 @@ Rectangle {
                                         Layout.preferredWidth: 78
                                         Layout.preferredHeight: 78
                                         Layout.alignment: Qt.AlignHCenter
-                                        color: "#050608"
+                                        color: blaze.themeBgFrame
 
                                         Rectangle {
                                             anchors.fill: parent
-                                            anchors.margins: 2
+                                            anchors.margins: blaze.themeFrameWidth
+                                            radius: blaze.themeRadiusCard
                                             color: tileMouse.containsMouse ? "#212738" : "#161A25"
                                             border.width: instTile.isRun ? 2 : 1
                                             border.color: instTile.isRun
                                                           ? "#2AE86E"
-                                                          : (tileMouse.containsMouse ? blaze.accentBright : "#2D3448")
+                                                          : (tileMouse.containsMouse ? blaze.accentBright : blaze.themeBorder)
                                             Behavior on color { ColorAnimation { duration: 100 } }
                                             Behavior on border.color { ColorAnimation { duration: 100 } }
                                             clip: true
@@ -281,7 +283,7 @@ Rectangle {
                                                 anchors.right: parent.right
                                                 anchors.top: parent.top
                                                 height: 2
-                                                color: tileMouse.containsMouse ? "#454F6B" : "#282F42"
+                                                color: tileMouse.containsMouse ? blaze.themeBorderStrong : "#282F42"
                                             }
 
                                             Image {
@@ -304,7 +306,7 @@ Rectangle {
                                             width: 12
                                             height: 12
                                             color: "#2AE86E"
-                                            border.color: "#050608"
+                                            border.color: blaze.themeBgFrame
                                             border.width: 2
                                         }
 
@@ -316,7 +318,7 @@ Rectangle {
                                             width: mpUpdTileTxt.implicitWidth + 10
                                             height: 17
                                             color: "#D98314"
-                                            border.color: "#050608"
+                                            border.color: blaze.themeBgFrame
                                             border.width: 2
                                             Text {
                                                 id: mpUpdTileTxt
@@ -334,7 +336,7 @@ Rectangle {
                                     Text {
                                         Layout.fillWidth: true
                                         text: modelData.name || "Instance"
-                                        color: tileMouse.containsMouse ? "#FFFFFF" : "#ECEFF6"
+                                        color: tileMouse.containsMouse ? blaze.themeTextPrimary : blaze.themeTextPrimary
                                         Behavior on color { ColorAnimation { duration: 90 } }
                                         font.family: blaze.pixelFontFamily
                                         font.pixelSize: 11
@@ -349,7 +351,7 @@ Rectangle {
                                     Text {
                                         Layout.fillWidth: true
                                         text: (modelData.loader || "Vanilla") + " " + (modelData.mcVersion || "")
-                                        color: tileMouse.containsMouse ? "#FFB067" : "#7E869B"
+                                        color: tileMouse.containsMouse ? blaze.accentSoft : "#7E869B"
                                         Behavior on color { ColorAnimation { duration: 90 } }
                                         font.family: blaze.monoFontFamily
                                         font.pixelSize: 10
@@ -380,8 +382,8 @@ Rectangle {
                         visible: !groupBlock.isCollapsed && groupBlock.gCount === 0
                         Layout.fillWidth: true
                         implicitHeight: 42
-                        color: "#0E1017"
-                        border.color: "#212636"
+                        color: blaze.themeBgInput
+                        border.color: blaze.themeBgCardHover
                         border.width: 1
 
                         Text {
@@ -423,14 +425,15 @@ Rectangle {
             NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 90 }
         }
 
-        Overlay.modal: Rectangle { color: "#C8050608" }
+        Overlay.modal: Rectangle { color: blaze.themeOverlayScrim }
         background: Rectangle {
-            color: "#050608"
+            color: blaze.themeBgFrame
             Rectangle {
                 anchors.fill: parent
-                anchors.margins: 2
-                color: "#161922"
-                border.color: "#343B50"
+                anchors.margins: blaze.themeFrameWidth
+                radius: blaze.themeRadiusCard
+                color: blaze.themeBgCard
+                border.color: blaze.themeBorderStrong
                 border.width: 1
             }
         }
@@ -461,7 +464,7 @@ Rectangle {
                 Layout.fillWidth: true
                 Text {
                     text: homeDash.editingOldGroupName.length > 0 ? "Rename Group" : "Create New Group"
-                    color: "#F4F5F8"
+                    color: blaze.themeTextPrimary
                     font.family: blaze.pixelFontFamily
                     font.pixelSize: 14
                     Layout.fillWidth: true
@@ -478,7 +481,7 @@ Rectangle {
 
             Text {
                 text: "GROUP NAME"
-                color: "#9AA2B5"
+                color: blaze.themeTextMuted
                 font.family: blaze.pixelFontFamily
                 font.pixelSize: 10
             }
@@ -488,20 +491,21 @@ Rectangle {
                 Layout.fillWidth: true
                 implicitHeight: 40
                 placeholderText: "e.g. SMP Servers, Optimization, Testing..."
-                placeholderTextColor: "#656D80"
-                color: "#F4F5F8"
+                placeholderTextColor: blaze.themeTextDim
+                color: blaze.themeTextPrimary
                 font.family: blaze.monoFontFamily
                 font.pixelSize: 13
                 leftPadding: 12
                 onAccepted: groupModal.submitGroupForm()
                 background: Rectangle {
-                    color: "#050608"
+                    color: blaze.themeBgFrame
                     Rectangle {
                         anchors.fill: parent
-                        anchors.margins: 2
-                        color: "#0E1016"
+                        anchors.margins: blaze.themeFrameWidth
+                        radius: blaze.themeRadiusCard
+                        color: blaze.themeBgInput
                         border.width: 1
-                        border.color: groupNameInput.activeFocus ? blaze.accentBright : "#292F40"
+                        border.color: groupNameInput.activeFocus ? blaze.accentBright : blaze.themeBorder
                     }
                 }
             }
@@ -510,7 +514,7 @@ Rectangle {
                 id: groupDialogError
                 visible: text.length > 0
                 color: "#FF8A94"
-                font.family: "Segoe UI"
+                font.family: blaze.uiFontFamily
                 font.pixelSize: 12
                 wrapMode: Text.WordWrap
                 Layout.fillWidth: true

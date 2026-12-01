@@ -94,14 +94,15 @@ Popup {
         zoomSlider.value = 1.0
     }
 
-    Overlay.modal: Rectangle { color: "#D4050608" }
+    Overlay.modal: Rectangle { color: blaze.themeOverlayScrim }
     background: Rectangle {
-        color: "#050608"
+        color: blaze.themeBgFrame
         Rectangle {
             anchors.fill: parent
-            anchors.margins: 2
-            color: "#161922"
-            border.color: "#343B50"
+            anchors.margins: blaze.themeFrameWidth
+            radius: blaze.themeRadiusCard
+            color: blaze.themeBgCard
+            border.color: blaze.themeBorderStrong
             border.width: 1
         }
     }
@@ -119,7 +120,7 @@ Popup {
                 spacing: 2
                 Text {
                     text: cropModal.cropMode === "icon" ? "Crop Instance Icon (1:1)" : "Crop Hero Banner"
-                    color: "#F4F5F8"
+                    color: blaze.themeTextPrimary
                     font.family: blaze.pixelFontFamily
                     font.pixelSize: 15
                     Layout.fillWidth: true
@@ -127,8 +128,8 @@ Popup {
                 Text {
                     text: "Drag image to reposition, scroll or slide to zoom. Cropped frame matches exact " +
                           (cropModal.cropMode === "icon" ? "square icon slot." : "Hero Banner aspect ratio.")
-                    color: "#8E96AA"
-                    font.family: "Segoe UI"
+                    color: blaze.themeTextMuted
+                    font.family: blaze.uiFontFamily
                     font.pixelSize: 12
                     elide: Text.ElideRight
                     Layout.fillWidth: true
@@ -153,17 +154,18 @@ Popup {
             id: stageOuter
             Layout.fillWidth: true
             Layout.preferredHeight: 348
-            color: "#050608"
+            color: blaze.themeBgFrame
 
             Item {
                 id: cropStage
                 anchors.fill: parent
-                anchors.margins: 2
+                anchors.margins: blaze.themeFrameWidth
+                radius: blaze.themeRadiusCard
                 clip: true
 
                 Rectangle {
                     anchors.fill: parent
-                    color: "#0B0D12"
+                    color: blaze.themeBgWindow
                 }
 
                 // Source Image positioned by cover scale + zoom + pan
@@ -227,14 +229,14 @@ Popup {
                     Rectangle { x: 2; y: parent.height * 2 / 3; width: parent.width - 4; height: 1; color: "#38FFFFFF" }
 
                     // Bright corner accent ticks
-                    Rectangle { x: -1; y: -1; width: 14; height: 3; color: "#FFD0A3" }
-                    Rectangle { x: -1; y: -1; width: 3; height: 14; color: "#FFD0A3" }
-                    Rectangle { x: parent.width - 13; y: -1; width: 14; height: 3; color: "#FFD0A3" }
-                    Rectangle { x: parent.width - 2; y: -1; width: 3; height: 14; color: "#FFD0A3" }
-                    Rectangle { x: -1; y: parent.height - 2; width: 14; height: 3; color: "#FFD0A3" }
-                    Rectangle { x: -1; y: parent.height - 13; width: 3; height: 14; color: "#FFD0A3" }
-                    Rectangle { x: parent.width - 13; y: parent.height - 2; width: 14; height: 3; color: "#FFD0A3" }
-                    Rectangle { x: parent.width - 2; y: parent.height - 13; width: 3; height: 14; color: "#FFD0A3" }
+                    Rectangle { x: -1; y: -1; width: 14; height: 3; color: blaze.accentSoft }
+                    Rectangle { x: -1; y: -1; width: 3; height: 14; color: blaze.accentSoft }
+                    Rectangle { x: parent.width - 13; y: -1; width: 14; height: 3; color: blaze.accentSoft }
+                    Rectangle { x: parent.width - 2; y: -1; width: 3; height: 14; color: blaze.accentSoft }
+                    Rectangle { x: -1; y: parent.height - 2; width: 14; height: 3; color: blaze.accentSoft }
+                    Rectangle { x: -1; y: parent.height - 13; width: 3; height: 14; color: blaze.accentSoft }
+                    Rectangle { x: parent.width - 13; y: parent.height - 2; width: 14; height: 3; color: blaze.accentSoft }
+                    Rectangle { x: parent.width - 2; y: parent.height - 13; width: 3; height: 14; color: blaze.accentSoft }
                 }
 
                 // Drag-to-Pan & Wheel-to-Zoom Interaction
@@ -272,7 +274,7 @@ Popup {
 
             Text {
                 text: "ZOOM"
-                color: "#9AA2B5"
+                color: blaze.themeTextMuted
                 font.family: blaze.pixelFontFamily
                 font.pixelSize: 10
             }
@@ -291,11 +293,12 @@ Popup {
                     y: zoomSlider.topPadding + zoomSlider.availableHeight / 2 - 5
                     width: zoomSlider.availableWidth
                     height: 10
-                    color: "#050608"
+                    color: blaze.themeBgFrame
                     Rectangle {
                         anchors.fill: parent
-                        anchors.margins: 2
-                        color: "#0E1016"
+                        anchors.margins: blaze.themeFrameWidth
+                        radius: blaze.themeRadiusCard
+                        color: blaze.themeBgInput
                         Rectangle {
                             width: zoomSlider.visualPosition * parent.width
                             height: parent.height
@@ -308,11 +311,12 @@ Popup {
                     y: zoomSlider.topPadding + zoomSlider.availableHeight / 2 - height / 2
                     implicitWidth: 14
                     implicitHeight: 22
-                    color: "#050608"
+                    color: blaze.themeBgFrame
                     Rectangle {
                         anchors.fill: parent
-                        anchors.margins: 2
-                        color: "#F4F5F8"
+                        anchors.margins: blaze.themeFrameWidth
+                        radius: blaze.themeRadiusControl
+                        color: blaze.themeTextPrimary
                         border.color: blaze.accentBright
                         border.width: 1
                     }
@@ -346,7 +350,7 @@ Popup {
             Text {
                 text: "Output: " + Math.round((cropModal.cropW / Math.max(1, cropModal.dispW)) * cropModal.natW) +
                       " x " + Math.round((cropModal.cropH / Math.max(1, cropModal.dispH)) * cropModal.natH) + " px"
-                color: "#7E869A"
+                color: blaze.themeTextMuted
                 font.family: blaze.monoFontFamily
                 font.pixelSize: 11
                 Layout.fillWidth: true

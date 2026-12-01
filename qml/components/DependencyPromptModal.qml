@@ -43,11 +43,12 @@ Popup {
 
     Overlay.modal: Rectangle { color: "#CE050608" }
     background: Rectangle {
-        color: "#050608"
+        color: blaze.themeBgFrame
         Rectangle {
             anchors.fill: parent
-            anchors.margins: 2
-            color: "#161922"
+            anchors.margins: blaze.themeFrameWidth
+            radius: blaze.themeRadiusCard
+            color: blaze.themeBgCard
             border.color: blaze.accentBright
             border.width: 1
         }
@@ -77,7 +78,7 @@ Popup {
                           " in '" + (modal.promptData.instanceName || "instance") + "' (" +
                           (modal.promptData.loader || "") + " " + (modal.promptData.mcVersion || "") + "):"
                     color: "#C4CCE0"
-                    font.family: "Segoe UI"
+                    font.family: blaze.uiFontFamily
                     font.pixelSize: 12
                     wrapMode: Text.WordWrap
                     Layout.fillWidth: true
@@ -102,12 +103,13 @@ Popup {
         Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: Math.min(250, Math.max(76, modal.depsList.length * 66 + 14))
-            color: "#050608"
+            color: blaze.themeBgFrame
 
             Rectangle {
                 anchors.fill: parent
-                anchors.margins: 2
-                color: "#0E1016"
+                anchors.margins: blaze.themeFrameWidth
+                radius: blaze.themeRadiusCard
+                color: blaze.themeBgInput
                 border.color: "#282E40"
                 border.width: 1
             }
@@ -123,13 +125,14 @@ Popup {
                 delegate: Rectangle {
                     width: depsListView.width
                     height: 60
-                    color: "#050608"
+                    color: blaze.themeBgFrame
 
                     Rectangle {
                         anchors.fill: parent
-                        anchors.margins: 2
+                        anchors.margins: blaze.themeFrameWidth
+                        radius: blaze.themeRadiusCard
                         color: "#161A25"
-                        border.color: "#2B3246"
+                        border.color: blaze.themeBorder
                         border.width: 1
                     }
 
@@ -142,10 +145,11 @@ Popup {
                         Rectangle {
                             Layout.preferredWidth: 38
                             Layout.preferredHeight: 38
-                            color: "#050608"
+                            color: blaze.themeBgFrame
                             Rectangle {
                                 anchors.fill: parent
-                                anchors.margins: 2
+                                anchors.margins: blaze.themeFrameWidth
+                                radius: blaze.themeRadiusCard
                                 color: "#1F2433"
                                 border.color: "#343C54"
                                 border.width: 1
@@ -178,7 +182,7 @@ Popup {
                                 spacing: 8
                                 Text {
                                     text: modelData.title || modelData.projectId || ""
-                                    color: "#F4F5F8"
+                                    color: blaze.themeTextPrimary
                                     font.family: blaze.pixelFontFamily
                                     font.pixelSize: 11
                                     elide: Text.ElideRight
@@ -205,7 +209,7 @@ Popup {
                                 visible: (modelData.summary || "").length > 0
                                 text: modelData.summary || ""
                                 color: "#8E96AB"
-                                font.family: "Segoe UI"
+                                font.family: blaze.uiFontFamily
                                 font.pixelSize: 11
                                 elide: Text.ElideRight
                                 Layout.fillWidth: true
@@ -230,12 +234,13 @@ Popup {
                     implicitWidth: 20
                     implicitHeight: 20
                     y: parent.height / 2 - height / 2
-                    color: "#050608"
+                    color: blaze.themeBgFrame
                     Rectangle {
                         anchors.fill: parent
-                        anchors.margins: 2
-                        color: rememberCheck.checked ? blaze.accentColor : "#141720"
-                        border.color: rememberCheck.checked ? blaze.accentSoft : "#343B4E"
+                        anchors.margins: blaze.themeFrameWidth
+                        radius: blaze.themeRadiusControl
+                        color: rememberCheck.checked ? blaze.accentColor : blaze.themeBgPopup
+                        border.color: rememberCheck.checked ? blaze.accentSoft : blaze.themeBorderStrong
                         border.width: 1
                         Canvas {
                             visible: rememberCheck.checked
@@ -254,7 +259,7 @@ Popup {
                 contentItem: Text {
                     text: rememberCheck.text
                     color: "#E4E8F2"
-                    font.family: "Segoe UI"
+                    font.family: blaze.uiFontFamily
                     font.pixelSize: 12
                     font.weight: Font.DemiBold
                     leftPadding: rememberCheck.indicator.width + 8
@@ -265,7 +270,7 @@ Popup {
             Text {
                 text: "You can change automatic dependency handling anytime in Launcher Settings."
                 color: "#7B8399"
-                font.family: "Segoe UI"
+                font.family: blaze.uiFontFamily
                 font.pixelSize: 11
                 leftPadding: 28
             }

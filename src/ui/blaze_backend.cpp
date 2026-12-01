@@ -16,6 +16,7 @@
 #include <QMetaObject>
 #include <QQmlEngine>
 #include <QRegularExpression>
+#include <QStyleHints>
 #include <QUrl>
 #include <QVariantMap>
 
@@ -4137,6 +4138,10 @@ QString BlazeBackend::accentBright() const {
 }
 
 QString BlazeBackend::accentSoft() const {
+    if (isLightTheme()) {
+        QColor c = ParseAccentBase(instances_.Config().accent_color);
+        return LerpColor(c, QColor(0, 0, 0), 0.24).name(QColor::HexRgb).toUpper();
+    }
     QColor br(accentBright());
     return LerpColor(br, QColor(255, 255, 255), 0.40).name(QColor::HexRgb).toUpper();
 }
@@ -4151,13 +4156,228 @@ QString BlazeBackend::accentLip() const {
 
 QString BlazeBackend::accentTint() const {
     QColor c = ParseAccentBase(instances_.Config().accent_color);
+    if (isLightTheme()) {
+        return LerpColor(QColor(0xFF, 0xFF, 0xFF), c, 0.14).name(QColor::HexRgb).toUpper();
+    }
     return LerpColor(QColor(0x11, 0x14, 0x1C), c, 0.18).name(QColor::HexRgb).toUpper();
 }
 
 QString BlazeBackend::accentBorderMuted() const {
+    if (isLightTheme()) {
+        QColor c = ParseAccentBase(instances_.Config().accent_color);
+        return LerpColor(QColor(0xFF, 0xFF, 0xFF), c, 0.50).name(QColor::HexRgb).toUpper();
+    }
     QColor br(accentBright());
     return LerpColor(QColor(0x16, 0x19, 0x22), br, 0.52).name(QColor::HexRgb).toUpper();
 }
+
+namespace {
+
+struct ThemePalette {
+    const char* bg_window;
+    const char* bg_page;
+    const char* bg_rail;
+    const char* bg_topbar;
+    const char* bg_card;
+    const char* bg_card_alt;
+    const char* bg_card_hover;
+    const char* bg_input;
+    const char* bg_popup;
+    const char* bg_frame;
+    const char* border;
+    const char* border_subtle;
+    const char* border_strong;
+    const char* text_primary;
+    const char* text_secondary;
+    const char* text_muted;
+    const char* text_dim;
+    const char* divider;
+    const char* overlay_scrim;
+    const char* btn_ghost_bg;
+    const char* btn_ghost_hover;
+    const char* btn_ghost_fg;
+    const char* badge_bg;
+    const char* badge_fg;
+    const char* success_bg;
+    const char* success_border;
+    const char* success_fg;
+    const char* danger_bg;
+    const char* danger_border;
+    const char* danger_fg;
+};
+
+constexpr ThemePalette kVolcanicDark = {
+    "#0B0D12", "#111318", "#0A0C11", "#0C0E14",
+    "#161922", "#12151E", "#1E2332", "#0E1016", "#141720", "#050608",
+    "#282E3E", "#232836", "#343B50",
+    "#F4F5F8", "#B8BFCE", "#8E96AA", "#6D7486",
+    "#222736", "#C8050608",
+    "#1A1E28", "#242937", "#E4E7F0",
+    "#191D28", "#C4CCDE",
+    "#11281A", "#27B862", "#8FF5B6",
+    "#281115", "#9E2630", "#FF9BA3"
+};
+
+constexpr ThemePalette kClassicDark = {
+    "#1C1E22", "#23262B", "#181A1E", "#1A1C20",
+    "#2A2D33", "#26292F", "#33373F", "#1B1D21", "#282B31", "#00000000",
+    "#3B4048", "#333740", "#4C525D",
+    "#EBEEF2", "#B2B8C2", "#88909C", "#6D7480",
+    "#343840", "#A80D0F12",
+    "#32363E", "#3D424C", "#E8ECF2",
+    "#2F333B", "#CDD3DD",
+    "#193123", "#2E9B5B", "#86E6AD",
+    "#361B20", "#B33C46", "#F59CA3"
+};
+
+constexpr ThemePalette kClassicLight = {
+    "#EFF1F5", "#F7F8FA", "#E6E9EF", "#E9ECF2",
+    "#FFFFFF", "#F3F5F8", "#EAEFF6", "#FFFFFF", "#FFFFFF", "#00000000",
+    "#D0D6E0", "#E1E5ED", "#B8C0CE",
+    "#1C2026", "#4A5260", "#697385", "#8791A3",
+    "#DCE1E9", "#66101520",
+    "#E9EDF3", "#DCE2EC", "#1E232B",
+    "#E6EBF2", "#3C4452",
+    "#E3F5EA", "#6EC792", "#156B39",
+    "#FDEBED", "#E3929A", "#9E1F2A"
+};
+
+constexpr ThemePalette kModernDark = {
+    "#16181C", "#1B1E23", "#131519", "#16181C",
+    "#23262D", "#1F2229", "#2C3039", "#15181D", "#23262D", "#00000000",
+    "#313540", "#2A2E38", "#3E4351",
+    "#F3F5F8", "#B5BCC9", "#8C94A4", "#6E7585",
+    "#2B2F3A", "#B80B0D12",
+    "#2B2F38", "#353A45", "#ECEFF5",
+    "#2B303A", "#D0D6E2",
+    "#153022", "#25B263", "#72E8A4",
+    "#35191E", "#C93B47", "#FF9BA3"
+};
+
+constexpr ThemePalette kModernLight = {
+    "#F4F6F8", "#F8F9FB", "#ECEFF4", "#FFFFFF",
+    "#FFFFFF", "#F4F6F9", "#EDF1F7", "#F1F3F7", "#FFFFFF", "#00000000",
+    "#DCE1EA", "#E6EAF1", "#C7CEDB",
+    "#171A21", "#475060", "#687387", "#848FA3",
+    "#E3E7EF", "#66101520",
+    "#EAEFF5", "#DFE6F0", "#1C212B",
+    "#E9EEF5", "#3A4354",
+    "#E4F7EC", "#62C48A", "#146C3A",
+    "#FDECEF", "#E58D96", "#A31C28"
+};
+
+const ThemePalette& ResolvePalette(const std::string& theme_id, bool is_light) {
+    if (theme_id == "classic") return is_light ? kClassicLight : kClassicDark;
+    if (theme_id == "modern")  return is_light ? kModernLight : kModernDark;
+    return kVolcanicDark;
+}
+
+} // namespace
+
+bool BlazeBackend::systemPrefersLight() const {
+    if (auto* hints = QGuiApplication::styleHints()) {
+        const auto scheme = hints->colorScheme();
+        if (scheme == Qt::ColorScheme::Light) return true;
+        if (scheme == Qt::ColorScheme::Dark) return false;
+    }
+#ifdef _WIN32
+    DWORD val = 0;
+    DWORD sz = sizeof(val);
+    if (RegGetValueW(HKEY_CURRENT_USER,
+                     L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                     L"AppsUseLightTheme",
+                     RRF_RT_REG_DWORD,
+                     nullptr,
+                     &val,
+                     &sz) == ERROR_SUCCESS) {
+        return val != 0;
+    }
+#endif
+    return false;
+}
+
+bool BlazeBackend::isLightTheme() const {
+    const auto& cfg = instances_.Config();
+    if (cfg.theme_id == "volcanic") return false;
+    if (cfg.theme_mode == "light") return true;
+    if (cfg.theme_mode == "system") return systemPrefersLight();
+    return false;
+}
+
+QString BlazeBackend::pixelFontFamily() const {
+    const auto& tid = instances_.Config().theme_id;
+    if (tid == "classic") return classic_font_family_;
+    if (tid == "modern")  return modern_font_family_;
+    return pixel_font_family_;
+}
+
+QString BlazeBackend::uiFontFamily() const {
+    const auto& tid = instances_.Config().theme_id;
+    if (tid == "classic") return classic_font_family_;
+    if (tid == "modern")  return modern_font_family_;
+    return QStringLiteral("Segoe UI");
+}
+
+void BlazeBackend::NotifySystemColorSchemeChanged() {
+    if (instances_.Config().theme_mode == "system" && instances_.Config().theme_id != "volcanic") {
+        emit settingsChanged();
+    }
+}
+
+void BlazeBackend::setTheme(const QString& themeId, const QString& themeMode) {
+    std::string tid = themeId.trimmed().toLower().toStdString();
+    if (tid != "volcanic" && tid != "classic" && tid != "modern") tid = "volcanic";
+
+    std::string tmode = themeMode.trimmed().toLower().toStdString();
+    if (tmode != "dark" && tmode != "light" && tmode != "system") {
+        tmode = instances_.Config().theme_mode;
+    }
+
+    auto& cfg = instances_.Config();
+    if (cfg.theme_id == tid && cfg.theme_mode == tmode) return;
+    cfg.theme_id = tid;
+    cfg.theme_mode = tmode;
+    instances_.SaveConfig();
+    emit settingsChanged();
+}
+
+#define BLAZE_THEME_GETTER(name, field) \
+    QString BlazeBackend::name() const { \
+        return QString::fromLatin1(ResolvePalette(instances_.Config().theme_id, isLightTheme()).field); \
+    }
+
+BLAZE_THEME_GETTER(themeBgWindow, bg_window)
+BLAZE_THEME_GETTER(themeBgPage, bg_page)
+BLAZE_THEME_GETTER(themeBgRail, bg_rail)
+BLAZE_THEME_GETTER(themeBgTopbar, bg_topbar)
+BLAZE_THEME_GETTER(themeBgCard, bg_card)
+BLAZE_THEME_GETTER(themeBgCardAlt, bg_card_alt)
+BLAZE_THEME_GETTER(themeBgCardHover, bg_card_hover)
+BLAZE_THEME_GETTER(themeBgInput, bg_input)
+BLAZE_THEME_GETTER(themeBgPopup, bg_popup)
+BLAZE_THEME_GETTER(themeBgFrame, bg_frame)
+BLAZE_THEME_GETTER(themeBorder, border)
+BLAZE_THEME_GETTER(themeBorderSubtle, border_subtle)
+BLAZE_THEME_GETTER(themeBorderStrong, border_strong)
+BLAZE_THEME_GETTER(themeTextPrimary, text_primary)
+BLAZE_THEME_GETTER(themeTextSecondary, text_secondary)
+BLAZE_THEME_GETTER(themeTextMuted, text_muted)
+BLAZE_THEME_GETTER(themeTextDim, text_dim)
+BLAZE_THEME_GETTER(themeDivider, divider)
+BLAZE_THEME_GETTER(themeOverlayScrim, overlay_scrim)
+BLAZE_THEME_GETTER(themeButtonGhostBg, btn_ghost_bg)
+BLAZE_THEME_GETTER(themeButtonGhostHover, btn_ghost_hover)
+BLAZE_THEME_GETTER(themeButtonGhostFg, btn_ghost_fg)
+BLAZE_THEME_GETTER(themeBadgeBg, badge_bg)
+BLAZE_THEME_GETTER(themeBadgeFg, badge_fg)
+BLAZE_THEME_GETTER(themeSuccessBg, success_bg)
+BLAZE_THEME_GETTER(themeSuccessBorder, success_border)
+BLAZE_THEME_GETTER(themeSuccessFg, success_fg)
+BLAZE_THEME_GETTER(themeDangerBg, danger_bg)
+BLAZE_THEME_GETTER(themeDangerBorder, danger_border)
+BLAZE_THEME_GETTER(themeDangerFg, danger_fg)
+
+#undef BLAZE_THEME_GETTER
 
 void BlazeBackend::setAccentColor(const QString& hexColor) {
     QString trimmed = hexColor.trimmed();

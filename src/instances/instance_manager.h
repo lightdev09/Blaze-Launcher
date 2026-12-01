@@ -20,6 +20,8 @@ struct LauncherConfig {
     bool show_snapshots = false;
     std::string dependency_install_policy = "ask"; // "ask", "always", "never"
     std::string accent_color = "#DC4E02";          // Hex #RRGGBB (default matches Blaze icon)
+    std::string theme_id = "volcanic";             // "volcanic", "classic", "modern"
+    std::string theme_mode = "dark";               // "dark", "light", "system"
     std::string default_settings_profile_id;       // Optional settings profile auto-applied to new instances
     bool discord_rpc_enabled = true;
     bool discord_rpc_show_idle = true;

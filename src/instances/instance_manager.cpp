@@ -250,6 +250,10 @@ void InstanceManager::Load() {
             } else {
                 config_.accent_color = "#DC4E02";
             }
+            std::string tid = LowerAscii(TrimAscii(cj.value("theme_id", "volcanic")));
+            config_.theme_id = (tid == "classic" || tid == "modern" || tid == "volcanic") ? tid : "volcanic";
+            std::string tmode = LowerAscii(TrimAscii(cj.value("theme_mode", "dark")));
+            config_.theme_mode = (tmode == "light" || tmode == "system" || tmode == "dark") ? tmode : "dark";
             config_.default_settings_profile_id = TrimAscii(cj.value("default_settings_profile_id", ""));
             config_.discord_rpc_enabled = cj.value("discord_rpc_enabled", true);
             config_.discord_rpc_show_idle = cj.value("discord_rpc_show_idle", true);
@@ -340,6 +344,8 @@ void InstanceManager::SaveConfig() const {
         {"show_snapshots", config_.show_snapshots},
         {"dependency_install_policy", config_.dependency_install_policy},
         {"accent_color", config_.accent_color},
+        {"theme_id", config_.theme_id},
+        {"theme_mode", config_.theme_mode},
         {"default_settings_profile_id", config_.default_settings_profile_id},
         {"discord_rpc_enabled", config_.discord_rpc_enabled},
         {"discord_rpc_show_idle", config_.discord_rpc_show_idle},

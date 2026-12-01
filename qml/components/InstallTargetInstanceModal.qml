@@ -52,14 +52,15 @@ Popup {
         }
     }
 
-    Overlay.modal: Rectangle { color: "#C8050608" }
+    Overlay.modal: Rectangle { color: blaze.themeOverlayScrim }
     background: Rectangle {
-        color: "#050608"
+        color: blaze.themeBgFrame
         Rectangle {
             anchors.fill: parent
-            anchors.margins: 2
-            color: "#161922"
-            border.color: "#343B50"
+            anchors.margins: blaze.themeFrameWidth
+            radius: blaze.themeRadiusCard
+            color: blaze.themeBgCard
+            border.color: blaze.themeBorderStrong
             border.width: 1
         }
     }
@@ -75,11 +76,12 @@ Popup {
             Rectangle {
                 Layout.preferredWidth: 42
                 Layout.preferredHeight: 42
-                color: "#050608"
+                color: blaze.themeBgFrame
                 Rectangle {
                     anchors.fill: parent
-                    anchors.margins: 2
-                    color: "#1E2332"
+                    anchors.margins: blaze.themeFrameWidth
+                    radius: blaze.themeRadiusCard
+                    color: blaze.themeBgCardHover
                     border.color: "#363E56"
                     border.width: 1
                     clip: true
@@ -108,15 +110,15 @@ Popup {
                 spacing: 2
                 Text {
                     text: "Install to Instance"
-                    color: "#F4F5F8"
+                    color: blaze.themeTextPrimary
                     font.family: blaze.pixelFontFamily
                     font.pixelSize: 15
                     Layout.fillWidth: true
                 }
                 Text {
                     text: "Choose which instance should receive '" + modal.targetTitle + "'"
-                    color: "#969EB2"
-                    font.family: "Segoe UI"
+                    color: blaze.themeTextMuted
+                    font.family: blaze.uiFontFamily
                     font.pixelSize: 12
                     elide: Text.ElideRight
                     Layout.fillWidth: true
@@ -140,8 +142,8 @@ Popup {
         Rectangle {
             Layout.fillWidth: true
             implicitHeight: 34
-            color: "#0E1017"
-            border.color: "#252B3C"
+            color: blaze.themeBgInput
+            border.color: blaze.themeBorderSubtle
             border.width: 1
 
             Text {
@@ -168,13 +170,14 @@ Popup {
             Layout.preferredHeight: modal.eligibleInstances.length > 0
                                     ? Math.min(340, modal.eligibleInstances.length * 70 + 16)
                                     : 148
-            color: "#050608"
+            color: blaze.themeBgFrame
 
             Rectangle {
                 anchors.fill: parent
-                anchors.margins: 2
-                color: "#0E1016"
-                border.color: "#262C3C"
+                anchors.margins: blaze.themeFrameWidth
+                radius: blaze.themeRadiusCard
+                color: blaze.themeBgInput
+                border.color: blaze.themeBorder
                 border.width: 1
             }
 
@@ -191,7 +194,7 @@ Popup {
                     id: instPickRow
                     width: instPickList.width
                     height: modal.isDatapack ? 102 : 64
-                    color: "#050608"
+                    color: blaze.themeBgFrame
 
                     readonly property bool pinnedVer: modal.targetVersionId.length > 0
                     readonly property string st: (modelData.installState === "modpack")
@@ -202,7 +205,8 @@ Popup {
 
                     Rectangle {
                         anchors.fill: parent
-                        anchors.margins: 2
+                        anchors.margins: blaze.themeFrameWidth
+                        radius: blaze.themeRadiusCard
                         color: pickRowHover.hovered ? "#1E2433" : "#151924"
                         border.width: 1
                         border.color: st === "update"
@@ -230,10 +234,11 @@ Popup {
                             Rectangle {
                                 Layout.preferredWidth: 40
                                 Layout.preferredHeight: 40
-                                color: "#050608"
+                                color: blaze.themeBgFrame
                                 Rectangle {
                                     anchors.fill: parent
-                                    anchors.margins: 2
+                                    anchors.margins: blaze.themeFrameWidth
+                                    radius: blaze.themeRadiusCard
                                     color: "#1A1F2C"
                                     border.color: "#323A50"
                                     border.width: 1
@@ -254,7 +259,7 @@ Popup {
                                 spacing: 2
                                 Text {
                                     text: modelData.name || "Instance"
-                                    color: "#F4F5F8"
+                                    color: blaze.themeTextPrimary
                                     font.family: blaze.pixelFontFamily
                                     font.pixelSize: 12
                                     elide: Text.ElideRight
@@ -338,7 +343,7 @@ Popup {
 
                             Text {
                                 text: "WORLD:"
-                                color: "#8E96AA"
+                                color: blaze.themeTextMuted
                                 font.family: blaze.pixelFontFamily
                                 font.pixelSize: 9
                             }
@@ -378,7 +383,7 @@ Popup {
                 Text {
                     Layout.alignment: Qt.AlignHCenter
                     text: modal.moddedOnly ? "No modded instances available" : "No instances available"
-                    color: "#ECEFF6"
+                    color: blaze.themeTextPrimary
                     font.family: blaze.pixelFontFamily
                     font.pixelSize: 12
                 }
@@ -389,8 +394,8 @@ Popup {
                     text: modal.moddedOnly
                           ? "Create a Fabric, Quilt, Forge, or NeoForge instance first to install mods and shaders."
                           : "Create an instance first to install content."
-                    color: "#8A92A6"
-                    font.family: "Segoe UI"
+                    color: blaze.themeTextMuted
+                    font.family: blaze.uiFontFamily
                     font.pixelSize: 12
                 }
                 TactileButton {

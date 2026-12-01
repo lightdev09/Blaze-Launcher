@@ -6,7 +6,7 @@ import BlazeLauncher
 
 Rectangle {
     id: homeRoot
-    color: "#111318"
+    color: blaze.themeBgPage
 
     signal requestBackToHome()
     signal requestNewInstance()
@@ -326,15 +326,16 @@ Rectangle {
 
         implicitWidth: stpRow.implicitWidth + 28
         implicitHeight: 38
-        color: "#050608"
+        color: blaze.themeBgFrame
 
         Rectangle {
             id: pillInner
             anchors.fill: parent
-            anchors.margins: 2
-            color: stp.activePill ? blaze.accentTint : (stpMouse.containsMouse ? "#1D2230" : "#151822")
+            anchors.margins: blaze.themeFrameWidth
+            radius: blaze.themeRadiusControl
+            color: stp.activePill ? blaze.accentTint : (stpMouse.containsMouse ? blaze.themeBgCardHover : blaze.themeBgCard)
             border.width: 1
-            border.color: stp.activePill ? blaze.accentBright : (stpMouse.containsMouse ? "#384056" : "#262B3B")
+            border.color: stp.activePill ? blaze.accentBright : (stpMouse.containsMouse ? blaze.themeBorderStrong : "#262B3B")
             Behavior on color { ColorAnimation { duration: 100 } }
             Behavior on border.color { ColorAnimation { duration: 100 } }
 
@@ -345,7 +346,7 @@ Rectangle {
 
                 Text {
                     text: stp.label
-                    color: stp.activePill ? "#FFB067" : (stpMouse.containsMouse ? "#FFFFFF" : "#A6AEBF")
+                    color: stp.activePill ? blaze.accentSoft : (stpMouse.containsMouse ? blaze.themeTextPrimary : blaze.themeTextMuted)
                     Behavior on color { ColorAnimation { duration: 110 } }
                     font.family: blaze.pixelFontFamily
                     font.pixelSize: 11
@@ -357,7 +358,7 @@ Rectangle {
                 Rectangle {
                     visible: stp.badgeCount >= 0
                     Layout.alignment: Qt.AlignVCenter
-                    color: stp.activePill ? blaze.accentColor : "#232836"
+                    color: stp.activePill ? blaze.accentColor : blaze.themeBorderSubtle
                     border.width: 1
                     border.color: stp.activePill ? blaze.accentSoft : "#32384A"
                     Behavior on color { ColorAnimation { duration: 120 } }
@@ -397,13 +398,14 @@ Rectangle {
     // Reusable Beveled Text Input Background
     component OreFieldBg: Rectangle {
         property bool focused: false
-        color: "#050608"
+        color: blaze.themeBgFrame
         Rectangle {
             anchors.fill: parent
-            anchors.margins: 2
-            color: "#0E1016"
+            anchors.margins: blaze.themeFrameWidth
+            radius: blaze.themeRadiusControl
+            color: blaze.themeBgInput
             border.width: 1
-            border.color: parent.focused ? blaze.accentBright : "#282E3E"
+            border.color: parent.focused ? blaze.accentBright : blaze.themeBorder
         }
     }
 
@@ -416,7 +418,7 @@ Rectangle {
 
         Layout.fillWidth: true
         implicitHeight: 34
-        color: mriHover.containsMouse ? (dangerItem ? "#2B1418" : blaze.accentTint) : "#141720"
+        color: mriHover.containsMouse ? (dangerItem ? "#2B1418" : blaze.accentTint) : blaze.themeBgPopup
         border.width: mriHover.containsMouse ? 1 : 0
         border.color: dangerItem ? "#C62D39" : blaze.accentBorderMuted
 
@@ -436,7 +438,7 @@ Rectangle {
             text: mri.label
             color: mri.dangerItem
                    ? (mriHover.containsMouse ? "#FF9AA2" : "#F26D78")
-                   : (mriHover.containsMouse ? "#FFFFFF" : "#DCE2F0")
+                   : (mriHover.containsMouse ? blaze.themeTextPrimary : blaze.themeTextSecondary)
             font.family: blaze.pixelFontFamily
             font.pixelSize: 10
             font.hintingPreference: Font.PreferFullHinting
@@ -461,14 +463,15 @@ Rectangle {
 
         implicitWidth: sfbRow.implicitWidth + 18
         implicitHeight: 38
-        color: "#050608"
+        color: blaze.themeBgFrame
 
         Rectangle {
             anchors.fill: parent
-            anchors.margins: 2
-            color: sfb.active ? blaze.accentTint : (sfbMouse.containsMouse ? "#1D2230" : "#151822")
+            anchors.margins: blaze.themeFrameWidth
+            radius: blaze.themeRadiusControl
+            color: sfb.active ? blaze.accentTint : (sfbMouse.containsMouse ? blaze.themeBgCardHover : blaze.themeBgCard)
             border.width: 1
-            border.color: sfb.active ? blaze.accentBright : (sfbMouse.containsMouse ? "#384056" : "#262B3B")
+            border.color: sfb.active ? blaze.accentBright : (sfbMouse.containsMouse ? blaze.themeBorderStrong : "#262B3B")
             Behavior on color { ColorAnimation { duration: 110 } }
             Behavior on border.color { ColorAnimation { duration: 110 } }
 
@@ -489,7 +492,7 @@ Rectangle {
 
             Text {
                 text: sfb.label
-                color: sfb.active ? "#FFB067" : (sfbMouse.containsMouse ? "#FFFFFF" : "#A6AEBF")
+                color: sfb.active ? blaze.accentSoft : (sfbMouse.containsMouse ? blaze.themeTextPrimary : blaze.themeTextMuted)
                 font.family: blaze.pixelFontFamily
                 font.pixelSize: 10
                 font.hintingPreference: Font.PreferFullHinting
@@ -498,7 +501,7 @@ Rectangle {
 
             Rectangle {
                 Layout.alignment: Qt.AlignVCenter
-                color: sfb.active ? blaze.accentColor : "#232836"
+                color: sfb.active ? blaze.accentColor : blaze.themeBorderSubtle
                 border.width: 1
                 border.color: sfb.active ? blaze.accentSoft : "#32384A"
                 implicitWidth: Math.max(18, sfbCnt.implicitWidth + 8)
@@ -534,18 +537,19 @@ Rectangle {
 
         implicitWidth: 20
         implicitHeight: 20
-        color: "#050608"
+        color: blaze.themeBgFrame
 
         Rectangle {
             anchors.fill: parent
-            anchors.margins: 2
+            anchors.margins: blaze.themeFrameWidth
+            radius: blaze.themeRadiusControl
             color: (pcb.checked || pcb.partial)
                    ? blaze.accentColor
-                   : (pcbMouse.containsMouse ? "#1F2536" : "#12151E")
+                   : (pcbMouse.containsMouse ? "#1F2536" : blaze.themeBgCardAlt)
             border.width: 1
             border.color: (pcb.checked || pcb.partial)
                           ? blaze.accentSoft
-                          : (pcbMouse.containsMouse ? "#495470" : "#31384C")
+                          : (pcbMouse.containsMouse ? "#495470" : blaze.themeBorderStrong)
             Behavior on color { ColorAnimation { duration: 100 } }
             Behavior on border.color { ColorAnimation { duration: 100 } }
 
@@ -823,8 +827,8 @@ Rectangle {
                 Layout.fillWidth: true
                 implicitHeight: 38
                 placeholderText: "Search installed " + ipm.category + "..."
-                placeholderTextColor: "#666D80"
-                color: "#F4F5F8"
+                placeholderTextColor: blaze.themeTextDim
+                color: blaze.themeTextPrimary
                 font.family: blaze.monoFontFamily
                 font.pixelSize: 12
                 leftPadding: 14
@@ -919,12 +923,13 @@ Rectangle {
                     }
 
                     background: Rectangle {
-                        color: "#050608"
+                        color: blaze.themeBgFrame
                         Rectangle {
                             anchors.fill: parent
-                            anchors.margins: 2
-                            color: "#141720"
-                            border.color: "#343B50"
+                            anchors.margins: blaze.themeFrameWidth
+                            radius: blaze.themeRadiusCard
+                            color: blaze.themeBgPopup
+                            border.color: blaze.themeBorderStrong
                             border.width: 1
                         }
                     }
@@ -968,11 +973,12 @@ Rectangle {
             visible: ipm.selectionMode
             Layout.fillWidth: true
             implicitHeight: 46
-            color: "#050608"
+            color: blaze.themeBgFrame
 
             Rectangle {
                 anchors.fill: parent
-                anchors.margins: 2
+                anchors.margins: blaze.themeFrameWidth
+                radius: blaze.themeRadiusControl
                 color: blaze.accentTint
                 border.color: blaze.accentBorderMuted
                 border.width: 1
@@ -1078,14 +1084,15 @@ Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.minimumHeight: 220
-            color: "#050608"
+            color: blaze.themeBgFrame
 
             Rectangle {
                 anchors.fill: parent
-                anchors.margins: 2
-                color: dropArea.containsDrag ? blaze.accentTint : "#151821"
+                anchors.margins: blaze.themeFrameWidth
+                radius: blaze.themeRadiusCard
+                color: dropArea.containsDrag ? blaze.accentTint : blaze.themeBgCard
                 border.width: 1
-                border.color: dropArea.containsDrag ? blaze.accentBright : "#262B3A"
+                border.color: dropArea.containsDrag ? blaze.accentBright : blaze.themeBorder
                 Behavior on color { ColorAnimation { duration: 120 } }
                 Behavior on border.color { ColorAnimation { duration: 120 } }
             }
@@ -1123,7 +1130,7 @@ Rectangle {
                     readonly property bool isRowSelected: ipm.selectionMode && Boolean(ipm.selectedMap[model.displayName])
                     width: packListView.width - (packListView.ScrollBar.vertical.visible ? 10 : 0)
                     height: 62
-                    color: "#050608"
+                    color: blaze.themeBgFrame
 
                     HoverHandler { id: pRowHover }
 
@@ -1149,10 +1156,11 @@ Rectangle {
 
                         Rectangle {
                             anchors.fill: parent
-                            anchors.margins: 2
+                            anchors.margins: blaze.themeFrameWidth
+                            radius: blaze.themeRadiusCard
                             color: packRow.isRowSelected
                                    ? blaze.accentTint
-                                   : (pRowHover.hovered ? "#202534" : "#1B1F2B")
+                                   : (pRowHover.hovered ? "#202534" : blaze.themeBgCardAlt)
                             border.width: 1
                             border.color: packRow.isRowSelected
                                           ? blaze.accentBright
@@ -1181,15 +1189,16 @@ Rectangle {
                                 Layout.preferredWidth: 42
                                 Layout.preferredHeight: 42
                                 Layout.alignment: Qt.AlignVCenter
-                                color: "#050608"
+                                color: blaze.themeBgFrame
                                 opacity: model.enabled ? 1.0 : 0.55
                                 Behavior on opacity { NumberAnimation { duration: 160 } }
 
                                 Rectangle {
                                     anchors.fill: parent
-                                    anchors.margins: 2
-                                    color: "#141822"
-                                    border.color: model.enabled ? "#343C52" : "#242836"
+                                    anchors.margins: blaze.themeFrameWidth
+                                    radius: blaze.themeRadiusCard
+                                    color: blaze.themeBgPopup
+                                    border.color: model.enabled ? blaze.themeBorderStrong : "#242836"
                                     border.width: 1
                                     clip: true
 
@@ -1228,7 +1237,7 @@ Rectangle {
 
                                 Text {
                                     text: model.projectTitle.length > 0 ? model.projectTitle : model.displayName
-                                    color: pRowHover.hovered ? "#FFFFFF" : "#F4F5F8"
+                                    color: pRowHover.hovered ? blaze.themeTextPrimary : blaze.themeTextPrimary
                                     Behavior on color { ColorAnimation { duration: 100 } }
                                     font.family: blaze.pixelFontFamily
                                     font.pixelSize: 12
@@ -1291,7 +1300,7 @@ Rectangle {
                                     Rectangle {
                                         visible: !model.enabled
                                         color: "#222634"
-                                        border.color: "#384056"
+                                        border.color: blaze.themeBorderStrong
                                         border.width: 1
                                         implicitWidth: disLbl.implicitWidth + 10
                                         implicitHeight: 16
@@ -1338,7 +1347,7 @@ Rectangle {
                                                   : model.sizeLabel
                                             color: (model.versionId.length > 0 && verLinkMouse.containsMouse)
                                                    ? blaze.accentSoft
-                                                   : (model.hasUpdate && !model.pinned ? "#FFBE5C" : "#DCE2F0")
+                                                   : (model.hasUpdate && !model.pinned ? "#FFBE5C" : blaze.themeTextSecondary)
                                             Behavior on color { ColorAnimation { duration: 100 } }
                                             font.family: blaze.monoFontFamily
                                             font.pixelSize: 11
@@ -1431,17 +1440,18 @@ Rectangle {
                                 Layout.preferredWidth: 46
                                 Layout.preferredHeight: 26
                                 Layout.alignment: Qt.AlignVCenter
-                                color: "#050608"
+                                color: blaze.themeBgFrame
 
                                 property bool animateReady: false
                                 Component.onCompleted: Qt.callLater(function() { toggleSwitch.animateReady = true })
 
                                 Rectangle {
                                     anchors.fill: parent
-                                    anchors.margins: 2
+                                    anchors.margins: blaze.themeFrameWidth
+                                    radius: blaze.themeRadiusCard
                                     color: model.enabled
                                            ? (swMouse.containsMouse ? "#25BA52" : "#1FA347")
-                                           : (swMouse.containsMouse ? "#2C3346" : "#232836")
+                                           : (swMouse.containsMouse ? blaze.themeBorder : blaze.themeBorderSubtle)
                                     border.width: 1
                                     border.color: model.enabled ? "#5CE083" : "#3A4259"
                                     Behavior on color {
@@ -1461,7 +1471,7 @@ Rectangle {
                                     height: 18
                                     x: model.enabled ? (parent.width - width - 4) : 4
                                     color: "#FFFFFF"
-                                    border.color: "#050608"
+                                    border.color: blaze.themeBgFrame
                                     border.width: 1
 
                                     // Subtle top inner specular highlight on thumb
@@ -1540,7 +1550,7 @@ Rectangle {
                         if (ipm.sourceFilter === "modpack") return "No modpack-bundled " + ipm.categoryLabel + " here."
                         return ipm.emptyHint
                     }
-                    color: "#D0D6E4"
+                    color: blaze.themeTextSecondary
                     font.family: blaze.pixelFontFamily
                     font.pixelSize: 12
                 }
@@ -1552,8 +1562,8 @@ Rectangle {
                         if (ipm.sourceFilter === "modpack") return "Switch to 'All' or 'Added by Me' to view your own additions."
                         return "Drag and drop files here, or browse Modrinth and CurseForge."
                     }
-                    color: "#7E869A"
-                    font.family: "Segoe UI"
+                    color: blaze.themeTextMuted
+                    font.family: blaze.uiFontFamily
                     font.pixelSize: 12
                 }
                 TactileButton {
@@ -1585,13 +1595,14 @@ Rectangle {
             Rectangle {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 226
-                color: "#050608"
+                color: blaze.themeBgFrame
                 clip: true
 
                 Rectangle {
                     anchors.fill: parent
-                    anchors.margins: 2
-                    color: "#151821"
+                    anchors.margins: blaze.themeFrameWidth
+                    radius: blaze.themeRadiusCard
+                    color: blaze.themeBgCard
                     border.width: 1
                     border.color: "#2C3244"
 
@@ -1624,6 +1635,8 @@ Rectangle {
                     Canvas {
                         visible: blaze.selectedBannerUrl.length === 0
                         anchors.fill: parent
+                        property bool lightMode: blaze.isLightTheme
+                        onLightModeChanged: requestPaint()
                         onWidthChanged: requestPaint()
                         onHeightChanged: requestPaint()
                         onPaint: {
@@ -1633,38 +1646,38 @@ Rectangle {
                             ctx.clearRect(0, 0, w, h)
 
                             var grad = ctx.createRadialGradient(w * 0.78, h * 0.48, 12, w * 0.78, h * 0.48, w * 0.52)
-                            grad.addColorStop(0.0, "rgba(255, 138, 36, 0.30)")
-                            grad.addColorStop(0.48, "rgba(223, 98, 20, 0.13)")
-                            grad.addColorStop(1.0, "rgba(21, 24, 33, 0.0)")
+                            grad.addColorStop(0.0, lightMode ? "rgba(220, 78, 2, 0.16)" : "rgba(255, 138, 36, 0.30)")
+                            grad.addColorStop(0.48, lightMode ? "rgba(220, 78, 2, 0.06)" : "rgba(223, 98, 20, 0.13)")
+                            grad.addColorStop(1.0, lightMode ? "rgba(255, 255, 255, 0.0)" : "rgba(21, 24, 33, 0.0)")
                             ctx.fillStyle = grad
                             ctx.fillRect(0, 0, w, h)
 
-                            ctx.fillStyle = "rgba(255, 152, 56, 0.18)"
+                            ctx.fillStyle = lightMode ? "rgba(220, 78, 2, 0.10)" : "rgba(255, 152, 56, 0.18)"
                             ctx.fillRect(w - 256, 36, 72, 72)
-                            ctx.fillStyle = "rgba(255, 196, 102, 0.34)"
+                            ctx.fillStyle = lightMode ? "rgba(235, 132, 42, 0.22)" : "rgba(255, 196, 102, 0.34)"
                             ctx.fillRect(w - 244, 48, 48, 48)
 
-                            ctx.fillStyle = "rgba(255, 168, 88, 0.12)"
+                            ctx.fillStyle = lightMode ? "rgba(220, 78, 2, 0.08)" : "rgba(255, 168, 88, 0.12)"
                             ctx.fillRect(w - 370, 44, 64, 10)
                             ctx.fillRect(w - 354, 34, 32, 10)
                             ctx.fillRect(w - 144, 58, 56, 10)
 
                             var px = 12
-                            ctx.fillStyle = "#1D212E"
+                            ctx.fillStyle = lightMode ? "#E2E7F0" : "#1D212E"
                             for (var x1 = Math.floor(w * 0.38); x1 < w; x1 += px) {
                                 var i1 = Math.floor(x1 / px)
                                 var bh1 = Math.floor(3 + 2.4 * Math.sin(i1 * 0.24) + 1.5 * Math.cos(i1 * 0.41))
                                 ctx.fillRect(x1, h - bh1 * px, px, bh1 * px)
                             }
 
-                            ctx.fillStyle = "#10131B"
+                            ctx.fillStyle = lightMode ? "#D4DCE8" : "#10131B"
                             for (var x2 = Math.floor(w * 0.48); x2 < w; x2 += px) {
                                 var i2 = Math.floor(x2 / px)
                                 var bh2 = Math.floor(1.8 + 1.5 * Math.cos(i2 * 0.33))
                                 ctx.fillRect(x2, h - bh2 * px, px, bh2 * px)
                             }
 
-                            ctx.fillStyle = "rgba(255, 174, 84, 0.55)"
+                            ctx.fillStyle = lightMode ? "rgba(220, 78, 2, 0.35)" : "rgba(255, 174, 84, 0.55)"
                             var sparks = [[0.64, 0.30], [0.71, 0.56], [0.85, 0.24], [0.91, 0.48], [0.76, 0.18]]
                             for (var s = 0; s < sparks.length; ++s) {
                                 ctx.fillRect(Math.floor(w * sparks[s][0]), Math.floor(h * sparks[s][1]), 6, 6)
@@ -1672,8 +1685,9 @@ Rectangle {
                         }
                     }
 
-                    // Top inner specular highlight edge
+                    // Top inner specular highlight edge (Volcanic only)
                     Rectangle {
+                        visible: blaze.isVolcanicTheme
                         anchors.left: parent.left
                         anchors.right: parent.right
                         anchors.top: parent.top
@@ -1709,12 +1723,13 @@ Rectangle {
                             // Live Running / Preparing Badge ONLY when THIS instance is active
                             Rectangle {
                                 visible: blaze.selectedRunning || blaze.selectedLaunching
-                                color: "#050608"
+                                color: blaze.themeBgFrame
                                 implicitWidth: runRow.implicitWidth + 22
                                 implicitHeight: 28
                                 Rectangle {
                                     anchors.fill: parent
-                                    anchors.margins: 2
+                                    anchors.margins: blaze.themeFrameWidth
+                                    radius: blaze.themeRadiusControl
                                     color: blaze.selectedRunning ? "#11291A" : blaze.accentTint
                                     border.width: 1
                                     border.color: blaze.selectedRunning ? "#29D66B" : blaze.accentBright
@@ -1743,12 +1758,13 @@ Rectangle {
                             }
 
                             Rectangle {
-                                color: "#050608"
+                                color: blaze.themeBgFrame
                                 implicitWidth: ldrLbl.implicitWidth + 22
                                 implicitHeight: 28
                                 Rectangle {
                                     anchors.fill: parent
-                                    anchors.margins: 2
+                                    anchors.margins: blaze.themeFrameWidth
+                                    radius: blaze.themeRadiusControl
                                     color: blaze.accentTint
                                     border.width: 1
                                     border.color: blaze.accentBorderMuted
@@ -1764,21 +1780,22 @@ Rectangle {
                             }
 
                             Rectangle {
-                                color: "#050608"
+                                color: blaze.themeBgFrame
                                 implicitWidth: ramLbl.implicitWidth + 22
                                 implicitHeight: 28
                                 Rectangle {
                                     anchors.fill: parent
-                                    anchors.margins: 2
-                                    color: "#191D28"
+                                    anchors.margins: blaze.themeFrameWidth
+                                    radius: blaze.themeRadiusControl
+                                    color: blaze.themeBadgeBg
                                     border.width: 1
-                                    border.color: "#2E3547"
+                                    border.color: blaze.themeBorder
                                 }
                                 Text {
                                     id: ramLbl
                                     anchors.centerIn: parent
                                     text: (blaze.selectedRamMb / 1024).toFixed(1) + " GB RAM"
-                                    color: "#C4CCDE"
+                                    color: blaze.themeBadgeFg
                                     font.family: blaze.monoFontFamily
                                     font.pixelSize: 11
                                     font.weight: Font.Bold
@@ -1847,12 +1864,13 @@ Rectangle {
                                     }
 
                                     background: Rectangle {
-                                        color: "#050608"
+                                        color: blaze.themeBgFrame
                                         Rectangle {
                                             anchors.fill: parent
-                                            anchors.margins: 2
-                                            color: "#141720"
-                                            border.color: "#343B50"
+                                            anchors.margins: blaze.themeFrameWidth
+                                            radius: blaze.themeRadiusCard
+                                            color: blaze.themeBgPopup
+                                            border.color: blaze.themeBorderStrong
                                             border.width: 1
                                         }
                                     }
@@ -1892,7 +1910,7 @@ Rectangle {
                                             label: "Verify / Reinstall Files"
                                             onTriggered: { moreActionsPopup.close(); blaze.reinstallOrSwitchModpack("") }
                                         }
-                                        Rectangle { Layout.fillWidth: true; height: 1; color: "#262B3A"; Layout.topMargin: 2; Layout.bottomMargin: 2 }
+                                        Rectangle { Layout.fillWidth: true; height: 1; color: blaze.themeBorder; Layout.topMargin: 2; Layout.bottomMargin: 2 }
                                         MenuRowItem {
                                             visible: blaze.instances.length > 1 && !homeRoot.confirmingHeroDelete
                                             label: "Delete Instance"
@@ -1923,13 +1941,14 @@ Rectangle {
                                 Layout.preferredWidth: 54
                                 Layout.preferredHeight: 54
                                 Layout.alignment: Qt.AlignVCenter
-                                color: "#050608"
+                                color: blaze.themeBgFrame
 
                                 Rectangle {
                                     anchors.fill: parent
-                                    anchors.margins: 2
-                                    color: "#1B1F2B"
-                                    border.color: "#343C52"
+                                    anchors.margins: blaze.themeFrameWidth
+                                    radius: blaze.themeRadiusCard
+                                    color: blaze.themeBgCardAlt
+                                    border.color: blaze.themeBorderStrong
                                     border.width: 1
 
                                     Image {
@@ -1952,10 +1971,10 @@ Rectangle {
 
                                 Text {
                                     text: blaze.selectedName
-                                    color: "#FFFFFF"
+                                    color: blaze.selectedBannerUrl.length > 0 ? "#FFFFFF" : blaze.themeTextPrimary
                                     font.family: blaze.pixelFontFamily
                                     font.pixelSize: 24
-                                    font.weight: Font.Normal
+                                    font.weight: blaze.isVolcanicTheme ? Font.Normal : Font.Bold
                                     font.hintingPreference: Font.PreferFullHinting
                                     elide: Text.ElideRight
                                     Layout.fillWidth: true
@@ -1965,7 +1984,7 @@ Rectangle {
                                     text: blaze.instanceMods.length + (blaze.instanceMods.length === 1 ? " mod" : " mods") +
                                           "  |  " + blaze.selectedPlayTime +
                                           "  |  Last played: " + blaze.selectedLastPlayed
-                                    color: "#A6AEBF"
+                                    color: blaze.selectedBannerUrl.length > 0 ? "#D6DCE8" : blaze.themeTextMuted
                                     font.family: blaze.monoFontFamily
                                     font.pixelSize: 12
                                     elide: Text.ElideRight
@@ -1981,11 +2000,12 @@ Rectangle {
                             visible: blaze.selectedLaunching
                             Layout.fillWidth: true
                             height: 10
-                            color: "#050608"
+                            color: blaze.themeBgFrame
                             Rectangle {
                                 anchors.fill: parent
-                                anchors.margins: 2
-                                color: "#0F1219"
+                                anchors.margins: blaze.themeFrameWidth
+                                radius: blaze.themeRadiusCard
+                                color: blaze.themeBgInput
                                 Rectangle {
                                     width: parent.width * (blaze.progressPercent / 100.0)
                                     height: parent.height
@@ -2003,7 +2023,7 @@ Rectangle {
                             Text {
                                 visible: blaze.selectedLaunching
                                 text: blaze.statusText
-                                color: "#FFCA99"
+                                color: blaze.selectedBannerUrl.length > 0 ? "#FFCA99" : blaze.accentSoft
                                 font.family: blaze.monoFontFamily
                                 font.pixelSize: 12
                                 elide: Text.ElideRight
@@ -2115,11 +2135,12 @@ Rectangle {
                     Behavior on opacity { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
                     implicitWidth: syncRow.implicitWidth + 22
                     implicitHeight: 36
-                    color: "#050608"
+                    color: blaze.themeBgFrame
 
                     Rectangle {
                         anchors.fill: parent
-                        anchors.margins: 2
+                        anchors.margins: blaze.themeFrameWidth
+                        radius: blaze.themeRadiusControl
                         color: blaze.accentTint
                         border.color: blaze.accentBorderMuted
                         border.width: 1
@@ -2247,8 +2268,8 @@ Rectangle {
                     Text {
                         visible: homeRoot.selectedInstanceWorlds.length === 0
                         text: "No saved worlds in '" + blaze.selectedName + "' yet."
-                        color: "#9AA2B5"
-                        font.family: "Segoe UI"
+                        color: blaze.themeTextMuted
+                        font.family: blaze.uiFontFamily
                         font.pixelSize: 13
                     }
 
@@ -2287,14 +2308,15 @@ Rectangle {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     Layout.minimumHeight: 220
-                    color: "#050608"
+                    color: blaze.themeBgFrame
 
                     Rectangle {
                         anchors.fill: parent
-                        anchors.margins: 2
-                        color: dpDropArea.containsDrag ? blaze.accentTint : "#151821"
+                        anchors.margins: blaze.themeFrameWidth
+                        radius: blaze.themeRadiusCard
+                        color: dpDropArea.containsDrag ? blaze.accentTint : blaze.themeBgCard
                         border.width: 1
-                        border.color: dpDropArea.containsDrag ? blaze.accentBright : "#262B3A"
+                        border.color: dpDropArea.containsDrag ? blaze.accentBright : blaze.themeBorder
                     }
 
                     DropArea {
@@ -2323,11 +2345,12 @@ Rectangle {
                         delegate: Rectangle {
                             width: instDpList.width - (instDpList.ScrollBar.vertical.visible ? 10 : 0)
                             height: 58
-                            color: "#050608"
+                            color: blaze.themeBgFrame
                             Rectangle {
                                 anchors.fill: parent
-                                anchors.margins: 2
-                                color: "#1B1F2B"
+                                anchors.margins: blaze.themeFrameWidth
+                                radius: blaze.themeRadiusCard
+                                color: blaze.themeBgCardAlt
                                 border.color: modelData.enabled ? "#2F3649" : "#222634"
                                 border.width: 1
                             }
@@ -2343,7 +2366,7 @@ Rectangle {
                                     opacity: modelData.enabled ? 1.0 : 0.55
                                     Text {
                                         text: modelData.displayName || modelData.fileName
-                                        color: "#F4F5F8"
+                                        color: blaze.themeTextPrimary
                                         font.family: blaze.pixelFontFamily
                                         font.pixelSize: 12
                                         elide: Text.ElideRight
@@ -2360,11 +2383,12 @@ Rectangle {
                                 Rectangle {
                                     Layout.preferredWidth: 46
                                     Layout.preferredHeight: 26
-                                    color: "#050608"
+                                    color: blaze.themeBgFrame
                                     Rectangle {
                                         anchors.fill: parent
-                                        anchors.margins: 2
-                                        color: modelData.enabled ? "#1FA347" : "#232836"
+                                        anchors.margins: blaze.themeFrameWidth
+                                        radius: blaze.themeRadiusCard
+                                        color: modelData.enabled ? "#1FA347" : blaze.themeBorderSubtle
                                         border.color: modelData.enabled ? "#5CE083" : "#3A4259"
                                         border.width: 1
                                     }
@@ -2374,7 +2398,7 @@ Rectangle {
                                         height: 18
                                         x: modelData.enabled ? (parent.width - width - 4) : 4
                                         color: "#FFFFFF"
-                                        border.color: "#050608"
+                                        border.color: blaze.themeBgFrame
                                         border.width: 1
                                         Behavior on x { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
                                     }
@@ -2405,7 +2429,7 @@ Rectangle {
                             text: homeRoot.selectedInstanceWorlds.length === 0
                                   ? "Create a singleplayer world in Minecraft first."
                                   : "No data packs installed in this world yet."
-                            color: "#D0D6E4"
+                            color: blaze.themeTextSecondary
                             font.family: blaze.pixelFontFamily
                             font.pixelSize: 12
                         }
@@ -2414,8 +2438,8 @@ Rectangle {
                             text: homeRoot.selectedInstanceWorlds.length === 0
                                   ? "Data packs are stored per-world inside saves/<world>/datapacks/."
                                   : "Drag and drop .zip data packs here, or browse Modrinth & CurseForge."
-                            color: "#7E869A"
-                            font.family: "Segoe UI"
+                            color: blaze.themeTextMuted
+                            font.family: blaze.uiFontFamily
                             font.pixelSize: 12
                         }
                         TactileButton {
@@ -2449,8 +2473,8 @@ Rectangle {
                         Layout.fillWidth: true
                         implicitHeight: 38
                         placeholderText: "Search screenshots by filename or date..."
-                        placeholderTextColor: "#666D80"
-                        color: "#F4F5F8"
+                        placeholderTextColor: blaze.themeTextDim
+                        color: blaze.themeTextPrimary
                         font.family: blaze.monoFontFamily
                         font.pixelSize: 12
                         leftPadding: 14
@@ -2479,13 +2503,14 @@ Rectangle {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     Layout.minimumHeight: 220
-                    color: "#050608"
+                    color: blaze.themeBgFrame
 
                     Rectangle {
                         anchors.fill: parent
-                        anchors.margins: 2
-                        color: "#151821"
-                        border.color: "#262B3A"
+                        anchors.margins: blaze.themeFrameWidth
+                        radius: blaze.themeRadiusCard
+                        color: blaze.themeBgCard
+                        border.color: blaze.themeBorder
                         border.width: 1
                     }
 
@@ -2509,16 +2534,17 @@ Rectangle {
                                 id: shotCard
                                 anchors.fill: parent
                                 anchors.margins: 5
-                                color: "#050608"
+                                color: blaze.themeBgFrame
 
                                 HoverHandler { id: shotHover }
 
                                 Rectangle {
                                     anchors.fill: parent
-                                    anchors.margins: 2
-                                    color: shotHover.hovered ? "#1F2534" : "#181C27"
+                                    anchors.margins: blaze.themeFrameWidth
+                                    radius: blaze.themeRadiusCard
+                                    color: shotHover.hovered ? "#1F2534" : blaze.themeButtonGhostBg
                                     border.width: 1
-                                    border.color: shotHover.hovered ? blaze.accentBright : "#2B3246"
+                                    border.color: shotHover.hovered ? blaze.accentBright : blaze.themeBorder
                                     Behavior on border.color { ColorAnimation { duration: 100 } }
                                 }
 
@@ -2617,7 +2643,7 @@ Rectangle {
                             text: blaze.instanceScreenshots.length === 0
                                   ? "No screenshots in '" + blaze.selectedName + "' yet."
                                   : "No screenshots match your filter."
-                            color: "#D0D6E4"
+                            color: blaze.themeTextSecondary
                             font.family: blaze.pixelFontFamily
                             font.pixelSize: 12
                         }
@@ -2626,8 +2652,8 @@ Rectangle {
                             text: blaze.instanceScreenshots.length === 0
                                   ? "Press F2 in Minecraft to capture screenshots — they will appear here automatically."
                                   : "Try clearing the search box."
-                            color: "#7E869A"
-                            font.family: "Segoe UI"
+                            color: blaze.themeTextMuted
+                            font.family: blaze.uiFontFamily
                             font.pixelSize: 12
                         }
                     }
@@ -2685,8 +2711,8 @@ Rectangle {
                         Layout.fillWidth: true
                         implicitHeight: 38
                         placeholderText: "Search files and folders in this directory..."
-                        placeholderTextColor: "#666D80"
-                        color: "#F4F5F8"
+                        placeholderTextColor: blaze.themeTextDim
+                        color: blaze.themeTextPrimary
                         font.family: blaze.monoFontFamily
                         font.pixelSize: 12
                         leftPadding: 14
@@ -2700,12 +2726,13 @@ Rectangle {
                         visible: homeRoot.editingFileRelPath.length > 0
                         Layout.fillWidth: true
                         implicitHeight: 38
-                        color: "#050608"
+                        color: blaze.themeBgFrame
                         Rectangle {
                             anchors.fill: parent
-                            anchors.margins: 2
-                            color: "#0E1016"
-                            border.color: "#282E3E"
+                            anchors.margins: blaze.themeFrameWidth
+                            radius: blaze.themeRadiusControl
+                            color: blaze.themeBgInput
+                            border.color: blaze.themeBorder
                             border.width: 1
                         }
                         Text {
@@ -2715,7 +2742,7 @@ Rectangle {
                             anchors.leftMargin: 12
                             anchors.rightMargin: 12
                             text: ".minecraft / " + homeRoot.editingFileRelPath
-                            color: "#DCE2F0"
+                            color: blaze.themeTextSecondary
                             font.family: blaze.monoFontFamily
                             font.pixelSize: 12
                             elide: Text.ElideMiddle
@@ -2759,12 +2786,13 @@ Rectangle {
                             closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
                             background: Rectangle {
-                                color: "#050608"
+                                color: blaze.themeBgFrame
                                 Rectangle {
                                     anchors.fill: parent
-                                    anchors.margins: 2
-                                    color: "#141720"
-                                    border.color: "#343B50"
+                                    anchors.margins: blaze.themeFrameWidth
+                                    radius: blaze.themeRadiusCard
+                                    color: blaze.themeBgPopup
+                                    border.color: blaze.themeBorderStrong
                                     border.width: 1
                                 }
                             }
@@ -2806,7 +2834,7 @@ Rectangle {
                                     visible: homeRoot.fileClipMode.length > 0
                                     Layout.fillWidth: true
                                     Layout.preferredHeight: 1
-                                    color: "#262B3A"
+                                    color: blaze.themeBorder
                                     Layout.topMargin: 2
                                     Layout.bottomMargin: 2
                                 }
@@ -2835,13 +2863,14 @@ Rectangle {
                     visible: homeRoot.editingFileRelPath.length === 0
                     Layout.fillWidth: true
                     implicitHeight: 36
-                    color: "#050608"
+                    color: blaze.themeBgFrame
 
                     Rectangle {
                         anchors.fill: parent
-                        anchors.margins: 2
-                        color: "#11141C"
-                        border.color: "#242938"
+                        anchors.margins: blaze.themeFrameWidth
+                        radius: blaze.themeRadiusControl
+                        color: blaze.themeBgCardAlt
+                        border.color: blaze.themeBorderSubtle
                         border.width: 1
                     }
 
@@ -2854,7 +2883,7 @@ Rectangle {
                         // Clickable ".minecraft" Root Segment
                         Text {
                             text: ".minecraft"
-                            color: blaze.currentFilesSubpath.length === 0 ? "#F0F2F7" : (rootSegHover.containsMouse ? blaze.accentSoft : "#969EB2")
+                            color: blaze.currentFilesSubpath.length === 0 ? "#F0F2F7" : (rootSegHover.containsMouse ? blaze.accentSoft : blaze.themeTextMuted)
                             font.family: blaze.monoFontFamily
                             font.pixelSize: 12
                             font.weight: blaze.currentFilesSubpath.length === 0 ? Font.Bold : Font.Medium
@@ -2890,7 +2919,7 @@ Rectangle {
 
                                 Text {
                                     text: modelData
-                                    color: isLastSeg ? "#FFD0A3" : (segHover.containsMouse ? blaze.accentSoft : "#969EB2")
+                                    color: isLastSeg ? blaze.accentSoft : (segHover.containsMouse ? blaze.accentSoft : blaze.themeTextMuted)
                                     font.family: blaze.monoFontFamily
                                     font.pixelSize: 12
                                     font.weight: isLastSeg ? Font.Bold : Font.Medium
@@ -2983,8 +3012,8 @@ Rectangle {
                         Layout.fillWidth: true
                         implicitHeight: 36
                         placeholderText: "Enter new folder name..."
-                        placeholderTextColor: "#666D80"
-                        color: "#F4F5F8"
+                        placeholderTextColor: blaze.themeTextDim
+                        color: blaze.themeTextPrimary
                         font.family: blaze.monoFontFamily
                         font.pixelSize: 12
                         leftPadding: 12
@@ -3029,13 +3058,14 @@ Rectangle {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     Layout.minimumHeight: 220
-                    color: "#050608"
+                    color: blaze.themeBgFrame
 
                     Rectangle {
                         anchors.fill: parent
-                        anchors.margins: 2
+                        anchors.margins: blaze.themeFrameWidth
+                        radius: blaze.themeRadiusCard
                         color: "#090B0F"
-                        border.color: "#282E3E"
+                        border.color: blaze.themeBorder
                         border.width: 1
                     }
 
@@ -3063,7 +3093,7 @@ Rectangle {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     Layout.minimumHeight: 220
-                    color: "#050608"
+                    color: blaze.themeBgFrame
 
                     readonly property var filteredFiles: {
                         var q = homeRoot.filesSearchQuery.trim().toLowerCase()
@@ -3078,9 +3108,10 @@ Rectangle {
 
                     Rectangle {
                         anchors.fill: parent
-                        anchors.margins: 2
-                        color: "#151821"
-                        border.color: "#262B3A"
+                        anchors.margins: blaze.themeFrameWidth
+                        radius: blaze.themeRadiusCard
+                        color: blaze.themeBgCard
+                        border.color: blaze.themeBorder
                         border.width: 1
                     }
 
@@ -3101,15 +3132,16 @@ Rectangle {
                             id: fRow
                             width: filesListView.width - (filesListView.ScrollBar.vertical.visible ? 10 : 0)
                             height: 54
-                            color: "#050608"
+                            color: blaze.themeBgFrame
 
                             HoverHandler { id: fRowHover }
 
                                 Rectangle {
                                     anchors.fill: parent
-                                    anchors.margins: 2
-                                    color: fRowHover.hovered ? "#1F2432" : "#181C26"
-                                    border.color: fRowHover.hovered ? "#3C455E" : "#252A3A"
+                                    anchors.margins: blaze.themeFrameWidth
+                                    radius: blaze.themeRadiusCard
+                                    color: fRowHover.hovered ? blaze.themeBgCardHover : "#181C26"
+                                    border.color: fRowHover.hovered ? "#3C455E" : blaze.themeBorderSubtle
                                     border.width: 1
                                     Behavior on color { ColorAnimation { duration: 80 } }
                                 }
@@ -3153,7 +3185,7 @@ Rectangle {
                                                       ? "#66FF9838"
                                                       : (modelData.fileKind === "archive"
                                                          ? "#558C75FF"
-                                                         : (modelData.fileKind === "image" ? "#5532D67A" : "#2B3246"))
+                                                         : (modelData.fileKind === "image" ? "#5532D67A" : blaze.themeBorder))
                                         border.width: 1
 
                                         Canvas {
@@ -3228,7 +3260,7 @@ Rectangle {
 
                                     Text {
                                         text: modelData.name
-                                        color: modelData.isDir ? "#FFD4A3" : "#F4F5F8"
+                                        color: modelData.isDir ? "#FFD4A3" : blaze.themeTextPrimary
                                         font.family: blaze.monoFontFamily
                                         font.pixelSize: 13
                                         font.weight: modelData.isDir ? Font.Bold : Font.Medium
@@ -3246,7 +3278,7 @@ Rectangle {
 
                                     Text {
                                         text: modelData.isDir ? "Folder" : modelData.sizeLabel
-                                        color: "#9AA2B5"
+                                        color: blaze.themeTextMuted
                                         font.family: blaze.monoFontFamily
                                         font.pixelSize: 11
                                         Layout.preferredWidth: 74
@@ -3276,7 +3308,7 @@ Rectangle {
                         text: homeRoot.filesSearchQuery.trim().length > 0
                               ? ("No files or folders match '" + homeRoot.filesSearchQuery.trim() + "'.")
                               : "This folder is currently empty."
-                        color: "#8E96AA"
+                        color: blaze.themeTextMuted
                         font.family: blaze.pixelFontFamily
                         font.pixelSize: 12
                     }
@@ -3316,8 +3348,8 @@ Rectangle {
                         Layout.fillWidth: true
                         implicitHeight: 42
                         placeholderText: "Search lines in " + blaze.selectedInstanceLogFile + "..."
-                        placeholderTextColor: "#666D80"
-                        color: "#F4F5F8"
+                        placeholderTextColor: blaze.themeTextDim
+                        color: blaze.themeTextPrimary
                         font.family: blaze.monoFontFamily
                         font.pixelSize: 12
                         leftPadding: 12
@@ -3361,13 +3393,14 @@ Rectangle {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     Layout.minimumHeight: 220
-                    color: "#050608"
+                    color: blaze.themeBgFrame
 
                     Rectangle {
                         anchors.fill: parent
-                        anchors.margins: 2
+                        anchors.margins: blaze.themeFrameWidth
+                        radius: blaze.themeRadiusCard
                         color: "#090B0F"
-                        border.color: "#252A3A"
+                        border.color: blaze.themeBorderSubtle
                         border.width: 1
                     }
 
@@ -3417,15 +3450,15 @@ Rectangle {
                         Text {
                             Layout.alignment: Qt.AlignHCenter
                             text: "No logs recorded for '" + blaze.selectedName + "' yet."
-                            color: "#D0D6E4"
+                            color: blaze.themeTextSecondary
                             font.family: blaze.pixelFontFamily
                             font.pixelSize: 12
                         }
                         Text {
                             Layout.alignment: Qt.AlignHCenter
                             text: "Launch this instance once to generate logs/latest.log."
-                            color: "#7E869A"
-                            font.family: "Segoe UI"
+                            color: blaze.themeTextMuted
+                            font.family: blaze.uiFontFamily
                             font.pixelSize: 12
                         }
                     }
@@ -3449,12 +3482,13 @@ Rectangle {
         }
 
         background: Rectangle {
-            color: "#050608"
+            color: blaze.themeBgFrame
             Rectangle {
                 anchors.fill: parent
-                anchors.margins: 2
-                color: "#141720"
-                border.color: "#343B50"
+                anchors.margins: blaze.themeFrameWidth
+                radius: blaze.themeRadiusCard
+                color: blaze.themeBgPopup
+                border.color: blaze.themeBorderStrong
                 border.width: 1
             }
         }
@@ -3507,12 +3541,13 @@ Rectangle {
         }
 
         background: Rectangle {
-            color: "#050608"
+            color: blaze.themeBgFrame
             Rectangle {
                 anchors.fill: parent
-                anchors.margins: 2
-                color: "#141720"
-                border.color: "#343B50"
+                anchors.margins: blaze.themeFrameWidth
+                radius: blaze.themeRadiusCard
+                color: blaze.themeBgPopup
+                border.color: blaze.themeBorderStrong
                 border.width: 1
             }
         }
@@ -3555,7 +3590,7 @@ Rectangle {
             Rectangle {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 1
-                color: "#262B3A"
+                color: blaze.themeBorder
                 Layout.topMargin: 2
                 Layout.bottomMargin: 2
             }
@@ -3597,14 +3632,15 @@ Rectangle {
             NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 90; easing.type: Easing.InQuad }
         }
 
-        Overlay.modal: Rectangle { color: "#C8050608" }
+        Overlay.modal: Rectangle { color: blaze.themeOverlayScrim }
         background: Rectangle {
-            color: "#050608"
+            color: blaze.themeBgFrame
             Rectangle {
                 anchors.fill: parent
-                anchors.margins: 2
-                color: "#161922"
-                border.color: "#343B50"
+                anchors.margins: blaze.themeFrameWidth
+                radius: blaze.themeRadiusCard
+                color: blaze.themeBgCard
+                border.color: blaze.themeBorderStrong
                 border.width: 1
             }
         }
@@ -3616,7 +3652,7 @@ Rectangle {
                 Layout.fillWidth: true
                 Text {
                     text: "Rename Item"
-                    color: "#F4F5F8"
+                    color: blaze.themeTextPrimary
                     font.family: blaze.pixelFontFamily
                     font.pixelSize: 15
                     Layout.fillWidth: true
@@ -3636,7 +3672,7 @@ Rectangle {
 
             Text {
                 text: "NEW NAME"
-                color: "#9AA2B5"
+                color: blaze.themeTextMuted
                 font.family: blaze.pixelFontFamily
                 font.pixelSize: 10
             }
@@ -3645,7 +3681,7 @@ Rectangle {
                 id: renameInputField
                 Layout.fillWidth: true
                 implicitHeight: 40
-                color: "#F4F5F8"
+                color: blaze.themeTextPrimary
                 font.family: blaze.monoFontFamily
                 font.pixelSize: 13
                 leftPadding: 12
@@ -3708,12 +3744,13 @@ Rectangle {
 
         Overlay.modal: Rectangle { color: "#CC050608" }
         background: Rectangle {
-            color: "#050608"
+            color: blaze.themeBgFrame
             Rectangle {
                 anchors.fill: parent
-                anchors.margins: 2
-                color: "#161922"
-                border.color: "#343B50"
+                anchors.margins: blaze.themeFrameWidth
+                radius: blaze.themeRadiusCard
+                color: blaze.themeBgCard
+                border.color: blaze.themeBorderStrong
                 border.width: 1
             }
         }
@@ -3729,7 +3766,7 @@ Rectangle {
                     spacing: 2
                     Text {
                         text: "Switch Version — " + homeRoot.swTitle
-                        color: "#F4F5F8"
+                        color: blaze.themeTextPrimary
                         font.family: blaze.pixelFontFamily
                         font.pixelSize: 14
                         elide: Text.ElideRight
@@ -3738,7 +3775,7 @@ Rectangle {
                     Text {
                         text: "Installed: " + (homeRoot.swCurrentVersion.length > 0 ? homeRoot.swCurrentVersion : homeRoot.swOldFileName) +
                               "  |  Target: " + blaze.selectedLoader + " " + blaze.selectedVersion
-                        color: "#8E96AA"
+                        color: blaze.themeTextMuted
                         font.family: blaze.monoFontFamily
                         font.pixelSize: 11
                         elide: Text.ElideRight
@@ -3764,8 +3801,8 @@ Rectangle {
                     Layout.fillWidth: true
                     implicitHeight: 36
                     placeholderText: "Filter versions..."
-                    placeholderTextColor: "#666D80"
-                    color: "#F4F5F8"
+                    placeholderTextColor: blaze.themeTextDim
+                    color: blaze.themeTextPrimary
                     font.family: blaze.monoFontFamily
                     font.pixelSize: 12
                     leftPadding: 12
@@ -3794,12 +3831,13 @@ Rectangle {
             Rectangle {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                color: "#050608"
+                color: blaze.themeBgFrame
                 Rectangle {
                     anchors.fill: parent
-                    anchors.margins: 2
-                    color: "#0E1016"
-                    border.color: "#262C3C"
+                    anchors.margins: blaze.themeFrameWidth
+                    radius: blaze.themeRadiusCard
+                    color: blaze.themeBgInput
+                    border.color: blaze.themeBorder
                     border.width: 1
                 }
 
@@ -3816,13 +3854,14 @@ Rectangle {
                     delegate: Rectangle {
                         width: swVerList.width - (swVerList.ScrollBar.vertical.visible ? 10 : 0)
                         height: 58
-                        color: "#050608"
+                        color: blaze.themeBgFrame
 
                         Rectangle {
                             anchors.fill: parent
-                            anchors.margins: 2
-                            color: Boolean(modelData.isCurrent) ? "#13261B" : "#171B26"
-                            border.color: Boolean(modelData.isCurrent) ? "#2CA358" : "#2A3042"
+                            anchors.margins: blaze.themeFrameWidth
+                            radius: blaze.themeRadiusCard
+                            color: Boolean(modelData.isCurrent) ? "#13261B" : blaze.themeBgCard
+                            border.color: Boolean(modelData.isCurrent) ? "#2CA358" : blaze.themeBorder
                             border.width: 1
                         }
 
@@ -3839,7 +3878,7 @@ Rectangle {
                                     spacing: 6
                                     Text {
                                         text: modelData.versionNumber || modelData.name || ""
-                                        color: "#F4F5F8"
+                                        color: blaze.themeTextPrimary
                                         font.family: blaze.monoFontFamily
                                         font.pixelSize: 12
                                         font.weight: Font.Bold
@@ -3935,7 +3974,7 @@ Rectangle {
                               ? "Loading versions..."
                               : (blaze.itemVersionsError.length > 0 ? blaze.itemVersionsError : "No matching versions found. Try unchecking 'Compatible only'.")
                         color: "#B4BCD0"
-                        font.family: "Segoe UI"
+                        font.family: blaze.uiFontFamily
                         font.pixelSize: 12
                     }
                 }
@@ -3950,8 +3989,8 @@ Rectangle {
                 }
                 Text {
                     text: "Pin selected version after switching (skip during Update All)"
-                    color: "#C4CCDE"
-                    font.family: "Segoe UI"
+                    color: blaze.themeBadgeFg
+                    font.family: blaze.uiFontFamily
                     font.pixelSize: 12
                     Layout.fillWidth: true
                     MouseArea {
@@ -3992,11 +4031,12 @@ Rectangle {
 
         Overlay.modal: Rectangle { color: "#E0040508" }
         background: Rectangle {
-            color: "#050608"
+            color: blaze.themeBgFrame
             Rectangle {
                 anchors.fill: parent
-                anchors.margins: 2
-                color: "#11141C"
+                anchors.margins: blaze.themeFrameWidth
+                radius: blaze.themeRadiusCard
+                color: blaze.themeBgCardAlt
                 border.color: "#363F56"
                 border.width: 1
             }
@@ -4026,7 +4066,7 @@ Rectangle {
                     spacing: 2
                     Text {
                         text: screenshotLightboxPopup.curShot ? (screenshotLightboxPopup.curShot.fileName || "") : ""
-                        color: "#F4F5F8"
+                        color: blaze.themeTextPrimary
                         font.family: blaze.pixelFontFamily
                         font.pixelSize: 13
                         elide: Text.ElideRight
@@ -4112,7 +4152,7 @@ Rectangle {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 color: "#080A0E"
-                border.color: "#252B3B"
+                border.color: blaze.themeBorderSubtle
                 border.width: 1
                 clip: true
 

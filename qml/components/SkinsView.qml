@@ -6,7 +6,7 @@ import BlazeLauncher
 
 Rectangle {
     id: root
-    color: "#111318"
+    color: blaze.themeBgPage
 
     property bool uploadAsSlim: blaze.activeSkinSlim
     property real previewYaw: 0
@@ -101,19 +101,20 @@ Rectangle {
 
         width: 152
         height: 204
-        color: "#050608"
+        color: blaze.themeBgFrame
         clip: true
 
         HoverHandler { id: cardHover }
 
         Rectangle {
             anchors.fill: parent
-            anchors.margins: 2
-            color: cardHover.hovered ? "#1F2432" : "#171A24"
+            anchors.margins: blaze.themeFrameWidth
+            radius: blaze.themeRadiusCard
+            color: cardHover.hovered ? blaze.themeBgCardHover : "#171A24"
             border.width: scard.isActive ? 2 : 1
             border.color: scard.isActive
                           ? blaze.accentBright
-                          : (cardHover.hovered ? "#3E465E" : "#272C3D")
+                          : (cardHover.hovered ? "#3E465E" : blaze.themeBorder)
             Behavior on color { ColorAnimation { duration: 100 } }
 
             // Top bevel highlight strip
@@ -128,7 +129,8 @@ Rectangle {
             // Soft spotlight gradient behind 3D upper-body character
             Rectangle {
                 anchors.fill: parent
-                anchors.margins: 2
+                anchors.margins: blaze.themeFrameWidth
+                radius: blaze.themeRadiusCard
                 gradient: Gradient {
                     GradientStop { position: 0.0; color: scard.isActive ? "#1EFF8A24" : "#0AFFFFFF" }
                     GradientStop { position: 0.65; color: "#00000000" }
@@ -169,7 +171,7 @@ Rectangle {
                 Text {
                     anchors.centerIn: parent
                     text: scard.skinName
-                    color: scard.isActive ? "#FFB875" : "#D6DCEB"
+                    color: scard.isActive ? "#FFB875" : blaze.themeTextSecondary
                     font.family: blaze.pixelFontFamily
                     font.pixelSize: 10
                     font.hintingPreference: Font.PreferFullHinting
@@ -195,13 +197,14 @@ Rectangle {
             anchors.margins: 8
             width: 24
             height: 24
-            color: "#050608"
+            color: blaze.themeBgFrame
 
             Rectangle {
                 anchors.fill: parent
-                anchors.margins: 2
+                anchors.margins: blaze.themeFrameWidth
+                radius: blaze.themeRadiusControl
                 color: blaze.accentBright
-                border.color: "#FFD0A3"
+                border.color: blaze.accentSoft
                 border.width: 1
 
                 Canvas {
@@ -232,15 +235,16 @@ Rectangle {
             anchors.margins: 8
             width: 26
             height: 26
-            color: "#050608"
+            color: blaze.themeBgFrame
 
             HoverHandler { id: delHover }
 
             Rectangle {
                 anchors.fill: parent
-                anchors.margins: 2
+                anchors.margins: blaze.themeFrameWidth
+                radius: blaze.themeRadiusCard
                 color: delHover.hovered ? "#C62D39" : "#181B25"
-                border.color: delHover.hovered ? "#FF828C" : "#3A4156"
+                border.color: delHover.hovered ? "#FF828C" : blaze.themeBorderStrong
                 border.width: 1
 
                 Canvas {
@@ -283,19 +287,20 @@ Rectangle {
 
         width: 152
         height: 204
-        color: "#050608"
+        color: blaze.themeBgFrame
         clip: true
 
         HoverHandler { id: capeCardHover }
 
         Rectangle {
             anchors.fill: parent
-            anchors.margins: 2
-            color: capeCardHover.hovered ? "#1F2432" : "#171A24"
+            anchors.margins: blaze.themeFrameWidth
+            radius: blaze.themeRadiusCard
+            color: capeCardHover.hovered ? blaze.themeBgCardHover : "#171A24"
             border.width: ccard.isActive ? 2 : 1
             border.color: ccard.isActive
                           ? blaze.accentBright
-                          : (capeCardHover.hovered ? "#3E465E" : "#272C3D")
+                          : (capeCardHover.hovered ? "#3E465E" : blaze.themeBorder)
             Behavior on color { ColorAnimation { duration: 100 } }
 
             // Top bevel highlight strip
@@ -310,7 +315,8 @@ Rectangle {
             // Soft spotlight gradient behind 3D cape
             Rectangle {
                 anchors.fill: parent
-                anchors.margins: 2
+                anchors.margins: blaze.themeFrameWidth
+                radius: blaze.themeRadiusCard
                 gradient: Gradient {
                     GradientStop { position: 0.0; color: ccard.isActive ? "#1EFF8A24" : "#0AFFFFFF" }
                     GradientStop { position: 0.65; color: "#00000000" }
@@ -392,7 +398,7 @@ Rectangle {
                 Text {
                     anchors.centerIn: parent
                     text: ccard.capeName
-                    color: ccard.isActive ? "#FFB875" : "#D6DCEB"
+                    color: ccard.isActive ? "#FFB875" : blaze.themeTextSecondary
                     font.family: blaze.pixelFontFamily
                     font.pixelSize: 10
                     font.hintingPreference: Font.PreferFullHinting
@@ -418,13 +424,14 @@ Rectangle {
             anchors.margins: 8
             width: 24
             height: 24
-            color: "#050608"
+            color: blaze.themeBgFrame
 
             Rectangle {
                 anchors.fill: parent
-                anchors.margins: 2
+                anchors.margins: blaze.themeFrameWidth
+                radius: blaze.themeRadiusControl
                 color: blaze.accentBright
-                border.color: "#FFD0A3"
+                border.color: blaze.accentSoft
                 border.width: 1
 
                 Canvas {
@@ -468,7 +475,7 @@ Rectangle {
 
             Text {
                 text: "Skin selector"
-                color: "#F4F5F8"
+                color: blaze.themeTextPrimary
                 font.family: blaze.pixelFontFamily
                 font.pixelSize: 18
                 font.weight: Font.Normal
@@ -490,7 +497,7 @@ Rectangle {
                     id: nametagTxt
                     anchors.centerIn: parent
                     text: blaze.accountName
-                    color: "#F4F5F8"
+                    color: blaze.themeTextPrimary
                     font.family: blaze.pixelFontFamily
                     font.pixelSize: 13
                     font.hintingPreference: Font.PreferFullHinting
@@ -586,14 +593,15 @@ Rectangle {
                         Rectangle {
                             width: 152
                             height: 204
-                            color: "#050608"
+                            color: blaze.themeBgFrame
 
                             HoverHandler { id: addCardHover }
 
                             Rectangle {
                                 anchors.fill: parent
-                                anchors.margins: 2
-                                color: (addCardHover.hovered || pngDrop.containsDrag) ? "#212636" : "#161922"
+                                anchors.margins: blaze.themeFrameWidth
+                                radius: blaze.themeRadiusCard
+                                color: (addCardHover.hovered || pngDrop.containsDrag) ? blaze.themeBgCardHover : blaze.themeBgCard
                                 border.width: pngDrop.containsDrag ? 2 : 1
                                 border.color: pngDrop.containsDrag
                                               ? blaze.accentBright
@@ -630,7 +638,7 @@ Rectangle {
                                 Text {
                                     Layout.alignment: Qt.AlignHCenter
                                     text: "Add skin"
-                                    color: "#F4F5F8"
+                                    color: blaze.themeTextPrimary
                                     font.family: blaze.pixelFontFamily
                                     font.pixelSize: 12
                                 }
@@ -783,12 +791,13 @@ Rectangle {
         Overlay.modal: Rectangle { color: "#C0050608" }
 
         background: Rectangle {
-            color: "#050608"
+            color: blaze.themeBgFrame
             Rectangle {
                 anchors.fill: parent
-                anchors.margins: 2
-                color: "#161922"
-                border.color: "#343B50"
+                anchors.margins: blaze.themeFrameWidth
+                radius: blaze.themeRadiusCard
+                color: blaze.themeBgCard
+                border.color: blaze.themeBorderStrong
                 border.width: 1
             }
         }
@@ -801,7 +810,7 @@ Rectangle {
                 Layout.fillWidth: true
                 Text {
                     text: "Add or Import Skin"
-                    color: "#F4F5F8"
+                    color: blaze.themeTextPrimary
                     font.family: blaze.pixelFontFamily
                     font.pixelSize: 15
                     Layout.fillWidth: true
@@ -821,7 +830,7 @@ Rectangle {
 
             Text {
                 text: "ARM MODEL"
-                color: "#9AA2B5"
+                color: blaze.themeTextMuted
                 font.family: blaze.pixelFontFamily
                 font.pixelSize: 10
             }
@@ -859,11 +868,11 @@ Rectangle {
                 }
             }
 
-            Rectangle { Layout.fillWidth: true; height: 1; color: "#272C3D" }
+            Rectangle { Layout.fillWidth: true; height: 1; color: blaze.themeBorder }
 
             Text {
                 text: "IMPORT BY MINECRAFT USERNAME"
-                color: "#9AA2B5"
+                color: blaze.themeTextMuted
                 font.family: blaze.pixelFontFamily
                 font.pixelSize: 10
             }
@@ -877,8 +886,8 @@ Rectangle {
                     Layout.fillWidth: true
                     implicitHeight: 40
                     placeholderText: "Enter player username..."
-                    placeholderTextColor: "#656C7E"
-                    color: "#F4F5F8"
+                    placeholderTextColor: blaze.themeTextDim
+                    color: blaze.themeTextPrimary
                     font.family: blaze.monoFontFamily
                     font.pixelSize: 12
                     leftPadding: 12
@@ -890,11 +899,12 @@ Rectangle {
                         }
                     }
                     background: Rectangle {
-                        color: "#050608"
+                        color: blaze.themeBgFrame
                         Rectangle {
-                            anchors.fill: parent; anchors.margins: 2
-                            color: "#0E1016"
-                            border.color: mcNameInput.activeFocus ? blaze.accentBright : "#2A3042"
+                            anchors.fill: parent; anchors.margins: blaze.themeFrameWidth
+                            radius: blaze.themeRadiusCard
+                            color: blaze.themeBgInput
+                            border.color: mcNameInput.activeFocus ? blaze.accentBright : blaze.themeBorder
                             border.width: 1
                         }
                     }

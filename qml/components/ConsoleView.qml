@@ -4,13 +4,14 @@ import QtQuick.Layouts
 
 Rectangle {
     id: root
-    color: "#111318"
+    color: blaze.themeBgPage
 
     property string filterQuery: ""
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: 24
+        anchors.margins: blaze.themeFrameWidth4
+        radius: blaze.themeRadiusCard
         spacing: 14
 
         RowLayout {
@@ -22,15 +23,15 @@ Rectangle {
                 spacing: 3
                 Text {
                     text: "Game & Launcher Console"
-                    color: "#F4F5F8"
+                    color: blaze.themeTextPrimary
                     font.family: blaze.pixelFontFamily
                     font.pixelSize: 18
                     font.hintingPreference: Font.PreferFullHinting
                 }
                 Text {
                     text: "Live stdout/stderr diagnostics from Blaze Launcher and active Minecraft JVM sessions."
-                    color: "#939AAC"
-                    font.family: "Segoe UI"
+                    color: blaze.themeTextMuted
+                    font.family: blaze.uiFontFamily
                     font.pixelSize: 13
                 }
             }
@@ -40,18 +41,19 @@ Rectangle {
                 Layout.preferredWidth: 240
                 implicitHeight: 38
                 placeholderText: "Filter log lines..."
-                placeholderTextColor: "#666D80"
-                color: "#F4F5F8"
+                placeholderTextColor: blaze.themeTextDim
+                color: blaze.themeTextPrimary
                 font.family: blaze.monoFontFamily
                 font.pixelSize: 12
                 leftPadding: 12
                 onTextChanged: root.filterQuery = text
                 background: Rectangle {
-                    color: "#050608"
+                    color: blaze.themeBgFrame
                     Rectangle {
-                        anchors.fill: parent; anchors.margins: 2
-                        color: "#0E1016"
-                        border.color: logFilter.activeFocus ? blaze.accentBright : "#292F40"
+                        anchors.fill: parent; anchors.margins: blaze.themeFrameWidth
+                        radius: blaze.themeRadiusCard
+                        color: blaze.themeBgInput
+                        border.color: logFilter.activeFocus ? blaze.accentBright : blaze.themeBorder
                         border.width: 1
                     }
                 }
@@ -86,13 +88,14 @@ Rectangle {
         Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            color: "#050608"
+            color: blaze.themeBgFrame
 
             Rectangle {
                 anchors.fill: parent
-                anchors.margins: 2
+                anchors.margins: blaze.themeFrameWidth
+                radius: blaze.themeRadiusCard
                 color: "#090B0F"
-                border.color: "#252A3A"
+                border.color: blaze.themeBorderSubtle
                 border.width: 1
             }
 

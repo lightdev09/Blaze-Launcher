@@ -34,10 +34,11 @@ Popup {
 
     Overlay.modal: Rectangle { color: "#C0050608" }
     background: Rectangle {
-        color: "#050608"
+        color: blaze.themeBgFrame
         Rectangle {
-            anchors.fill: parent; anchors.margins: 2
-            color: "#161922"; border.color: "#343B50"; border.width: 1
+            anchors.fill: parent; anchors.margins: blaze.themeFrameWidth
+            radius: blaze.themeRadiusCard
+            color: blaze.themeBgCard; border.color: blaze.themeBorderStrong; border.width: 1
         }
     }
 
@@ -49,8 +50,8 @@ Popup {
             Layout.fillWidth: true
             ColumnLayout {
                 Layout.fillWidth: true; spacing: 3
-                Text { text: "Accounts & Sign-In"; color: "#F4F5F8"; font.family: blaze.pixelFontFamily; font.pixelSize: 15; Layout.fillWidth: true }
-                Text { text: "Tokens are encrypted locally with Windows DPAPI."; color: "#8E95A8"; font.family: "Segoe UI"; font.pixelSize: 12; Layout.fillWidth: true }
+                Text { text: "Accounts & Sign-In"; color: blaze.themeTextPrimary; font.family: blaze.pixelFontFamily; font.pixelSize: 15; Layout.fillWidth: true }
+                Text { text: "Tokens are encrypted locally with Windows DPAPI."; color: "#8E95A8"; font.family: blaze.uiFontFamily; font.pixelSize: 12; Layout.fillWidth: true }
             }
             TactileButton {
                 text: ""
@@ -69,27 +70,28 @@ Popup {
             visible: blaze.authError.length > 0
             Layout.fillWidth: true
             implicitHeight: errTxt.implicitHeight + 20
-            color: "#050608"
-            Rectangle { anchors.fill: parent; anchors.margins: 2; color: "#2E1218"; border.color: "#C62D39"; border.width: 1 }
+            color: blaze.themeBgFrame
+            Rectangle { anchors.fill: parent; anchors.margins: blaze.themeFrameWidth; color: "#2E1218"; border.color: "#C62D39"; border.width: 1; radius: blaze.themeRadiusCard }
             Text {
                 id: errTxt; anchors.fill: parent; anchors.margins: 10
-                text: blaze.authError; color: "#FFD4D8"; font.family: "Segoe UI"; font.pixelSize: 12; wrapMode: Text.WordWrap
+                text: blaze.authError; color: "#FFD4D8"; font.family: blaze.uiFontFamily; font.pixelSize: 12; wrapMode: Text.WordWrap
             }
         }
 
         ColumnLayout {
             visible: blaze.accounts.length > 0
             Layout.fillWidth: true; spacing: 6
-            Text { text: "SAVED PROFILES"; color: "#9AA2B5"; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
+            Text { text: "SAVED PROFILES"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
 
             Repeater {
                 model: blaze.accounts
                 delegate: Rectangle {
-                    Layout.fillWidth: true; implicitHeight: 54; color: "#050608"
+                    Layout.fillWidth: true; implicitHeight: 54; color: blaze.themeBgFrame
                     Rectangle {
-                        anchors.fill: parent; anchors.margins: 2
-                        color: "#11141C"
-                        border.color: modelData.active ? blaze.accentBright : "#272C3D"
+                        anchors.fill: parent; anchors.margins: blaze.themeFrameWidth
+                        radius: blaze.themeRadiusCard
+                        color: blaze.themeBgCardAlt
+                        border.color: modelData.active ? blaze.accentBright : blaze.themeBorder
                         border.width: modelData.active ? 2 : 1
                     }
 
@@ -97,8 +99,8 @@ Popup {
                         anchors.fill: parent; anchors.leftMargin: 14; anchors.rightMargin: 12; spacing: 10
                         ColumnLayout {
                             Layout.fillWidth: true; spacing: 2
-                            Text { text: modelData.username; color: "#F4F5F8"; font.family: blaze.pixelFontFamily; font.pixelSize: 12; elide: Text.ElideRight; Layout.fillWidth: true }
-                            Text { text: modelData.kind + "  |  " + modelData.uuidShort; color: "#8890A4"; font.family: blaze.monoFontFamily; font.pixelSize: 10 }
+                            Text { text: modelData.username; color: blaze.themeTextPrimary; font.family: blaze.pixelFontFamily; font.pixelSize: 12; elide: Text.ElideRight; Layout.fillWidth: true }
+                            Text { text: modelData.kind + "  |  " + modelData.uuidShort; color: blaze.themeTextMuted; font.family: blaze.monoFontFamily; font.pixelSize: 10 }
                         }
                         Rectangle {
                             visible: modelData.active
@@ -137,8 +139,8 @@ Popup {
             visible: blaze.authInProgress
             Layout.fillWidth: true
             implicitHeight: msWaitCol.implicitHeight + 28
-            color: "#050608"
-            Rectangle { anchors.fill: parent; anchors.margins: 2; color: "#12151E"; border.color: blaze.accentBright; border.width: 1 }
+            color: blaze.themeBgFrame
+            Rectangle { anchors.fill: parent; anchors.margins: blaze.themeFrameWidth; color: blaze.themeBgCardAlt; border.color: blaze.accentBright; border.width: 1; radius: blaze.themeRadiusCard }
 
             ColumnLayout {
                 id: msWaitCol
@@ -156,8 +158,8 @@ Popup {
                     }
                     Text {
                         text: blaze.authStatus
-                        color: "#D6DCE8"
-                        font.family: "Segoe UI"
+                        color: blaze.themeTextSecondary
+                        font.family: blaze.uiFontFamily
                         font.pixelSize: 12
                         wrapMode: Text.WordWrap
                         Layout.fillWidth: true
@@ -177,21 +179,22 @@ Popup {
         // Dev-only Offline Profile (compiled in only when -DBLAZE_ENABLE_DEV_OFFLINE=ON)
         Rectangle {
             visible: blaze.devOfflineEnabled
-            Layout.fillWidth: true; implicitHeight: offCol.implicitHeight + 28; color: "#050608"
-            Rectangle { anchors.fill: parent; anchors.margins: 2; color: "#12151E"; border.color: "#272C3D"; border.width: 1 }
+            Layout.fillWidth: true; implicitHeight: offCol.implicitHeight + 28; color: blaze.themeBgFrame
+            Rectangle { anchors.fill: parent; anchors.margins: blaze.themeFrameWidth; color: blaze.themeBgCardAlt; border.color: blaze.themeBorder; border.width: 1; radius: blaze.themeRadiusCard }
             ColumnLayout {
                 id: offCol; anchors.fill: parent; anchors.margins: 14; spacing: 8
-                Text { text: "DEV OFFLINE PROFILE (TESTING ONLY)"; color: "#9AA2B5"; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
+                Text { text: "DEV OFFLINE PROFILE (TESTING ONLY)"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
                 RowLayout {
                     Layout.fillWidth: true; spacing: 8
                     TextField {
                         id: offlineInput; Layout.fillWidth: true; implicitHeight: 40; text: "BlazePlayer"
-                        color: "#F4F5F8"; font.family: blaze.monoFontFamily; font.pixelSize: 13; leftPadding: 12
+                        color: blaze.themeTextPrimary; font.family: blaze.monoFontFamily; font.pixelSize: 13; leftPadding: 12
                         background: Rectangle {
-                            color: "#050608"
+                            color: blaze.themeBgFrame
                             Rectangle {
-                                anchors.fill: parent; anchors.margins: 2
-                                color: "#0C0E14"; border.color: offlineInput.activeFocus ? blaze.accentBright : "#292F40"; border.width: 1
+                                anchors.fill: parent; anchors.margins: blaze.themeFrameWidth
+                                radius: blaze.themeRadiusCard
+                                color: blaze.themeBgTopbar; border.color: offlineInput.activeFocus ? blaze.accentBright : blaze.themeBorder; border.width: 1
                             }
                         }
                     }

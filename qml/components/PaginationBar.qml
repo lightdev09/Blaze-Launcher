@@ -13,7 +13,8 @@ Rectangle {
     signal pageRequested(int page)
 
     implicitHeight: 44
-    color: "#050608"
+    color: blaze.themeBgFrame
+    radius: blaze.themeRadiusCard
 
     function buildPageTokens(cur, tot) {
         if (tot <= 1) return [1]
@@ -45,9 +46,10 @@ Rectangle {
 
     Rectangle {
         anchors.fill: parent
-        anchors.margins: 2
-        color: "#151822"
-        border.color: "#272C3D"
+        anchors.margins: blaze.themeFrameWidth
+        radius: blaze.themeRadiusCard
+        color: blaze.themeBgCard
+        border.color: blaze.themeBorder
         border.width: 1
     }
 
@@ -72,7 +74,7 @@ Rectangle {
                       ? ("Showing " + bar.rangeStart + "-" + bar.rangeEnd + " of " + bar.totalHits.toLocaleString() +
                          "  |  Page " + bar.currentPage + " / " + bar.totalPages)
                       : (bar.busy ? "Loading page..." : "Page 1 / 1")
-                color: "#9AA2B5"
+                color: blaze.themeTextMuted
                 font.family: blaze.monoFontFamily
                 font.pixelSize: 11
                 elide: Text.ElideRight
@@ -90,21 +92,23 @@ Rectangle {
             Rectangle {
                 implicitWidth: 68
                 implicitHeight: 30
-                color: "#050608"
+                color: blaze.themeBgFrame
+                radius: blaze.themeRadiusSmall
                 opacity: (bar.currentPage > 1 && !bar.busy) ? 1.0 : 0.45
 
                 Rectangle {
                     anchors.fill: parent
-                    anchors.margins: 2
-                    color: (prevMouse.containsMouse && bar.currentPage > 1 && !bar.busy) ? "#222838" : "#181C27"
-                    border.color: (prevMouse.containsMouse && bar.currentPage > 1 && !bar.busy) ? "#454F6B" : "#2D3448"
+                    anchors.margins: blaze.themeFrameWidth
+                    radius: blaze.themeRadiusSmall
+                    color: (prevMouse.containsMouse && bar.currentPage > 1 && !bar.busy) ? blaze.themeButtonGhostHover : blaze.themeButtonGhostBg
+                    border.color: (prevMouse.containsMouse && bar.currentPage > 1 && !bar.busy) ? blaze.themeBorderStrong : blaze.themeBorder
                     border.width: 1
                 }
 
                 Text {
                     anchors.centerIn: parent
                     text: "< Prev"
-                    color: "#DCE2F0"
+                    color: blaze.themeButtonGhostFg
                     font.family: blaze.pixelFontFamily
                     font.pixelSize: 10
                 }
@@ -131,7 +135,7 @@ Rectangle {
                         visible: isEllipsis
                         anchors.centerIn: parent
                         text: "..."
-                        color: "#7C849A"
+                        color: blaze.themeTextMuted
                         font.family: blaze.monoFontFamily
                         font.pixelSize: 12
                         font.weight: Font.Bold
@@ -140,21 +144,23 @@ Rectangle {
                     Rectangle {
                         visible: !isEllipsis
                         anchors.fill: parent
-                        color: "#050608"
+                        color: blaze.themeBgFrame
+                        radius: blaze.themeRadiusSmall
 
                         Rectangle {
                             anchors.fill: parent
-                            anchors.margins: 2
+                            anchors.margins: blaze.themeFrameWidth
+                            radius: blaze.themeRadiusSmall
                             color: isActive
                                    ? blaze.accentTint
-                                   : (pgMouse.containsMouse && !bar.busy ? "#222838" : "#151822")
+                                   : (pgMouse.containsMouse && !bar.busy ? blaze.themeButtonGhostHover : blaze.themeBgCardAlt)
                             border.width: 1
                             border.color: isActive
                                           ? blaze.accentBright
-                                          : (pgMouse.containsMouse && !bar.busy ? "#454F6B" : "#2A3042")
+                                          : (pgMouse.containsMouse && !bar.busy ? blaze.themeBorderStrong : blaze.themeBorder)
 
                             Rectangle {
-                                visible: isActive
+                                visible: isActive && blaze.isVolcanicTheme
                                 anchors.left: parent.left
                                 anchors.right: parent.right
                                 anchors.bottom: parent.bottom
@@ -167,7 +173,7 @@ Rectangle {
                             id: pgLbl
                             anchors.centerIn: parent
                             text: isEllipsis ? "" : String(modelData)
-                            color: isActive ? "#FFB067" : (pgMouse.containsMouse ? "#FFFFFF" : "#C6CEE0")
+                            color: isActive ? blaze.accentSoft : (pgMouse.containsMouse ? blaze.themeTextPrimary : blaze.themeTextSecondary)
                             font.family: blaze.monoFontFamily
                             font.pixelSize: 11
                             font.weight: isActive ? Font.Bold : Font.Medium
@@ -189,21 +195,23 @@ Rectangle {
             Rectangle {
                 implicitWidth: 68
                 implicitHeight: 30
-                color: "#050608"
+                color: blaze.themeBgFrame
+                radius: blaze.themeRadiusSmall
                 opacity: (bar.currentPage < bar.totalPages && !bar.busy) ? 1.0 : 0.45
 
                 Rectangle {
                     anchors.fill: parent
-                    anchors.margins: 2
-                    color: (nextMouse.containsMouse && bar.currentPage < bar.totalPages && !bar.busy) ? "#222838" : "#181C27"
-                    border.color: (nextMouse.containsMouse && bar.currentPage < bar.totalPages && !bar.busy) ? "#454F6B" : "#2D3448"
+                    anchors.margins: blaze.themeFrameWidth
+                    radius: blaze.themeRadiusSmall
+                    color: (nextMouse.containsMouse && bar.currentPage < bar.totalPages && !bar.busy) ? blaze.themeButtonGhostHover : blaze.themeButtonGhostBg
+                    border.color: (nextMouse.containsMouse && bar.currentPage < bar.totalPages && !bar.busy) ? blaze.themeBorderStrong : blaze.themeBorder
                     border.width: 1
                 }
 
                 Text {
                     anchors.centerIn: parent
                     text: "Next >"
-                    color: "#DCE2F0"
+                    color: blaze.themeButtonGhostFg
                     font.family: blaze.pixelFontFamily
                     font.pixelSize: 10
                 }
