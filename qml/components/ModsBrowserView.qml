@@ -235,17 +235,18 @@ Rectangle {
         implicitWidth: chipTxt.implicitWidth + 28
         implicitHeight: 36
         color: blaze.themeBgFrame
+        radius: blaze.isModernTheme ? Math.round(height / 2) : blaze.themeRadiusControl
 
         Rectangle {
             anchors.fill: parent
             anchors.margins: blaze.themeFrameWidth
-            radius: blaze.themeRadiusControl
-            color: chip.activeChip ? "#271A11" : (chipMouse.containsMouse ? blaze.themeBgCardHover : blaze.themeBgCard)
-            border.width: 1
-            border.color: chip.activeChip ? blaze.accentBright : (chipMouse.containsMouse ? blaze.themeBorderStrong : blaze.themeBorder)
+            radius: blaze.isModernTheme ? Math.round(height / 2) : blaze.themeRadiusControl
+            color: chip.activeChip ? blaze.accentTint : (chipMouse.containsMouse ? blaze.themeBgCardHover : blaze.themeBgCard)
+            border.width: (blaze.isModernTheme && !chip.activeChip && !chipMouse.containsMouse) ? 0 : 1
+            border.color: chip.activeChip ? (blaze.isModernTheme ? blaze.accentBorderMuted : blaze.accentBright) : (chipMouse.containsMouse ? blaze.themeBorderStrong : blaze.themeBorder)
 
             Rectangle {
-                visible: chip.activeChip
+                visible: chip.activeChip && blaze.isVolcanicTheme
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
@@ -258,10 +259,10 @@ Rectangle {
             id: chipTxt
             anchors.centerIn: parent
             text: chip.label
-            color: chip.activeChip ? blaze.accentSoft : "#AEB5C6"
+            color: chip.activeChip ? blaze.accentSoft : (chipMouse.containsMouse ? blaze.themeTextPrimary : blaze.themeTextSecondary)
             font.family: blaze.pixelFontFamily
             font.pixelSize: 11
-            font.weight: Font.Normal
+            font.weight: blaze.isVolcanicTheme ? Font.Normal : Font.DemiBold
             font.hintingPreference: Font.PreferFullHinting
         }
 
@@ -276,8 +277,7 @@ Rectangle {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: blaze.themeFrameWidth4
-        radius: blaze.themeRadiusCard
+        anchors.margins: 24
         spacing: 14
 
         // Top Header (Worry-free discovery — pick target instance when clicking Install)

@@ -135,6 +135,7 @@ class BlazeBackend : public QObject {
     Q_PROPERTY(int themeRadiusSmall READ themeRadiusSmall NOTIFY settingsChanged)
     Q_PROPERTY(int themeRadiusModal READ themeRadiusModal NOTIFY settingsChanged)
     Q_PROPERTY(bool themeButtonFlat READ themeButtonFlat NOTIFY settingsChanged)
+    Q_PROPERTY(bool themeGlassMode READ themeGlassMode NOTIFY settingsChanged)
     Q_PROPERTY(QString themeBgWindow READ themeBgWindow NOTIFY settingsChanged)
     Q_PROPERTY(QString themeBgPage READ themeBgPage NOTIFY settingsChanged)
     Q_PROPERTY(QString themeBgRail READ themeBgRail NOTIFY settingsChanged)
@@ -339,8 +340,9 @@ public:
     int themeRadiusCard() const { return isModernTheme() ? 12 : (isClassicTheme() ? 4 : 0); }
     int themeRadiusControl() const { return isModernTheme() ? 8 : (isClassicTheme() ? 3 : 0); }
     int themeRadiusSmall() const { return isModernTheme() ? 6 : (isClassicTheme() ? 2 : 0); }
-    int themeRadiusModal() const { return isModernTheme() ? 14 : (isClassicTheme() ? 4 : 0); }
+    int themeRadiusModal() const { return isModernTheme() ? 16 : (isClassicTheme() ? 4 : 0); }
     bool themeButtonFlat() const { return !isVolcanicTheme(); }
+    bool themeGlassMode() const { return isModernTheme(); }
     QString themeBgWindow() const;
     QString themeBgPage() const;
     QString themeBgRail() const;

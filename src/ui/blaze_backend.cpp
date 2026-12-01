@@ -4243,27 +4243,27 @@ constexpr ThemePalette kClassicLight = {
 };
 
 constexpr ThemePalette kModernDark = {
-    "#16181C", "#1B1E23", "#131519", "#16181C",
-    "#23262D", "#1F2229", "#2C3039", "#15181D", "#23262D", "#00000000",
-    "#313540", "#2A2E38", "#3E4351",
-    "#F3F5F8", "#B5BCC9", "#8C94A4", "#6E7585",
-    "#2B2F3A", "#B80B0D12",
-    "#2B2F38", "#353A45", "#ECEFF5",
-    "#2B303A", "#D0D6E2",
-    "#153022", "#25B263", "#72E8A4",
-    "#35191E", "#C93B47", "#FF9BA3"
+    "#08090C", "#00000000", "#B807080B", "#CC0A0C10",
+    "#CC15181F", "#B811141A", "#E61E222C", "#CC111318", "#F0161920", "#00000000",
+    "#1CFFFFFF", "#12FFFFFF", "#2CFFFFFF",
+    "#F5F7FA", "#B6BDCB", "#858E9F", "#5F6777",
+    "#14FFFFFF", "#C4040507",
+    "#B81B1F28", "#E6242935", "#EEF1F7",
+    "#B8191D26", "#C8CFDC",
+    "#CC102A1C", "#28B865", "#6CEB9F",
+    "#CC2D1218", "#C93B47", "#FF939C"
 };
 
 constexpr ThemePalette kModernLight = {
-    "#F4F6F8", "#F8F9FB", "#ECEFF4", "#FFFFFF",
-    "#FFFFFF", "#F4F6F9", "#EDF1F7", "#F1F3F7", "#FFFFFF", "#00000000",
-    "#DCE1EA", "#E6EAF1", "#C7CEDB",
-    "#171A21", "#475060", "#687387", "#848FA3",
-    "#E3E7EF", "#66101520",
-    "#EAEFF5", "#DFE6F0", "#1C212B",
-    "#E9EEF5", "#3A4354",
-    "#E4F7EC", "#62C48A", "#146C3A",
-    "#FDECEF", "#E58D96", "#A31C28"
+    "#EAF0F6", "#00000000", "#CCF0F4F9", "#D9FFFFFF",
+    "#E0FFFFFF", "#CCFFFFFF", "#F2FFFFFF", "#D9FFFFFF", "#F5FFFFFF", "#00000000",
+    "#1B0F172A", "#100F172A", "#2C0F172A",
+    "#141821", "#444E61", "#647086", "#818DA3",
+    "#140F172A", "#660E131D",
+    "#CCF2F5F9", "#FFE4EAF2", "#1B2130",
+    "#CCE7EDF5", "#364052",
+    "#D9E2F6EB", "#58BE82", "#136837",
+    "#D9FDE9EC", "#E08993", "#A11B27"
 };
 
 const ThemePalette& ResolvePalette(const std::string& theme_id, bool is_light) {

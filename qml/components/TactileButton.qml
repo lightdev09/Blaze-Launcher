@@ -29,7 +29,16 @@ Item {
     readonly property bool isPressed: mouseArea.pressed && root.enabledButton
     readonly property bool isHovered: mouseArea.containsMouse && root.enabledButton
     readonly property bool flatMode: blaze.themeButtonFlat
-    readonly property int btnRadius: root.cornerRadius > 0 ? root.cornerRadius : blaze.themeRadiusControl
+    readonly property int btnRadius: {
+        if (root.cornerRadius > 0) return root.cornerRadius
+        if (blaze.isModernTheme) {
+            if (root.iconOnly || root.showPlayTriangle || root.variant === "primary" || root.variant === "emerald" || root.variant === "amber") {
+                return Math.round(height / 2)
+            }
+            return 10
+        }
+        return blaze.themeRadiusControl
+    }
     readonly property int lipDepth: flatMode ? 0 : (root.implicitHeight >= 42 ? 4 : 3)
     property real activePressOffset: (!flatMode && isPressed) ? 2.0 : 0.0
     Behavior on activePressOffset { NumberAnimation { duration: 70; easing.type: Easing.OutQuad } }
@@ -177,35 +186,50 @@ Item {
             : ((root.activePressOffset + 2 - Math.max(1, root.lipDepth - root.activePressOffset)) * 0.5)
         spacing: root.text.length > 0 ? 9 : 0
 
-        // Authentic symmetric pixelated hollow |> Play triangle (lazy-loaded only when needed)
+        // Play triangle (pixelated in Volcanic; crisp vector stroke in Classic & Modern)
         Loader {
             active: root.showPlayTriangle
             visible: active
-            Layout.preferredWidth: active ? 10 : 0
+            Layout.preferredWidth: active ? 12 : 0
             Layout.preferredHeight: active ? 14 : 0
             Layout.alignment: Qt.AlignVCenter
             sourceComponent: Component {
                 Canvas {
-                    width: 10
+                    width: 12
                     height: 14
                     property color triCol: root.contentFg
+                    property bool volcanic: blaze.isVolcanicTheme
                     onTriColChanged: requestPaint()
+                    onVolcanicChanged: requestPaint()
                     onPaint: {
                         var ctx = getContext("2d")
                         ctx.clearRect(0, 0, width, height)
-                        ctx.fillStyle = triCol
-                        ctx.fillRect(1, 0, 2, 14)
-                        ctx.fillRect(3, 2, 2, 2)
-                        ctx.fillRect(3, 10, 2, 2)
-                        ctx.fillRect(5, 4, 2, 2)
-                        ctx.fillRect(5, 8, 2, 2)
-                        ctx.fillRect(7, 6, 2, 2)
+                        if (volcanic) {
+                            ctx.fillStyle = triCol
+                            ctx.fillRect(1, 0, 2, 14)
+                            ctx.fillRect(3, 2, 2, 2)
+                            ctx.fillRect(3, 10, 2, 2)
+                            ctx.fillRect(5, 4, 2, 2)
+                            ctx.fillRect(5, 8, 2, 2)
+                            ctx.fillRect(7, 6, 2, 2)
+                        } else {
+                            ctx.strokeStyle = triCol
+                            ctx.lineWidth = 1.8
+                            ctx.lineJoin = "round"
+                            ctx.lineCap = "round"
+                            ctx.beginPath()
+                            ctx.moveTo(2.2, 1.8)
+                            ctx.lineTo(10.5, 7.0)
+                            ctx.lineTo(2.2, 12.2)
+                            ctx.closePath()
+                            ctx.stroke()
+                        }
                     }
                 }
             }
         }
 
-        // Optional Crisp Centered Icon (lazy-loaded only when iconKind is set)
+        // Optional Crisp Centered Icon (pixel-block in Volcanic; smooth vector in Classic & Modern)
         Loader {
             active: root.iconKind.length > 0
             visible: active
@@ -218,68 +242,143 @@ Item {
                     height: 16
                     property string kind: root.iconKind
                     property color fg: root.contentFg
+                    property bool volcanic: blaze.isVolcanicTheme
                     onKindChanged: requestPaint()
                     onFgChanged: requestPaint()
+                    onVolcanicChanged: requestPaint()
                     onPaint: {
                         var ctx = getContext("2d")
                         ctx.clearRect(0, 0, width, height)
                         ctx.fillStyle = fg
                         ctx.strokeStyle = fg
-                        ctx.lineWidth = 1.6
-                        if (kind === "dots") {
-                            ctx.fillRect(2, 6.5, 3, 3)
-                            ctx.fillRect(6.5, 6.5, 3, 3)
-                            ctx.fillRect(11, 6.5, 3, 3)
-                        } else if (kind === "gear") {
-                            ctx.fillRect(6, 1, 4, 2)
-                            ctx.fillRect(6, 13, 4, 2)
-                            ctx.fillRect(1, 6, 2, 4)
-                            ctx.fillRect(13, 6, 2, 4)
-                            ctx.fillRect(3, 3, 2, 2)
-                            ctx.fillRect(11, 3, 2, 2)
-                            ctx.fillRect(3, 11, 2, 2)
-                            ctx.fillRect(11, 11, 2, 2)
-                            ctx.strokeRect(4.5, 4.5, 7, 7)
-                        } else if (kind === "plus") {
-                            ctx.fillRect(7, 2, 2, 12)
-                            ctx.fillRect(2, 7, 12, 2)
-                        } else if (kind === "folder") {
-                            ctx.strokeRect(2, 4.5, 12, 8.5)
-                            ctx.fillRect(2, 3, 5, 2)
-                        } else if (kind === "close") {
-                            ctx.fillRect(3, 3, 2, 2);   ctx.fillRect(11, 3, 2, 2)
-                            ctx.fillRect(5, 5, 2, 2);   ctx.fillRect(9, 5, 2, 2)
-                            ctx.fillRect(7, 7, 2, 2)
-                            ctx.fillRect(5, 9, 2, 2);   ctx.fillRect(9, 9, 2, 2)
-                            ctx.fillRect(3, 11, 2, 2);  ctx.fillRect(11, 11, 2, 2)
-                        } else if (kind === "arrow_up") {
-                            ctx.fillRect(7, 2, 2, 12)
-                            ctx.fillRect(5, 4, 2, 2);   ctx.fillRect(9, 4, 2, 2)
-                            ctx.fillRect(3, 6, 2, 2);   ctx.fillRect(11, 6, 2, 2)
-                        } else if (kind === "arrow_left") {
-                            ctx.fillRect(2, 7, 12, 2)
-                            ctx.fillRect(4, 5, 2, 2);   ctx.fillRect(4, 9, 2, 2)
-                            ctx.fillRect(6, 3, 2, 2);   ctx.fillRect(6, 11, 2, 2)
-                        } else if (kind === "arrow_right") {
-                            ctx.fillRect(2, 7, 12, 2)
-                            ctx.fillRect(10, 5, 2, 2);  ctx.fillRect(10, 9, 2, 2)
-                            ctx.fillRect(8, 3, 2, 2);   ctx.fillRect(8, 11, 2, 2)
-                        } else if (kind === "check") {
-                            ctx.fillRect(3, 8, 2, 2)
-                            ctx.fillRect(5, 10, 2, 2)
-                            ctx.fillRect(7, 8, 2, 2)
-                            ctx.fillRect(9, 6, 2, 2)
-                            ctx.fillRect(11, 4, 2, 2)
-                        } else if (kind === "external") {
-                            ctx.fillRect(2, 5, 2, 9)
-                            ctx.fillRect(2, 12, 9, 2)
-                            ctx.fillRect(9, 10, 2, 4)
-                            ctx.fillRect(2, 5, 4, 2)
-                            ctx.fillRect(8, 2, 6, 2)
-                            ctx.fillRect(12, 2, 2, 6)
-                            ctx.fillRect(10, 4, 2, 2)
-                            ctx.fillRect(8, 6, 2, 2)
-                            ctx.fillRect(6, 8, 2, 2)
+                        if (volcanic) {
+                            ctx.lineWidth = 1.6
+                            if (kind === "dots") {
+                                ctx.fillRect(2, 6.5, 3, 3)
+                                ctx.fillRect(6.5, 6.5, 3, 3)
+                                ctx.fillRect(11, 6.5, 3, 3)
+                            } else if (kind === "gear") {
+                                ctx.fillRect(6, 1, 4, 2)
+                                ctx.fillRect(6, 13, 4, 2)
+                                ctx.fillRect(1, 6, 2, 4)
+                                ctx.fillRect(13, 6, 2, 4)
+                                ctx.fillRect(3, 3, 2, 2)
+                                ctx.fillRect(11, 3, 2, 2)
+                                ctx.fillRect(3, 11, 2, 2)
+                                ctx.fillRect(11, 11, 2, 2)
+                                ctx.strokeRect(4.5, 4.5, 7, 7)
+                            } else if (kind === "plus") {
+                                ctx.fillRect(7, 2, 2, 12)
+                                ctx.fillRect(2, 7, 12, 2)
+                            } else if (kind === "folder") {
+                                ctx.strokeRect(2, 4.5, 12, 8.5)
+                                ctx.fillRect(2, 3, 5, 2)
+                            } else if (kind === "close") {
+                                ctx.fillRect(3, 3, 2, 2);   ctx.fillRect(11, 3, 2, 2)
+                                ctx.fillRect(5, 5, 2, 2);   ctx.fillRect(9, 5, 2, 2)
+                                ctx.fillRect(7, 7, 2, 2)
+                                ctx.fillRect(5, 9, 2, 2);   ctx.fillRect(9, 9, 2, 2)
+                                ctx.fillRect(3, 11, 2, 2);  ctx.fillRect(11, 11, 2, 2)
+                            } else if (kind === "arrow_up") {
+                                ctx.fillRect(7, 2, 2, 12)
+                                ctx.fillRect(5, 4, 2, 2);   ctx.fillRect(9, 4, 2, 2)
+                                ctx.fillRect(3, 6, 2, 2);   ctx.fillRect(11, 6, 2, 2)
+                            } else if (kind === "arrow_left") {
+                                ctx.fillRect(2, 7, 12, 2)
+                                ctx.fillRect(4, 5, 2, 2);   ctx.fillRect(4, 9, 2, 2)
+                                ctx.fillRect(6, 3, 2, 2);   ctx.fillRect(6, 11, 2, 2)
+                            } else if (kind === "arrow_right") {
+                                ctx.fillRect(2, 7, 12, 2)
+                                ctx.fillRect(10, 5, 2, 2);  ctx.fillRect(10, 9, 2, 2)
+                                ctx.fillRect(8, 3, 2, 2);   ctx.fillRect(8, 11, 2, 2)
+                            } else if (kind === "check") {
+                                ctx.fillRect(3, 8, 2, 2)
+                                ctx.fillRect(5, 10, 2, 2)
+                                ctx.fillRect(7, 8, 2, 2)
+                                ctx.fillRect(9, 6, 2, 2)
+                                ctx.fillRect(11, 4, 2, 2)
+                            } else if (kind === "external") {
+                                ctx.fillRect(2, 5, 2, 9)
+                                ctx.fillRect(2, 12, 9, 2)
+                                ctx.fillRect(9, 10, 2, 4)
+                                ctx.fillRect(2, 5, 4, 2)
+                                ctx.fillRect(8, 2, 6, 2)
+                                ctx.fillRect(12, 2, 2, 6)
+                                ctx.fillRect(10, 4, 2, 2)
+                                ctx.fillRect(8, 6, 2, 2)
+                                ctx.fillRect(6, 8, 2, 2)
+                            }
+                        } else {
+                            ctx.lineWidth = 1.6
+                            ctx.lineCap = "round"
+                            ctx.lineJoin = "round"
+                            if (kind === "dots") {
+                                var xs = [3.5, 8.0, 12.5]
+                                for (var d = 0; d < 3; ++d) {
+                                    ctx.beginPath()
+                                    ctx.arc(xs[d], 8.0, 1.35, 0, Math.PI * 2)
+                                    ctx.fill()
+                                }
+                            } else if (kind === "gear") {
+                                ctx.beginPath()
+                                ctx.arc(8, 8, 2.5, 0, Math.PI * 2)
+                                ctx.stroke()
+                                ctx.beginPath()
+                                ctx.arc(8, 8, 5.2, 0, Math.PI * 2)
+                                ctx.stroke()
+                                for (var t = 0; t < 8; ++t) {
+                                    var a = t * Math.PI / 4
+                                    ctx.beginPath()
+                                    ctx.moveTo(8 + Math.cos(a) * 5.2, 8 + Math.sin(a) * 5.2)
+                                    ctx.lineTo(8 + Math.cos(a) * 6.8, 8 + Math.sin(a) * 6.8)
+                                    ctx.stroke()
+                                }
+                            } else if (kind === "plus") {
+                                ctx.beginPath()
+                                ctx.moveTo(8, 3); ctx.lineTo(8, 13)
+                                ctx.moveTo(3, 8); ctx.lineTo(13, 8)
+                                ctx.stroke()
+                            } else if (kind === "folder") {
+                                ctx.beginPath()
+                                ctx.moveTo(2, 4.5)
+                                ctx.lineTo(6.2, 4.5)
+                                ctx.lineTo(7.6, 6.0)
+                                ctx.lineTo(14, 6.0)
+                                ctx.lineTo(14, 12.5)
+                                ctx.lineTo(2, 12.5)
+                                ctx.closePath()
+                                ctx.stroke()
+                            } else if (kind === "close") {
+                                ctx.beginPath()
+                                ctx.moveTo(3.5, 3.5); ctx.lineTo(12.5, 12.5)
+                                ctx.moveTo(12.5, 3.5); ctx.lineTo(3.5, 12.5)
+                                ctx.stroke()
+                            } else if (kind === "arrow_up") {
+                                ctx.beginPath()
+                                ctx.moveTo(8, 13); ctx.lineTo(8, 3)
+                                ctx.moveTo(4, 7); ctx.lineTo(8, 3); ctx.lineTo(12, 7)
+                                ctx.stroke()
+                            } else if (kind === "arrow_left") {
+                                ctx.beginPath()
+                                ctx.moveTo(13, 8); ctx.lineTo(3, 8)
+                                ctx.moveTo(7, 4); ctx.lineTo(3, 8); ctx.lineTo(7, 12)
+                                ctx.stroke()
+                            } else if (kind === "arrow_right") {
+                                ctx.beginPath()
+                                ctx.moveTo(3, 8); ctx.lineTo(13, 8)
+                                ctx.moveTo(9, 4); ctx.lineTo(13, 8); ctx.lineTo(9, 12)
+                                ctx.stroke()
+                            } else if (kind === "check") {
+                                ctx.beginPath()
+                                ctx.moveTo(3, 8.5); ctx.lineTo(6.5, 12); ctx.lineTo(13, 4.5)
+                                ctx.stroke()
+                            } else if (kind === "external") {
+                                ctx.beginPath()
+                                ctx.moveTo(6.5, 4); ctx.lineTo(3, 4); ctx.lineTo(3, 13); ctx.lineTo(12, 13); ctx.lineTo(12, 9.5)
+                                ctx.moveTo(9, 3); ctx.lineTo(13, 3); ctx.lineTo(13, 7)
+                                ctx.moveTo(13, 3); ctx.lineTo(7.5, 8.5)
+                                ctx.stroke()
+                            }
                         }
                     }
                 }

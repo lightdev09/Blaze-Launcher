@@ -26,25 +26,41 @@ ComboBox {
         height: 8
         property bool openState: control.isOpen
         property color fg: control.isOpen ? blaze.accentBright : (control.isHovered ? blaze.themeTextPrimary : blaze.themeTextMuted)
+        property bool volcanic: blaze.isVolcanicTheme
         onOpenStateChanged: requestPaint()
         onFgChanged: requestPaint()
+        onVolcanicChanged: requestPaint()
         onPaint: {
             var ctx = getContext("2d")
             ctx.clearRect(0, 0, width, height)
-            ctx.fillStyle = fg
-            // Pixel-block 2x2 chevron matching Horizon / OreUI aesthetic
-            if (openState) {
-                ctx.fillRect(1, 5, 2, 2)
-                ctx.fillRect(3, 3, 2, 2)
-                ctx.fillRect(5, 1, 2, 2)
-                ctx.fillRect(7, 3, 2, 2)
-                ctx.fillRect(9, 5, 2, 2)
+            if (volcanic) {
+                ctx.fillStyle = fg
+                // Pixel-block 2x2 chevron matching Horizon / OreUI aesthetic
+                if (openState) {
+                    ctx.fillRect(1, 5, 2, 2)
+                    ctx.fillRect(3, 3, 2, 2)
+                    ctx.fillRect(5, 1, 2, 2)
+                    ctx.fillRect(7, 3, 2, 2)
+                    ctx.fillRect(9, 5, 2, 2)
+                } else {
+                    ctx.fillRect(1, 1, 2, 2)
+                    ctx.fillRect(3, 3, 2, 2)
+                    ctx.fillRect(5, 5, 2, 2)
+                    ctx.fillRect(7, 3, 2, 2)
+                    ctx.fillRect(9, 1, 2, 2)
+                }
             } else {
-                ctx.fillRect(1, 1, 2, 2)
-                ctx.fillRect(3, 3, 2, 2)
-                ctx.fillRect(5, 5, 2, 2)
-                ctx.fillRect(7, 3, 2, 2)
-                ctx.fillRect(9, 1, 2, 2)
+                ctx.strokeStyle = fg
+                ctx.lineWidth = 1.7
+                ctx.lineCap = "round"
+                ctx.lineJoin = "round"
+                ctx.beginPath()
+                if (openState) {
+                    ctx.moveTo(2, 6); ctx.lineTo(6, 2); ctx.lineTo(10, 6)
+                } else {
+                    ctx.moveTo(2, 2); ctx.lineTo(6, 6); ctx.lineTo(10, 2)
+                }
+                ctx.stroke()
             }
         }
     }

@@ -138,21 +138,35 @@ Rectangle {
             implicitWidth: 18; implicitHeight: 18
             y: parent.height / 2 - height / 2
             color: blaze.themeBgFrame
+            radius: blaze.isModernTheme ? 5 : blaze.themeRadiusControl
             Rectangle {
                 anchors.fill: parent; anchors.margins: blaze.themeFrameWidth
-                radius: blaze.themeRadiusCard
-                color: schk.checked ? blaze.accentColor : blaze.themeBgPopup
-                border.color: schk.checked ? blaze.accentSoft : blaze.themeBorderStrong
+                radius: blaze.isModernTheme ? 5 : blaze.themeRadiusControl
+                color: schk.checked ? blaze.accentColor : blaze.themeBgInput
+                border.color: schk.checked ? blaze.accentColor : blaze.themeBorderStrong
                 border.width: 1
                 Canvas {
                     visible: schk.checked
                     anchors.centerIn: parent
                     width: 10; height: 8
+                    property bool volcanic: blaze.isVolcanicTheme
+                    onVolcanicChanged: requestPaint()
                     onPaint: {
                         var ctx = getContext("2d")
-                        ctx.fillStyle = "#FFFFFF"
-                        ctx.fillRect(0, 4, 2, 2); ctx.fillRect(2, 6, 2, 2)
-                        ctx.fillRect(4, 4, 2, 2); ctx.fillRect(6, 2, 2, 2); ctx.fillRect(8, 0, 2, 2)
+                        ctx.clearRect(0, 0, width, height)
+                        if (volcanic) {
+                            ctx.fillStyle = "#FFFFFF"
+                            ctx.fillRect(0, 4, 2, 2); ctx.fillRect(2, 6, 2, 2)
+                            ctx.fillRect(4, 4, 2, 2); ctx.fillRect(6, 2, 2, 2); ctx.fillRect(8, 0, 2, 2)
+                        } else {
+                            ctx.strokeStyle = "#FFFFFF"
+                            ctx.lineWidth = 1.8
+                            ctx.lineCap = "round"
+                            ctx.lineJoin = "round"
+                            ctx.beginPath()
+                            ctx.moveTo(1.2, 4.2); ctx.lineTo(3.8, 6.8); ctx.lineTo(8.8, 1.4)
+                            ctx.stroke()
+                        }
                     }
                 }
             }
@@ -430,12 +444,12 @@ Rectangle {
                                     implicitWidth: modeLbl.implicitWidth + 24
                                     implicitHeight: 32
                                     color: blaze.themeBgFrame
-                                    radius: blaze.themeRadiusControl
+                                    radius: blaze.isModernTheme ? Math.round(height / 2) : blaze.themeRadiusControl
 
                                     Rectangle {
                                         anchors.fill: parent
                                         anchors.margins: blaze.themeFrameWidth
-                                        radius: blaze.themeRadiusControl
+                                        radius: blaze.isModernTheme ? Math.round(height / 2) : blaze.themeRadiusControl
                                         color: isModeSel ? blaze.accentTint : (modeMouse.containsMouse && !blaze.isVolcanicTheme ? blaze.themeButtonGhostHover : blaze.themeButtonGhostBg)
                                         border.color: isModeSel ? blaze.accentBright : blaze.themeBorder
                                         border.width: 1
@@ -635,17 +649,19 @@ Rectangle {
                         from: 1024; to: 16384; stepSize: 512; value: blaze.defaultRamMb
                         background: Rectangle {
                             x: defaultRamSlider.leftPadding
-                            y: defaultRamSlider.topPadding + defaultRamSlider.availableHeight / 2 - 5
+                            y: defaultRamSlider.topPadding + defaultRamSlider.availableHeight / 2 - (blaze.isModernTheme ? 3 : 5)
                             width: defaultRamSlider.availableWidth
-                            height: 10
+                            height: blaze.isModernTheme ? 6 : 10
+                            radius: blaze.isModernTheme ? 3 : blaze.themeRadiusSmall
                             color: blaze.themeBgFrame
                             Rectangle {
                                 anchors.fill: parent; anchors.margins: blaze.themeFrameWidth
-                                radius: blaze.themeRadiusCard
+                                radius: blaze.isModernTheme ? 3 : blaze.themeRadiusSmall
                                 color: blaze.themeBgInput
                                 Rectangle {
                                     width: defaultRamSlider.visualPosition * parent.width
                                     height: parent.height
+                                    radius: blaze.isModernTheme ? 3 : blaze.themeRadiusSmall
                                     color: blaze.accentColor
                                 }
                             }
@@ -653,12 +669,16 @@ Rectangle {
                         handle: Rectangle {
                             x: defaultRamSlider.leftPadding + defaultRamSlider.visualPosition * (defaultRamSlider.availableWidth - width)
                             y: defaultRamSlider.topPadding + defaultRamSlider.availableHeight / 2 - height / 2
-                            implicitWidth: 14; implicitHeight: 22
+                            implicitWidth: blaze.isModernTheme ? 18 : 14
+                            implicitHeight: blaze.isModernTheme ? 18 : 22
+                            radius: blaze.isModernTheme ? 9 : blaze.themeRadiusControl
                             color: blaze.themeBgFrame
                             Rectangle {
                                 anchors.fill: parent; anchors.margins: blaze.themeFrameWidth
-                                radius: blaze.themeRadiusControl
-                                color: blaze.themeTextPrimary; border.color: blaze.accentBright; border.width: 1
+                                radius: blaze.isModernTheme ? 9 : blaze.themeRadiusControl
+                                color: blaze.isModernTheme ? "#FFFFFF" : blaze.themeTextPrimary
+                                border.color: blaze.accentColor
+                                border.width: blaze.isModernTheme ? 2 : 1
                             }
                         }
                     }
@@ -672,34 +692,10 @@ Rectangle {
                         background: OreFieldBg { focused: javaPathField.activeFocus }
                     }
 
-                    CheckBox {
+                    SettingsCheck {
                         id: snapshotsCheck
                         text: "Include Minecraft Snapshot builds in version dropdowns"
                         checked: blaze.showSnapshots
-                        indicator: Rectangle {
-                            implicitWidth: 20; implicitHeight: 20
-                            y: parent.height / 2 - height / 2
-                            color: blaze.themeBgFrame
-                            Rectangle {
-                                anchors.fill: parent; anchors.margins: blaze.themeFrameWidth
-                                radius: blaze.themeRadiusControl
-                                color: snapshotsCheck.checked ? blaze.accentColor : blaze.themeBgPopup
-                                border.color: snapshotsCheck.checked ? blaze.accentSoft : blaze.themeBorderStrong
-                                border.width: 1
-                                Canvas {
-                                    visible: snapshotsCheck.checked
-                                    anchors.centerIn: parent
-                                    width: 10; height: 8
-                                    onPaint: {
-                                        var ctx = getContext("2d")
-                                        ctx.fillStyle = "#FFFFFF"
-                                        ctx.fillRect(0, 4, 2, 2); ctx.fillRect(2, 6, 2, 2)
-                                        ctx.fillRect(4, 4, 2, 2); ctx.fillRect(6, 2, 2, 2); ctx.fillRect(8, 0, 2, 2)
-                                    }
-                                }
-                            }
-                        }
-                        contentItem: Text { text: snapshotsCheck.text; color: blaze.themeTextSecondary; font.family: blaze.uiFontFamily; font.pixelSize: 12; leftPadding: snapshotsCheck.indicator.width + 8; verticalAlignment: Text.AlignVCenter }
                     }
 
                     OreComboBox {

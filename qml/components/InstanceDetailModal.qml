@@ -560,24 +560,38 @@ Popup {
     component OreCheck: CheckBox {
         id: chk
         indicator: Rectangle {
-            implicitWidth: 20; implicitHeight: 20
+            implicitWidth: 18; implicitHeight: 18
             y: parent.height / 2 - height / 2
             color: blaze.themeBgFrame
+            radius: blaze.isModernTheme ? 5 : blaze.themeRadiusControl
             Rectangle {
                 anchors.fill: parent; anchors.margins: blaze.themeFrameWidth
-                radius: blaze.themeRadiusControl
-                color: chk.checked ? blaze.accentColor : blaze.themeBgPopup
-                border.color: chk.checked ? blaze.accentSoft : blaze.themeBorderStrong
+                radius: blaze.isModernTheme ? 5 : blaze.themeRadiusControl
+                color: chk.checked ? blaze.accentColor : blaze.themeBgInput
+                border.color: chk.checked ? blaze.accentColor : blaze.themeBorderStrong
                 border.width: 1
                 Canvas {
                     visible: chk.checked
                     anchors.centerIn: parent
                     width: 10; height: 8
+                    property bool volcanic: blaze.isVolcanicTheme
+                    onVolcanicChanged: requestPaint()
                     onPaint: {
                         var ctx = getContext("2d")
-                        ctx.fillStyle = "#FFFFFF"
-                        ctx.fillRect(0, 4, 2, 2); ctx.fillRect(2, 6, 2, 2)
-                        ctx.fillRect(4, 4, 2, 2); ctx.fillRect(6, 2, 2, 2); ctx.fillRect(8, 0, 2, 2)
+                        ctx.clearRect(0, 0, width, height)
+                        if (volcanic) {
+                            ctx.fillStyle = "#FFFFFF"
+                            ctx.fillRect(0, 4, 2, 2); ctx.fillRect(2, 6, 2, 2)
+                            ctx.fillRect(4, 4, 2, 2); ctx.fillRect(6, 2, 2, 2); ctx.fillRect(8, 0, 2, 2)
+                        } else {
+                            ctx.strokeStyle = "#FFFFFF"
+                            ctx.lineWidth = 1.8
+                            ctx.lineCap = "round"
+                            ctx.lineJoin = "round"
+                            ctx.beginPath()
+                            ctx.moveTo(1.2, 4.2); ctx.lineTo(3.8, 6.8); ctx.lineTo(8.8, 1.4)
+                            ctx.stroke()
+                        }
                     }
                 }
             }
@@ -1263,35 +1277,37 @@ Popup {
                                     }
                                 }
 
-                                // Smooth OreUI Voxel Toggle Switch
+                                // Theme-Adaptive Toggle Switch
                                 Rectangle {
                                     id: unlockToggle
                                     Layout.preferredWidth: 50
                                     Layout.preferredHeight: 28
                                     Layout.alignment: Qt.AlignVCenter
                                     color: blaze.themeBgFrame
+                                    radius: blaze.isModernTheme ? Math.round(height / 2) : blaze.themeRadiusControl
 
                                     Rectangle {
                                         anchors.fill: parent
                                         anchors.margins: blaze.themeFrameWidth
-                                        radius: blaze.themeRadiusCard
+                                        radius: blaze.isModernTheme ? Math.round(height / 2) : blaze.themeRadiusControl
                                         color: blaze.selectedModpackUnlocked
-                                               ? (unlockSwMouse.containsMouse ? "#25BA52" : "#1FA347")
-                                               : (unlockSwMouse.containsMouse ? blaze.themeBorder : blaze.themeBorderSubtle)
-                                        border.width: 1
-                                        border.color: blaze.selectedModpackUnlocked ? "#5CE083" : "#3A4259"
+                                               ? (unlockSwMouse.containsMouse ? "#25BA52" : (blaze.isModernTheme ? "#1BD96A" : "#1FA347"))
+                                               : (unlockSwMouse.containsMouse ? blaze.themeBorderStrong : blaze.themeButtonGhostBg)
+                                        border.width: blaze.isModernTheme ? (blaze.selectedModpackUnlocked ? 0 : 1) : 1
+                                        border.color: blaze.selectedModpackUnlocked ? "#5CE083" : blaze.themeBorder
                                         Behavior on color { ColorAnimation { duration: 150 } }
                                         Behavior on border.color { ColorAnimation { duration: 150 } }
                                     }
 
                                     Rectangle {
-                                        y: 4
-                                        width: 20
-                                        height: 20
-                                        x: blaze.selectedModpackUnlocked ? (parent.width - width - 4) : 4
+                                        y: blaze.isModernTheme ? 3 : 4
+                                        width: blaze.isModernTheme ? 22 : 20
+                                        height: blaze.isModernTheme ? 22 : 20
+                                        radius: blaze.isModernTheme ? 11 : (blaze.isClassicTheme ? 2 : 0)
+                                        x: blaze.selectedModpackUnlocked ? (parent.width - width - (blaze.isModernTheme ? 3 : 4)) : (blaze.isModernTheme ? 3 : 4)
                                         color: "#FFFFFF"
-                                        border.color: blaze.themeBgFrame
-                                        border.width: 1
+                                        border.color: blaze.isVolcanicTheme ? blaze.themeBgFrame : "transparent"
+                                        border.width: blaze.isVolcanicTheme ? 1 : 0
                                         Behavior on x { NumberAnimation { duration: 170; easing.type: Easing.OutCubic } }
                                     }
 

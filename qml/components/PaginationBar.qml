@@ -93,13 +93,13 @@ Rectangle {
                 implicitWidth: 68
                 implicitHeight: 30
                 color: blaze.themeBgFrame
-                radius: blaze.themeRadiusSmall
+                radius: blaze.isModernTheme ? Math.round(height / 2) : blaze.themeRadiusSmall
                 opacity: (bar.currentPage > 1 && !bar.busy) ? 1.0 : 0.45
 
                 Rectangle {
                     anchors.fill: parent
                     anchors.margins: blaze.themeFrameWidth
-                    radius: blaze.themeRadiusSmall
+                    radius: blaze.isModernTheme ? Math.round(height / 2) : blaze.themeRadiusSmall
                     color: (prevMouse.containsMouse && bar.currentPage > 1 && !bar.busy) ? blaze.themeButtonGhostHover : blaze.themeButtonGhostBg
                     border.color: (prevMouse.containsMouse && bar.currentPage > 1 && !bar.busy) ? blaze.themeBorderStrong : blaze.themeBorder
                     border.width: 1
@@ -145,16 +145,16 @@ Rectangle {
                         visible: !isEllipsis
                         anchors.fill: parent
                         color: blaze.themeBgFrame
-                        radius: blaze.themeRadiusSmall
+                        radius: blaze.isModernTheme ? Math.round(height / 2) : blaze.themeRadiusSmall
 
                         Rectangle {
                             anchors.fill: parent
                             anchors.margins: blaze.themeFrameWidth
-                            radius: blaze.themeRadiusSmall
+                            radius: blaze.isModernTheme ? Math.round(height / 2) : blaze.themeRadiusSmall
                             color: isActive
-                                   ? blaze.accentTint
+                                   ? (blaze.isModernTheme ? blaze.accentColor : blaze.accentTint)
                                    : (pgMouse.containsMouse && !bar.busy ? blaze.themeButtonGhostHover : blaze.themeBgCardAlt)
-                            border.width: 1
+                            border.width: (blaze.isModernTheme && isActive) ? 0 : 1
                             border.color: isActive
                                           ? blaze.accentBright
                                           : (pgMouse.containsMouse && !bar.busy ? blaze.themeBorderStrong : blaze.themeBorder)
@@ -173,7 +173,9 @@ Rectangle {
                             id: pgLbl
                             anchors.centerIn: parent
                             text: isEllipsis ? "" : String(modelData)
-                            color: isActive ? blaze.accentSoft : (pgMouse.containsMouse ? blaze.themeTextPrimary : blaze.themeTextSecondary)
+                            color: isActive
+                                   ? (blaze.isModernTheme ? "#FFFFFF" : blaze.accentSoft)
+                                   : (pgMouse.containsMouse ? blaze.themeTextPrimary : blaze.themeTextSecondary)
                             font.family: blaze.monoFontFamily
                             font.pixelSize: 11
                             font.weight: isActive ? Font.Bold : Font.Medium
@@ -196,13 +198,13 @@ Rectangle {
                 implicitWidth: 68
                 implicitHeight: 30
                 color: blaze.themeBgFrame
-                radius: blaze.themeRadiusSmall
+                radius: blaze.isModernTheme ? Math.round(height / 2) : blaze.themeRadiusSmall
                 opacity: (bar.currentPage < bar.totalPages && !bar.busy) ? 1.0 : 0.45
 
                 Rectangle {
                     anchors.fill: parent
                     anchors.margins: blaze.themeFrameWidth
-                    radius: blaze.themeRadiusSmall
+                    radius: blaze.isModernTheme ? Math.round(height / 2) : blaze.themeRadiusSmall
                     color: (nextMouse.containsMouse && bar.currentPage < bar.totalPages && !bar.busy) ? blaze.themeButtonGhostHover : blaze.themeButtonGhostBg
                     border.color: (nextMouse.containsMouse && bar.currentPage < bar.totalPages && !bar.busy) ? blaze.themeBorderStrong : blaze.themeBorder
                     border.width: 1

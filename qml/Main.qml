@@ -171,9 +171,9 @@ ApplicationWindow {
         Layout.preferredHeight: 44
         Layout.alignment: Qt.AlignHCenter
 
-        // Active Molten Blaze bar on left rail edge (only for bottom settings button; top rail uses shared gliding bar)
+        // Active Molten Blaze bar on left rail edge (Volcanic & Classic only; Modern uses Modrinth circular pill)
         Rectangle {
-            visible: rbtn.tabId === "settings"
+            visible: rbtn.tabId === "settings" && !blaze.isModernTheme
             x: -11
             anchors.verticalCenter: parent.verticalCenter
             width: 3
@@ -186,19 +186,22 @@ ApplicationWindow {
 
         Rectangle {
             anchors.fill: parent
-            color: (rbtn.selected || rMouse.containsMouse) ? "#050608" : "transparent"
+            color: (rbtn.selected || rMouse.containsMouse) ? blaze.themeBgFrame : "transparent"
+            radius: blaze.isModernTheme ? Math.round(width / 2) : blaze.themeRadiusControl
             Behavior on color { ColorAnimation { duration: 110 } }
 
             Rectangle {
                 id: navFace
                 anchors.fill: parent
                 anchors.margins: blaze.themeFrameWidth
-                radius: blaze.themeRadiusCard
+                radius: blaze.isModernTheme ? Math.round(width / 2) : blaze.themeRadiusControl
                 color: rbtn.selected
                        ? blaze.accentTint
                        : (rMouse.containsMouse ? blaze.themeBgCardHover : "transparent")
-                border.width: (rbtn.selected || rMouse.containsMouse) ? 1 : 0
-                border.color: rbtn.selected ? blaze.accentBright : "#343C50"
+                border.width: blaze.isModernTheme
+                              ? (rbtn.selected ? 1 : 0)
+                              : ((rbtn.selected || rMouse.containsMouse) ? 1 : 0)
+                border.color: rbtn.selected ? (blaze.isModernTheme ? blaze.accentBorderMuted : blaze.accentBright) : blaze.themeBorderStrong
                 Behavior on color { ColorAnimation { duration: 110 } }
                 Behavior on border.color { ColorAnimation { duration: 110 } }
 
@@ -207,86 +210,141 @@ ApplicationWindow {
                     width: 20
                     height: 20
                     property color fg: rbtn.selected
-                                       ? blaze.accentSoft
+                                       ? (blaze.isModernTheme ? blaze.accentBright : blaze.accentSoft)
                                        : (rMouse.containsMouse ? blaze.themeTextPrimary : blaze.themeTextMuted)
+                    property bool volcanic: blaze.isVolcanicTheme
+                    property color bgFill: navFace.color
                     onFgChanged: requestPaint()
+                    onVolcanicChanged: requestPaint()
+                    onBgFillChanged: requestPaint()
                     onPaint: {
                         var ctx = getContext("2d")
                         ctx.clearRect(0, 0, width, height)
                         ctx.strokeStyle = fg
                         ctx.fillStyle = fg
-                        ctx.lineWidth = 1.8
-                        ctx.lineCap = "square"
-                        ctx.lineJoin = "miter"
 
-                        if (rbtn.iconKind === "home") {
-                            // Crisp geometric House / Home icon centered inside 20x20
-                            ctx.beginPath()
-                            ctx.moveTo(2.5, 9.5)
-                            ctx.lineTo(10, 3)
-                            ctx.lineTo(17.5, 9.5)
-                            ctx.moveTo(4.5, 8.5)
-                            ctx.lineTo(4.5, 16.5)
-                            ctx.lineTo(15.5, 16.5)
-                            ctx.lineTo(15.5, 8.5)
-                            ctx.stroke()
-                            ctx.strokeRect(8.5, 11.5, 3, 5)
-                        } else if (rbtn.iconKind === "mods") {
-                            ctx.strokeRect(3, 3, 14, 14)
-                            ctx.beginPath()
-                            ctx.moveTo(13, 7)
-                            ctx.lineTo(11, 11)
-                            ctx.lineTo(7, 13)
-                            ctx.lineTo(9, 9)
-                            ctx.closePath()
-                            ctx.stroke()
-                        } else if (rbtn.iconKind === "skins") {
-                            ctx.beginPath()
-                            ctx.moveTo(6.5, 4)
-                            ctx.lineTo(8.2, 5.5)
-                            ctx.lineTo(11.8, 5.5)
-                            ctx.lineTo(13.5, 4)
-                            ctx.lineTo(17, 6.5)
-                            ctx.lineTo(15.2, 9.5)
-                            ctx.lineTo(13.8, 8.6)
-                            ctx.lineTo(13.8, 16)
-                            ctx.lineTo(6.2, 16)
-                            ctx.lineTo(6.2, 8.6)
-                            ctx.lineTo(4.8, 9.5)
-                            ctx.lineTo(3, 6.5)
-                            ctx.closePath()
-                            ctx.stroke()
-                        } else if (rbtn.iconKind === "worlds") {
-                            ctx.strokeRect(3, 3, 14, 14)
-                            ctx.fillRect(3, 3, 14, 5)
-                            ctx.fillRect(6, 11, 4, 3)
-                        } else if (rbtn.iconKind === "servers") {
-                            ctx.strokeRect(3, 3.5, 14, 5)
-                            ctx.strokeRect(3, 11.5, 14, 5)
-                            ctx.fillRect(5.5, 5.2, 2, 1.6)
-                            ctx.fillRect(5.5, 13.2, 2, 1.6)
-                        } else if (rbtn.iconKind === "console") {
-                            ctx.strokeRect(3, 3.5, 14, 13)
-                            ctx.beginPath()
-                            ctx.moveTo(6, 7.8)
-                            ctx.lineTo(8.8, 10)
-                            ctx.lineTo(6, 12.2)
-                            ctx.moveTo(10.5, 12.2)
-                            ctx.lineTo(14, 12.2)
-                            ctx.stroke()
-                        } else if (rbtn.iconKind === "settings") {
-                            ctx.beginPath()
-                            ctx.moveTo(3, 6);  ctx.lineTo(17, 6)
-                            ctx.moveTo(3, 10); ctx.lineTo(17, 10)
-                            ctx.moveTo(3, 14); ctx.lineTo(17, 14)
-                            ctx.stroke()
-                            ctx.fillStyle = "#0B0D12"
-                            ctx.fillRect(10, 4, 4, 4)
-                            ctx.fillRect(5, 8, 4, 4)
-                            ctx.fillRect(11, 12, 4, 4)
-                            ctx.strokeRect(10, 4, 4, 4)
-                            ctx.strokeRect(5, 8, 4, 4)
-                            ctx.strokeRect(11, 12, 4, 4)
+                        if (volcanic) {
+                            ctx.lineWidth = 1.8
+                            ctx.lineCap = "square"
+                            ctx.lineJoin = "miter"
+
+                            if (rbtn.iconKind === "home") {
+                                ctx.beginPath()
+                                ctx.moveTo(2.5, 9.5); ctx.lineTo(10, 3); ctx.lineTo(17.5, 9.5)
+                                ctx.moveTo(4.5, 8.5); ctx.lineTo(4.5, 16.5); ctx.lineTo(15.5, 16.5); ctx.lineTo(15.5, 8.5)
+                                ctx.stroke()
+                                ctx.strokeRect(8.5, 11.5, 3, 5)
+                            } else if (rbtn.iconKind === "mods") {
+                                ctx.strokeRect(3, 3, 14, 14)
+                                ctx.beginPath()
+                                ctx.moveTo(13, 7); ctx.lineTo(11, 11); ctx.lineTo(7, 13); ctx.lineTo(9, 9)
+                                ctx.closePath()
+                                ctx.stroke()
+                            } else if (rbtn.iconKind === "skins") {
+                                ctx.beginPath()
+                                ctx.moveTo(6.5, 4); ctx.lineTo(8.2, 5.5); ctx.lineTo(11.8, 5.5); ctx.lineTo(13.5, 4)
+                                ctx.lineTo(17, 6.5); ctx.lineTo(15.2, 9.5); ctx.lineTo(13.8, 8.6); ctx.lineTo(13.8, 16)
+                                ctx.lineTo(6.2, 16); ctx.lineTo(6.2, 8.6); ctx.lineTo(4.8, 9.5); ctx.lineTo(3, 6.5)
+                                ctx.closePath()
+                                ctx.stroke()
+                            } else if (rbtn.iconKind === "worlds") {
+                                ctx.strokeRect(3, 3, 14, 14)
+                                ctx.fillRect(3, 3, 14, 5)
+                                ctx.fillRect(6, 11, 4, 3)
+                            } else if (rbtn.iconKind === "servers") {
+                                ctx.strokeRect(3, 3.5, 14, 5)
+                                ctx.strokeRect(3, 11.5, 14, 5)
+                                ctx.fillRect(5.5, 5.2, 2, 1.6)
+                                ctx.fillRect(5.5, 13.2, 2, 1.6)
+                            } else if (rbtn.iconKind === "console") {
+                                ctx.strokeRect(3, 3.5, 14, 13)
+                                ctx.beginPath()
+                                ctx.moveTo(6, 7.8); ctx.lineTo(8.8, 10); ctx.lineTo(6, 12.2)
+                                ctx.moveTo(10.5, 12.2); ctx.lineTo(14, 12.2)
+                                ctx.stroke()
+                            } else if (rbtn.iconKind === "settings") {
+                                ctx.beginPath()
+                                ctx.moveTo(3, 6);  ctx.lineTo(17, 6)
+                                ctx.moveTo(3, 10); ctx.lineTo(17, 10)
+                                ctx.moveTo(3, 14); ctx.lineTo(17, 14)
+                                ctx.stroke()
+                                ctx.fillStyle = "#0B0D12"
+                                ctx.fillRect(10, 4, 4, 4); ctx.fillRect(5, 8, 4, 4); ctx.fillRect(11, 12, 4, 4)
+                                ctx.strokeRect(10, 4, 4, 4); ctx.strokeRect(5, 8, 4, 4); ctx.strokeRect(11, 12, 4, 4)
+                            }
+                        } else {
+                            // Crisp smooth Lucide-style vector icons for Classic & Modern
+                            ctx.lineWidth = 1.65
+                            ctx.lineCap = "round"
+                            ctx.lineJoin = "round"
+
+                            if (rbtn.iconKind === "home") {
+                                ctx.beginPath()
+                                ctx.moveTo(2.8, 9.5); ctx.lineTo(10, 3.2); ctx.lineTo(17.2, 9.5)
+                                ctx.moveTo(4.6, 8.6); ctx.lineTo(4.6, 16.4); ctx.lineTo(15.4, 16.4); ctx.lineTo(15.4, 8.6)
+                                ctx.stroke()
+                                ctx.beginPath()
+                                ctx.moveTo(8.2, 16.4); ctx.lineTo(8.2, 11.6); ctx.lineTo(11.8, 11.6); ctx.lineTo(11.8, 16.4)
+                                ctx.stroke()
+                            } else if (rbtn.iconKind === "mods") {
+                                // Smooth circular compass (Modrinth style)
+                                ctx.beginPath()
+                                ctx.arc(10, 10, 7.2, 0, Math.PI * 2)
+                                ctx.stroke()
+                                ctx.beginPath()
+                                ctx.moveTo(13.2, 6.8); ctx.lineTo(11.2, 11.2); ctx.lineTo(6.8, 13.2); ctx.lineTo(8.8, 8.8)
+                                ctx.closePath()
+                                ctx.stroke()
+                            } else if (rbtn.iconKind === "skins") {
+                                ctx.beginPath()
+                                ctx.moveTo(6.6, 4.0)
+                                ctx.quadraticCurveTo(10, 6.6, 13.4, 4.0)
+                                ctx.lineTo(17.0, 6.6); ctx.lineTo(15.2, 9.6); ctx.lineTo(13.8, 8.8); ctx.lineTo(13.8, 16.2)
+                                ctx.lineTo(6.2, 16.2); ctx.lineTo(6.2, 8.8); ctx.lineTo(4.8, 9.6); ctx.lineTo(3.0, 6.6)
+                                ctx.closePath()
+                                ctx.stroke()
+                            } else if (rbtn.iconKind === "worlds") {
+                                // Clean globe icon
+                                ctx.beginPath()
+                                ctx.arc(10, 10, 7.0, 0, Math.PI * 2)
+                                ctx.stroke()
+                                ctx.beginPath()
+                                ctx.moveTo(3.2, 10); ctx.lineTo(16.8, 10)
+                                ctx.moveTo(10, 3.0); ctx.quadraticCurveTo(13.4, 10, 10, 17.0)
+                                ctx.moveTo(10, 3.0); ctx.quadraticCurveTo(6.6, 10, 10, 17.0)
+                                ctx.stroke()
+                            } else if (rbtn.iconKind === "servers") {
+                                // Rounded stacked server blades with circular LEDs
+                                ctx.beginPath()
+                                ctx.roundedRect(3, 3.6, 14, 5.2, 1.8, 1.8)
+                                ctx.roundedRect(3, 11.2, 14, 5.2, 1.8, 1.8)
+                                ctx.stroke()
+                                ctx.beginPath(); ctx.arc(6.2, 6.2, 1.0, 0, Math.PI * 2); ctx.fill()
+                                ctx.beginPath(); ctx.arc(6.2, 13.8, 1.0, 0, Math.PI * 2); ctx.fill()
+                            } else if (rbtn.iconKind === "console") {
+                                ctx.beginPath()
+                                ctx.roundedRect(2.8, 3.8, 14.4, 12.4, 2.2, 2.2)
+                                ctx.stroke()
+                                ctx.beginPath()
+                                ctx.moveTo(6.0, 8.0); ctx.lineTo(8.8, 10.2); ctx.lineTo(6.0, 12.4)
+                                ctx.moveTo(10.6, 12.4); ctx.lineTo(14.0, 12.4)
+                                ctx.stroke()
+                            } else if (rbtn.iconKind === "settings") {
+                                // Smooth circular cog gear (Modrinth style)
+                                ctx.beginPath()
+                                ctx.arc(10, 10, 2.8, 0, Math.PI * 2)
+                                ctx.stroke()
+                                ctx.beginPath()
+                                ctx.arc(10, 10, 5.6, 0, Math.PI * 2)
+                                ctx.stroke()
+                                for (var g = 0; g < 8; ++g) {
+                                    var ga = g * Math.PI / 4
+                                    ctx.beginPath()
+                                    ctx.moveTo(10 + Math.cos(ga) * 5.6, 10 + Math.sin(ga) * 5.6)
+                                    ctx.lineTo(10 + Math.cos(ga) * 7.5, 10 + Math.sin(ga) * 7.5)
+                                    ctx.stroke()
+                                }
+                            }
                         }
                     }
                 }
@@ -319,15 +377,16 @@ ApplicationWindow {
         signal triggered()
         Layout.preferredWidth: 42
         Layout.preferredHeight: 34
+        radius: blaze.isModernTheme ? 8 : blaze.themeRadiusSmall
         color: wMouse.containsMouse
-               ? (kind === "close" ? "#C62D39" : "#1E222E")
+               ? (kind === "close" ? "#C62D39" : blaze.themeBgCardHover)
                : "transparent"
 
         Canvas {
             anchors.centerIn: parent
             width: 12
             height: 12
-            property color fg: (wMouse.containsMouse && wbtn.kind === "close") ? "#FFFFFF" : "#9CA3B4"
+            property color fg: (wMouse.containsMouse && wbtn.kind === "close") ? "#FFFFFF" : blaze.themeTextMuted
             onFgChanged: requestPaint()
             onPaint: {
                 var ctx = getContext("2d")
@@ -355,6 +414,33 @@ ApplicationWindow {
             anchors.fill: parent
             hoverEnabled: true
             onClicked: wbtn.triggered()
+        }
+    }
+
+    // Subtle translucent ambient backdrop glow for Modern glass theme
+    Canvas {
+        visible: blaze.themeGlassMode
+        anchors.fill: parent
+        property string acc: blaze.accentColor
+        property bool light: blaze.isLightTheme
+        onAccChanged: requestPaint()
+        onLightChanged: requestPaint()
+        onWidthChanged: requestPaint()
+        onHeightChanged: requestPaint()
+        onPaint: {
+            var ctx = getContext("2d")
+            ctx.clearRect(0, 0, width, height)
+            var g1 = ctx.createRadialGradient(width * 0.14, height * 0.08, 10, width * 0.14, height * 0.08, width * 0.52)
+            g1.addColorStop(0.0, light ? "rgba(220, 78, 2, 0.09)" : "rgba(220, 78, 2, 0.14)")
+            g1.addColorStop(1.0, "rgba(0, 0, 0, 0.0)")
+            ctx.fillStyle = g1
+            ctx.fillRect(0, 0, width, height)
+
+            var g2 = ctx.createRadialGradient(width * 0.88, height * 0.82, 10, width * 0.88, height * 0.82, width * 0.45)
+            g2.addColorStop(0.0, light ? "rgba(59, 130, 246, 0.07)" : "rgba(56, 189, 248, 0.07)")
+            g2.addColorStop(1.0, "rgba(0, 0, 0, 0.0)")
+            ctx.fillStyle = g2
+            ctx.fillRect(0, 0, width, height)
         }
     }
 
@@ -493,9 +579,10 @@ ApplicationWindow {
                             Layout.preferredWidth: 8
                             Layout.preferredHeight: 8
                             Layout.alignment: Qt.AlignVCenter
+                            radius: blaze.isVolcanicTheme ? 0 : 4
                             color: (blaze.isRunning || blaze.serverRunning)
                                    ? "#2AE86E"
-                                   : "#5A6072"
+                                   : blaze.themeTextDim
                         }
 
                         Text {
@@ -786,8 +873,9 @@ ApplicationWindow {
                     color: blaze.themeBgCardHover
                 }
 
-                // Gliding Active Rail Indicator Bar (slides vertically between the 6 top rail tabs)
+                // Gliding Active Rail Indicator Bar (Volcanic & Classic only; Modern uses circular pill)
                 Rectangle {
+                    visible: !blaze.isModernTheme
                     readonly property int topRailIndex: {
                         if (win.viewingProjectDetail) return -1
                         if (win.activeTab === "home") return (!win.viewingInstancePage && !win.browsingInstanceContent) ? 0 : -1
@@ -946,12 +1034,13 @@ ApplicationWindow {
                         Rectangle {
                             anchors.fill: parent
                             color: blaze.themeBgFrame
+                            radius: blaze.isModernTheme ? Math.round(width / 2) : blaze.themeRadiusControl
 
                             Rectangle {
                                 anchors.fill: parent
                                 anchors.margins: blaze.themeFrameWidth
-                                radius: blaze.themeRadiusCard
-                                color: plusMouse.containsMouse ? "#242A3A" : blaze.themeBgCard
+                                radius: blaze.isModernTheme ? Math.round(width / 2) : blaze.themeRadiusControl
+                                color: plusMouse.containsMouse ? blaze.themeBgCardHover : blaze.themeBgCard
                                 border.color: plusMouse.containsMouse ? blaze.accentBright : blaze.themeBorder
                                 border.width: 1
 
@@ -960,13 +1049,25 @@ ApplicationWindow {
                                     width: 16
                                     height: 16
                                     property color fg: plusMouse.containsMouse ? blaze.accentSoft : blaze.themeTextMuted
+                                    property bool volcanic: blaze.isVolcanicTheme
                                     onFgChanged: requestPaint()
+                                    onVolcanicChanged: requestPaint()
                                     onPaint: {
                                         var ctx = getContext("2d")
                                         ctx.clearRect(0, 0, width, height)
-                                        ctx.fillStyle = fg
-                                        ctx.fillRect(7, 2, 2, 12)
-                                        ctx.fillRect(2, 7, 12, 2)
+                                        if (volcanic) {
+                                            ctx.fillStyle = fg
+                                            ctx.fillRect(7, 2, 2, 12)
+                                            ctx.fillRect(2, 7, 12, 2)
+                                        } else {
+                                            ctx.strokeStyle = fg
+                                            ctx.lineWidth = 1.7
+                                            ctx.lineCap = "round"
+                                            ctx.beginPath()
+                                            ctx.moveTo(8, 3); ctx.lineTo(8, 13)
+                                            ctx.moveTo(3, 8); ctx.lineTo(13, 8)
+                                            ctx.stroke()
+                                        }
                                     }
                                 }
                             }

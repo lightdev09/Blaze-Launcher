@@ -10,8 +10,7 @@ Rectangle {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: blaze.themeFrameWidth4
-        radius: blaze.themeRadiusCard
+        anchors.margins: 24
         spacing: 14
 
         RowLayout {

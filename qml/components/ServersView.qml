@@ -238,8 +238,7 @@ RowLayout {
         ColumnLayout {
             visible: blaze.servers.length > 0
             anchors.fill: parent
-            anchors.margins: blaze.themeFrameWidth2
-            radius: blaze.themeRadiusCard
+            anchors.margins: 22
             spacing: 14
 
             // Top Server Header Beveled Card
@@ -560,8 +559,7 @@ RowLayout {
                     ColumnLayout {
                         id: propsCol
                         anchors.fill: parent
-                        anchors.margins: blaze.themeFrameWidth0
-                        radius: blaze.themeRadiusCard
+                        anchors.margins: 20
                         spacing: 12
 
                         RowLayout {

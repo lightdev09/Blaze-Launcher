@@ -327,15 +327,16 @@ Rectangle {
         implicitWidth: stpRow.implicitWidth + 28
         implicitHeight: 38
         color: blaze.themeBgFrame
+        radius: blaze.isModernTheme ? Math.round(height / 2) : blaze.themeRadiusControl
 
         Rectangle {
             id: pillInner
             anchors.fill: parent
             anchors.margins: blaze.themeFrameWidth
-            radius: blaze.themeRadiusControl
+            radius: blaze.isModernTheme ? Math.round(height / 2) : blaze.themeRadiusControl
             color: stp.activePill ? blaze.accentTint : (stpMouse.containsMouse ? blaze.themeBgCardHover : blaze.themeBgCard)
-            border.width: 1
-            border.color: stp.activePill ? blaze.accentBright : (stpMouse.containsMouse ? blaze.themeBorderStrong : "#262B3B")
+            border.width: (blaze.isModernTheme && !stp.activePill && !stpMouse.containsMouse) ? 0 : 1
+            border.color: stp.activePill ? (blaze.isModernTheme ? blaze.accentBorderMuted : blaze.accentBright) : (stpMouse.containsMouse ? blaze.themeBorderStrong : blaze.themeBorder)
             Behavior on color { ColorAnimation { duration: 100 } }
             Behavior on border.color { ColorAnimation { duration: 100 } }
 
@@ -350,7 +351,7 @@ Rectangle {
                     Behavior on color { ColorAnimation { duration: 110 } }
                     font.family: blaze.pixelFontFamily
                     font.pixelSize: 11
-                    font.weight: Font.Normal
+                    font.weight: blaze.isVolcanicTheme ? Font.Normal : Font.DemiBold
                     font.hintingPreference: Font.PreferFullHinting
                     Layout.alignment: Qt.AlignVCenter
                 }
@@ -358,9 +359,10 @@ Rectangle {
                 Rectangle {
                     visible: stp.badgeCount >= 0
                     Layout.alignment: Qt.AlignVCenter
-                    color: stp.activePill ? blaze.accentColor : blaze.themeBorderSubtle
-                    border.width: 1
-                    border.color: stp.activePill ? blaze.accentSoft : "#32384A"
+                    radius: blaze.isModernTheme ? 9 : blaze.themeRadiusSmall
+                    color: stp.activePill ? blaze.accentColor : blaze.themeBadgeBg
+                    border.width: blaze.isModernTheme ? 0 : 1
+                    border.color: stp.activePill ? blaze.accentSoft : blaze.themeBorder
                     Behavior on color { ColorAnimation { duration: 120 } }
                     Behavior on border.color { ColorAnimation { duration: 120 } }
                     implicitWidth: Math.max(20, bTxt.implicitWidth + 10)
@@ -369,7 +371,7 @@ Rectangle {
                         id: bTxt
                         anchors.centerIn: parent
                         text: String(stp.badgeCount)
-                        color: "#FFFFFF"
+                        color: stp.activePill ? "#FFFFFF" : blaze.themeBadgeFg
                         font.family: blaze.monoFontFamily
                         font.pixelSize: 10
                         font.weight: Font.Bold
@@ -464,19 +466,20 @@ Rectangle {
         implicitWidth: sfbRow.implicitWidth + 18
         implicitHeight: 38
         color: blaze.themeBgFrame
+        radius: blaze.isModernTheme ? Math.round(height / 2) : blaze.themeRadiusControl
 
         Rectangle {
             anchors.fill: parent
             anchors.margins: blaze.themeFrameWidth
-            radius: blaze.themeRadiusControl
+            radius: blaze.isModernTheme ? Math.round(height / 2) : blaze.themeRadiusControl
             color: sfb.active ? blaze.accentTint : (sfbMouse.containsMouse ? blaze.themeBgCardHover : blaze.themeBgCard)
             border.width: 1
-            border.color: sfb.active ? blaze.accentBright : (sfbMouse.containsMouse ? blaze.themeBorderStrong : "#262B3B")
+            border.color: sfb.active ? (blaze.isModernTheme ? blaze.accentBorderMuted : blaze.accentBright) : (sfbMouse.containsMouse ? blaze.themeBorderStrong : blaze.themeBorder)
             Behavior on color { ColorAnimation { duration: 110 } }
             Behavior on border.color { ColorAnimation { duration: 110 } }
 
             Rectangle {
-                visible: sfb.active
+                visible: sfb.active && blaze.isVolcanicTheme
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
@@ -495,22 +498,24 @@ Rectangle {
                 color: sfb.active ? blaze.accentSoft : (sfbMouse.containsMouse ? blaze.themeTextPrimary : blaze.themeTextMuted)
                 font.family: blaze.pixelFontFamily
                 font.pixelSize: 10
+                font.weight: blaze.isVolcanicTheme ? Font.Normal : Font.DemiBold
                 font.hintingPreference: Font.PreferFullHinting
                 Layout.alignment: Qt.AlignVCenter
             }
 
             Rectangle {
                 Layout.alignment: Qt.AlignVCenter
-                color: sfb.active ? blaze.accentColor : blaze.themeBorderSubtle
-                border.width: 1
-                border.color: sfb.active ? blaze.accentSoft : "#32384A"
+                radius: blaze.isModernTheme ? 8 : blaze.themeRadiusSmall
+                color: sfb.active ? blaze.accentColor : blaze.themeBadgeBg
+                border.width: blaze.isModernTheme ? 0 : 1
+                border.color: sfb.active ? blaze.accentSoft : blaze.themeBorder
                 implicitWidth: Math.max(18, sfbCnt.implicitWidth + 8)
                 implicitHeight: 16
                 Text {
                     id: sfbCnt
                     anchors.centerIn: parent
                     text: String(sfb.count)
-                    color: "#FFFFFF"
+                    color: sfb.active ? "#FFFFFF" : blaze.themeBadgeFg
                     font.family: blaze.monoFontFamily
                     font.pixelSize: 9
                     font.weight: Font.Bold
@@ -1160,13 +1165,13 @@ Rectangle {
                             radius: blaze.themeRadiusCard
                             color: packRow.isRowSelected
                                    ? blaze.accentTint
-                                   : (pRowHover.hovered ? "#202534" : blaze.themeBgCardAlt)
+                                   : (pRowHover.hovered ? blaze.themeBgCardHover : blaze.themeBgCard)
                             border.width: 1
                             border.color: packRow.isRowSelected
                                           ? blaze.accentBright
-                                          : (model.hasUpdate
+                                          : (model.hasUpdate && blaze.isVolcanicTheme
                                              ? "#B87822"
-                                             : (pRowHover.hovered ? "#3C455E" : (model.enabled ? "#2F3649" : "#222634")))
+                                             : (pRowHover.hovered ? blaze.themeBorderStrong : blaze.themeBorderSubtle))
                             Behavior on color { ColorAnimation { duration: 110 } }
                             Behavior on border.color { ColorAnimation { duration: 120 } }
                         }
@@ -1434,13 +1439,14 @@ Rectangle {
                                 )
                             }
 
-                            // Smooth, Zero-Flicker OreUI Voxel Toggle Switch beside Remove
+                            // Theme-Adaptive Toggle Switch (Voxel square in Volcanic, Flat in Classic, Pill + Circle in Modern)
                             Rectangle {
                                 id: toggleSwitch
                                 Layout.preferredWidth: 46
                                 Layout.preferredHeight: 26
                                 Layout.alignment: Qt.AlignVCenter
                                 color: blaze.themeBgFrame
+                                radius: blaze.isModernTheme ? Math.round(height / 2) : blaze.themeRadiusControl
 
                                 property bool animateReady: false
                                 Component.onCompleted: Qt.callLater(function() { toggleSwitch.animateReady = true })
@@ -1448,12 +1454,12 @@ Rectangle {
                                 Rectangle {
                                     anchors.fill: parent
                                     anchors.margins: blaze.themeFrameWidth
-                                    radius: blaze.themeRadiusCard
+                                    radius: blaze.isModernTheme ? Math.round(height / 2) : blaze.themeRadiusControl
                                     color: model.enabled
-                                           ? (swMouse.containsMouse ? "#25BA52" : "#1FA347")
-                                           : (swMouse.containsMouse ? blaze.themeBorder : blaze.themeBorderSubtle)
-                                    border.width: 1
-                                    border.color: model.enabled ? "#5CE083" : "#3A4259"
+                                           ? (swMouse.containsMouse ? "#25BA52" : (blaze.isModernTheme ? "#1BD96A" : "#1FA347"))
+                                           : (swMouse.containsMouse ? blaze.themeBorderStrong : blaze.themeButtonGhostBg)
+                                    border.width: blaze.isModernTheme ? (model.enabled ? 0 : 1) : 1
+                                    border.color: model.enabled ? "#5CE083" : blaze.themeBorder
                                     Behavior on color {
                                         enabled: toggleSwitch.animateReady
                                         ColorAnimation { duration: 160; easing.type: Easing.OutCubic }
@@ -1466,16 +1472,18 @@ Rectangle {
 
                                 Rectangle {
                                     id: switchThumb
-                                    y: 4
-                                    width: 18
-                                    height: 18
-                                    x: model.enabled ? (parent.width - width - 4) : 4
+                                    y: blaze.isModernTheme ? 3 : 4
+                                    width: blaze.isModernTheme ? 20 : 18
+                                    height: blaze.isModernTheme ? 20 : 18
+                                    radius: blaze.isModernTheme ? 10 : (blaze.isClassicTheme ? 2 : 0)
+                                    x: model.enabled ? (parent.width - width - (blaze.isModernTheme ? 3 : 4)) : (blaze.isModernTheme ? 3 : 4)
                                     color: "#FFFFFF"
-                                    border.color: blaze.themeBgFrame
-                                    border.width: 1
+                                    border.color: blaze.isVolcanicTheme ? blaze.themeBgFrame : "transparent"
+                                    border.width: blaze.isVolcanicTheme ? 1 : 0
 
-                                    // Subtle top inner specular highlight on thumb
+                                    // Subtle top inner specular highlight on thumb (Volcanic only)
                                     Rectangle {
+                                        visible: blaze.isVolcanicTheme
                                         anchors.left: parent.left
                                         anchors.right: parent.right
                                         anchors.top: parent.top
@@ -2109,8 +2117,9 @@ Rectangle {
                         SubTabPill { id: pillLogs;      tabId: "logs";          label: "Logs";           badgeCount: -1 }
                     }
 
-                    // Single gliding molten underline indicator
+                    // Single gliding molten underline indicator (Volcanic & Classic only; Modern uses pill highlight)
                     Rectangle {
+                        visible: !blaze.isModernTheme
                         z: 5
                         x: subTabStripWrap.activePillItem ? (subTabStripWrap.activePillItem.x + 3) : 3
                         y: parent.height - 5
