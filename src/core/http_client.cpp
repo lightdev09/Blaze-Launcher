@@ -94,6 +94,16 @@ HINTERNET SharedSession() {
             WinHttpSetTimeouts(h, 15000, 15000, 30000, 60000);
             DWORD redirect_policy = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
             WinHttpSetOption(h, WINHTTP_OPTION_REDIRECT_POLICY, &redirect_policy, sizeof(redirect_policy));
+            DWORD max_conns = 16;
+            WinHttpSetOption(h, WINHTTP_OPTION_MAX_CONNS_PER_SERVER, &max_conns, sizeof(max_conns));
+#ifdef WINHTTP_OPTION_DECOMPRESSION
+            DWORD decomp = WINHTTP_DECOMPRESSION_FLAG_ALL;
+            WinHttpSetOption(h, WINHTTP_OPTION_DECOMPRESSION, &decomp, sizeof(decomp));
+#endif
+#if defined(WINHTTP_OPTION_ENABLE_HTTP_PROTOCOL) && defined(WINHTTP_PROTOCOL_FLAG_HTTP2)
+            DWORD http2 = WINHTTP_PROTOCOL_FLAG_HTTP2;
+            WinHttpSetOption(h, WINHTTP_OPTION_ENABLE_HTTP_PROTOCOL, &http2, sizeof(http2));
+#endif
         }
         return WinHttpHandle(h);
     }();

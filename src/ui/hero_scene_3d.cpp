@@ -436,10 +436,12 @@ public:
 
         if (has_pending_skin_) {
             UploadTexture(skin_tex_, pending_skin_);
+            pending_skin_ = QImage();
             has_pending_skin_ = false;
         }
         if (has_pending_cape_) {
             UploadTexture(cape_tex_, pending_cape_);
+            pending_cape_ = QImage();
             has_pending_cape_ = false;
         }
 
@@ -1222,7 +1224,7 @@ QImage PlayerHeadProvider::requestImage(const QString& id, QSize* size, const QS
         QImage rendered = RenderCapePortrait3D(cape_img);
         if (!cape_img.isNull()) {
             QMutexLocker lk(&mutex_);
-            if (portrait_cache_.size() > 96) portrait_cache_.clear();
+            if (portrait_cache_.size() > 24) portrait_cache_.clear();
             portrait_cache_.insert(cache_key, rendered);
         }
         if (size) *size = rendered.size();
@@ -1265,7 +1267,7 @@ QImage PlayerHeadProvider::requestImage(const QString& id, QSize* size, const QS
         QImage rendered = RenderSkinPortrait3D(skin_img, slim);
         {
             QMutexLocker lk(&mutex_);
-            if (portrait_cache_.size() > 64) portrait_cache_.clear();
+            if (portrait_cache_.size() > 24) portrait_cache_.clear();
             portrait_cache_.insert(spec, rendered);
         }
         if (size) *size = rendered.size();
@@ -1287,8 +1289,40 @@ HeroViewportItem::HeroViewportItem(QQuickItem* parent)
     current_skin_ = BuildDefaultSkinImage();
     clock_.start();
 
+    frame_timer_.setInterval(16);
     connect(&frame_timer_, &QTimer::timeout, this, &QQuickItem::update);
-    frame_timer_.start(16);
+    connect(this, &QQuickItem::visibleChanged, this, &HeroViewportItem::UpdateAnimationTimer);
+}
+
+void HeroViewportItem::itemChange(ItemChange change, const ItemChangeData& value) {
+    QQuickFramebufferObject::itemChange(change, value);
+    if (change == ItemSceneChange) {
+        if (win_vis_conn_) disconnect(win_vis_conn_);
+        if (win_state_conn_) disconnect(win_state_conn_);
+        if (QQuickWindow* win = value.window) {
+            win_vis_conn_ = connect(win, &QWindow::visibleChanged, this, &HeroViewportItem::UpdateAnimationTimer);
+            win_state_conn_ = connect(win, &QWindow::visibilityChanged, this, &HeroViewportItem::UpdateAnimationTimer);
+        }
+        UpdateAnimationTimer();
+    } else if (change == ItemVisibleHasChanged) {
+        UpdateAnimationTimer();
+    }
+}
+
+void HeroViewportItem::UpdateAnimationTimer() {
+    QQuickWindow* win = window();
+    const bool should_run = isVisible() && win && win->isVisible() &&
+                            win->visibility() != QWindow::Minimized;
+    if (should_run) {
+        if (!frame_timer_.isActive()) {
+            frame_timer_.start();
+            update();
+        }
+    } else {
+        if (frame_timer_.isActive()) {
+            frame_timer_.stop();
+        }
+    }
 }
 
 QQuickFramebufferObject::Renderer* HeroViewportItem::createRenderer() const {

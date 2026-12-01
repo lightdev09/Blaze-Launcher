@@ -754,6 +754,7 @@ Rectangle {
                                 id: modIconImg
                                 anchors.fill: parent
                                 source: (modelData.iconKey || "").length > 0 ? ("image://modicon/" + modelData.iconKey) : ""
+                                sourceSize: Qt.size(96, 96)
                                 asynchronous: true
                                 smooth: true
                                 fillMode: Image.PreserveAspectCrop

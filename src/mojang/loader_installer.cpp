@@ -674,41 +674,63 @@ bool LoaderInstaller::ApplyLoaderProfile(const std::string& loader,
         const auto installer_jar = profile_dir / "installer.jar";
         const auto version_json_path = profile_dir / "version.json";
         const auto install_profile_path = profile_dir / "install_profile.json";
+        const auto extracted_stamp = profile_dir / ".installer_extracted";
 
-        if (!std::filesystem::exists(installer_jar, ec) || std::filesystem::file_size(installer_jar, ec) == 0) {
-            std::string inst_url = ForgeNeoInstallerUrl(l, mc_version, loader_ver);
-            if (!http::Client::DownloadFile(inst_url, installer_jar, out_error)) {
-                out_error = "Failed to download " + loader + " " + loader_ver + " installer: " + out_error;
-                return false;
+        std::string version_json_str;
+        std::string install_profile_str;
+        bool has_version_json = false;
+        bool has_install_profile = false;
+
+        // Fast path: if version.json / install_profile.json were already extracted from installer.jar,
+        // skip reopening & re-extracting installer.jar on every launch!
+        if (std::filesystem::exists(extracted_stamp, ec) &&
+            (std::filesystem::exists(version_json_path, ec) || std::filesystem::exists(install_profile_path, ec))) {
+            if (std::ifstream vifs(version_json_path, std::ios::binary); vifs) {
+                version_json_str.assign(std::istreambuf_iterator<char>(vifs), std::istreambuf_iterator<char>());
+                has_version_json = !version_json_str.empty();
+            }
+            if (std::ifstream iifs(install_profile_path, std::ios::binary); iifs) {
+                install_profile_str.assign(std::istreambuf_iterator<char>(iifs), std::istreambuf_iterator<char>());
+                has_install_profile = !install_profile_str.empty();
             }
         }
 
         mz_zip_archive zip{};
-        if (!mz_zip_reader_init_file(&zip, installer_jar.string().c_str(), 0)) {
-            std::filesystem::remove(installer_jar, ec);
-            out_error = "Downloaded " + loader + " installer archive is invalid or corrupt.";
-            return false;
-        }
+        bool zip_open = false;
+        if (!has_version_json && !has_install_profile) {
+            if (!std::filesystem::exists(installer_jar, ec) || std::filesystem::file_size(installer_jar, ec) == 0) {
+                std::string inst_url = ForgeNeoInstallerUrl(l, mc_version, loader_ver);
+                if (!http::Client::DownloadFile(inst_url, installer_jar, out_error)) {
+                    out_error = "Failed to download " + loader + " " + loader_ver + " installer: " + out_error;
+                    return false;
+                }
+            }
 
-        // Extract embedded maven/ jars (e.g. forge universal/launcher jars bundled inside the installer)
-        ExtractInstallerMavenDir(zip);
+            if (!mz_zip_reader_init_file(&zip, installer_jar.string().c_str(), 0)) {
+                std::filesystem::remove(installer_jar, ec);
+                out_error = "Downloaded " + loader + " installer archive is invalid or corrupt.";
+                return false;
+            }
+            zip_open = true;
 
-        std::string version_json_str;
-        std::string install_profile_str;
-        const bool has_version_json = ReadZipEntry(zip, "version.json", version_json_str);
-        const bool has_install_profile = ReadZipEntry(zip, "install_profile.json", install_profile_str);
+            // Extract embedded maven/ jars (e.g. forge universal/launcher jars bundled inside the installer)
+            ExtractInstallerMavenDir(zip);
 
-        if (has_version_json) {
-            std::ofstream ofs(version_json_path, std::ios::binary | std::ios::trunc);
-            if (ofs) ofs << version_json_str;
-        }
-        if (has_install_profile) {
-            std::ofstream ofs(install_profile_path, std::ios::binary | std::ios::trunc);
-            if (ofs) ofs << install_profile_str;
+            has_version_json = ReadZipEntry(zip, "version.json", version_json_str);
+            has_install_profile = ReadZipEntry(zip, "install_profile.json", install_profile_str);
+
+            if (has_version_json) {
+                std::ofstream ofs(version_json_path, std::ios::binary | std::ios::trunc);
+                if (ofs) ofs << version_json_str;
+            }
+            if (has_install_profile) {
+                std::ofstream ofs(install_profile_path, std::ios::binary | std::ios::trunc);
+                if (ofs) ofs << install_profile_str;
+            }
         }
 
         if (!has_version_json && !has_install_profile) {
-            mz_zip_reader_end(&zip);
+            if (zip_open) mz_zip_reader_end(&zip);
             out_error = loader + " installer is missing both version.json and install_profile.json.";
             return false;
         }
@@ -726,7 +748,7 @@ bool LoaderInstaller::ApplyLoaderProfile(const std::string& loader,
                 } else if (ipj.contains("versionInfo") && ipj["versionInfo"].is_object()) {
                     // Legacy Forge (MC 1.7.10 - 1.12.2) embeds versionInfo + universal jar inside installer.jar
                     pj = ipj["versionInfo"];
-                    if (ipj.contains("install") && ipj["install"].is_object()) {
+                    if (zip_open && ipj.contains("install") && ipj["install"].is_object()) {
                         std::string file_path = ipj["install"].value("filePath", "");
                         std::string target_coord = ipj["install"].value("path", "");
                         std::string rel = MavenToPath(target_coord);
@@ -741,14 +763,18 @@ bool LoaderInstaller::ApplyLoaderProfile(const std::string& loader,
                         }
                     }
                 } else {
-                    mz_zip_reader_end(&zip);
+                    if (zip_open) mz_zip_reader_end(&zip);
                     out_error = "Unsupported " + loader + " installer format (no version profile found).";
                     return false;
                 }
             } else {
                 pj = json::parse(version_json_str);
             }
-            mz_zip_reader_end(&zip);
+            if (zip_open) {
+                mz_zip_reader_end(&zip);
+                std::ofstream sofs(extracted_stamp, std::ios::trunc);
+                if (sofs) sofs << "ok\n";
+            }
 
             std::string main_cls = pj.value("mainClass", "");
             if (!main_cls.empty()) {
@@ -789,7 +815,7 @@ bool LoaderInstaller::ApplyLoaderProfile(const std::string& loader,
 
             return true;
         } catch (const std::exception& e) {
-            mz_zip_reader_end(&zip);
+            if (zip_open) mz_zip_reader_end(&zip);
             out_error = std::string("Failed to parse ") + loader + " profile JSON: " + e.what();
             return false;
         }

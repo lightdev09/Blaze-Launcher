@@ -136,8 +136,16 @@ public:
             }
 
             if (!loaded.isNull()) {
-                if (req_size_.isValid() && req_size_.width() > 0 && req_size_.height() > 0) {
-                    image_ = loaded.scaled(req_size_, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+                if (req_size_.width() > 0 && req_size_.height() > 0) {
+                    if (loaded.width() > req_size_.width() || loaded.height() > req_size_.height()) {
+                        image_ = loaded.scaled(req_size_, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+                    } else {
+                        image_ = std::move(loaded);
+                    }
+                } else if (req_size_.width() > 0 && loaded.width() > req_size_.width()) {
+                    image_ = loaded.scaledToWidth(req_size_.width(), Qt::SmoothTransformation);
+                } else if (req_size_.height() > 0 && loaded.height() > req_size_.height()) {
+                    image_ = loaded.scaledToHeight(req_size_.height(), Qt::SmoothTransformation);
                 } else {
                     image_ = std::move(loaded);
                 }

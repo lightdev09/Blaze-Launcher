@@ -189,6 +189,12 @@ Rectangle {
         resultsList.positionViewAtBeginning()
     }
 
+    Component.onCompleted: {
+        if (blaze.modSearchResults.length === 0 && !blaze.searchBusy) {
+            triggerSearch(1)
+        }
+    }
+
     onVisibleChanged: {
         if (visible) {
             if (blaze.modSearchResults.length === 0 && !blaze.searchBusy) {
@@ -643,6 +649,7 @@ Rectangle {
                                 id: modIconImg
                                 anchors.fill: parent
                                 source: (modelData.iconKey || "").length > 0 ? ("image://modicon/" + modelData.iconKey) : ""
+                                sourceSize: Qt.size(96, 96)
                                 asynchronous: true
                                 smooth: true
                                 fillMode: Image.PreserveAspectCrop

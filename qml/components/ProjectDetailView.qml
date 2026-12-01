@@ -12,6 +12,7 @@ Rectangle {
 
     property bool scopedToInstance: true
     property string activeTab: "description"
+    onActiveTabChanged: detailTabAnim.restart()
     property string channelFilter: "all"
     property string loaderFilter: "all"
     property bool compatibleOnly: false
@@ -719,6 +720,13 @@ Rectangle {
                     anchors.rightMargin: 16
                     anchors.top: parent.top
                     spacing: 14
+                    transform: Translate { id: detailTabSlide; y: 0 }
+
+                    ParallelAnimation {
+                        id: detailTabAnim
+                        NumberAnimation { target: mainStageCol; property: "opacity"; from: 0.0; to: 1.0; duration: 155; easing.type: Easing.OutCubic }
+                        NumberAnimation { target: detailTabSlide; property: "y"; from: 8; to: 0; duration: 165; easing.type: Easing.OutCubic }
+                    }
 
                     // --- TAB 1: DESCRIPTION ---
                     Rectangle {
@@ -811,6 +819,8 @@ Rectangle {
                                                     Image {
                                                         anchors.fill: parent
                                                         source: (gitem && gitem.thumbKey) ? ("image://modicon/" + gitem.thumbKey) : ""
+                                                        sourceSize.width: 480
+                                                        cache: false
                                                         asynchronous: true
                                                         smooth: true
                                                         fillMode: Image.PreserveAspectCrop
@@ -890,6 +900,8 @@ Rectangle {
                                                 source: (modelData.thumbKey || "").length > 0
                                                         ? ("image://modicon/" + modelData.thumbKey)
                                                         : ""
+                                                sourceSize.width: 720
+                                                cache: false
                                                 asynchronous: true
                                                 smooth: true
                                                 fillMode: Image.PreserveAspectCrop
@@ -1792,6 +1804,7 @@ Rectangle {
                                             id: memAv
                                             anchors.fill: parent
                                             source: (mb.avatarKey || "").length > 0 ? ("image://modicon/" + mb.avatarKey) : ""
+                                            sourceSize: Qt.size(64, 64)
                                             asynchronous: true
                                             smooth: true
                                             fillMode: Image.PreserveAspectCrop
@@ -1866,6 +1879,7 @@ Rectangle {
                                             id: depImg
                                             anchors.fill: parent
                                             source: (dep.iconKey || "").length > 0 ? ("image://modicon/" + dep.iconKey) : ""
+                                            sourceSize: Qt.size(64, 64)
                                             asynchronous: true
                                             smooth: true
                                             fillMode: Image.PreserveAspectCrop
@@ -2139,6 +2153,8 @@ Rectangle {
                     source: (lightboxPopup.curImg && lightboxPopup.curImg.rawKey)
                             ? ("image://modicon/" + lightboxPopup.curImg.rawKey)
                             : ""
+                    sourceSize.width: 1920
+                    cache: false
                     asynchronous: true
                     smooth: true
                     fillMode: Image.PreserveAspectFit

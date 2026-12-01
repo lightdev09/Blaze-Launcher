@@ -20,6 +20,7 @@
 
 #include <atomic>
 #include <memory>
+#include <mutex>
 #include <set>
 #include <thread>
 #include <unordered_map>
@@ -89,10 +90,10 @@ class BlazeBackend : public QObject {
     Q_PROPERTY(bool selectedLaunching READ selectedLaunching NOTIFY stateChanged)
     Q_PROPERTY(int runningCount READ runningCount NOTIFY stateChanged)
     Q_PROPERTY(QVariantList runningInstances READ runningInstances NOTIFY stateChanged)
-    Q_PROPERTY(QString statusText READ statusText NOTIFY stateChanged)
+    Q_PROPERTY(QString statusText READ statusText NOTIFY launchProgressChanged)
     Q_PROPERTY(QString errorBanner READ errorBanner NOTIFY stateChanged)
     Q_PROPERTY(QString noticeBanner READ noticeBanner NOTIFY stateChanged)
-    Q_PROPERTY(int progressPercent READ progressPercent NOTIFY stateChanged)
+    Q_PROPERTY(int progressPercent READ progressPercent NOTIFY launchProgressChanged)
     Q_PROPERTY(QString manifestStatus READ manifestStatus NOTIFY stateChanged)
 
     Q_PROPERTY(bool authInProgress READ authInProgress NOTIFY authChanged)
@@ -561,6 +562,7 @@ public:
 
 signals:
     void stateChanged();
+    void launchProgressChanged();
     void contentChanged();
     void contentSyncingChanged();
     void filesChanged();
@@ -611,6 +613,7 @@ private:
     void ExecuteInstallJob(const PendingInstallJob& job, bool include_deps);
     void AppendLog(const std::string& line, const std::string& instance_id = "");
     void AppendServerLog(const std::string& line);
+    void FlushPendingLogs();
     bool IsInstanceRunning(const std::string& id) const;
     void UpdateRunningStatusText();
     void RefreshSkinPreview(bool clear_portrait_cache = true);
@@ -660,8 +663,26 @@ private:
     std::thread skins_thread_;
     std::thread server_thread_;
     std::thread worlds_thread_;
+    std::thread worlds_scan_thread_;
+    std::thread screenshots_thread_;
     std::thread external_import_thread_;
     std::thread storage_thread_;
+
+    struct PendingLogEntry {
+        std::string line;
+        std::string instance_id;
+    };
+    std::mutex pending_logs_mutex_;
+    std::vector<PendingLogEntry> pending_logs_;
+    std::vector<std::string> pending_server_logs_;
+    std::atomic<bool> log_flush_scheduled_{false};
+    QTimer log_flush_timer_;
+
+    bool worlds_scan_in_flight_ = false;
+    bool pending_worlds_rescan_ = false;
+    uint64_t screenshots_gen_ = 0;
+    bool screenshots_in_flight_ = false;
+    bool pending_screenshots_rescan_ = false;
 
     QString launching_instance_id_;
     QString running_server_id_;

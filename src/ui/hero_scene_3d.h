@@ -88,7 +88,12 @@ signals:
     void studioModeChanged();
     void yawOffsetChanged();
 
+protected:
+    void itemChange(ItemChange change, const ItemChangeData& value) override;
+
 private:
+    void UpdateAnimationTimer();
+
     QString skin_path_;
     QString cape_path_;
     bool slim_arms_ = false;
@@ -105,6 +110,8 @@ private:
 
     QTimer frame_timer_;
     QElapsedTimer clock_;
+    QMetaObject::Connection win_vis_conn_;
+    QMetaObject::Connection win_state_conn_;
 };
 
 } // namespace blaze::ui

@@ -165,105 +165,111 @@ Item {
             : ((root.activePressOffset + 2 - Math.max(1, root.lipDepth - root.activePressOffset)) * 0.5)
         spacing: root.text.length > 0 ? 9 : 0
 
-        // Authentic symmetric pixelated hollow |> Play triangle (exact 1..9 inside 10x14)
-        Canvas {
-            visible: root.showPlayTriangle
-            Layout.preferredWidth: 10
-            Layout.preferredHeight: 14
+        // Authentic symmetric pixelated hollow |> Play triangle (lazy-loaded only when needed)
+        Loader {
+            active: root.showPlayTriangle
+            visible: active
+            Layout.preferredWidth: active ? 10 : 0
+            Layout.preferredHeight: active ? 14 : 0
             Layout.alignment: Qt.AlignVCenter
-            property color triCol: root.contentFg
-            onTriColChanged: requestPaint()
-            onPaint: {
-                var ctx = getContext("2d")
-                ctx.clearRect(0, 0, width, height)
-                ctx.fillStyle = triCol
-                ctx.fillRect(1, 0, 2, 14)
-                ctx.fillRect(3, 2, 2, 2)
-                ctx.fillRect(3, 10, 2, 2)
-                ctx.fillRect(5, 4, 2, 2)
-                ctx.fillRect(5, 8, 2, 2)
-                ctx.fillRect(7, 6, 2, 2)
+            sourceComponent: Component {
+                Canvas {
+                    width: 10
+                    height: 14
+                    property color triCol: root.contentFg
+                    onTriColChanged: requestPaint()
+                    onPaint: {
+                        var ctx = getContext("2d")
+                        ctx.clearRect(0, 0, width, height)
+                        ctx.fillStyle = triCol
+                        ctx.fillRect(1, 0, 2, 14)
+                        ctx.fillRect(3, 2, 2, 2)
+                        ctx.fillRect(3, 10, 2, 2)
+                        ctx.fillRect(5, 4, 2, 2)
+                        ctx.fillRect(5, 8, 2, 2)
+                        ctx.fillRect(7, 6, 2, 2)
+                    }
+                }
             }
         }
 
-        // Optional Crisp Centered Icon (gear, dots, plus, folder)
-        Canvas {
-            visible: root.iconKind.length > 0
-            Layout.preferredWidth: 16
-            Layout.preferredHeight: 16
+        // Optional Crisp Centered Icon (lazy-loaded only when iconKind is set)
+        Loader {
+            active: root.iconKind.length > 0
+            visible: active
+            Layout.preferredWidth: active ? 16 : 0
+            Layout.preferredHeight: active ? 16 : 0
             Layout.alignment: Qt.AlignVCenter
-            property string kind: root.iconKind
-            property color fg: root.contentFg
-            onKindChanged: requestPaint()
-            onFgChanged: requestPaint()
-            onPaint: {
-                var ctx = getContext("2d")
-                ctx.clearRect(0, 0, width, height)
-                ctx.fillStyle = fg
-                ctx.strokeStyle = fg
-                ctx.lineWidth = 1.6
-                if (kind === "dots") {
-                    // Three crisp 2x2 / 3x3 centered dots
-                    ctx.fillRect(2, 6.5, 3, 3)
-                    ctx.fillRect(6.5, 6.5, 3, 3)
-                    ctx.fillRect(11, 6.5, 3, 3)
-                } else if (kind === "gear") {
-                    // Clean symmetric pixel-block cog / settings icon
-                    ctx.fillRect(6, 1, 4, 2)
-                    ctx.fillRect(6, 13, 4, 2)
-                    ctx.fillRect(1, 6, 2, 4)
-                    ctx.fillRect(13, 6, 2, 4)
-                    ctx.fillRect(3, 3, 2, 2)
-                    ctx.fillRect(11, 3, 2, 2)
-                    ctx.fillRect(3, 11, 2, 2)
-                    ctx.fillRect(11, 11, 2, 2)
-                    ctx.strokeRect(4.5, 4.5, 7, 7)
-                } else if (kind === "plus") {
-                    ctx.fillRect(7, 2, 2, 12)
-                    ctx.fillRect(2, 7, 12, 2)
-                } else if (kind === "folder") {
-                    ctx.strokeRect(2, 4.5, 12, 8.5)
-                    ctx.fillRect(2, 3, 5, 2)
-                } else if (kind === "close") {
-                    // Symmetric crisp 10x10 pixel X centered inside 16x16 (3px margin on all sides)
-                    ctx.fillRect(3, 3, 2, 2);   ctx.fillRect(11, 3, 2, 2)
-                    ctx.fillRect(5, 5, 2, 2);   ctx.fillRect(9, 5, 2, 2)
-                    ctx.fillRect(7, 7, 2, 2)
-                    ctx.fillRect(5, 9, 2, 2);   ctx.fillRect(9, 9, 2, 2)
-                    ctx.fillRect(3, 11, 2, 2);  ctx.fillRect(11, 11, 2, 2)
-                } else if (kind === "arrow_up") {
-                    // Symmetric crisp pixel up-arrow centered inside 16x16 (2px top/bottom, 3px left/right)
-                    ctx.fillRect(7, 2, 2, 12)
-                    ctx.fillRect(5, 4, 2, 2);   ctx.fillRect(9, 4, 2, 2)
-                    ctx.fillRect(3, 6, 2, 2);   ctx.fillRect(11, 6, 2, 2)
-                } else if (kind === "arrow_left") {
-                    // Symmetric crisp pixel left-arrow centered inside 16x16 (2px left/right, 3px top/bottom)
-                    ctx.fillRect(2, 7, 12, 2)
-                    ctx.fillRect(4, 5, 2, 2);   ctx.fillRect(4, 9, 2, 2)
-                    ctx.fillRect(6, 3, 2, 2);   ctx.fillRect(6, 11, 2, 2)
-                } else if (kind === "arrow_right") {
-                    // Symmetric crisp pixel right-arrow centered inside 16x16
-                    ctx.fillRect(2, 7, 12, 2)
-                    ctx.fillRect(10, 5, 2, 2);  ctx.fillRect(10, 9, 2, 2)
-                    ctx.fillRect(8, 3, 2, 2);   ctx.fillRect(8, 11, 2, 2)
-                } else if (kind === "check") {
-                    // Symmetric crisp pixel checkmark centered inside 16x16
-                    ctx.fillRect(3, 8, 2, 2)
-                    ctx.fillRect(5, 10, 2, 2)
-                    ctx.fillRect(7, 8, 2, 2)
-                    ctx.fillRect(9, 6, 2, 2)
-                    ctx.fillRect(11, 4, 2, 2)
-                } else if (kind === "external") {
-                    // Crisp pixel external-link box + diagonal arrow
-                    ctx.fillRect(2, 5, 2, 9)
-                    ctx.fillRect(2, 12, 9, 2)
-                    ctx.fillRect(9, 10, 2, 4)
-                    ctx.fillRect(2, 5, 4, 2)
-                    ctx.fillRect(8, 2, 6, 2)
-                    ctx.fillRect(12, 2, 2, 6)
-                    ctx.fillRect(10, 4, 2, 2)
-                    ctx.fillRect(8, 6, 2, 2)
-                    ctx.fillRect(6, 8, 2, 2)
+            sourceComponent: Component {
+                Canvas {
+                    width: 16
+                    height: 16
+                    property string kind: root.iconKind
+                    property color fg: root.contentFg
+                    onKindChanged: requestPaint()
+                    onFgChanged: requestPaint()
+                    onPaint: {
+                        var ctx = getContext("2d")
+                        ctx.clearRect(0, 0, width, height)
+                        ctx.fillStyle = fg
+                        ctx.strokeStyle = fg
+                        ctx.lineWidth = 1.6
+                        if (kind === "dots") {
+                            ctx.fillRect(2, 6.5, 3, 3)
+                            ctx.fillRect(6.5, 6.5, 3, 3)
+                            ctx.fillRect(11, 6.5, 3, 3)
+                        } else if (kind === "gear") {
+                            ctx.fillRect(6, 1, 4, 2)
+                            ctx.fillRect(6, 13, 4, 2)
+                            ctx.fillRect(1, 6, 2, 4)
+                            ctx.fillRect(13, 6, 2, 4)
+                            ctx.fillRect(3, 3, 2, 2)
+                            ctx.fillRect(11, 3, 2, 2)
+                            ctx.fillRect(3, 11, 2, 2)
+                            ctx.fillRect(11, 11, 2, 2)
+                            ctx.strokeRect(4.5, 4.5, 7, 7)
+                        } else if (kind === "plus") {
+                            ctx.fillRect(7, 2, 2, 12)
+                            ctx.fillRect(2, 7, 12, 2)
+                        } else if (kind === "folder") {
+                            ctx.strokeRect(2, 4.5, 12, 8.5)
+                            ctx.fillRect(2, 3, 5, 2)
+                        } else if (kind === "close") {
+                            ctx.fillRect(3, 3, 2, 2);   ctx.fillRect(11, 3, 2, 2)
+                            ctx.fillRect(5, 5, 2, 2);   ctx.fillRect(9, 5, 2, 2)
+                            ctx.fillRect(7, 7, 2, 2)
+                            ctx.fillRect(5, 9, 2, 2);   ctx.fillRect(9, 9, 2, 2)
+                            ctx.fillRect(3, 11, 2, 2);  ctx.fillRect(11, 11, 2, 2)
+                        } else if (kind === "arrow_up") {
+                            ctx.fillRect(7, 2, 2, 12)
+                            ctx.fillRect(5, 4, 2, 2);   ctx.fillRect(9, 4, 2, 2)
+                            ctx.fillRect(3, 6, 2, 2);   ctx.fillRect(11, 6, 2, 2)
+                        } else if (kind === "arrow_left") {
+                            ctx.fillRect(2, 7, 12, 2)
+                            ctx.fillRect(4, 5, 2, 2);   ctx.fillRect(4, 9, 2, 2)
+                            ctx.fillRect(6, 3, 2, 2);   ctx.fillRect(6, 11, 2, 2)
+                        } else if (kind === "arrow_right") {
+                            ctx.fillRect(2, 7, 12, 2)
+                            ctx.fillRect(10, 5, 2, 2);  ctx.fillRect(10, 9, 2, 2)
+                            ctx.fillRect(8, 3, 2, 2);   ctx.fillRect(8, 11, 2, 2)
+                        } else if (kind === "check") {
+                            ctx.fillRect(3, 8, 2, 2)
+                            ctx.fillRect(5, 10, 2, 2)
+                            ctx.fillRect(7, 8, 2, 2)
+                            ctx.fillRect(9, 6, 2, 2)
+                            ctx.fillRect(11, 4, 2, 2)
+                        } else if (kind === "external") {
+                            ctx.fillRect(2, 5, 2, 9)
+                            ctx.fillRect(2, 12, 9, 2)
+                            ctx.fillRect(9, 10, 2, 4)
+                            ctx.fillRect(2, 5, 4, 2)
+                            ctx.fillRect(8, 2, 6, 2)
+                            ctx.fillRect(12, 2, 2, 6)
+                            ctx.fillRect(10, 4, 2, 2)
+                            ctx.fillRect(8, 6, 2, 2)
+                            ctx.fillRect(6, 8, 2, 2)
+                        }
+                    }
                 }
             }
         }

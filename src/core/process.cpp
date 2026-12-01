@@ -86,7 +86,7 @@ bool ProcessRunner::Start(const std::filesystem::path& executable,
 
     HANDLE stdout_read = nullptr;
     HANDLE stdout_write = nullptr;
-    if (!CreatePipe(&stdout_read, &stdout_write, &sa, 0)) {
+    if (!CreatePipe(&stdout_read, &stdout_write, &sa, 65536)) {
         out_error = "CreatePipe (stdout) failed";
         return false;
     }
@@ -145,17 +145,30 @@ bool ProcessRunner::Start(const std::filesystem::path& executable,
     running_.store(true);
 
     reader_thread_ = std::thread([this, stdout_read, proc_handle = pi.hProcess, on_log = std::move(on_log), on_exit = std::move(on_exit)]() {
-        std::array<char, 4096> buf{};
+        std::array<char, 16384> buf{};
         std::string pending;
+        pending.reserve(32768);
         DWORD bytes_read = 0;
         while (ReadFile(stdout_read, buf.data(), static_cast<DWORD>(buf.size()), &bytes_read, nullptr) && bytes_read > 0) {
             pending.append(buf.data(), bytes_read);
+            size_t start = 0;
             size_t pos = 0;
-            while ((pos = pending.find('\n')) != std::string::npos) {
-                std::string line = pending.substr(0, pos);
-                if (!line.empty() && line.back() == '\r') line.pop_back();
-                if (on_log) on_log(line);
-                pending.erase(0, pos + 1);
+            while ((pos = pending.find('\n', start)) != std::string::npos) {
+                size_t line_len = pos - start;
+                if (line_len > 0 && pending[start + line_len - 1] == '\r') {
+                    --line_len;
+                }
+                if (on_log) {
+                    on_log(pending.substr(start, line_len));
+                }
+                start = pos + 1;
+            }
+            if (start > 0) {
+                pending.erase(0, start);
+            }
+            if (pending.size() > 262144) {
+                if (on_log) on_log(pending);
+                pending.clear();
             }
         }
         if (!pending.empty() && on_log) {

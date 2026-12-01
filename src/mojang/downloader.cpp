@@ -7,6 +7,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <fstream>
 #include <mutex>
 #include <thread>
@@ -18,14 +19,17 @@ namespace {
 
 using json = nlohmann::json;
 
-bool IsFileValid(const DownloadItem& item) {
+bool IsFileValid(const DownloadItem& item, bool verify_sha1) {
     std::error_code ec;
     if (!std::filesystem::exists(item.path, ec)) return false;
+    auto sz = std::filesystem::file_size(item.path, ec);
+    if (ec) return false;
     if (item.size > 0) {
-        auto sz = std::filesystem::file_size(item.path, ec);
-        if (ec || sz != item.size) return false;
+        if (sz != item.size) return false;
+    } else if (sz == 0) {
+        return false;
     }
-    if (!item.sha1.empty()) {
+    if (verify_sha1 && !item.sha1.empty()) {
         auto h = crypto::Sha1FileHex(item.path);
         if (!h || *h != item.sha1) return false;
     }
@@ -57,17 +61,51 @@ bool DownloadBatchParallel(const std::string& stage_name,
                            int grand_total,
                            const DownloadProgressCallback& on_progress,
                            const std::atomic<bool>& cancel_flag,
+                           bool verify_sha1,
                            std::string& out_error) {
     if (items.empty()) return true;
 
+    // Fast pre-filter: skip already-valid files without spawning threads or spamming UI callbacks!
+    std::vector<size_t> missing_indices;
+    if (!verify_sha1) {
+        missing_indices.reserve(64);
+        for (size_t i = 0; i < items.size(); ++i) {
+            if (cancel_flag.load()) {
+                out_error = "Download cancelled.";
+                return false;
+            }
+            if (!IsFileValid(items[i], false)) {
+                missing_indices.push_back(i);
+            }
+        }
+        if (missing_indices.empty()) {
+            if (on_progress) {
+                int done = base_done + static_cast<int>(items.size());
+                float pct = (grand_total > 0) ? (100.0f * static_cast<float>(done) / static_cast<float>(grand_total)) : 100.0f;
+                on_progress({stage_name, done, grand_total, pct});
+            }
+            return true;
+        }
+    } else {
+        missing_indices.resize(items.size());
+        for (size_t i = 0; i < items.size(); ++i) missing_indices[i] = i;
+    }
+
+    const int already_valid = static_cast<int>(items.size() - missing_indices.size());
     std::atomic<size_t> next_idx{0};
-    std::atomic<int> completed{0};
+    std::atomic<int> completed{already_valid};
     std::atomic<bool> failed{false};
     std::mutex err_mutex;
+    std::mutex report_mutex;
+    auto last_report = std::chrono::steady_clock::now() - std::chrono::milliseconds(200);
     std::string first_error;
 
-    auto report = [&]() {
+    auto report = [&](bool force) {
         if (!on_progress) return;
+        std::lock_guard<std::mutex> rlk(report_mutex);
+        auto now = std::chrono::steady_clock::now();
+        if (!force && (now - last_report) < std::chrono::milliseconds(75)) return;
+        last_report = now;
         int done = base_done + completed.load();
         DownloadProgress p;
         p.stage = stage_name;
@@ -77,7 +115,7 @@ bool DownloadBatchParallel(const std::string& stage_name,
         on_progress(p);
     };
 
-    const unsigned int worker_count = std::min<unsigned int>(8U, std::max<unsigned int>(1U, static_cast<unsigned int>(items.size())));
+    const unsigned int worker_count = std::min<unsigned int>(16U, std::max<unsigned int>(1U, static_cast<unsigned int>(missing_indices.size())));
     std::vector<std::thread> workers;
     workers.reserve(worker_count);
 
@@ -85,11 +123,11 @@ bool DownloadBatchParallel(const std::string& stage_name,
         workers.emplace_back([&]() {
             for (;;) {
                 if (cancel_flag.load() || failed.load()) return;
-                size_t i = next_idx.fetch_add(1);
-                if (i >= items.size()) return;
+                size_t slot = next_idx.fetch_add(1);
+                if (slot >= missing_indices.size()) return;
 
-                const auto& item = items[i];
-                if (!IsFileValid(item)) {
+                const auto& item = items[missing_indices[slot]];
+                if (!verify_sha1 || !IsFileValid(item, true)) {
                     std::string err;
                     if (!DownloadWithRetry(item, cancel_flag, err)) {
                         failed.store(true);
@@ -98,10 +136,8 @@ bool DownloadBatchParallel(const std::string& stage_name,
                         return;
                     }
                 }
-                int c = completed.fetch_add(1) + 1;
-                if (c % 4 == 0 || c == static_cast<int>(items.size())) {
-                    report();
-                }
+                completed.fetch_add(1);
+                report(false);
             }
         });
     }
@@ -110,7 +146,7 @@ bool DownloadBatchParallel(const std::string& stage_name,
         if (t.joinable()) t.join();
     }
 
-    report();
+    report(true);
 
     if (cancel_flag.load()) {
         out_error = "Download cancelled.";
@@ -128,22 +164,33 @@ bool DownloadBatchParallel(const std::string& stage_name,
 bool GameDownloader::PrepareVersion(const VersionDetails& details,
                                     DownloadProgressCallback on_progress,
                                     const std::atomic<bool>& cancel_flag,
-                                    std::string& out_error) {
+                                    std::string& out_error,
+                                    bool full_hash_verify) {
     paths::EnsureBaseDirs();
 
-    // 1. Ensure Asset Index JSON is downloaded so we know the total file count
-    if (on_progress) {
-        on_progress({"Fetching asset index...", 0, 1, 2.0f});
-    }
-    if (!details.asset_index_file.url.empty() && !IsFileValid(details.asset_index_file)) {
+    // 1. Ensure Asset Index JSON is downloaded
+    if (!details.asset_index_file.url.empty() && !IsFileValid(details.asset_index_file, full_hash_verify)) {
+        if (on_progress) {
+            on_progress({"Fetching asset index...", 0, 1, 4.0f});
+        }
         if (!DownloadWithRetry(details.asset_index_file, cancel_flag, out_error)) {
             return false;
         }
     }
 
-    // Parse asset objects
+    // Check fast asset-index verified stamp so repeat launches skip parsing & statting 4,000+ asset files!
+    std::error_code ec;
+    auto asset_stamp = details.asset_index_file.path;
+    asset_stamp += ".verified";
+    const bool assets_fast_stamped =
+        !full_hash_verify &&
+        !details.asset_index_file.path.empty() &&
+        std::filesystem::exists(asset_stamp, ec) &&
+        std::filesystem::exists(paths::AssetsDir() / "objects", ec);
+
+    // Parse asset objects only if not fast-stamped (or when performing full integrity repair)
     std::vector<DownloadItem> asset_items;
-    if (!details.asset_index_file.path.empty() && std::filesystem::exists(details.asset_index_file.path)) {
+    if (!assets_fast_stamped && !details.asset_index_file.path.empty() && std::filesystem::exists(details.asset_index_file.path, ec)) {
         std::ifstream ifs(details.asset_index_file.path);
         if (ifs) {
             try {
@@ -190,40 +237,53 @@ bool GameDownloader::PrepareVersion(const VersionDetails& details,
 
     const int grand_total = static_cast<int>(core_items.size() + asset_items.size());
 
-    // 2. Download client JAR & libraries
+    // 2. Download missing client JAR & libraries
     if (!DownloadBatchParallel("Downloading game & libraries...",
                                core_items,
                                0,
                                grand_total,
                                on_progress,
                                cancel_flag,
+                               full_hash_verify,
                                out_error)) {
         return false;
     }
 
-    // 3. Download assets
-    if (!DownloadBatchParallel("Verifying & downloading assets...",
-                               asset_items,
-                               static_cast<int>(core_items.size()),
-                               grand_total,
-                               on_progress,
-                               cancel_flag,
-                               out_error)) {
-        return false;
+    // 3. Download missing assets (skipped in <1ms when already verified!)
+    if (!asset_items.empty()) {
+        if (!DownloadBatchParallel("Verifying & downloading assets...",
+                                   asset_items,
+                                   static_cast<int>(core_items.size()),
+                                   grand_total,
+                                   on_progress,
+                                   cancel_flag,
+                                   full_hash_verify,
+                                   out_error)) {
+            return false;
+        }
+        // Mark asset index verified so subsequent launches are instant
+        if (!details.asset_index_file.path.empty()) {
+            std::ofstream stamp_ofs(asset_stamp, std::ios::trunc);
+            if (stamp_ofs) stamp_ofs << details.asset_index_id << "\n";
+        }
     }
 
-    // 4. Extract legacy native DLLs (if any)
+    // 4. Extract legacy native DLLs (only if missing or full verify requested)
     auto natives_dir = paths::VersionsDir() / details.id / "natives";
-    std::error_code ec;
     std::filesystem::create_directories(natives_dir, ec);
     if (!details.natives.empty()) {
-        if (on_progress) {
-            on_progress({"Extracting native libraries...", grand_total, grand_total, 99.0f});
-        }
-        for (const auto& nat : details.natives) {
-            if (!zip::ExtractArchive(nat.file.path, natives_dir, nat.exclude_prefixes, out_error)) {
-                return false;
+        auto nat_stamp = natives_dir / ".natives_ok";
+        if (full_hash_verify || !std::filesystem::exists(nat_stamp, ec)) {
+            if (on_progress) {
+                on_progress({"Extracting native libraries...", grand_total, grand_total, 99.0f});
             }
+            for (const auto& nat : details.natives) {
+                if (!zip::ExtractArchive(nat.file.path, natives_dir, nat.exclude_prefixes, out_error)) {
+                    return false;
+                }
+            }
+            std::ofstream nofs(nat_stamp, std::ios::trunc);
+            if (nofs) nofs << "ok\n";
         }
     }
 
@@ -312,6 +372,7 @@ bool GameDownloader::DownloadManagedJava(const std::string& component,
                                static_cast<int>(files.size()),
                                on_progress,
                                cancel_flag,
+                               false,
                                out_error)) {
         return false;
     }

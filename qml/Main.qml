@@ -17,11 +17,43 @@ ApplicationWindow {
 
     property string activeTab: "home"
     property bool viewingInstancePage: false
+    property bool hasVisitedInstance: false
     property bool browsingInstanceContent: false
     property bool projectDetailScopedToInstance: true
     property var projectNavStack: []
     readonly property bool viewingProjectDetail: projectNavStack.length > 0
     readonly property bool isMaximized: win.visibility === Window.Maximized
+
+    readonly property string currentPageKey: {
+        if (viewingProjectDetail) return "detail:" + projectNavStack.length
+        if (activeTab === "home") {
+            if (browsingInstanceContent) return "home:browse"
+            if (viewingInstancePage) return "home:instance"
+            return "home:dash"
+        }
+        return activeTab
+    }
+
+    onViewingInstancePageChanged: {
+        if (viewingInstancePage) hasVisitedInstance = true
+    }
+
+    Timer {
+        id: gcTimer
+        interval: 350
+        repeat: false
+        onTriggered: gc()
+    }
+
+    function openInstanceContentBrowser(projectType, worldFolder) {
+        projectNavStack = []
+        activeTab = "home"
+        viewingInstancePage = true
+        browsingInstanceContent = true
+        if (instanceContentBrowserLoader.item) {
+            instanceContentBrowserLoader.item.openForSelected(projectType || "mod", worldFolder || "")
+        }
+    }
 
     function openProjectDetail(platform, projectId, title, iconKey, projectType, scopedToInstance) {
         if (!projectId || projectId.length === 0) return
@@ -37,27 +69,30 @@ ApplicationWindow {
             projectType: projectType || "mod"
         })
         projectNavStack = next
-        projectDetailView.resetViewState()
+        if (projectDetailLoader.item) {
+            projectDetailLoader.item.resetViewState()
+        }
         blaze.fetchProjectDetails(platform || "modrinth", projectId, title || "", iconKey || "", projectType || "mod")
-        stageFade.restart()
     }
 
     function closeOrPopProjectDetail() {
         if (projectNavStack.length <= 1) {
             projectNavStack = []
-            stageFade.restart()
+            gcTimer.restart()
             return
         }
         var next = projectNavStack.slice(0, projectNavStack.length - 1)
         projectNavStack = next
         var top = next[next.length - 1]
-        projectDetailView.resetViewState()
+        if (projectDetailLoader.item) {
+            projectDetailLoader.item.resetViewState()
+        }
         blaze.fetchProjectDetails(top.platform, top.projectId, top.title, top.iconKey, top.projectType)
-        stageFade.restart()
     }
 
     function clearProjectDetail() {
         projectNavStack = []
+        gcTimer.restart()
     }
 
     readonly property string pageTitle: {
@@ -786,6 +821,8 @@ ApplicationWindow {
                                         anchors.centerIn: parent
                                         width: 28
                                         height: 28
+                                        sourceSize: Qt.size(56, 56)
+                                        asynchronous: true
                                         source: modelData.iconUrl || "qrc:/qt/qml/BlazeLauncher/assets/icons/default_mc_icon.png"
                                         fillMode: Image.PreserveAspectFit
                                         smooth: true
@@ -894,17 +931,25 @@ ApplicationWindow {
                 Layout.fillHeight: true
                 spacing: 0
 
-                // Global Error Banner
+                // Global Error Banner (smooth slide-down & fade)
                 Rectangle {
-                    visible: blaze.errorBanner.length > 0
+                    readonly property bool shown: blaze.errorBanner.length > 0
+                    visible: Layout.preferredHeight > 0.5
                     Layout.fillWidth: true
-                    implicitHeight: 42
+                    Layout.preferredHeight: shown ? 42 : 0
+                    opacity: shown ? 1.0 : 0.0
+                    clip: true
                     color: "#2C1116"
+                    Behavior on Layout.preferredHeight { NumberAnimation { duration: 155; easing.type: Easing.OutCubic } }
+                    Behavior on opacity { NumberAnimation { duration: 130; easing.type: Easing.OutCubic } }
 
                     Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 2; color: "#C62D39" }
 
                     RowLayout {
-                        anchors.fill: parent
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        height: 42
                         anchors.leftMargin: 18
                         anchors.rightMargin: 14
                         spacing: 10
@@ -940,17 +985,25 @@ ApplicationWindow {
                     }
                 }
 
-                // Global Notice Toast Banner
+                // Global Notice Toast Banner (smooth slide-down & fade)
                 Rectangle {
-                    visible: blaze.noticeBanner.length > 0 && blaze.errorBanner.length === 0
+                    readonly property bool shown: blaze.noticeBanner.length > 0 && blaze.errorBanner.length === 0
+                    visible: Layout.preferredHeight > 0.5
                     Layout.fillWidth: true
-                    implicitHeight: 40
+                    Layout.preferredHeight: shown ? 40 : 0
+                    opacity: shown ? 1.0 : 0.0
+                    clip: true
                     color: "#24180F"
+                    Behavior on Layout.preferredHeight { NumberAnimation { duration: 155; easing.type: Easing.OutCubic } }
+                    Behavior on opacity { NumberAnimation { duration: 130; easing.type: Easing.OutCubic } }
 
                     Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 2; color: blaze.accentBright }
 
                     RowLayout {
-                        anchors.fill: parent
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        height: 40
                         anchors.leftMargin: 18
                         anchors.rightMargin: 14
                         spacing: 10
@@ -978,7 +1031,7 @@ ApplicationWindow {
                     }
                 }
 
-                // Fluid Animated Page Stage
+                // Fluid GPU-Accelerated Animated Page Stage (single-trigger Translate + Opacity)
                 Item {
                     id: pageStage
                     Layout.fillWidth: true
@@ -987,13 +1040,7 @@ ApplicationWindow {
 
                     Connections {
                         target: win
-                        function onActiveTabChanged() {
-                            stageFade.restart()
-                        }
-                        function onViewingInstancePageChanged() {
-                            stageFade.restart()
-                        }
-                        function onBrowsingInstanceContentChanged() {
+                        function onCurrentPageKeyChanged() {
                             stageFade.restart()
                         }
                     }
@@ -1003,17 +1050,17 @@ ApplicationWindow {
                         NumberAnimation {
                             target: stageInner
                             property: "opacity"
-                            from: 0.45
+                            from: 0.0
                             to: 1.0
-                            duration: 130
+                            duration: 165
                             easing.type: Easing.OutCubic
                         }
                         NumberAnimation {
-                            target: stageInner
+                            target: stageSlide
                             property: "y"
-                            from: 4
+                            from: 8
                             to: 0
-                            duration: 140
+                            duration: 175
                             easing.type: Easing.OutCubic
                         }
                     }
@@ -1021,6 +1068,7 @@ ApplicationWindow {
                     Item {
                         id: stageInner
                         anchors.fill: parent
+                        transform: Translate { id: stageSlide; y: 0 }
 
                         HomeDashboardView {
                             id: homeDashboard
@@ -1036,111 +1084,161 @@ ApplicationWindow {
                             }
                         }
 
-                        HomeView {
-                            id: homeView
-                            objectName: "homeView"
+                        // Lazy-loaded on first instance open; kept warm afterward for instant Home <-> Instance switching
+                        Loader {
+                            id: homeViewLoader
                             anchors.fill: parent
+                            active: win.hasVisitedInstance || (win.activeTab === "home" && win.viewingInstancePage)
                             visible: !win.viewingProjectDetail && win.activeTab === "home" && win.viewingInstancePage && !win.browsingInstanceContent
-                            onRequestBackToHome: win.viewingInstancePage = false
-                            onRequestNewInstance: newInstanceModal.open()
-                            onRequestOpenTab: function(tabId) {
-                                win.projectNavStack = []
-                                win.browsingInstanceContent = false
-                                win.viewingInstancePage = false
-                                win.activeTab = tabId
-                                if (tabId === "worlds") blaze.refreshWorlds()
-                            }
-                            onRequestBrowseHub: function(projectType, worldFolder) {
-                                win.projectNavStack = []
-                                win.activeTab = "home"
-                                win.viewingInstancePage = true
-                                win.browsingInstanceContent = true
-                                instanceContentBrowser.openForSelected(projectType, worldFolder || "")
-                            }
-                            onRequestInstanceSettings: function(sec) {
-                                instanceDetailModal.openSection(sec)
-                            }
-                            onRequestOpenProject: function(platform, projectId, title, iconKey, projectType) {
-                                win.openProjectDetail(platform, projectId, title, iconKey, projectType, true)
-                            }
-                            onRequestOpenVersionChangelog: function(platform, projectId, versionId, projectTitle, versionNumber, iconKey, author, projectType) {
-                                versionChangelogModal.openForVersion(platform, projectId, versionId, projectTitle, versionNumber, iconKey, author, projectType)
-                            }
-                        }
-
-                        InstanceContentBrowserView {
-                            id: instanceContentBrowser
-                            objectName: "instanceContentBrowser"
-                            anchors.fill: parent
-                            visible: !win.viewingProjectDetail && win.activeTab === "home" && win.browsingInstanceContent
-                            onRequestBackToInstance: {
-                                win.browsingInstanceContent = false
-                                win.viewingInstancePage = true
-                            }
-                            onRequestOpenProject: function(platform, projectId, title, iconKey, projectType) {
-                                win.openProjectDetail(platform, projectId, title, iconKey, projectType, true)
+                            sourceComponent: Component {
+                                HomeView {
+                                    objectName: "homeView"
+                                    onRequestBackToHome: win.viewingInstancePage = false
+                                    onRequestNewInstance: newInstanceModal.open()
+                                    onRequestOpenTab: function(tabId) {
+                                        win.projectNavStack = []
+                                        win.browsingInstanceContent = false
+                                        win.viewingInstancePage = false
+                                        win.activeTab = tabId
+                                        if (tabId === "worlds") blaze.refreshWorlds()
+                                    }
+                                    onRequestBrowseHub: function(projectType, worldFolder) {
+                                        win.openInstanceContentBrowser(projectType, worldFolder)
+                                    }
+                                    onRequestInstanceSettings: function(sec) {
+                                        instanceDetailModal.openSection(sec)
+                                    }
+                                    onRequestOpenProject: function(platform, projectId, title, iconKey, projectType) {
+                                        win.openProjectDetail(platform, projectId, title, iconKey, projectType, true)
+                                    }
+                                    onRequestOpenVersionChangelog: function(platform, projectId, versionId, projectTitle, versionNumber, iconKey, author, projectType) {
+                                        versionChangelogModal.openForVersion(platform, projectId, versionId, projectTitle, versionNumber, iconKey, author, projectType)
+                                    }
+                                }
                             }
                         }
 
-                        ModsBrowserView {
-                            id: modsHub
-                            objectName: "modsHub"
+                        // Unloaded when closed to immediately reclaim search card textures
+                        Loader {
+                            id: instanceContentBrowserLoader
                             anchors.fill: parent
-                            visible: !win.viewingProjectDetail && win.activeTab === "mods"
-                            onRequestOpenProject: function(platform, projectId, title, iconKey, projectType) {
-                                win.openProjectDetail(platform, projectId, title, iconKey, projectType, false)
-                            }
-                            onRequestPickInstanceInstall: function(platform, projectId, projectType, title, slug, iconKey, iconUrl) {
-                                installTargetModal.openForProject(platform, projectId, projectType, "", title, slug, iconKey, iconUrl)
-                            }
-                        }
-
-                        ProjectDetailView {
-                            id: projectDetailView
-                            objectName: "projectDetailView"
-                            anchors.fill: parent
-                            visible: win.viewingProjectDetail
-                            scopedToInstance: win.projectDetailScopedToInstance
-                            onRequestBack: win.closeOrPopProjectDetail()
-                            onRequestOpenProject: function(platform, projectId, title, iconKey, projectType) {
-                                win.openProjectDetail(platform, projectId, title, iconKey, projectType, win.projectDetailScopedToInstance)
-                            }
-                            onRequestPickInstanceInstall: function(platform, projectId, projectType, versionId, title, slug, iconKey, iconUrl) {
-                                installTargetModal.openForProject(platform, projectId, projectType, versionId, title, slug, iconKey, iconUrl)
+                            active: win.activeTab === "home" && win.browsingInstanceContent
+                            visible: !win.viewingProjectDetail && active
+                            onActiveChanged: if (!active) gcTimer.restart()
+                            sourceComponent: Component {
+                                InstanceContentBrowserView {
+                                    objectName: "instanceContentBrowser"
+                                    onRequestBackToInstance: {
+                                        win.browsingInstanceContent = false
+                                        win.viewingInstancePage = true
+                                    }
+                                    onRequestOpenProject: function(platform, projectId, title, iconKey, projectType) {
+                                        win.openProjectDetail(platform, projectId, title, iconKey, projectType, true)
+                                    }
+                                }
                             }
                         }
 
-                        SkinsView {
+                        // Kept active while drilling into Project Details from Discover; unloaded on leaving Discover
+                        Loader {
+                            id: modsHubLoader
                             anchors.fill: parent
-                            visible: !win.viewingProjectDetail && win.activeTab === "skins"
-                        }
-
-                        WorldsView {
-                            anchors.fill: parent
-                            visible: !win.viewingProjectDetail && win.activeTab === "worlds"
-                            onRequestBrowseDatapacks: function(instanceId, worldFolder) {
-                                blaze.selectInstance(instanceId)
-                                win.projectNavStack = []
-                                win.activeTab = "home"
-                                win.viewingInstancePage = true
-                                win.browsingInstanceContent = true
-                                instanceContentBrowser.openForSelected("datapack", worldFolder || "")
+                            active: win.activeTab === "mods"
+                            visible: !win.viewingProjectDetail && active
+                            onActiveChanged: if (!active) gcTimer.restart()
+                            sourceComponent: Component {
+                                ModsBrowserView {
+                                    objectName: "modsHub"
+                                    onRequestOpenProject: function(platform, projectId, title, iconKey, projectType) {
+                                        win.openProjectDetail(platform, projectId, title, iconKey, projectType, false)
+                                    }
+                                    onRequestPickInstanceInstall: function(platform, projectId, projectType, title, slug, iconKey, iconUrl) {
+                                        installTargetModal.openForProject(platform, projectId, projectType, "", title, slug, iconKey, iconUrl)
+                                    }
+                                }
                             }
                         }
 
-                        ServersView {
+                        // Unloaded immediately on close to reclaim gallery screenshots & markdown memory
+                        Loader {
+                            id: projectDetailLoader
                             anchors.fill: parent
-                            visible: !win.viewingProjectDetail && win.activeTab === "servers"
+                            active: win.viewingProjectDetail
+                            visible: active
+                            sourceComponent: Component {
+                                ProjectDetailView {
+                                    objectName: "projectDetailView"
+                                    scopedToInstance: win.projectDetailScopedToInstance
+                                    onRequestBack: win.closeOrPopProjectDetail()
+                                    onRequestOpenProject: function(platform, projectId, title, iconKey, projectType) {
+                                        win.openProjectDetail(platform, projectId, title, iconKey, projectType, win.projectDetailScopedToInstance)
+                                    }
+                                    onRequestPickInstanceInstall: function(platform, projectId, projectType, versionId, title, slug, iconKey, iconUrl) {
+                                        installTargetModal.openForProject(platform, projectId, projectType, versionId, title, slug, iconKey, iconUrl)
+                                    }
+                                }
+                            }
                         }
 
-                        ConsoleView {
+                        // Unloaded when leaving Skins so the 4x MSAA 3D OpenGL FBO & 3D portraits free GPU/RAM immediately
+                        Loader {
+                            id: skinsViewLoader
                             anchors.fill: parent
-                            visible: !win.viewingProjectDetail && win.activeTab === "console"
+                            active: !win.viewingProjectDetail && win.activeTab === "skins"
+                            visible: active
+                            onActiveChanged: if (!active) gcTimer.restart()
+                            sourceComponent: Component {
+                                SkinsView {}
+                            }
                         }
 
-                        SettingsView {
+                        Loader {
+                            id: worldsViewLoader
                             anchors.fill: parent
-                            visible: !win.viewingProjectDetail && win.activeTab === "settings"
+                            active: !win.viewingProjectDetail && win.activeTab === "worlds"
+                            visible: active
+                            onActiveChanged: if (!active) gcTimer.restart()
+                            sourceComponent: Component {
+                                WorldsView {
+                                    onRequestBrowseDatapacks: function(instanceId, worldFolder) {
+                                        blaze.selectInstance(instanceId)
+                                        win.openInstanceContentBrowser("datapack", worldFolder || "")
+                                    }
+                                }
+                            }
+                        }
+
+                        Loader {
+                            id: serversViewLoader
+                            anchors.fill: parent
+                            active: !win.viewingProjectDetail && win.activeTab === "servers"
+                            visible: active
+                            onActiveChanged: if (!active) gcTimer.restart()
+                            sourceComponent: Component {
+                                ServersView {}
+                            }
+                        }
+
+                        // Unloaded when not viewing Console so live JVM stdout never runs JS filtering while hidden
+                        Loader {
+                            id: consoleViewLoader
+                            anchors.fill: parent
+                            active: !win.viewingProjectDetail && win.activeTab === "console"
+                            visible: active
+                            sourceComponent: Component {
+                                ConsoleView {}
+                            }
+                        }
+
+                        Loader {
+                            id: settingsViewLoader
+                            anchors.fill: parent
+                            active: !win.viewingProjectDetail && win.activeTab === "settings"
+                            visible: active
+                            onActiveChanged: if (!active) gcTimer.restart()
+                            sourceComponent: Component {
+                                SettingsView {}
+                            }
                         }
                     }
 
@@ -1358,10 +1456,7 @@ ApplicationWindow {
         id: instanceDetailModal
         objectName: "instanceDetailModal"
         onBrowseHubRequested: function(projectType) {
-            win.activeTab = "home"
-            win.viewingInstancePage = true
-            win.browsingInstanceContent = true
-            instanceContentBrowser.openForSelected(projectType)
+            win.openInstanceContentBrowser(projectType, "")
         }
     }
     InstallTargetInstanceModal {

@@ -160,12 +160,15 @@ Rectangle {
 
     onVisibleChanged: {
         if (visible) {
-            blaze.refreshInstanceContent()
-            blaze.refreshInstanceFiles()
-            blaze.refreshInstanceLogs()
-            blaze.refreshInstanceScreenshots()
-            homeRoot.refreshInstanceDatapacks()
+            if (homeRoot.activeSubTab === "files") blaze.refreshInstanceFiles()
+            else if (homeRoot.activeSubTab === "logs") blaze.refreshInstanceLogs()
+            else if (homeRoot.activeSubTab === "screenshots") blaze.refreshInstanceScreenshots()
+            else if (homeRoot.activeSubTab === "datapacks") homeRoot.refreshInstanceDatapacks()
         }
+    }
+
+    onActiveSubTabChanged: {
+        subTabAnim.restart()
     }
 
     property string lastLoadedInstId: ""
@@ -293,12 +296,12 @@ Rectangle {
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
             onClicked: {
+                if (homeRoot.activeSubTab === stp.tabId) return
                 homeRoot.editingFileRelPath = ""
                 if (stp.tabId === "files") blaze.refreshInstanceFiles()
                 else if (stp.tabId === "logs") blaze.refreshInstanceLogs()
                 else if (stp.tabId === "screenshots") blaze.refreshInstanceScreenshots()
                 else if (stp.tabId === "datapacks") homeRoot.refreshInstanceDatapacks()
-                else blaze.refreshInstanceContent()
                 homeRoot.activeSubTab = stp.tabId
             }
         }
@@ -1107,6 +1110,7 @@ Rectangle {
                                         id: rowModIcon
                                         anchors.fill: parent
                                         source: model.iconKey.length > 0 ? ("image://modicon/" + model.iconKey) : ""
+                                        sourceSize: Qt.size(72, 72)
                                         asynchronous: true
                                         smooth: true
                                         fillMode: Image.PreserveAspectCrop
@@ -1546,6 +1550,9 @@ Rectangle {
                         anchors.fill: parent
                         anchors.margins: 1
                         source: blaze.selectedBannerUrl
+                        sourceSize.width: 1400
+                        asynchronous: true
+                        cache: false
                         fillMode: Image.PreserveAspectCrop
                         smooth: true
                     }
@@ -1874,6 +1881,8 @@ Rectangle {
                                         anchors.centerIn: parent
                                         width: 40
                                         height: 40
+                                        sourceSize: Qt.size(80, 80)
+                                        asynchronous: true
                                         source: blaze.selectedIconUrl
                                         fillMode: Image.PreserveAspectFit
                                         smooth: true
@@ -2048,46 +2057,68 @@ Rectangle {
             }
 
             // =================================================================
-            // SUB-TABS 1/2/3: MODS, RESOURCE PACKS, SHADERS (Virtualized ListView!)
+            // GPU-ANIMATED INSTANCE SUB-TAB STAGE (Mods, RPs, Shaders, Data Packs, Screenshots, Files, Logs)
             // =================================================================
-            InlinePackManager {
-                visible: homeRoot.activeSubTab === "mods"
+            Item {
+                id: subTabStage
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                category: "mods"
-                hubType: "mod"
-                emptyHint: "No mods installed in '" + blaze.selectedName + "' yet."
-                itemsList: blaze.instanceMods
-            }
+                clip: true
+                transform: Translate { id: subTabSlide; y: 0 }
 
-            InlinePackManager {
-                visible: homeRoot.activeSubTab === "resourcepacks"
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                category: "resourcepacks"
-                hubType: "resourcepack"
-                emptyHint: "No resource packs installed in '" + blaze.selectedName + "' yet."
-                itemsList: blaze.instanceResourcePacks
-            }
+                ParallelAnimation {
+                    id: subTabAnim
+                    NumberAnimation {
+                        target: subTabStage
+                        property: "opacity"
+                        from: 0.0
+                        to: 1.0
+                        duration: 155
+                        easing.type: Easing.OutCubic
+                    }
+                    NumberAnimation {
+                        target: subTabSlide
+                        property: "y"
+                        from: 8
+                        to: 0
+                        duration: 165
+                        easing.type: Easing.OutCubic
+                    }
+                }
 
-            InlinePackManager {
-                visible: homeRoot.activeSubTab === "shaderpacks"
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                category: "shaderpacks"
-                hubType: "shader"
-                emptyHint: "No shader packs installed in '" + blaze.selectedName + "' yet."
-                itemsList: blaze.instanceShaderPacks
-            }
+                // SUB-TABS 1/2/3: MODS, RESOURCE PACKS, SHADERS (Virtualized ListView!)
+                InlinePackManager {
+                    visible: homeRoot.activeSubTab === "mods"
+                    anchors.fill: parent
+                    category: "mods"
+                    hubType: "mod"
+                    emptyHint: "No mods installed in '" + blaze.selectedName + "' yet."
+                    itemsList: blaze.instanceMods
+                }
 
-            // =================================================================
-            // SUB-TAB: PER-WORLD DATA PACKS MANAGER
-            // =================================================================
-            ColumnLayout {
-                visible: homeRoot.activeSubTab === "datapacks"
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                spacing: 10
+                InlinePackManager {
+                    visible: homeRoot.activeSubTab === "resourcepacks"
+                    anchors.fill: parent
+                    category: "resourcepacks"
+                    hubType: "resourcepack"
+                    emptyHint: "No resource packs installed in '" + blaze.selectedName + "' yet."
+                    itemsList: blaze.instanceResourcePacks
+                }
+
+                InlinePackManager {
+                    visible: homeRoot.activeSubTab === "shaderpacks"
+                    anchors.fill: parent
+                    category: "shaderpacks"
+                    hubType: "shader"
+                    emptyHint: "No shader packs installed in '" + blaze.selectedName + "' yet."
+                    itemsList: blaze.instanceShaderPacks
+                }
+
+                // SUB-TAB: PER-WORLD DATA PACKS MANAGER
+                ColumnLayout {
+                    visible: homeRoot.activeSubTab === "datapacks"
+                    anchors.fill: parent
+                    spacing: 10
 
                 RowLayout {
                     Layout.fillWidth: true
@@ -2315,8 +2346,7 @@ Rectangle {
             // =================================================================
             ColumnLayout {
                 visible: homeRoot.activeSubTab === "screenshots"
-                Layout.fillWidth: true
-                Layout.fillHeight: true
+                anchors.fill: parent
                 spacing: 10
 
                 RowLayout {
@@ -2416,6 +2446,7 @@ Rectangle {
                                             source: modelData.fileUrl || ""
                                             sourceSize.width: 420
                                             asynchronous: true
+                                            cache: false
                                             smooth: true
                                             fillMode: Image.PreserveAspectCrop
                                         }
@@ -2517,8 +2548,7 @@ Rectangle {
             // =================================================================
             ColumnLayout {
                 visible: homeRoot.activeSubTab === "files"
-                Layout.fillWidth: true
-                Layout.fillHeight: true
+                anchors.fill: parent
                 spacing: 10
 
                 // Row 1 (Browsing): [ Up Arrow ]  [ Search directory... ]  [ ... ]
@@ -3167,8 +3197,7 @@ Rectangle {
             // =================================================================
             ColumnLayout {
                 visible: homeRoot.activeSubTab === "logs"
-                Layout.fillWidth: true
-                Layout.fillHeight: true
+                anchors.fill: parent
                 spacing: 10
 
                 RowLayout {
@@ -3259,6 +3288,7 @@ Rectangle {
                         clip: true
                         spacing: 2
                         model: {
+                            if (homeRoot.activeSubTab !== "logs") return []
                             var q = homeRoot.logSearchQuery.trim().toLowerCase()
                             if (q.length === 0) return blaze.instanceLogLines
                             var out = []
@@ -3310,6 +3340,7 @@ Rectangle {
                     }
                 }
             }
+            } // end subTabStage
     }
 
     // Shared File/Folder Row Action Popup (1. Rename, 2. Open in File Explorer, 3. Move, 4. Copy, 5. Delete)
@@ -3522,6 +3553,15 @@ Rectangle {
         modal: true
         focus: true
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        enter: Transition {
+            ParallelAnimation {
+                NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 150; easing.type: Easing.OutCubic }
+                NumberAnimation { property: "scale"; from: 0.96; to: 1.0; duration: 165; easing.type: Easing.OutCubic }
+            }
+        }
+        exit: Transition {
+            NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 95; easing.type: Easing.InQuad }
+        }
 
         Overlay.modal: Rectangle { color: "#CC050608" }
         background: Rectangle {
@@ -3793,6 +3833,15 @@ Rectangle {
         modal: true
         focus: true
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        enter: Transition {
+            ParallelAnimation {
+                NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 155; easing.type: Easing.OutCubic }
+                NumberAnimation { property: "scale"; from: 0.96; to: 1.0; duration: 170; easing.type: Easing.OutCubic }
+            }
+        }
+        exit: Transition {
+            NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 95; easing.type: Easing.InQuad }
+        }
 
         readonly property var curShot: {
             var list = homeRoot.filteredScreenshots || []
@@ -3931,6 +3980,8 @@ Rectangle {
                     anchors.fill: parent
                     anchors.margins: 8
                     source: screenshotLightboxPopup.curShot ? (screenshotLightboxPopup.curShot.fileUrl || "") : ""
+                    sourceSize.width: 1920
+                    cache: false
                     fillMode: Image.PreserveAspectFit
                     smooth: true
                     asynchronous: true

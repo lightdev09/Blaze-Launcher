@@ -389,6 +389,7 @@ void InstanceManager::Save() const {
 
 void InstanceManager::SetSelectedInstanceId(const std::string& id) {
     if (!FindById(id)) return;
+    if (selected_id_ == id) return;
     selected_id_ = id;
     Save();
 }
