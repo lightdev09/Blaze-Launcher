@@ -63,6 +63,23 @@ Rectangle {
     property string swProjectId: ""
     property string swTitle: ""
     property string swSlug: ""
+
+    // Shared Content Row Three-Dot Menu state (Switch, Pin/Unpin, Changelog, Project Page)
+    property string cmCategory: "mods"
+    property string cmHubType: "mod"
+    property string cmPlatform: "modrinth"
+    property string cmProjectId: ""
+    property string cmVersionId: ""
+    property string cmTitle: ""
+    property string cmDisplayName: ""
+    property string cmFileName: ""
+    property string cmInstalledVersion: ""
+    property string cmIconKey: ""
+    property string cmIconUrl: ""
+    property string cmSlug: ""
+    property string cmAuthor: ""
+    property bool cmPinned: false
+    property bool cmLocked: false
     property string swOldFileName: ""
     property string swIconUrl: ""
     property string swCurrentVersionId: ""
@@ -130,6 +147,35 @@ Rectangle {
         lightboxIdx = Math.max(0, Math.min(list.length - 1, idx))
         confirmingLightboxDelete = false
         screenshotLightboxPopup.open()
+    }
+
+    function openContentItemMenu(anchorBtn, category, hubType, rowModel, isLocked) {
+        cmCategory = category
+        cmHubType = hubType
+        cmPlatform = (rowModel.platform && rowModel.platform.length > 0) ? rowModel.platform : "modrinth"
+        cmProjectId = rowModel.projectId || ""
+        cmVersionId = rowModel.versionId || ""
+        cmTitle = (rowModel.projectTitle && rowModel.projectTitle.length > 0) ? rowModel.projectTitle : (rowModel.displayName || "")
+        cmDisplayName = rowModel.displayName || ""
+        cmFileName = rowModel.fileName || rowModel.displayName || ""
+        cmInstalledVersion = rowModel.installedVersion || ""
+        cmIconKey = rowModel.iconKey || ""
+        cmIconUrl = rowModel.iconUrl || ""
+        cmSlug = rowModel.slug || ""
+        cmAuthor = rowModel.author || ""
+        cmPinned = Boolean(rowModel.pinned)
+        cmLocked = Boolean(isLocked)
+
+        var ov = Overlay.overlay
+        if (ov && anchorBtn) {
+            var pt = anchorBtn.mapToItem(ov, anchorBtn.width - contentItemMenu.width, anchorBtn.height + 4)
+            contentItemMenu.x = Math.max(8, Math.min(ov.width - contentItemMenu.width - 8, pt.x))
+            var estH = 86
+            contentItemMenu.y = (pt.y + estH > ov.height - 8)
+                ? Math.max(8, pt.y - anchorBtn.height - estH - 8)
+                : Math.max(8, pt.y)
+        }
+        contentItemMenu.open()
     }
 
     function openFileItemMenu(anchorBtn, itemData) {
@@ -1283,74 +1329,23 @@ Rectangle {
                                         ToolTip.text: "View changes for " + (model.installedVersion || "this version")
                                     }
 
-                                    // Inline Version Switch / Rollback Pill
+                                    // Compact Pinned Badge (read-only indicator when version is pinned)
                                     Rectangle {
-                                        visible: !packRow.itemManagedLocked && model.projectId.length > 0
-                                        implicitWidth: swBtnLbl.implicitWidth + 10
+                                        visible: model.pinned
+                                        implicitWidth: pinTagLbl.implicitWidth + 10
                                         implicitHeight: 18
-                                        color: swBtnMouse.containsMouse ? "#283044" : "#161A26"
-                                        border.color: swBtnMouse.containsMouse ? blaze.accentBright : "#30384D"
+                                        color: "#1D2440"
+                                        border.color: "#6E8CFF"
                                         border.width: 1
                                         Text {
-                                            id: swBtnLbl
+                                            id: pinTagLbl
                                             anchors.centerIn: parent
-                                            text: "Switch"
-                                            color: swBtnMouse.containsMouse ? "#FFFFFF" : "#A6B0C6"
+                                            text: "PINNED"
+                                            color: "#B5C5FF"
                                             font.family: blaze.monoFontFamily
                                             font.pixelSize: 9
                                             font.weight: Font.Bold
                                         }
-                                        MouseArea {
-                                            id: swBtnMouse
-                                            anchors.fill: parent
-                                            hoverEnabled: true
-                                            cursorShape: Qt.PointingHandCursor
-                                            onClicked: function(mouse) {
-                                                mouse.accepted = true
-                                                homeRoot.openVersionSwitcher(ipm.category, ipm.hubType, model)
-                                            }
-                                        }
-                                        ToolTip.visible: swBtnMouse.containsMouse
-                                        ToolTip.delay: 250
-                                        ToolTip.text: "Switch or rollback to another version"
-                                    }
-
-                                    // Inline Pin / Unpin Version Pill
-                                    Rectangle {
-                                        visible: !packRow.itemManagedLocked && model.projectId.length > 0
-                                        implicitWidth: pinBtnLbl.implicitWidth + 10
-                                        implicitHeight: 18
-                                        color: model.pinned
-                                               ? (pinBtnMouse.containsMouse ? "#2B3459" : "#1D2440")
-                                               : (pinBtnMouse.containsMouse ? "#283044" : "#161A26")
-                                        border.color: model.pinned
-                                                      ? "#6E8CFF"
-                                                      : (pinBtnMouse.containsMouse ? blaze.accentBright : "#30384D")
-                                        border.width: 1
-                                        Text {
-                                            id: pinBtnLbl
-                                            anchors.centerIn: parent
-                                            text: model.pinned ? "Unpin" : "Pin"
-                                            color: model.pinned ? "#B5C5FF" : (pinBtnMouse.containsMouse ? "#FFFFFF" : "#A6B0C6")
-                                            font.family: blaze.monoFontFamily
-                                            font.pixelSize: 9
-                                            font.weight: Font.Bold
-                                        }
-                                        MouseArea {
-                                            id: pinBtnMouse
-                                            anchors.fill: parent
-                                            hoverEnabled: true
-                                            cursorShape: Qt.PointingHandCursor
-                                            onClicked: function(mouse) {
-                                                mouse.accepted = true
-                                                blaze.togglePinContentItem(ipm.category, model.displayName)
-                                            }
-                                        }
-                                        ToolTip.visible: pinBtnMouse.containsMouse
-                                        ToolTip.delay: 250
-                                        ToolTip.text: model.pinned
-                                                      ? "Unpin so Update All can update this item"
-                                                      : "Pin current version so Update All skips it"
                                     }
                                 }
 
@@ -1468,6 +1463,20 @@ Rectangle {
                                 ToolTip.delay: 200
                                 ToolTip.text: "Bundled by this modpack — disable with the toggle switch, or enable 'Edit modpack as instance' in Settings -> Installation to remove."
                                 onClicked: blaze.deleteContentItem(ipm.category, model.fileName)
+                            }
+
+                            TactileButton {
+                                id: rowMoreBtn
+                                visible: !packRow.itemManagedLocked && model.projectId.length > 0
+                                text: ""
+                                iconKind: "dots"
+                                variant: "ghost"
+                                implicitWidth: 32
+                                implicitHeight: 32
+                                ToolTip.visible: isHovered
+                                ToolTip.delay: 250
+                                ToolTip.text: "Version actions"
+                                onClicked: homeRoot.openContentItemMenu(rowMoreBtn, ipm.category, ipm.hubType, model, packRow.itemManagedLocked)
                             }
                         }
                 }
@@ -3375,6 +3384,61 @@ Rectangle {
                 }
             }
             } // end subTabStage
+    }
+
+    // Shared Content Item Action Popup (Switch Version, Pin/Unpin)
+    Popup {
+        id: contentItemMenu
+        parent: Overlay.overlay
+        width: 184
+        padding: 6
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        enter: Transition {
+            NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 105; easing.type: Easing.OutCubic }
+        }
+        exit: Transition {
+            NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 80; easing.type: Easing.InQuad }
+        }
+
+        background: Rectangle {
+            color: "#050608"
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: 2
+                color: "#141720"
+                border.color: "#343B50"
+                border.width: 1
+            }
+        }
+
+        contentItem: ColumnLayout {
+            spacing: 2
+
+            MenuRowItem {
+                label: "Switch Version"
+                onTriggered: {
+                    contentItemMenu.close()
+                    homeRoot.openVersionSwitcher(homeRoot.cmCategory, homeRoot.cmHubType, {
+                        platform: homeRoot.cmPlatform,
+                        projectId: homeRoot.cmProjectId,
+                        projectTitle: homeRoot.cmTitle,
+                        slug: homeRoot.cmSlug,
+                        displayName: homeRoot.cmDisplayName,
+                        fileName: homeRoot.cmFileName,
+                        iconUrl: homeRoot.cmIconUrl,
+                        versionId: homeRoot.cmVersionId,
+                        installedVersion: homeRoot.cmInstalledVersion
+                    })
+                }
+            }
+            MenuRowItem {
+                label: homeRoot.cmPinned ? "Unpin Version" : "Pin Version"
+                onTriggered: {
+                    contentItemMenu.close()
+                    blaze.togglePinContentItem(homeRoot.cmCategory, homeRoot.cmDisplayName)
+                }
+            }
+        }
     }
 
     // Shared File/Folder Row Action Popup (1. Rename, 2. Open in File Explorer, 3. Move, 4. Copy, 5. Delete)
