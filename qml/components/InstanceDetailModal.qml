@@ -40,6 +40,8 @@ Popup {
     property string editSnapAutoMode: "inherit"
     property int editSnapMaxAutoOverride: 0
     property string editSnapBackupJarsMode: "inherit"
+    property string editSnapIgnoreMode: "inherit"
+    property string editSnapIgnorePatterns: ""
     property bool creatingGroupInline: false
     property bool includeSavesInExport: false
     property bool confirmingDelete: false
@@ -118,6 +120,9 @@ Popup {
         editSnapAutoMode = c.snapshotAutoMode || "inherit"
         editSnapMaxAutoOverride = c.snapshotMaxAutoOverride || 0
         editSnapBackupJarsMode = c.snapshotBackupJarsMode || "inherit"
+        editSnapIgnoreMode = c.snapshotIgnoreMode || "inherit"
+        editSnapIgnorePatterns = c.snapshotIgnorePatterns || ""
+        instSnapIgnoreEdit.text = editSnapIgnorePatterns
         blaze.refreshInstanceSnapshots()
 
         if (c.isModpack && blaze.modpackVersions.length === 0 && !blaze.modpackVersionsBusy) {
@@ -149,6 +154,8 @@ Popup {
         cur.snapshotAutoMode = modal.editSnapAutoMode
         cur.snapshotMaxAutoOverride = modal.editSnapMaxAutoOverride
         cur.snapshotBackupJarsMode = modal.editSnapBackupJarsMode
+        cur.snapshotIgnoreMode = modal.editSnapIgnoreMode
+        cur.snapshotIgnorePatterns = instSnapIgnoreEdit.text
         blaze.saveInstanceSettings(cur)
     }
 
@@ -2404,6 +2411,101 @@ Popup {
                                                 implicitWidth: 42
                                                 implicitHeight: 30
                                                 onClicked: modal.editSnapMaxAutoOverride = modelData
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: blaze.themeDivider }
+
+                                // Per-instance .gitignore-style ignore rules
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 6
+                                    Text {
+                                        text: "SNAPSHOT IGNORE LIST (.GITIGNORE)"
+                                        color: blaze.themeTextMuted
+                                        font.family: blaze.pixelFontFamily
+                                        font.pixelSize: 10
+                                    }
+                                    Text {
+                                        text: "Exclude extra files/folders from this instance's snapshots or override the global ignore list."
+                                        color: blaze.themeTextDim
+                                        font.family: blaze.uiFontFamily
+                                        font.pixelSize: 11
+                                        wrapMode: Text.WordWrap
+                                        Layout.fillWidth: true
+                                    }
+                                    RowLayout {
+                                        spacing: 8
+                                        TactileButton {
+                                            text: "Inherit Global"
+                                            variant: modal.editSnapIgnoreMode === "inherit" ? "primary" : "ghost"
+                                            fontSize: 10
+                                            implicitHeight: 32
+                                            onClicked: modal.editSnapIgnoreMode = "inherit"
+                                        }
+                                        TactileButton {
+                                            text: "Add to Global"
+                                            variant: modal.editSnapIgnoreMode === "extend" ? "emerald" : "ghost"
+                                            fontSize: 10
+                                            implicitHeight: 32
+                                            onClicked: modal.editSnapIgnoreMode = "extend"
+                                        }
+                                        TactileButton {
+                                            text: "Custom Override"
+                                            variant: modal.editSnapIgnoreMode === "custom" ? "amber" : "ghost"
+                                            fontSize: 10
+                                            implicitHeight: 32
+                                            onClicked: {
+                                                modal.editSnapIgnoreMode = "custom"
+                                                if (instSnapIgnoreEdit.text.trim().length === 0) {
+                                                    instSnapIgnoreEdit.text = blaze.snapshotIgnorePatterns
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        visible: modal.editSnapIgnoreMode !== "inherit"
+                                        Layout.fillWidth: true
+                                        Layout.preferredHeight: 140
+                                        color: blaze.themeBgFrame
+                                        radius: blaze.themeRadiusControl
+                                        Rectangle {
+                                            anchors.fill: parent
+                                            anchors.margins: blaze.themeFrameWidth
+                                            radius: blaze.themeRadiusControl
+                                            color: blaze.themeBgInput
+                                            border.color: instSnapIgnoreEdit.activeFocus ? blaze.accentBright : blaze.themeBorder
+                                            border.width: 1
+                                            clip: true
+
+                                            Flickable {
+                                                id: instIgnoreFlick
+                                                anchors.fill: parent
+                                                anchors.margins: 6
+                                                contentWidth: width
+                                                contentHeight: instSnapIgnoreEdit.implicitHeight
+                                                clip: true
+                                                boundsBehavior: Flickable.StopAtBounds
+                                                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                                                TextArea {
+                                                    id: instSnapIgnoreEdit
+                                                    width: instIgnoreFlick.width - 10
+                                                    height: Math.max(instIgnoreFlick.height, implicitHeight)
+                                                    placeholderText: "# One .gitignore pattern per line, e.g.\nconfig/my_local_mod/**\n!config/my_local_mod/keep.json"
+                                                    placeholderTextColor: blaze.themeTextDim
+                                                    color: blaze.themeTextPrimary
+                                                    selectionColor: blaze.accentColor
+                                                    selectedTextColor: "#FFFFFF"
+                                                    font.family: blaze.monoFontFamily
+                                                    font.pixelSize: 11
+                                                    wrapMode: TextEdit.NoWrap
+                                                    background: null
+                                                    padding: 4
+                                                }
                                             }
                                         }
                                     }

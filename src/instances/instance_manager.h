@@ -42,6 +42,8 @@ struct LauncherConfig {
     bool auto_snapshot_before_updates = true;
     int max_auto_snapshots = 15;
     bool snapshot_backup_jars = true;
+    bool snapshot_ignore_customized = false;
+    std::string snapshot_ignore_patterns;
 
     std::string EffectiveMsClientId() const {
         if constexpr (blaze::build_config::kIsOfficialRelease) {
@@ -91,6 +93,8 @@ struct Instance {
     std::string snapshot_auto_mode = "inherit";        // "inherit", "always", "never"
     int snapshot_max_auto_override = 0;                // 0 = inherit global
     std::string snapshot_backup_jars_mode = "inherit"; // "inherit", "always", "never"
+    std::string snapshot_ignore_mode = "inherit";      // "inherit", "extend", "custom"
+    std::string snapshot_ignore_patterns;
 };
 
 struct LaunchCommand {

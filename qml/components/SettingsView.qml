@@ -2808,6 +2808,127 @@ Rectangle {
                                 }
                             }
                         }
+
+                        // Global .gitignore-Style Snapshot Ignore List Card
+                        Rectangle {
+                            Layout.fillWidth: true
+                            implicitHeight: snapIgnoreCol.implicitHeight + 36
+                            color: blaze.themeBgFrame
+                            radius: blaze.themeRadiusCard
+                            Rectangle {
+                                anchors.fill: parent; anchors.margins: blaze.themeFrameWidth
+                                radius: blaze.themeRadiusCard
+                                color: blaze.themeBgCard; border.color: blaze.themeBorder; border.width: 1
+                            }
+
+                            ColumnLayout {
+                                id: snapIgnoreCol
+                                anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                                anchors.margins: 18
+                                spacing: 12
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 10
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 2
+                                        Text {
+                                            text: "Default Snapshot Ignore List (.gitignore)"
+                                            color: blaze.themeTextPrimary
+                                            font.family: blaze.pixelFontFamily
+                                            font.pixelSize: 13
+                                        }
+                                        Text {
+                                            text: "Files and folders matching these patterns are skipped during snapshots and left untouched on rollback. Supports # comments, * / ** / ? globs, trailing / for directories, and ! to re-include a path."
+                                            color: blaze.themeTextMuted
+                                            font.family: blaze.uiFontFamily
+                                            font.pixelSize: 11
+                                            wrapMode: Text.WordWrap
+                                            Layout.fillWidth: true
+                                        }
+                                    }
+                                }
+
+                                Rectangle {
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: 230
+                                    color: blaze.themeBgFrame
+                                    radius: blaze.themeRadiusControl
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        anchors.margins: blaze.themeFrameWidth
+                                        radius: blaze.themeRadiusControl
+                                        color: blaze.themeBgInput
+                                        border.color: globalSnapIgnoreEdit.activeFocus ? blaze.accentBright : blaze.themeBorder
+                                        border.width: 1
+                                        clip: true
+
+                                        Flickable {
+                                            id: globalIgnoreFlick
+                                            anchors.fill: parent
+                                            anchors.margins: 6
+                                            contentWidth: width
+                                            contentHeight: globalSnapIgnoreEdit.implicitHeight
+                                            clip: true
+                                            boundsBehavior: Flickable.StopAtBounds
+                                            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                                            TextArea {
+                                                id: globalSnapIgnoreEdit
+                                                width: globalIgnoreFlick.width - 10
+                                                height: Math.max(globalIgnoreFlick.height, implicitHeight)
+                                                text: blaze.snapshotIgnorePatterns
+                                                color: blaze.themeTextPrimary
+                                                selectionColor: blaze.accentColor
+                                                selectedTextColor: "#FFFFFF"
+                                                font.family: blaze.monoFontFamily
+                                                font.pixelSize: 11
+                                                wrapMode: TextEdit.NoWrap
+                                                background: null
+                                                padding: 4
+                                            }
+                                        }
+                                    }
+                                }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 8
+
+                                    Text {
+                                        text: globalSnapIgnoreEdit.text !== blaze.snapshotIgnorePatterns
+                                              ? "Unsaved changes to ignore rules"
+                                              : "Matches saved global ignore list"
+                                        color: globalSnapIgnoreEdit.text !== blaze.snapshotIgnorePatterns
+                                               ? "#FFD080" : blaze.themeTextDim
+                                        font.family: blaze.monoFontFamily
+                                        font.pixelSize: 10
+                                        Layout.fillWidth: true
+                                    }
+
+                                    TactileButton {
+                                        text: "Reset Defaults"
+                                        variant: "ghost"
+                                        fontSize: 10
+                                        implicitHeight: 32
+                                        onClicked: {
+                                            blaze.resetGlobalSnapshotIgnorePatterns()
+                                            globalSnapIgnoreEdit.text = blaze.snapshotIgnorePatterns
+                                        }
+                                    }
+
+                                    TactileButton {
+                                        text: "Save Ignore List"
+                                        variant: "primary"
+                                        fontSize: 10
+                                        implicitHeight: 32
+                                        enabledButton: globalSnapIgnoreEdit.text !== blaze.snapshotIgnorePatterns
+                                        onClicked: blaze.setGlobalSnapshotIgnorePatterns(globalSnapIgnoreEdit.text)
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     Item { implicitHeight: 20 }

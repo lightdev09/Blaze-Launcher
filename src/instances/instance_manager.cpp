@@ -1,4 +1,5 @@
 #include "instances/instance_manager.h"
+#include "instances/snapshot_manager.h"
 #include "core/paths.h"
 
 #include <nlohmann/json.hpp>
@@ -278,7 +279,16 @@ void InstanceManager::Load() {
             config_.auto_snapshot_before_updates = cj.value("auto_snapshot_before_updates", true);
             config_.max_auto_snapshots = std::clamp(cj.value("max_auto_snapshots", 15), 1, 100);
             config_.snapshot_backup_jars = cj.value("snapshot_backup_jars", true);
+            config_.snapshot_ignore_customized = cj.value("snapshot_ignore_customized", false);
+            if (config_.snapshot_ignore_customized && cj.contains("snapshot_ignore_patterns")) {
+                config_.snapshot_ignore_patterns = cj.value("snapshot_ignore_patterns", "");
+            } else {
+                config_.snapshot_ignore_patterns = SnapshotManager::DefaultIgnorePatterns();
+            }
         } catch (...) {}
+    }
+    if (!config_.snapshot_ignore_customized && config_.snapshot_ignore_patterns.empty()) {
+        config_.snapshot_ignore_patterns = SnapshotManager::DefaultIgnorePatterns();
     }
 
     // Load instances.json
@@ -337,6 +347,9 @@ void InstanceManager::Load() {
                         inst.snapshot_max_auto_override = std::clamp(it.value("snapshot_max_auto_override", 0), 0, 100);
                         std::string jm = LowerAscii(TrimAscii(it.value("snapshot_backup_jars_mode", "inherit")));
                         inst.snapshot_backup_jars_mode = (jm == "always" || jm == "never") ? jm : "inherit";
+                        std::string im = LowerAscii(TrimAscii(it.value("snapshot_ignore_mode", "inherit")));
+                        inst.snapshot_ignore_mode = (im == "extend" || im == "custom") ? im : "inherit";
+                        inst.snapshot_ignore_patterns = it.value("snapshot_ignore_patterns", "");
                     }
                     if (inst.group.empty()) {
                         inst.group = DefaultGroupForInstance(inst);
@@ -392,7 +405,9 @@ void InstanceManager::SaveConfig() const {
         {"discord_rpc_show_instance_name", config_.discord_rpc_show_instance_name},
         {"auto_snapshot_before_updates", config_.auto_snapshot_before_updates},
         {"max_auto_snapshots", config_.max_auto_snapshots},
-        {"snapshot_backup_jars", config_.snapshot_backup_jars}
+        {"snapshot_backup_jars", config_.snapshot_backup_jars},
+        {"snapshot_ignore_customized", config_.snapshot_ignore_customized},
+        {"snapshot_ignore_patterns", config_.snapshot_ignore_patterns}
     };
     std::ofstream ofs(paths::ConfigFile(), std::ios::trunc);
     if (ofs) ofs << cj.dump(2);
@@ -435,7 +450,9 @@ void InstanceManager::Save() const {
             {"badge", inst.badge},
             {"snapshot_auto_mode", inst.snapshot_auto_mode},
             {"snapshot_max_auto_override", inst.snapshot_max_auto_override},
-            {"snapshot_backup_jars_mode", inst.snapshot_backup_jars_mode}
+            {"snapshot_backup_jars_mode", inst.snapshot_backup_jars_mode},
+            {"snapshot_ignore_mode", inst.snapshot_ignore_mode},
+            {"snapshot_ignore_patterns", inst.snapshot_ignore_patterns}
         });
     }
     json root = {

@@ -94,7 +94,9 @@ Item {
     readonly property int workingChangeCount: {
         var wd = workingDiffData || ({})
         if (!wd.valid) return 0
-        return (wd.modsAdded || 0) + (wd.modsRemoved || 0) + (wd.modsUpdated || 0) + (wd.modsToggled || 0) +
+        var rtCnt = (wd.runtimeDiffs && wd.runtimeDiffs.length) ? wd.runtimeDiffs.length : 0
+        return rtCnt +
+               (wd.modsAdded || 0) + (wd.modsRemoved || 0) + (wd.modsUpdated || 0) + (wd.modsToggled || 0) +
                (wd.filesAdded || 0) + (wd.filesRemoved || 0) + (wd.filesModified || 0)
     }
 
@@ -131,6 +133,11 @@ Item {
     function formatSnapSummary(s) {
         if (!s) return ""
         var parts = []
+        if (s.mcVersion && s.mcVersion.length > 0) {
+            var rt = (s.loader && s.loader.length > 0 ? s.loader : "Vanilla") + " " + s.mcVersion
+            if (s.loaderVersion && s.loaderVersion.length > 0) rt += " (" + s.loaderVersion + ")"
+            parts.push(rt)
+        }
         parts.push((s.modCount || 0) + " mods")
         if ((s.resourcepackCount || 0) > 0) parts.push(s.resourcepackCount + " packs")
         if ((s.shaderCount || 0) > 0) parts.push(s.shaderCount + " shaders")
@@ -261,6 +268,12 @@ Item {
                 if (snapRoot.viewingWorkingTree || snapRoot.compareVsCurrentMode) snapRoot.recomputeDiff()
             }
         }
+        function onStateChanged() {
+            if (snapRoot.visible && blaze.instanceSnapshotsCount > 0 && !blaze.snapshotsBusy) {
+                snapRoot.refreshWorkingTreeStatus()
+                if (snapRoot.viewingWorkingTree || snapRoot.compareVsCurrentMode) snapRoot.recomputeDiff()
+            }
+        }
     }
 
     ColumnLayout {
@@ -316,6 +329,32 @@ Item {
                     newSnapLabelField.text = ""
                     createSnapPopup.open()
                 }
+            }
+        }
+
+        // Running-instance checkout/restore block banner
+        Rectangle {
+            visible: blaze.selectedRunning && blaze.instanceSnapshotsCount > 0
+            Layout.fillWidth: true
+            implicitHeight: runBlockLbl.implicitHeight + 14
+            radius: blaze.themeRadiusControl
+            color: blaze.themeDangerBg
+            border.color: blaze.themeDangerBorder
+            border.width: 1
+
+            Text {
+                id: runBlockLbl
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.leftMargin: 12
+                anchors.rightMargin: 12
+                text: "Minecraft is currently running for this instance — snapshot rollback, discard, and file restore are blocked until the game is stopped."
+                color: blaze.themeDangerFg
+                font.family: blaze.uiFontFamily
+                font.pixelSize: 11
+                font.weight: Font.DemiBold
+                wrapMode: Text.WordWrap
             }
         }
 
@@ -750,13 +789,15 @@ Item {
                         Layout.fillWidth: true
                         spacing: 8
 
-                        readonly property int contentChangeTotal: (snapRoot.diffData.modsAdded || 0) + (snapRoot.diffData.modsRemoved || 0) +
+                        readonly property int runtimeChangeTotal: (snapRoot.diffData.runtimeDiffs && snapRoot.diffData.runtimeDiffs.length) ? snapRoot.diffData.runtimeDiffs.length : 0
+                        readonly property int contentChangeTotal: runtimeChangeTotal +
+                                                                  (snapRoot.diffData.modsAdded || 0) + (snapRoot.diffData.modsRemoved || 0) +
                                                                   (snapRoot.diffData.modsUpdated || 0) + (snapRoot.diffData.modsToggled || 0)
                         readonly property int fileChangeTotal: (snapRoot.diffData.filesAdded || 0) + (snapRoot.diffData.filesRemoved || 0) +
                                                                (snapRoot.diffData.filesModified || 0)
 
                         TactileButton {
-                            text: "Mods & Packs (" + parent.contentChangeTotal + ")"
+                            text: "Mods & Runtime (" + parent.contentChangeTotal + ")"
                             variant: snapRoot.diffSubTab === "content" ? "primary" : "ghost"
                             fontSize: 10
                             implicitHeight: 30
@@ -799,22 +840,102 @@ Item {
                     Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: blaze.themeDivider }
 
                     // =========================================================
-                    // VIEW A: CONTENT DIFF LIST (Mods, Resource Packs, Shaders, Data Packs)
+                    // VIEW A: RUNTIME + CONTENT DIFF LIST (MC/Loader/JVM + Mods/Packs/Shaders/Datapacks)
                     // =========================================================
-                    Item {
+                    ColumnLayout {
                         visible: snapRoot.diffSubTab === "content"
                         Layout.fillWidth: true
                         Layout.fillHeight: true
-                        clip: true
+                        spacing: 8
 
-                        ListView {
-                            id: contentDiffListView
-                            anchors.fill: parent
+                        // Runtime Changes Section (Minecraft Version, Mod Loader, Loader Version, Custom JVM Args)
+                        ColumnLayout {
+                            visible: (snapRoot.diffData.runtimeDiffs || []).length > 0
+                            Layout.fillWidth: true
+                            spacing: 6
+
+                            Repeater {
+                                model: snapRoot.diffData.runtimeDiffs || []
+                                delegate: Rectangle {
+                                    Layout.fillWidth: true
+                                    implicitHeight: 42
+                                    radius: blaze.themeRadiusControl
+                                    clip: true
+                                    color: blaze.themeBgCardAlt
+                                    border.color: blaze.themeBorderSubtle
+                                    border.width: 1
+
+                                    Rectangle {
+                                        anchors.left: parent.left
+                                        anchors.top: parent.top
+                                        anchors.bottom: parent.bottom
+                                        width: 3
+                                        color: "#6E98E8"
+                                    }
+
+                                    RowLayout {
+                                        anchors.fill: parent
+                                        anchors.leftMargin: 14
+                                        anchors.rightMargin: 12
+                                        spacing: 8
+
+                                        Rectangle {
+                                            radius: blaze.themeRadiusSmall
+                                            color: "#1B2335"
+                                            border.color: "#4D699B"
+                                            border.width: 1
+                                            implicitWidth: rtTagLbl.implicitWidth + 10
+                                            implicitHeight: 20
+                                            Text {
+                                                id: rtTagLbl
+                                                anchors.centerIn: parent
+                                                text: "RUNTIME"
+                                                color: "#9EC0FF"
+                                                font.family: blaze.monoFontFamily
+                                                font.pixelSize: 9
+                                                font.weight: Font.Bold
+                                            }
+                                        }
+
+                                        Text {
+                                            text: modelData.label || modelData.field || "Runtime"
+                                            color: blaze.themeTextPrimary
+                                            font.family: blaze.uiFontFamily
+                                            font.pixelSize: 12
+                                            font.weight: Font.Bold
+                                        }
+
+                                        Text {
+                                            text: {
+                                                var o = (modelData.oldValue && modelData.oldValue.length > 0) ? modelData.oldValue : "(none)"
+                                                var n = (modelData.newValue && modelData.newValue.length > 0) ? modelData.newValue : "(none)"
+                                                if (snapRoot.diffData.baseSnapshotId === "__EMPTY__") return n
+                                                return o + "  ->  " + n
+                                            }
+                                            color: "#FFD080"
+                                            font.family: blaze.monoFontFamily
+                                            font.pixelSize: 11
+                                            elide: Text.ElideMiddle
+                                            Layout.fillWidth: true
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Item {
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
                             clip: true
-                            spacing: 8
-                            boundsBehavior: Flickable.StopAtBounds
-                            model: snapRoot.diffData.modDiffs || []
-                            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                            ListView {
+                                id: contentDiffListView
+                                anchors.fill: parent
+                                clip: true
+                                spacing: 8
+                                boundsBehavior: Flickable.StopAtBounds
+                                model: snapRoot.diffData.modDiffs || []
+                                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
                             delegate: Rectangle {
                                 readonly property string st: modelData.status || ""
@@ -916,20 +1037,21 @@ Item {
                             }
                         }
 
-                        Text {
-                            visible: (snapRoot.diffData.modDiffs || []).length === 0
-                            anchors.centerIn: parent
-                            width: Math.min(440, parent.width - 24)
-                            horizontalAlignment: Text.AlignHCenter
-                            wrapMode: Text.WordWrap
-                            text: snapRoot.viewingWorkingTree
-                                  ? "Working tree is clean — no uncommitted mod, pack, shader, or datapack changes since HEAD."
-                                  : (snapRoot.compareVsCurrentMode
-                                     ? "Current instance has identical mods, resource packs, shaders, and datapacks as this snapshot."
-                                     : "No mod, resource pack, shader, or datapack changes in this snapshot commit.")
-                            color: blaze.themeTextMuted
-                            font.family: blaze.uiFontFamily
-                            font.pixelSize: 12
+                            Text {
+                                visible: (snapRoot.diffData.modDiffs || []).length === 0 && (snapRoot.diffData.runtimeDiffs || []).length === 0
+                                anchors.centerIn: parent
+                                width: Math.min(440, parent.width - 24)
+                                horizontalAlignment: Text.AlignHCenter
+                                wrapMode: Text.WordWrap
+                                text: snapRoot.viewingWorkingTree
+                                      ? "Working tree is clean — no uncommitted runtime, mod, pack, shader, or datapack changes since HEAD."
+                                      : (snapRoot.compareVsCurrentMode
+                                         ? "Current instance has identical runtime settings, mods, resource packs, shaders, and datapacks as this snapshot."
+                                         : "No runtime, mod, resource pack, shader, or datapack changes in this snapshot commit.")
+                                color: blaze.themeTextMuted
+                                font.family: blaze.uiFontFamily
+                                font.pixelSize: 12
+                            }
                         }
                     }
 
@@ -1511,7 +1633,7 @@ Item {
     Popup {
         id: snapRowMenu
         parent: Overlay.overlay
-        width: 214
+        width: 232
         padding: 6
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
@@ -1540,7 +1662,7 @@ Item {
                     anchors.verticalCenter: parent.verticalCenter
                     anchors.left: parent.left
                     anchors.leftMargin: 10
-                    text: "Full Rollback"
+                    text: blaze.selectedRunning ? "Full Rollback (Stop game)" : "Full Rollback"
                     color: blaze.themeSuccessFg
                     font.family: blaze.uiFontFamily
                     font.pixelSize: 12
@@ -1574,7 +1696,7 @@ Item {
                     anchors.verticalCenter: parent.verticalCenter
                     anchors.left: parent.left
                     anchors.leftMargin: 10
-                    text: "Rollback Configs Only"
+                    text: blaze.selectedRunning ? "Rollback Configs (Stop game)" : "Rollback Configs Only"
                     color: blaze.themeTextPrimary
                     font.family: blaze.uiFontFamily
                     font.pixelSize: 12
@@ -1695,7 +1817,7 @@ Item {
                 }
 
                 Text {
-                    text: "Commits your current mods, resource packs, shaders, data packs, config/, kubejs/, options.txt, and shader settings on top of HEAD."
+                    text: "Commits Minecraft version, loader, JVM args, mods, packs, shaders, datapacks, config/, defaultconfigs/, kubejs/, scripts/, global_packs/, and options.txt on top of HEAD."
                     color: blaze.themeTextMuted
                     font.family: blaze.uiFontFamily
                     font.pixelSize: 11
@@ -2024,6 +2146,7 @@ Item {
                         variant: snapRoot.rollbackIsDiscard ? "danger" : "emerald"
                         fontSize: 10
                         implicitHeight: 36
+                        enabledButton: !blaze.selectedRunning && !blaze.snapshotsBusy
                         onClicked: {
                             rollbackConfirmPopup.close()
                             blaze.rollbackInstanceSnapshot(

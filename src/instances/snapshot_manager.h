@@ -7,6 +7,13 @@
 
 namespace blaze::instances {
 
+struct SnapshotRuntimeState {
+    std::string mc_version;
+    std::string loader;
+    std::string loader_version;
+    std::string extra_jvm_args;
+};
+
 struct SnapshotMeta {
     std::string id;
     std::string parent_id; // Git-style parent snapshot ID (empty for initial commit)
@@ -17,6 +24,8 @@ struct SnapshotMeta {
     std::string created_at;
     std::string mc_version;
     std::string loader;
+    std::string loader_version;
+    std::string extra_jvm_args;
     int mod_count = 0;
     int resourcepack_count = 0;
     int shader_count = 0;
@@ -75,6 +84,13 @@ struct FileDiffSummary {
     bool is_binary = false;
 };
 
+struct RuntimeDiffItem {
+    std::string field;     // "mc_version", "loader", "loader_version", "extra_jvm_args"
+    std::string label;     // Human-readable field label
+    std::string old_value;
+    std::string new_value;
+};
+
 struct SnapshotDiffResult {
     std::string base_snapshot_id;
     std::string base_label;
@@ -90,6 +106,7 @@ struct SnapshotDiffResult {
     int files_added = 0;
     int files_removed = 0;
     int files_modified = 0;
+    std::vector<RuntimeDiffItem> runtime_diffs;
     std::vector<ModDiffItem> mod_diffs; // includes mods, resourcepacks, shaderpacks, datapacks
     std::vector<FileDiffSummary> file_diffs;
 };
@@ -123,24 +140,30 @@ struct SnapshotRollbackResult {
     int files_restored = 0;
     int files_removed = 0;
     std::string safety_snapshot_id;
+    bool has_restored_runtime = false;
+    SnapshotRuntimeState restored_runtime;
 };
 
 class SnapshotManager {
 public:
     static std::filesystem::path SnapshotsRoot(const std::filesystem::path& game_dir);
 
+    // Researched .gitignore-style default ignore list for Minecraft instances
+    static std::string DefaultIgnorePatterns();
+    static bool IsPathIgnored(const std::string& rel_path, const std::string& ignore_patterns_text);
+
     static std::vector<SnapshotMeta> ListSnapshots(const std::filesystem::path& game_dir);
     static std::string GetHeadSnapshotId(const std::filesystem::path& game_dir);
     static uint64_t GetTotalStorageBytes(const std::filesystem::path& game_dir);
 
     static bool CreateSnapshot(const std::filesystem::path& game_dir,
-                               const std::string& mc_version,
-                               const std::string& loader,
+                               const SnapshotRuntimeState& runtime,
                                const std::string& label,
                                const std::string& trigger,
                                bool is_auto,
                                bool backup_jars,
                                int max_auto_snapshots,
+                               const std::string& ignore_patterns,
                                SnapshotMeta& out_meta,
                                std::string& out_error);
 
@@ -160,6 +183,8 @@ public:
     static bool ComputeDiff(const std::filesystem::path& game_dir,
                             const std::string& base_snapshot_id,
                             const std::string& target_snapshot_id,
+                            const SnapshotRuntimeState& current_runtime,
+                            const std::string& ignore_patterns,
                             SnapshotDiffResult& out_diff,
                             std::string& out_error);
 
@@ -192,14 +217,14 @@ public:
                                            std::string& out_error);
 
     static bool RollbackSnapshot(const std::filesystem::path& game_dir,
-                                 const std::string& mc_version,
-                                 const std::string& loader,
+                                 const SnapshotRuntimeState& current_runtime,
                                  const std::string& snapshot_id,
                                  bool restore_mods,
                                  bool restore_configs,
                                  bool create_safety_snapshot,
                                  bool backup_jars,
                                  int max_auto_snapshots,
+                                 const std::string& ignore_patterns,
                                  SnapshotRollbackResult& out_result,
                                  std::string& out_error);
 

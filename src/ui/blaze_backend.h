@@ -132,6 +132,7 @@ class BlazeBackend : public QObject {
     Q_PROPERTY(bool autoSnapshotBeforeUpdates READ autoSnapshotBeforeUpdates NOTIFY settingsChanged)
     Q_PROPERTY(int maxAutoSnapshots READ maxAutoSnapshots NOTIFY settingsChanged)
     Q_PROPERTY(bool snapshotBackupJars READ snapshotBackupJars NOTIFY settingsChanged)
+    Q_PROPERTY(QString snapshotIgnorePatterns READ snapshotIgnorePatterns NOTIFY settingsChanged)
     Q_PROPERTY(QString dependencyInstallPolicy READ dependencyInstallPolicy NOTIFY settingsChanged)
     Q_PROPERTY(QString accentColor READ accentColor NOTIFY settingsChanged)
     Q_PROPERTY(QString accentHover READ accentHover NOTIFY settingsChanged)
@@ -364,6 +365,7 @@ public:
     bool autoSnapshotBeforeUpdates() const { return instances_.Config().auto_snapshot_before_updates; }
     int maxAutoSnapshots() const { return instances_.Config().max_auto_snapshots; }
     bool snapshotBackupJars() const { return instances_.Config().snapshot_backup_jars; }
+    QString snapshotIgnorePatterns() const;
     QString dependencyInstallPolicy() const { return QString::fromStdString(instances_.Config().dependency_install_policy); }
     QString accentColor() const;
     QString accentHover() const;
@@ -750,6 +752,9 @@ public:
     Q_INVOKABLE void setGlobalSnapshotSettings(bool autoBeforeUpdates,
                                                int maxAutoSnapshots,
                                                bool backupJars);
+    Q_INVOKABLE void setGlobalSnapshotIgnorePatterns(const QString& patterns);
+    Q_INVOKABLE void resetGlobalSnapshotIgnorePatterns();
+    Q_INVOKABLE QString defaultSnapshotIgnorePatterns() const;
 
     // Git-Style Instance Snapshots & Config Diffing
     Q_INVOKABLE void refreshInstanceSnapshots();
@@ -1120,6 +1125,7 @@ private:
                                       bool& out_auto,
                                       int& out_max_auto,
                                       bool& out_backup_jars) const;
+    std::string EffectiveSnapshotIgnorePatternsFor(const instances::Instance& inst) const;
     void TryAutoSnapshot(const instances::Instance& inst,
                          const std::string& label,
                          const std::string& trigger);
