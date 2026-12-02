@@ -68,6 +68,175 @@ Item {
         return idx >= 0 ? rel.slice(0, idx + 1) : "instance root"
     }
 
+    // Create / Commit Snapshot modal ignore builder state
+    property var createIgnorableItems: []
+    property bool createIncludeMods: true
+    property bool createIncludePacks: true
+    property bool createIncludeShaders: true
+    property bool createIncludeDatapacks: true
+    property var createExcludedMap: ({})
+    property int createExcludedCount: 0
+    property string createItemFilterCat: "all"
+    property string createItemSearch: ""
+    property bool createSaveIgnoreToInstance: true
+
+    readonly property var createFilteredItems: {
+        var list = createIgnorableItems || []
+        var cat = createItemFilterCat
+        var q = createItemSearch.trim().toLowerCase()
+        var out = []
+        for (var i = 0; i < list.length; ++i) {
+            var it = list[i]
+            if (cat !== "all" && it.category !== cat) continue
+            if (q.length > 0) {
+                var lbl = (it.label || "").toLowerCase()
+                var fn = (it.fileName || "").toLowerCase()
+                var wn = (it.worldName || "").toLowerCase()
+                if (lbl.indexOf(q) < 0 && fn.indexOf(q) < 0 && wn.indexOf(q) < 0) continue
+            }
+            out.push(it)
+        }
+        return out
+    }
+
+    function countIgnorableInCat(cat) {
+        var list = createIgnorableItems || []
+        var n = 0
+        for (var i = 0; i < list.length; ++i) {
+            if (list[i].category === cat) ++n
+        }
+        return n
+    }
+
+    function isCategoryIncluded(cat) {
+        if (cat === "mods") return createIncludeMods
+        if (cat === "resourcepacks") return createIncludePacks
+        if (cat === "shaderpacks") return createIncludeShaders
+        if (cat === "datapacks") return createIncludeDatapacks
+        return true
+    }
+
+    function toggleCreateExcludePattern(pat) {
+        if (!pat) return
+        var copy = Object.assign({}, createExcludedMap)
+        if (copy[pat]) delete copy[pat]
+        else copy[pat] = true
+        createExcludedMap = copy
+        var c = 0
+        for (var k in copy) {
+            if (copy.hasOwnProperty(k) && copy[k]) ++c
+        }
+        createExcludedCount = c
+    }
+
+    function openCreateSnapshotModal() {
+        newSnapLabelField.text = ""
+        createItemFilterCat = "all"
+        createItemSearch = ""
+        createSaveIgnoreToInstance = true
+
+        var items = blaze.listSnapshotIgnorableItems() || []
+        createIgnorableItems = items
+
+        createIncludeMods = !blaze.isSnapshotPathIgnored("mods", true)
+        createIncludePacks = !blaze.isSnapshotPathIgnored("resourcepacks", true)
+        createIncludeShaders = !blaze.isSnapshotPathIgnored("shaderpacks", true)
+        createIncludeDatapacks = !blaze.isSnapshotPathIgnored("datapacks", true)
+
+        var itemPatSet = ({})
+        var excl = ({})
+        var exclCnt = 0
+        for (var i = 0; i < items.length; ++i) {
+            var it = items[i]
+            var patLow = (it.pattern || "").toLowerCase()
+            itemPatSet[patLow] = true
+            if (Boolean(it.ignored) && isCategoryIncluded(it.category)) {
+                excl[it.pattern] = true
+                ++exclCnt
+            }
+        }
+        createExcludedMap = excl
+        createExcludedCount = exclCnt
+
+        // Preserve any custom file/folder lines from instance ignore config (excluding GUI-managed patterns)
+        var raw = (blaze.selectedInstanceConfig && blaze.selectedInstanceConfig.snapshotIgnorePatterns)
+                  ? String(blaze.selectedInstanceConfig.snapshotIgnorePatterns) : ""
+        var catManaged = {
+            "mods/**": true, "mods/": true,
+            "resourcepacks/**": true, "resourcepacks/": true,
+            "shaderpacks/**": true, "shaderpacks/": true,
+            "datapacks/**": true, "datapacks/": true,
+            "saves/*/datapacks/**": true, "saves/*/datapacks/": true
+        }
+        var keptLines = []
+        if (raw.length > 0) {
+            var lines = raw.replace(/\r\n/g, "\n").split("\n")
+            for (var j = 0; j < lines.length; ++j) {
+                var ln = lines[j]
+                var tl = ln.trim().toLowerCase().replace(/\\/g, "/")
+                if (tl.length > 0 && (catManaged[tl] || itemPatSet[tl])) continue
+                keptLines.push(ln)
+            }
+        }
+        while (keptLines.length > 0 && keptLines[keptLines.length - 1].trim().length === 0) keptLines.pop()
+        createCustomIgnoreEdit.text = keptLines.join("\n")
+
+        createSnapPopup.open()
+        newSnapLabelField.forceActiveFocus()
+    }
+
+    function assembleCreateIgnoreRules() {
+        var lines = []
+        var seen = ({})
+        var pushUnique = function(s) {
+            var t = (s || "").trim()
+            if (t.length === 0) return
+            var k = t.toLowerCase()
+            if (seen[k]) return
+            seen[k] = true
+            lines.push(t)
+        }
+
+        if (!createIncludeMods) pushUnique("mods/**")
+        if (!createIncludePacks) pushUnique("resourcepacks/**")
+        if (!createIncludeShaders) pushUnique("shaderpacks/**")
+        if (!createIncludeDatapacks) {
+            pushUnique("datapacks/**")
+            pushUnique("saves/*/datapacks/**")
+        }
+
+        var items = createIgnorableItems || []
+        for (var i = 0; i < items.length; ++i) {
+            var it = items[i]
+            if (!isCategoryIncluded(it.category)) continue
+            if (createExcludedMap[it.pattern]) {
+                pushUnique(it.pattern)
+            }
+        }
+
+        var customRaw = (createCustomIgnoreEdit.text || "").replace(/\r\n/g, "\n")
+        if (customRaw.trim().length > 0) {
+            var clines = customRaw.split("\n")
+            for (var j = 0; j < clines.length; ++j) {
+                var l = clines[j]
+                if (l.trim().length === 0 || l.trim().charAt(0) === "#") {
+                    lines.push(l)
+                } else {
+                    pushUnique(l)
+                }
+            }
+        }
+        return lines.join("\n")
+    }
+
+    function submitCreateSnapshot() {
+        var rules = assembleCreateIgnoreRules()
+        var saveToInst = createSaveIgnoreToInstance
+        var lbl = newSnapLabelField.text
+        createSnapPopup.close()
+        blaze.createInstanceSnapshotWithOptions(lbl, rules, saveToInst)
+    }
+
     // Snapshot 3-dot menu & rollback modal state
     property string menuSnapId: ""
     property string menuSnapLabel: ""
@@ -325,10 +494,7 @@ Item {
                 fontSize: 10
                 implicitHeight: 34
                 enabledButton: !blaze.snapshotsBusy
-                onClicked: {
-                    newSnapLabelField.text = ""
-                    createSnapPopup.open()
-                }
+                onClicked: snapRoot.openCreateSnapshotModal()
             }
         }
 
@@ -746,10 +912,7 @@ Item {
                                 fontSize: 10
                                 implicitHeight: 30
                                 enabledButton: !blaze.snapshotsBusy
-                                onClicked: {
-                                    newSnapLabelField.text = ""
-                                    createSnapPopup.open()
-                                }
+                                onClicked: snapRoot.openCreateSnapshotModal()
                             }
                         }
 
@@ -1777,14 +1940,14 @@ Item {
     }
 
     // =========================================================================
-    // CREATE SNAPSHOT POPUP
+    // CREATE / COMMIT SNAPSHOT POPUP (with GUI Ignore Checkboxes + Custom Ignore Box)
     // =========================================================================
     Popup {
         id: createSnapPopup
         parent: Overlay.overlay
         anchors.centerIn: Overlay.overlay
-        width: 440
-        height: 228
+        width: Math.min(600, Overlay.overlay ? Overlay.overlay.width - 48 : 600)
+        height: Math.min(590, Overlay.overlay ? Overlay.overlay.height - 48 : 590)
         padding: 20
         modal: true
         focus: true
@@ -1807,7 +1970,7 @@ Item {
         contentItem: Item {
             ColumnLayout {
                 anchors.fill: parent
-                spacing: 12
+                spacing: 10
 
                 Text {
                     text: blaze.instanceSnapshotsCount === 0 ? "Create Initial Snapshot" : "Commit Changes"
@@ -1816,19 +1979,10 @@ Item {
                     font.pixelSize: 14
                 }
 
-                Text {
-                    text: "Commits Minecraft version, loader, JVM args, mods, packs, shaders, datapacks, config/, defaultconfigs/, kubejs/, scripts/, global_packs/, and options.txt on top of HEAD."
-                    color: blaze.themeTextMuted
-                    font.family: blaze.uiFontFamily
-                    font.pixelSize: 11
-                    wrapMode: Text.WordWrap
-                    Layout.fillWidth: true
-                }
-
                 TextField {
                     id: newSnapLabelField
                     Layout.fillWidth: true
-                    implicitHeight: 38
+                    implicitHeight: 36
                     placeholderText: "Snapshot label (e.g. Added shaders & resource packs)"
                     placeholderTextColor: blaze.themeTextDim
                     color: blaze.themeTextPrimary
@@ -1841,18 +1995,373 @@ Item {
                         border.color: newSnapLabelField.activeFocus ? blaze.accentBright : blaze.themeBorder
                         border.width: 1
                     }
-                    onAccepted: {
-                        createSnapPopup.close()
-                        blaze.createInstanceSnapshot(newSnapLabelField.text)
+                    onAccepted: snapRoot.submitCreateSnapshot()
+                }
+
+                // Category Include/Ignore Checkboxes (Mods, Resource Packs, Shaders, Data Packs)
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 6
+
+                    Text {
+                        text: "INCLUDE CATEGORIES (UNCHECK TO IGNORE)"
+                        color: blaze.themeTextMuted
+                        font.family: blaze.pixelFontFamily
+                        font.pixelSize: 9
+                    }
+
+                    Flow {
+                        Layout.fillWidth: true
+                        spacing: 8
+
+                        Repeater {
+                            model: [
+                                { key: "mods",          label: "Mods" },
+                                { key: "resourcepacks", label: "Resource Packs" },
+                                { key: "shaderpacks",   label: "Shaders" },
+                                { key: "datapacks",     label: "Data Packs" }
+                            ]
+                            delegate: Rectangle {
+                                id: catChip
+                                readonly property bool checked: snapRoot.isCategoryIncluded(modelData.key)
+                                readonly property int cnt: snapRoot.countIgnorableInCat(modelData.key)
+                                implicitWidth: catChkRow.implicitWidth + 16
+                                implicitHeight: 30
+                                radius: blaze.themeRadiusControl
+                                color: checked ? blaze.themeBgCardAlt : blaze.themeDangerBg
+                                border.color: checked ? (catMa.containsMouse ? blaze.accentBright : blaze.themeBorder) : blaze.themeDangerBorder
+                                border.width: 1
+
+                                Row {
+                                    id: catChkRow
+                                    anchors.centerIn: parent
+                                    spacing: 7
+                                    Rectangle {
+                                        width: 14
+                                        height: 14
+                                        radius: 3
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        color: catChip.checked ? "#2EA05E" : "#161B26"
+                                        border.color: catChip.checked ? "#7CE8A5" : "#4F5D78"
+                                        border.width: 1
+                                        Text {
+                                            visible: catChip.checked
+                                            anchors.centerIn: parent
+                                            text: "x"
+                                            color: "#FFFFFF"
+                                            font.family: blaze.monoFontFamily
+                                            font.pixelSize: 9
+                                            font.weight: Font.Bold
+                                        }
+                                    }
+                                    Text {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: modelData.label + " (" + catChip.cnt + ")"
+                                        color: catChip.checked ? blaze.themeTextPrimary : blaze.themeDangerFg
+                                        font.family: blaze.uiFontFamily
+                                        font.pixelSize: 11
+                                        font.weight: Font.DemiBold
+                                    }
+                                }
+
+                                MouseArea {
+                                    id: catMa
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        if (modelData.key === "mods") snapRoot.createIncludeMods = !snapRoot.createIncludeMods
+                                        else if (modelData.key === "resourcepacks") snapRoot.createIncludePacks = !snapRoot.createIncludePacks
+                                        else if (modelData.key === "shaderpacks") snapRoot.createIncludeShaders = !snapRoot.createIncludeShaders
+                                        else if (modelData.key === "datapacks") snapRoot.createIncludeDatapacks = !snapRoot.createIncludeDatapacks
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
-                Item { Layout.fillHeight: true }
+                // Individual Mods / Shaders / Resource Packs / Data Packs Checklist
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    spacing: 6
 
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 6
+
+                        Text {
+                            text: "SELECT INDIVIDUAL ITEMS (UNCHECK TO IGNORE)"
+                            color: blaze.themeTextMuted
+                            font.family: blaze.pixelFontFamily
+                            font.pixelSize: 9
+                            Layout.fillWidth: true
+                        }
+
+                        Text {
+                            text: snapRoot.createExcludedCount > 0
+                                  ? (snapRoot.createExcludedCount + " item" + (snapRoot.createExcludedCount === 1 ? "" : "s") + " ignored")
+                                  : "All selected items included"
+                            color: snapRoot.createExcludedCount > 0 ? "#FFD080" : blaze.themeTextDim
+                            font.family: blaze.monoFontFamily
+                            font.pixelSize: 9
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 6
+
+                        Repeater {
+                            model: [
+                                { id: "all",           label: "All" },
+                                { id: "mods",          label: "Mods" },
+                                { id: "shaderpacks",   label: "Shaders" },
+                                { id: "resourcepacks", label: "Packs" },
+                                { id: "datapacks",     label: "Data" }
+                            ]
+                            delegate: TactileButton {
+                                text: modelData.label
+                                variant: snapRoot.createItemFilterCat === modelData.id ? "primary" : "ghost"
+                                fontSize: 9
+                                implicitHeight: 26
+                                onClicked: snapRoot.createItemFilterCat = modelData.id
+                            }
+                        }
+
+                        TextField {
+                            Layout.fillWidth: true
+                            implicitHeight: 26
+                            text: snapRoot.createItemSearch
+                            onTextChanged: snapRoot.createItemSearch = text
+                            placeholderText: "Filter items..."
+                            placeholderTextColor: blaze.themeTextDim
+                            color: blaze.themeTextPrimary
+                            font.family: blaze.uiFontFamily
+                            font.pixelSize: 11
+                            leftPadding: 8
+                            background: Rectangle {
+                                radius: blaze.themeRadiusSmall
+                                color: blaze.themeBgCardAlt
+                                border.color: parent.activeFocus ? blaze.accentBright : blaze.themeBorderSubtle
+                                border.width: 1
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        Layout.minimumHeight: 110
+                        radius: blaze.themeRadiusControl
+                        color: blaze.themeBgCardAlt
+                        border.color: blaze.themeBorderSubtle
+                        border.width: 1
+                        clip: true
+
+                        ListView {
+                            id: createItemsList
+                            anchors.fill: parent
+                            anchors.margins: 6
+                            clip: true
+                            spacing: 3
+                            boundsBehavior: Flickable.StopAtBounds
+                            model: snapRoot.createFilteredItems
+                            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                            delegate: Rectangle {
+                                id: ciRow
+                                readonly property bool catOn: snapRoot.isCategoryIncluded(modelData.category)
+                                readonly property bool itemIncluded: catOn && !Boolean(snapRoot.createExcludedMap[modelData.pattern])
+                                width: Math.max(120, createItemsList.width - (createItemsList.ScrollBar.vertical.visible ? 10 : 0))
+                                height: 28
+                                radius: blaze.themeRadiusSmall
+                                color: ciMa.containsMouse ? blaze.themeBgCardHover : (itemIncluded ? "transparent" : "#1E1418")
+                                opacity: catOn ? 1.0 : 0.48
+
+                                MouseArea {
+                                    id: ciMa
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    enabled: ciRow.catOn
+                                    cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                    onClicked: snapRoot.toggleCreateExcludePattern(modelData.pattern)
+                                }
+
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 8
+                                    anchors.rightMargin: 8
+                                    spacing: 8
+
+                                    Rectangle {
+                                        width: 14
+                                        height: 14
+                                        radius: 3
+                                        color: ciRow.itemIncluded ? "#2EA05E" : "#161B26"
+                                        border.color: ciRow.itemIncluded ? "#7CE8A5" : "#4F5D78"
+                                        border.width: 1
+                                        Text {
+                                            visible: ciRow.itemIncluded
+                                            anchors.centerIn: parent
+                                            text: "x"
+                                            color: "#FFFFFF"
+                                            font.family: blaze.monoFontFamily
+                                            font.pixelSize: 9
+                                            font.weight: Font.Bold
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        radius: 3
+                                        color: blaze.themeBadgeBg
+                                        border.color: blaze.themeBorderSubtle
+                                        border.width: 1
+                                        implicitWidth: ciCatTxt.implicitWidth + 8
+                                        implicitHeight: 16
+                                        Text {
+                                            id: ciCatTxt
+                                            anchors.centerIn: parent
+                                            text: snapRoot.categoryTagLabel(modelData.category)
+                                            color: blaze.themeBadgeFg
+                                            font.family: blaze.monoFontFamily
+                                            font.pixelSize: 8
+                                            font.weight: Font.Bold
+                                        }
+                                    }
+
+                                    Text {
+                                        text: (modelData.label || modelData.fileName || "") +
+                                              (modelData.worldName && modelData.worldName.length > 0 ? (" [" + modelData.worldName + "]") : "")
+                                        color: ciRow.itemIncluded ? blaze.themeTextPrimary : blaze.themeTextMuted
+                                        font.family: blaze.uiFontFamily
+                                        font.pixelSize: 11
+                                        elide: Text.ElideRight
+                                        Layout.fillWidth: true
+                                    }
+
+                                    Text {
+                                        visible: !ciRow.itemIncluded
+                                        text: ciRow.catOn ? "IGNORED" : "CAT IGNORED"
+                                        color: "#FF9CA6"
+                                        font.family: blaze.monoFontFamily
+                                        font.pixelSize: 8
+                                        font.weight: Font.Bold
+                                    }
+                                }
+                            }
+                        }
+
+                        Text {
+                            visible: snapRoot.createFilteredItems.length === 0
+                            anchors.centerIn: parent
+                            text: snapRoot.createIgnorableItems.length === 0
+                                  ? "No mods, resource packs, shaders, or datapacks installed."
+                                  : "No matching items."
+                            color: blaze.themeTextDim
+                            font.family: blaze.uiFontFamily
+                            font.pixelSize: 11
+                        }
+                    }
+                }
+
+                // Custom File / Folder Ignore Text Box (.gitignore style)
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 4
+
+                    Text {
+                        text: "CUSTOM IGNORE FILES / FOLDERS (.GITIGNORE, ONE PER LINE)"
+                        color: blaze.themeTextMuted
+                        font.family: blaze.pixelFontFamily
+                        font.pixelSize: 9
+                    }
+
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 74
+                        radius: blaze.themeRadiusControl
+                        color: blaze.themeBgInput
+                        border.color: createCustomIgnoreEdit.activeFocus ? blaze.accentBright : blaze.themeBorder
+                        border.width: 1
+                        clip: true
+
+                        Flickable {
+                            id: createIgnoreFlick
+                            anchors.fill: parent
+                            anchors.margins: 5
+                            contentWidth: width
+                            contentHeight: createCustomIgnoreEdit.implicitHeight
+                            clip: true
+                            boundsBehavior: Flickable.StopAtBounds
+                            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                            TextArea {
+                                id: createCustomIgnoreEdit
+                                width: createIgnoreFlick.width - 10
+                                height: Math.max(createIgnoreFlick.height, implicitHeight)
+                                placeholderText: "e.g. config/my_local_mod.json\nscripts/dev/**\n!config/essential/keep.json"
+                                placeholderTextColor: blaze.themeTextDim
+                                color: blaze.themeTextPrimary
+                                selectionColor: blaze.accentColor
+                                selectedTextColor: "#FFFFFF"
+                                font.family: blaze.monoFontFamily
+                                font.pixelSize: 10
+                                wrapMode: TextEdit.NoWrap
+                                background: null
+                                padding: 3
+                            }
+                        }
+                    }
+                }
+
+                // Footer Row: Save ignore list toggle + Cancel / Submit
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 8
+
+                    Row {
+                        spacing: 7
+                        Rectangle {
+                            width: 15
+                            height: 15
+                            radius: 3
+                            anchors.verticalCenter: parent.verticalCenter
+                            color: snapRoot.createSaveIgnoreToInstance ? "#2EA05E" : "#161B26"
+                            border.color: snapRoot.createSaveIgnoreToInstance ? "#7CE8A5" : "#4F5D78"
+                            border.width: 1
+                            Text {
+                                visible: snapRoot.createSaveIgnoreToInstance
+                                anchors.centerIn: parent
+                                text: "x"
+                                color: "#FFFFFF"
+                                font.family: blaze.monoFontFamily
+                                font.pixelSize: 9
+                                font.weight: Font.Bold
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: snapRoot.createSaveIgnoreToInstance = !snapRoot.createSaveIgnoreToInstance
+                            }
+                        }
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "Save ignore list to this instance"
+                            color: blaze.themeTextSecondary
+                            font.family: blaze.uiFontFamily
+                            font.pixelSize: 11
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: snapRoot.createSaveIgnoreToInstance = !snapRoot.createSaveIgnoreToInstance
+                            }
+                        }
+                    }
+
                     Item { Layout.fillWidth: true }
+
                     TactileButton {
                         text: "Cancel"
                         variant: "ghost"
@@ -1865,10 +2374,7 @@ Item {
                         variant: "emerald"
                         fontSize: 10
                         implicitHeight: 34
-                        onClicked: {
-                            createSnapPopup.close()
-                            blaze.createInstanceSnapshot(newSnapLabelField.text)
-                        }
+                        onClicked: snapRoot.submitCreateSnapshot()
                     }
                 }
             }

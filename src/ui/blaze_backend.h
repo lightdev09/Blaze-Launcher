@@ -759,6 +759,12 @@ public:
     // Git-Style Instance Snapshots & Config Diffing
     Q_INVOKABLE void refreshInstanceSnapshots();
     Q_INVOKABLE void createInstanceSnapshot(const QString& label = QString());
+    Q_INVOKABLE void createInstanceSnapshotWithOptions(const QString& label,
+                                                       const QString& instanceIgnoreRules,
+                                                       bool saveIgnoreToInstance);
+    Q_INVOKABLE bool toggleSnapshotIgnorePath(const QString& relPath, bool isDir);
+    Q_INVOKABLE QVariantList listSnapshotIgnorableItems() const;
+    Q_INVOKABLE bool isSnapshotPathIgnored(const QString& relPath, bool isDir) const;
     Q_INVOKABLE bool renameInstanceSnapshot(const QString& snapshotId, const QString& newLabel);
     Q_INVOKABLE bool deleteInstanceSnapshot(const QString& snapshotId);
     Q_INVOKABLE QVariantMap computeSnapshotDiff(const QString& baseSnapshotId,

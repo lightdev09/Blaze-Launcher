@@ -6273,6 +6273,8 @@ QVariantList BlazeBackend::instanceFiles() const {
         return a.name < b.name;
     });
 
+    const std::string snap_ignore = EffectiveSnapshotIgnorePatternsFor(*inst);
+
     for (const auto& r : rows) {
         QVariantMap m;
         m["name"] = QString::fromStdString(r.name);
@@ -6280,6 +6282,8 @@ QVariantList BlazeBackend::instanceFiles() const {
         m["isDir"] = r.is_dir;
         m["isEditable"] = r.editable;
         m["fileKind"] = r.file_kind;
+        const std::string probe = r.is_dir ? (r.rel + "/__probe__") : r.rel;
+        m["snapshotIgnored"] = instances::SnapshotManager::IsPathIgnored(probe, snap_ignore);
         if (r.is_dir) {
             m["sizeLabel"] = QStringLiteral("FOLDER");
         } else if (r.bytes >= 1048576) {
@@ -9386,14 +9390,47 @@ void BlazeBackend::refreshInstanceSnapshots() {
 }
 
 void BlazeBackend::createInstanceSnapshot(const QString& label) {
+    createInstanceSnapshotWithOptions(label, QString(), false);
+}
+
+void BlazeBackend::createInstanceSnapshotWithOptions(const QString& label,
+                                                     const QString& instanceIgnoreRules,
+                                                     bool saveIgnoreToInstance) {
     if (snapshots_busy_) return;
-    const auto* inst = instances_.SelectedInstance();
+    auto* inst = instances_.SelectedInstance();
     if (!inst) return;
+
+    const std::string extra_rules = instanceIgnoreRules.toStdString();
+    std::string effective_ignore;
+    if (saveIgnoreToInstance) {
+        std::string trimmed_extra = extra_rules;
+        while (!trimmed_extra.empty() && (trimmed_extra.back() == '\r' || trimmed_extra.back() == '\n' || trimmed_extra.back() == ' ')) {
+            trimmed_extra.pop_back();
+        }
+        if (inst->snapshot_ignore_mode == "custom") {
+            inst->snapshot_ignore_patterns = extra_rules;
+        } else if (!trimmed_extra.empty()) {
+            inst->snapshot_ignore_mode = "extend";
+            inst->snapshot_ignore_patterns = extra_rules;
+        } else {
+            inst->snapshot_ignore_mode = "inherit";
+            inst->snapshot_ignore_patterns.clear();
+        }
+        instances_.Save();
+        effective_ignore = EffectiveSnapshotIgnorePatternsFor(*inst);
+        emit filesChanged();
+        emit stateChanged();
+    } else {
+        effective_ignore = EffectiveSnapshotIgnorePatternsFor(*inst);
+        if (!extra_rules.empty()) {
+            effective_ignore += "\n# Snapshot one-off ignore rules\n" + extra_rules;
+        }
+    }
 
     const std::string inst_id = inst->id;
     const instances::SnapshotRuntimeState snap_rt{
         inst->mc_version, inst->loader, inst->loader_version, inst->extra_jvm_args};
-    const std::string snap_ignore = EffectiveSnapshotIgnorePatternsFor(*inst);
+    const std::string snap_ignore = effective_ignore;
     const auto game_dir = instances_.InstanceGameDir(*inst);
     const std::string lbl = label.trimmed().toStdString();
 
@@ -9440,6 +9477,200 @@ void BlazeBackend::createInstanceSnapshot(const QString& label) {
             emit stateChanged();
         }, Qt::QueuedConnection);
     });
+}
+
+bool BlazeBackend::isSnapshotPathIgnored(const QString& relPath, bool isDir) const {
+    const auto* inst = instances_.SelectedInstance();
+    if (!inst) return false;
+    std::string rel = relPath.trimmed().toStdString();
+    for (char& c : rel) if (c == '\\') c = '/';
+    while (!rel.empty() && rel.front() == '/') rel.erase(rel.begin());
+    while (!rel.empty() && rel.back() == '/') rel.pop_back();
+    if (rel.empty()) return false;
+    std::string probe = isDir ? (rel + "/__probe__") : rel;
+    return instances::SnapshotManager::IsPathIgnored(probe, EffectiveSnapshotIgnorePatternsFor(*inst));
+}
+
+bool BlazeBackend::toggleSnapshotIgnorePath(const QString& relPath, bool isDir) {
+    auto* inst = instances_.SelectedInstance();
+    if (!inst) return false;
+    std::string rel = relPath.trimmed().toStdString();
+    for (char& c : rel) if (c == '\\') c = '/';
+    while (!rel.empty() && rel.front() == '/') rel.erase(rel.begin());
+    while (!rel.empty() && rel.back() == '/') rel.pop_back();
+    if (rel.empty()) return false;
+
+    const std::string pat = isDir ? (rel + "/**") : rel;
+    const std::string alt_dir_pat = isDir ? (rel + "/") : rel;
+    const std::string neg_pat = "!" + pat;
+    const std::string alt_neg_pat = "!" + alt_dir_pat;
+    const std::string probe = isDir ? (rel + "/__probe__") : rel;
+    const bool currently_ignored =
+        instances::SnapshotManager::IsPathIgnored(probe, EffectiveSnapshotIgnorePatternsFor(*inst));
+
+    auto split_lines = [](const std::string& text) {
+        std::vector<std::string> out;
+        std::istringstream iss(text);
+        std::string line;
+        while (std::getline(iss, line)) {
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            out.push_back(line);
+        }
+        return out;
+    };
+    auto join_lines = [](const std::vector<std::string>& lines) {
+        std::ostringstream oss;
+        for (size_t i = 0; i < lines.size(); ++i) {
+            if (i > 0) oss << "\n";
+            oss << lines[i];
+        }
+        return oss.str();
+    };
+    auto trim_low = [](std::string s) {
+        size_t b = 0;
+        while (b < s.size() && std::isspace(static_cast<unsigned char>(s[b]))) ++b;
+        size_t e = s.size();
+        while (e > b && std::isspace(static_cast<unsigned char>(s[e - 1]))) --e;
+        s = s.substr(b, e - b);
+        for (char& c : s) {
+            if (c == '\\') c = '/';
+            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        }
+        return s;
+    };
+
+    const std::string pat_low = trim_low(pat);
+    const std::string alt_low = trim_low(alt_dir_pat);
+    const std::string neg_low = trim_low(neg_pat);
+    const std::string alt_neg_low = trim_low(alt_neg_pat);
+
+    auto lines = split_lines(inst->snapshot_ignore_patterns);
+
+    if (!currently_ignored) {
+        // Remove any previous negation for this path, then add the ignore rule
+        lines.erase(std::remove_if(lines.begin(), lines.end(), [&](const std::string& l) {
+            std::string tl = trim_low(l);
+            return tl == neg_low || tl == alt_neg_low || tl == pat_low || tl == alt_low;
+        }), lines.end());
+        lines.push_back(pat);
+        if (inst->snapshot_ignore_mode == "inherit") inst->snapshot_ignore_mode = "extend";
+        inst->snapshot_ignore_patterns = join_lines(lines);
+        instances_.Save();
+        notice_banner_ = QString("Added '%1' to snapshot ignore list.").arg(QString::fromStdString(pat));
+    } else {
+        // Remove exact matching ignore rule from instance rules first
+        lines.erase(std::remove_if(lines.begin(), lines.end(), [&](const std::string& l) {
+            std::string tl = trim_low(l);
+            return tl == pat_low || tl == alt_low || tl == neg_low || tl == alt_neg_low;
+        }), lines.end());
+        inst->snapshot_ignore_patterns = join_lines(lines);
+
+        // If still ignored (e.g. matched a global default or wildcard rule), append a negation rule
+        if (instances::SnapshotManager::IsPathIgnored(probe, EffectiveSnapshotIgnorePatternsFor(*inst))) {
+            lines.push_back(neg_pat);
+            if (inst->snapshot_ignore_mode == "inherit") inst->snapshot_ignore_mode = "extend";
+            inst->snapshot_ignore_patterns = join_lines(lines);
+        } else if (inst->snapshot_ignore_mode == "extend" && trim_low(inst->snapshot_ignore_patterns).empty()) {
+            inst->snapshot_ignore_mode = "inherit";
+            inst->snapshot_ignore_patterns.clear();
+        }
+        instances_.Save();
+        notice_banner_ = QString("Removed '%1' from snapshot ignore list.").arg(QString::fromStdString(pat));
+    }
+
+    error_banner_.clear();
+    emit filesChanged();
+    emit snapshotsChanged();
+    emit stateChanged();
+    return true;
+}
+
+QVariantList BlazeBackend::listSnapshotIgnorableItems() const {
+    QVariantList out;
+    const auto* inst = instances_.SelectedInstance();
+    if (!inst) return out;
+
+    const auto game_dir = instances_.InstanceGameDir(*inst);
+    const std::string ignore_pat = EffectiveSnapshotIgnorePatternsFor(*inst);
+    const auto tracked = mods::ModPlatform::LoadContentManifest(game_dir);
+    std::unordered_map<std::string, std::string> title_by_cat_base;
+    for (const auto& tm : tracked) {
+        std::string bn = tm.file_name;
+        if (bn.size() > 9 && ToLowerAscii(bn.substr(bn.size() - 9)) == ".disabled") bn.resize(bn.size() - 9);
+        if (!tm.title.empty()) {
+            title_by_cat_base[ToLowerAscii(tm.category) + "|" + ToLowerAscii(bn)] = tm.title;
+        }
+    }
+
+    std::error_code ec;
+    auto push_entry = [&](const std::string& cat, const std::string& rel, const std::string& fn,
+                          const std::string& world_name, bool is_dir, const std::string& display_override) {
+        std::string base = fn;
+        if (base.size() > 9 && ToLowerAscii(base.substr(base.size() - 9)) == ".disabled") base.resize(base.size() - 9);
+        std::string label = display_override;
+        if (label.empty()) {
+            auto it = title_by_cat_base.find(ToLowerAscii(cat) + "|" + ToLowerAscii(base));
+            if (it != title_by_cat_base.end()) label = it->second;
+        }
+        if (label.empty()) {
+            label = base;
+            if (label.size() > 4 && (ToLowerAscii(label.substr(label.size() - 4)) == ".zip" ||
+                                     ToLowerAscii(label.substr(label.size() - 4)) == ".jar")) {
+                label.resize(label.size() - 4);
+            }
+        }
+        const std::string pat = is_dir ? (rel + "/**") : rel;
+        const std::string probe = is_dir ? (rel + "/__probe__") : rel;
+        QVariantMap m;
+        m["category"] = QString::fromStdString(cat);
+        m["label"] = QString::fromStdString(label);
+        m["fileName"] = QString::fromStdString(fn);
+        m["relPath"] = QString::fromStdString(rel);
+        m["pattern"] = QString::fromStdString(pat);
+        m["worldName"] = QString::fromStdString(world_name);
+        m["isDir"] = is_dir;
+        m["ignored"] = instances::SnapshotManager::IsPathIgnored(probe, ignore_pat);
+        out.append(std::move(m));
+    };
+
+    // 1. Mods
+    const auto indexed = debug::CrashAnalyzer::IndexInstanceMods(game_dir);
+    for (const auto& im : indexed) {
+        push_entry("mods", "mods/" + im.file_name, im.file_name, "", false, im.display_name);
+    }
+
+    // 2. Resource Packs, Shaders, Global Data Packs
+    auto scan_dir = [&](const std::filesystem::path& dir, const std::string& cat, const std::string& world_name) {
+        if (!std::filesystem::exists(dir, ec) || !std::filesystem::is_directory(dir, ec)) return;
+        for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+            std::string fn = entry.path().filename().string();
+            if (fn.empty() || fn[0] == '.') continue;
+            std::string low = ToLowerAscii(fn);
+            if (low.size() > 4 && low.substr(low.size() - 4) == ".txt") continue;
+            if (low.size() > 5 && low.substr(low.size() - 5) == ".part") continue;
+            bool is_dir = entry.is_directory(ec);
+            bool is_file = entry.is_regular_file(ec);
+            if (!is_dir && !is_file) continue;
+            std::string rel = world_name.empty() ? (cat + "/" + fn) : ("saves/" + world_name + "/datapacks/" + fn);
+            push_entry(cat, rel, fn, world_name, is_dir, "");
+        }
+    };
+    scan_dir(game_dir / "resourcepacks", "resourcepacks", "");
+    scan_dir(game_dir / "shaderpacks", "shaderpacks", "");
+    scan_dir(game_dir / "datapacks", "datapacks", "");
+
+    // 3. Per-world Data Packs
+    auto saves_dir = game_dir / "saves";
+    if (std::filesystem::exists(saves_dir, ec) && std::filesystem::is_directory(saves_dir, ec)) {
+        for (const auto& we : std::filesystem::directory_iterator(saves_dir, ec)) {
+            if (!we.is_directory(ec)) continue;
+            std::string wn = we.path().filename().string();
+            if (wn.empty() || wn[0] == '.') continue;
+            scan_dir(we.path() / "datapacks", "datapacks", wn);
+        }
+    }
+
+    return out;
 }
 
 bool BlazeBackend::renameInstanceSnapshot(const QString& snapshotId, const QString& newLabel) {
