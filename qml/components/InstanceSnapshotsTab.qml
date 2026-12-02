@@ -131,6 +131,11 @@ Item {
 
     function openCreateSnapshotModal() {
         newSnapLabelField.text = ""
+        if (blaze.instanceSnapshotsCount > 0) {
+            createSnapPopup.open()
+            newSnapLabelField.forceActiveFocus()
+            return
+        }
         createItemFilterCat = "all"
         createItemSearch = ""
         createSaveIgnoreToInstance = true
@@ -230,9 +235,14 @@ Item {
     }
 
     function submitCreateSnapshot() {
+        var lbl = newSnapLabelField.text
+        if (blaze.instanceSnapshotsCount > 0) {
+            createSnapPopup.close()
+            blaze.createInstanceSnapshot(lbl)
+            return
+        }
         var rules = assembleCreateIgnoreRules()
         var saveToInst = createSaveIgnoreToInstance
-        var lbl = newSnapLabelField.text
         createSnapPopup.close()
         blaze.createInstanceSnapshotWithOptions(lbl, rules, saveToInst)
     }
@@ -1944,10 +1954,11 @@ Item {
     // =========================================================================
     Popup {
         id: createSnapPopup
+        readonly property bool isFirstSnap: blaze.instanceSnapshotsCount === 0
         parent: Overlay.overlay
         anchors.centerIn: Overlay.overlay
-        width: Math.min(600, Overlay.overlay ? Overlay.overlay.width - 48 : 600)
-        height: Math.min(590, Overlay.overlay ? Overlay.overlay.height - 48 : 590)
+        width: isFirstSnap ? Math.min(600, Overlay.overlay ? Overlay.overlay.width - 48 : 600) : 440
+        height: isFirstSnap ? Math.min(590, Overlay.overlay ? Overlay.overlay.height - 48 : 590) : 216
         padding: 20
         modal: true
         focus: true
@@ -1973,10 +1984,20 @@ Item {
                 spacing: 10
 
                 Text {
-                    text: blaze.instanceSnapshotsCount === 0 ? "Create Initial Snapshot" : "Commit Changes"
+                    text: createSnapPopup.isFirstSnap ? "Create Initial Snapshot" : "Commit Changes"
                     color: blaze.themeTextPrimary
                     font.family: blaze.pixelFontFamily
                     font.pixelSize: 14
+                }
+
+                Text {
+                    visible: !createSnapPopup.isFirstSnap
+                    text: "Records your uncommitted runtime, mod/pack, and config changes as a new snapshot commit on top of HEAD."
+                    color: blaze.themeTextMuted
+                    font.family: blaze.uiFontFamily
+                    font.pixelSize: 11
+                    wrapMode: Text.WordWrap
+                    Layout.fillWidth: true
                 }
 
                 TextField {
@@ -1998,8 +2019,9 @@ Item {
                     onAccepted: snapRoot.submitCreateSnapshot()
                 }
 
-                // Category Include/Ignore Checkboxes (Mods, Resource Packs, Shaders, Data Packs)
+                // Category Include/Ignore Checkboxes (Initial Snapshot Only)
                 ColumnLayout {
+                    visible: createSnapPopup.isFirstSnap
                     Layout.fillWidth: true
                     spacing: 6
 
@@ -2081,8 +2103,9 @@ Item {
                     }
                 }
 
-                // Individual Mods / Shaders / Resource Packs / Data Packs Checklist
+                // Individual Mods / Shaders / Resource Packs / Data Packs Checklist (Initial Snapshot Only)
                 ColumnLayout {
+                    visible: createSnapPopup.isFirstSnap
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     spacing: 6
@@ -2266,8 +2289,9 @@ Item {
                     }
                 }
 
-                // Custom File / Folder Ignore Text Box (.gitignore style)
+                // Custom File / Folder Ignore Text Box (Initial Snapshot Only)
                 ColumnLayout {
+                    visible: createSnapPopup.isFirstSnap
                     Layout.fillWidth: true
                     spacing: 4
 
@@ -2316,12 +2340,18 @@ Item {
                     }
                 }
 
-                // Footer Row: Save ignore list toggle + Cancel / Submit
+                Item {
+                    visible: !createSnapPopup.isFirstSnap
+                    Layout.fillHeight: true
+                }
+
+                // Footer Row: Save ignore list toggle (Initial Snapshot Only) + Cancel / Submit
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 8
 
                     Row {
+                        visible: createSnapPopup.isFirstSnap
                         spacing: 7
                         Rectangle {
                             width: 15
