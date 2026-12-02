@@ -248,6 +248,7 @@ class BlazeBackend : public QObject {
     Q_PROPERTY(QString headSnapshotId READ headSnapshotId NOTIFY snapshotsChanged)
     Q_PROPERTY(QString instanceSnapshotsStorageLabel READ instanceSnapshotsStorageLabel NOTIFY snapshotsChanged)
     Q_PROPERTY(bool snapshotsBusy READ snapshotsBusy NOTIFY snapshotsChanged)
+    Q_PROPERTY(QVariantMap pendingCheckoutJournal READ pendingCheckoutJournal NOTIFY snapshotsChanged)
     Q_PROPERTY(QStringList versionOptions READ versionOptions NOTIFY stateChanged)
     Q_PROPERTY(QVariantList javaRuntimes READ javaRuntimes NOTIFY stateChanged)
     Q_PROPERTY(QStringList logs READ logs NOTIFY logsChanged)
@@ -492,6 +493,7 @@ public:
     QString headSnapshotId() const { return head_snapshot_id_; }
     QString instanceSnapshotsStorageLabel() const { return instance_snapshots_storage_label_; }
     bool snapshotsBusy() const { return snapshots_busy_; }
+    QVariantMap pendingCheckoutJournal() const { return pending_checkout_journal_; }
 
     Q_INVOKABLE void selectInstance(const QString& id);
     Q_INVOKABLE void playSelected();
@@ -782,7 +784,10 @@ public:
                                                 const QVariantList& changeIds);
     Q_INVOKABLE void rollbackInstanceSnapshot(const QString& snapshotId,
                                               bool restoreMods,
-                                              bool restoreConfigs);
+                                              bool restoreConfigs,
+                                              bool createRevertCommit = false);
+    Q_INVOKABLE void recoverPendingCheckout(bool resumeTarget);
+    Q_INVOKABLE void dismissPendingCheckoutJournal();
     Q_INVOKABLE void setMemoryAndWindowDefaults(int minRamMb,
                                                 int maxRamMb,
                                                 const QString& extraJvmArgs,
@@ -1142,6 +1147,7 @@ private:
     QVariantList instance_snapshots_;
     QString head_snapshot_id_;
     QString instance_snapshots_storage_label_;
+    QVariantMap pending_checkout_journal_;
     bool snapshots_busy_ = false;
     std::thread snapshot_thread_;
 

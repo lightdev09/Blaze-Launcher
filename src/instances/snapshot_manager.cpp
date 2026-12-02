@@ -1806,6 +1806,29 @@ bool SnapshotManager::RestoreFileSelectedChanges(const std::filesystem::path& ga
     return true;
 }
 
+CheckoutJournalInfo SnapshotManager::GetPendingCheckoutJournal(const std::filesystem::path& game_dir) {
+    CheckoutJournalInfo info;
+    const auto jp = SnapshotsRoot(game_dir) / ".checkout-journal.json";
+    std::string raw;
+    if (!ReadFileBytes(jp, raw)) return info;
+    try {
+        auto j = json::parse(raw);
+        info.target_snapshot_id = j.value("target_snapshot_id", "");
+        info.target_label = j.value("target_label", "");
+        info.safety_snapshot_id = j.value("safety_snapshot_id", "");
+        info.restore_mods = j.value("restore_mods", true);
+        info.restore_configs = j.value("restore_configs", true);
+        info.started_at = j.value("started_at", "");
+        info.active = !info.target_snapshot_id.empty();
+    } catch (...) {}
+    return info;
+}
+
+void SnapshotManager::ClearCheckoutJournal(const std::filesystem::path& game_dir) {
+    std::error_code ec;
+    std::filesystem::remove(SnapshotsRoot(game_dir) / ".checkout-journal.json", ec);
+}
+
 bool SnapshotManager::RollbackSnapshot(const std::filesystem::path& game_dir,
                                        const SnapshotRuntimeState& current_runtime,
                                        const std::string& snapshot_id,
@@ -1818,7 +1841,8 @@ bool SnapshotManager::RollbackSnapshot(const std::filesystem::path& game_dir,
                                        int max_auto_snapshots,
                                        const std::string& ignore_patterns,
                                        SnapshotRollbackResult& out_result,
-                                       std::string& out_error) {
+                                       std::string& out_error,
+                                       bool create_revert_commit) {
     out_result = SnapshotRollbackResult{};
     const auto root = SnapshotsRoot(game_dir);
     const auto rules = ParseIgnoreRules(ignore_patterns);
@@ -1846,7 +1870,125 @@ bool SnapshotManager::RollbackSnapshot(const std::filesystem::path& game_dir,
         return false;
     }
 
-    // 1. Take automatic safety snapshot ONLY if working tree has uncommitted changes relative to HEAD
+    std::error_code ec;
+
+    // Resolve target runtime state up front
+    if (restore_mods) {
+        if (snap.has_runtime) {
+            out_result.has_restored_runtime = true;
+            out_result.restored_runtime = snap.runtime;
+        } else if (!target_meta.mc_version.empty()) {
+            out_result.has_restored_runtime = true;
+            out_result.restored_runtime = current_runtime;
+            out_result.restored_runtime.mc_version = target_meta.mc_version;
+            if (!target_meta.loader.empty()) out_result.restored_runtime.loader = target_meta.loader;
+            if (!target_meta.loader_version.empty()) out_result.restored_runtime.loader_version = target_meta.loader_version;
+        }
+    }
+    const std::string effective_mc = out_result.has_restored_runtime && !out_result.restored_runtime.mc_version.empty()
+                                         ? out_result.restored_runtime.mc_version
+                                         : current_runtime.mc_version;
+    const std::string effective_loader = out_result.has_restored_runtime && !out_result.restored_runtime.loader.empty()
+                                             ? out_result.restored_runtime.loader
+                                             : current_runtime.loader;
+
+    // -------------------------------------------------------------------------
+    // PHASE A: Download-Before-Mutate & SHA-1 Verification
+    // Pre-fetch and hash-verify ALL missing remote files BEFORE touching any
+    // live instance files so network drops leave the instance 100% untouched.
+    // -------------------------------------------------------------------------
+    const auto preflight_dir = root / ("_preflight_dl_" + snapshot_id);
+    std::filesystem::remove_all(preflight_dir, ec);
+    std::unordered_map<size_t, std::filesystem::path> preflight_files;
+    int preflight_redownloaded = 0;
+
+    if (restore_mods) {
+        auto dir_for_entry = [&](const SnapshotModEntry& sm) -> std::filesystem::path {
+            if (sm.category == "datapacks" && !sm.world_name.empty()) {
+                return game_dir / "saves" / sm.world_name / "datapacks";
+            }
+            return game_dir / (sm.category.empty() ? "mods" : sm.category);
+        };
+
+        // Pre-index live SHA-1 hashes per category directory so we don't re-hash per item
+        std::map<std::string, std::unordered_set<std::string>> live_shas_by_dir;
+        auto has_live_sha = [&](const std::filesystem::path& dir, const std::string& sha) -> bool {
+            if (sha.empty()) return false;
+            std::string key = ToLower(dir.generic_string());
+            auto it = live_shas_by_dir.find(key);
+            if (it == live_shas_by_dir.end()) {
+                std::unordered_set<std::string> shas;
+                if (std::filesystem::exists(dir, ec) && std::filesystem::is_directory(dir, ec)) {
+                    for (const auto& e : std::filesystem::directory_iterator(dir, ec)) {
+                        if (!e.is_regular_file(ec)) continue;
+                        if (auto h = crypto::Sha1FileHex(e.path())) shas.insert(ToLower(*h));
+                    }
+                }
+                it = live_shas_by_dir.emplace(key, std::move(shas)).first;
+            }
+            return it->second.count(ToLower(sha)) > 0;
+        };
+
+        for (size_t i = 0; i < snap.mods.size(); ++i) {
+            const auto& sm = snap.mods[i];
+            if (sm.is_dir) continue;
+            const bool is_mods_cat = (sm.category.empty() || sm.category == "mods");
+            auto cached = is_mods_cat ? (root / "jars" / (sm.sha1 + ".jar"))
+                                      : (root / "packs" / (sm.sha1 + ".pack"));
+            if (!sm.sha1.empty() && std::filesystem::exists(cached, ec)) continue;
+
+            const auto target_dir = dir_for_entry(sm);
+            if (has_live_sha(target_dir, sm.sha1)) continue;
+            if (sm.sha1.empty() &&
+                (std::filesystem::exists(target_dir / sm.file_name, ec) ||
+                 std::filesystem::exists(target_dir / sm.base_name, ec) ||
+                 std::filesystem::exists(target_dir / (sm.base_name + ".disabled"), ec))) {
+                continue;
+            }
+
+            // Missing locally: if it has remote coordinates, download & SHA-1 verify right now
+            if (!sm.platform.empty() && !sm.project_id.empty() && !sm.version_id.empty() &&
+                (sm.category == "mods" || sm.category == "resourcepacks" || sm.category == "shaderpacks")) {
+                auto item_dl_root = preflight_dir / ("item_" + std::to_string(i));
+                std::filesystem::create_directories(item_dl_root, ec);
+                std::string installed_fn;
+                std::string dl_err;
+                std::string pt = mods::ModPlatform::ProjectTypeForCategory(sm.category);
+                bool dl_ok = mods::ModPlatform::InstallProjectToInstance(
+                    sm.platform, sm.project_id, pt, item_dl_root,
+                    effective_mc, effective_loader, cf_api_key,
+                    installed_fn, dl_err, nullptr, "", sm.version_id);
+
+                auto dl_file = item_dl_root / sm.category / installed_fn;
+                if (!dl_ok || installed_fn.empty() || !std::filesystem::exists(dl_file, ec)) {
+                    std::filesystem::remove_all(preflight_dir, ec);
+                    const std::string item_name = sm.display_name.empty() ? sm.base_name : sm.display_name;
+                    out_error = "Rollback aborted (instance left untouched): failed to re-download '" +
+                                item_name + "'" + (dl_err.empty() ? "." : (": " + dl_err));
+                    return false;
+                }
+
+                // Re-verify SHA-1 integrity of the re-downloaded binary
+                if (!sm.sha1.empty()) {
+                    auto actual_sha = crypto::Sha1FileHex(dl_file);
+                    if (!actual_sha || ToLower(*actual_sha) != ToLower(sm.sha1)) {
+                        std::filesystem::remove_all(preflight_dir, ec);
+                        const std::string item_name = sm.display_name.empty() ? sm.base_name : sm.display_name;
+                        out_error = "Rollback aborted (instance left untouched): SHA-1 checksum mismatch for re-downloaded '" +
+                                    item_name + "'. Upstream file changed or download was corrupted.";
+                        return false;
+                    }
+                }
+
+                preflight_files[i] = dl_file;
+                ++preflight_redownloaded;
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // PHASE B: Dirty Working Tree Safety Backup + Checkout Transaction Journal
+    // -------------------------------------------------------------------------
     if (create_safety_snapshot) {
         std::string head_id = GetHeadSnapshotId(game_dir);
         bool dirty = head_id.empty();
@@ -1871,9 +2013,22 @@ bool SnapshotManager::RollbackSnapshot(const std::filesystem::path& game_dir,
         }
     }
 
-    std::error_code ec;
+    // Write transaction journal BEFORE mutating live files for crash/power-loss recovery
+    {
+        json jdoc = {
+            {"target_snapshot_id", snapshot_id},
+            {"target_label", target_meta.label},
+            {"safety_snapshot_id", out_result.safety_snapshot_id},
+            {"restore_mods", restore_mods},
+            {"restore_configs", restore_configs},
+            {"started_at", NowIsoLocal()}
+        };
+        WriteTextAtomic(root / ".checkout-journal.json", jdoc.dump(2));
+    }
 
-    // 2. Restore configs / scripts / options.txt / shader settings / global_packs
+    // -------------------------------------------------------------------------
+    // PHASE C: Restore Configs/Scripts + Mods/Packs/Shaders/Datapacks
+    // -------------------------------------------------------------------------
     if (restore_configs) {
         std::unordered_set<std::string> snap_rels;
         for (const auto& f : snap.files) {
@@ -1896,27 +2051,7 @@ bool SnapshotManager::RollbackSnapshot(const std::filesystem::path& game_dir,
         }
     }
 
-    // 3. Restore mods/, resourcepacks/, shaderpacks/, datapacks/, and blaze-content.json
     if (restore_mods) {
-        // Populate restored runtime metadata (MC version, loader type/version, custom JVM args)
-        if (snap.has_runtime) {
-            out_result.has_restored_runtime = true;
-            out_result.restored_runtime = snap.runtime;
-        } else if (!target_meta.mc_version.empty()) {
-            out_result.has_restored_runtime = true;
-            out_result.restored_runtime = current_runtime;
-            out_result.restored_runtime.mc_version = target_meta.mc_version;
-            if (!target_meta.loader.empty()) out_result.restored_runtime.loader = target_meta.loader;
-            if (!target_meta.loader_version.empty()) out_result.restored_runtime.loader_version = target_meta.loader_version;
-        }
-
-        const std::string effective_mc = out_result.has_restored_runtime && !out_result.restored_runtime.mc_version.empty()
-                                             ? out_result.restored_runtime.mc_version
-                                             : current_runtime.mc_version;
-        const std::string effective_loader = out_result.has_restored_runtime && !out_result.restored_runtime.loader.empty()
-                                                 ? out_result.restored_runtime.loader
-                                                 : current_runtime.loader;
-
         std::vector<mods::InstalledContentMeta> restored_all_meta;
         std::unordered_set<std::string> restored_categories;
 
@@ -1924,13 +2059,13 @@ bool SnapshotManager::RollbackSnapshot(const std::filesystem::path& game_dir,
                                         const std::string& category,
                                         const std::string& world_name,
                                         bool is_mods_cat) {
-            std::vector<const SnapshotModEntry*> desired;
-            for (const auto& sm : snap.mods) {
-                if (sm.category == category && sm.world_name == world_name) {
-                    desired.push_back(&sm);
+            std::vector<size_t> desired_indices;
+            for (size_t i = 0; i < snap.mods.size(); ++i) {
+                if (snap.mods[i].category == category && snap.mods[i].world_name == world_name) {
+                    desired_indices.push_back(i);
                 }
             }
-            if (desired.empty() && !std::filesystem::exists(target_dir, ec)) return;
+            if (desired_indices.empty() && !std::filesystem::exists(target_dir, ec)) return;
 
             std::filesystem::create_directories(target_dir, ec);
 
@@ -1955,7 +2090,7 @@ bool SnapshotManager::RollbackSnapshot(const std::filesystem::path& game_dir,
                 if (MatchesIgnoreRules(rel_item, rules)) continue;
                 cur_files.push_back(entry.path());
                 if (auto h = crypto::Sha1FileHex(entry.path())) {
-                    cur_by_sha[*h] = entry.path();
+                    cur_by_sha[ToLower(*h)] = entry.path();
                 }
             }
 
@@ -1964,16 +2099,18 @@ bool SnapshotManager::RollbackSnapshot(const std::filesystem::path& game_dir,
             std::filesystem::create_directories(stage_dir, ec);
 
             std::unordered_set<std::string> desired_names_low;
-            for (const auto* smp : desired) {
-                const auto& sm = *smp;
+            for (size_t idx : desired_indices) {
+                const auto& sm = snap.mods[idx];
                 if (sm.is_dir) continue; // unpacked folders left untouched in place
                 std::filesystem::path src_file;
                 auto cached = is_mods_cat ? (root / "jars" / (sm.sha1 + ".jar"))
                                           : (root / "packs" / (sm.sha1 + ".pack"));
                 if (!sm.sha1.empty() && std::filesystem::exists(cached, ec)) {
                     src_file = cached;
-                } else if (!sm.sha1.empty() && cur_by_sha.count(sm.sha1)) {
-                    src_file = cur_by_sha[sm.sha1];
+                } else if (auto pit = preflight_files.find(idx); pit != preflight_files.end() && std::filesystem::exists(pit->second, ec)) {
+                    src_file = pit->second;
+                } else if (!sm.sha1.empty() && cur_by_sha.count(ToLower(sm.sha1))) {
+                    src_file = cur_by_sha[ToLower(sm.sha1)];
                 } else if (std::filesystem::exists(target_dir / sm.file_name, ec)) {
                     src_file = target_dir / sm.file_name;
                 } else if (std::filesystem::exists(target_dir / sm.base_name, ec)) {
@@ -1985,35 +2122,6 @@ bool SnapshotManager::RollbackSnapshot(const std::filesystem::path& game_dir,
                 bool staged_ok = false;
                 if (!src_file.empty()) {
                     staged_ok = StoreBinaryFile(src_file, stage_dir / sm.file_name, use_hardlink);
-                } else if (!sm.platform.empty() && !sm.project_id.empty() && !sm.version_id.empty() &&
-                           (category == "mods" || category == "resourcepacks" || category == "shaderpacks")) {
-                    // On-demand re-download of exact Modrinth/CurseForge version
-                    auto dl_root = root / ("_dl_" + snapshot_id);
-                    std::filesystem::remove_all(dl_root, ec);
-                    std::filesystem::create_directories(dl_root, ec);
-                    std::string installed_fn;
-                    std::string dl_err;
-                    std::string pt = mods::ModPlatform::ProjectTypeForCategory(category);
-                    if (mods::ModPlatform::InstallProjectToInstance(
-                            sm.platform, sm.project_id, pt, dl_root,
-                            effective_mc, effective_loader, cf_api_key,
-                            installed_fn, dl_err, nullptr, "", sm.version_id)) {
-                        auto dl_file = dl_root / category / installed_fn;
-                        if (std::filesystem::exists(dl_file, ec)) {
-                            ec.clear();
-                            std::filesystem::rename(dl_file, stage_dir / sm.file_name, ec);
-                            if (ec) {
-                                ec.clear();
-                                std::filesystem::copy_file(dl_file, stage_dir / sm.file_name,
-                                                           std::filesystem::copy_options::overwrite_existing, ec);
-                            }
-                            if (!ec) {
-                                staged_ok = true;
-                                ++out_result.mods_redownloaded;
-                            }
-                        }
-                    }
-                    std::filesystem::remove_all(dl_root, ec);
                 }
 
                 if (!staged_ok) {
@@ -2094,14 +2202,35 @@ bool SnapshotManager::RollbackSnapshot(const std::filesystem::path& game_dir,
             existing_manifest.end());
         for (auto& m : restored_all_meta) existing_manifest.push_back(std::move(m));
         mods::ModPlatform::SaveContentManifest(game_dir, existing_manifest);
+
+        out_result.mods_redownloaded = preflight_redownloaded;
     }
 
-    // Move HEAD pointer to the restored snapshot when doing a full rollback (strict Git checkout model)
-    if (restore_mods && restore_configs) {
+    std::filesystem::remove_all(preflight_dir, ec);
+
+    // -------------------------------------------------------------------------
+    // PHASE D: Non-Destructive Revert Commit OR Switch HEAD Pointer
+    // -------------------------------------------------------------------------
+    if (create_revert_commit) {
+        const SnapshotRuntimeState post_rt = out_result.has_restored_runtime ? out_result.restored_runtime : current_runtime;
+        SnapshotMeta rev_meta;
+        std::string rev_err;
+        if (CreateSnapshot(game_dir, post_rt,
+                           "Restored from '" + target_meta.label + "'",
+                           "manual", false, backup_jars, storage_mode, max_auto_snapshots,
+                           ignore_patterns, rev_meta, rev_err)) {
+            out_result.revert_commit_id = rev_meta.id;
+        }
+    } else if (restore_mods && restore_configs) {
         auto idx = LoadIndexData(root);
         idx.head_id = snapshot_id;
         SaveIndexData(root, idx);
     }
+
+    // -------------------------------------------------------------------------
+    // PHASE E: Clear Checkout Transaction Journal on Clean Completion
+    // -------------------------------------------------------------------------
+    ClearCheckoutJournal(game_dir);
 
     return true;
 }

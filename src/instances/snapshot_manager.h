@@ -133,6 +133,16 @@ struct SideBySideFileDiff {
     std::vector<SideBySideDiffRow> rows;
 };
 
+struct CheckoutJournalInfo {
+    bool active = false;
+    std::string target_snapshot_id;
+    std::string target_label;
+    std::string safety_snapshot_id;
+    bool restore_mods = true;
+    bool restore_configs = true;
+    std::string started_at;
+};
+
 struct SnapshotRollbackResult {
     int mods_restored = 0;
     int mods_removed = 0;
@@ -141,6 +151,7 @@ struct SnapshotRollbackResult {
     int files_restored = 0;
     int files_removed = 0;
     std::string safety_snapshot_id;
+    std::string revert_commit_id;
     bool has_restored_runtime = false;
     SnapshotRuntimeState restored_runtime;
 };
@@ -148,6 +159,10 @@ struct SnapshotRollbackResult {
 class SnapshotManager {
 public:
     static std::filesystem::path SnapshotsRoot(const std::filesystem::path& game_dir);
+
+    // Crash / power-loss checkout transaction journal
+    static CheckoutJournalInfo GetPendingCheckoutJournal(const std::filesystem::path& game_dir);
+    static void ClearCheckoutJournal(const std::filesystem::path& game_dir);
 
     // Researched .gitignore-style default ignore list for Minecraft instances
     static std::string DefaultIgnorePatterns();
@@ -231,7 +246,8 @@ public:
                                  int max_auto_snapshots,
                                  const std::string& ignore_patterns,
                                  SnapshotRollbackResult& out_result,
-                                 std::string& out_error);
+                                 std::string& out_error,
+                                 bool create_revert_commit = false);
 
     static void GarbageCollect(const std::filesystem::path& game_dir);
 };

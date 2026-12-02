@@ -9293,13 +9293,36 @@ void BlazeBackend::setGlobalSnapshotSettings(bool autoBeforeUpdates,
 
 namespace {
 
+QVariantMap CheckoutJournalToVariantMap(const instances::CheckoutJournalInfo& j) {
+    QVariantMap m;
+    m["active"] = j.active;
+    m["targetSnapshotId"] = QString::fromStdString(j.target_snapshot_id);
+    m["targetLabel"] = QString::fromStdString(j.target_label);
+    m["safetySnapshotId"] = QString::fromStdString(j.safety_snapshot_id);
+    m["restoreMods"] = j.restore_mods;
+    m["restoreConfigs"] = j.restore_configs;
+    m["startedAt"] = QString::fromStdString(j.started_at);
+    return m;
+}
+
 QVariantList SnapshotsToVariantList(const std::vector<instances::SnapshotMeta>& list) {
+    std::unordered_map<std::string, std::string> label_by_id;
+    for (const auto& s : list) label_by_id[s.id] = s.label;
+
     QVariantList out;
     out.reserve(static_cast<qsizetype>(list.size()));
-    for (const auto& s : list) {
+    for (size_t i = 0; i < list.size(); ++i) {
+        const auto& s = list[i];
         QVariantMap m;
         m["id"] = QString::fromStdString(s.id);
         m["parentId"] = QString::fromStdString(s.parent_id);
+        std::string plabel;
+        if (!s.parent_id.empty()) {
+            if (auto it = label_by_id.find(s.parent_id); it != label_by_id.end()) plabel = it->second;
+        }
+        bool divergent = !s.parent_id.empty() && (i + 1 < list.size()) && (list[i + 1].id != s.parent_id);
+        m["parentLabel"] = QString::fromStdString(plabel);
+        m["isDivergent"] = divergent;
         m["label"] = QString::fromStdString(s.label);
         m["trigger"] = QString::fromStdString(s.trigger);
         m["isAuto"] = s.is_auto;
@@ -9384,6 +9407,7 @@ void BlazeBackend::refreshInstanceSnapshots() {
         instance_snapshots_.clear();
         head_snapshot_id_.clear();
         instance_snapshots_storage_label_.clear();
+        pending_checkout_journal_.clear();
         emit snapshotsChanged();
         return;
     }
@@ -9391,9 +9415,11 @@ void BlazeBackend::refreshInstanceSnapshots() {
     auto list = instances::SnapshotManager::ListSnapshots(game_dir);
     std::string head_id = instances::SnapshotManager::GetHeadSnapshotId(game_dir);
     uint64_t bytes = instances::SnapshotManager::GetTotalStorageBytes(game_dir);
+    auto journal = instances::SnapshotManager::GetPendingCheckoutJournal(game_dir);
     instance_snapshots_ = SnapshotsToVariantList(list);
     head_snapshot_id_ = QString::fromStdString(head_id);
     instance_snapshots_storage_label_ = bytes > 0 ? FormatBytesCompact(bytes) : QString();
+    pending_checkout_journal_ = CheckoutJournalToVariantMap(journal);
     emit snapshotsChanged();
 }
 
@@ -9884,7 +9910,8 @@ bool BlazeBackend::restoreSnapshotFileChanges(const QString& snapshotId,
 
 void BlazeBackend::rollbackInstanceSnapshot(const QString& snapshotId,
                                             bool restoreMods,
-                                            bool restoreConfigs) {
+                                            bool restoreConfigs,
+                                            bool createRevertCommit) {
     if (snapshots_busy_) return;
     const auto* inst = instances_.SelectedInstance();
     if (!inst) return;
@@ -9914,21 +9941,23 @@ void BlazeBackend::rollbackInstanceSnapshot(const QString& snapshotId,
     emit snapshotsChanged();
 
     snapshot_thread_ = std::thread([this, inst_id, cur_rt, ignore_pat, storage_mode, cf_key, game_dir, sid,
-                                    restoreMods, restoreConfigs, backup_jars, max_auto]() {
+                                    restoreMods, restoreConfigs, createRevertCommit, backup_jars, max_auto]() {
         instances::SnapshotRollbackResult res;
         std::string err;
         bool ok = instances::SnapshotManager::RollbackSnapshot(
             game_dir, cur_rt, sid, restoreMods, restoreConfigs,
-            true, backup_jars, storage_mode, cf_key, max_auto, ignore_pat, res, err);
+            true, backup_jars, storage_mode, cf_key, max_auto, ignore_pat, res, err, createRevertCommit);
 
         auto list = instances::SnapshotManager::ListSnapshots(game_dir);
         std::string head_id = instances::SnapshotManager::GetHeadSnapshotId(game_dir);
         uint64_t bytes = instances::SnapshotManager::GetTotalStorageBytes(game_dir);
+        auto journal = instances::SnapshotManager::GetPendingCheckoutJournal(game_dir);
         QVariantList qlist = SnapshotsToVariantList(list);
         QString qhead = QString::fromStdString(head_id);
         QString qbytes = bytes > 0 ? FormatBytesCompact(bytes) : QString();
+        QVariantMap qjournal = CheckoutJournalToVariantMap(journal);
 
-        QMetaObject::invokeMethod(this, [this, inst_id, ok, res, err, qlist, qhead, qbytes, restoreMods, restoreConfigs]() {
+        QMetaObject::invokeMethod(this, [this, inst_id, ok, res, err, qlist, qhead, qbytes, qjournal, restoreMods, restoreConfigs]() {
             snapshots_busy_ = false;
             bool runtime_updated = false;
             if (ok && restoreMods && res.has_restored_runtime) {
@@ -9958,6 +9987,7 @@ void BlazeBackend::rollbackInstanceSnapshot(const QString& snapshotId,
                 instance_snapshots_ = qlist;
                 head_snapshot_id_ = qhead;
                 instance_snapshots_storage_label_ = qbytes;
+                pending_checkout_journal_ = qjournal;
                 if (ok) {
                     LoadTrackedContentFast();
                     emit contentChanged();
@@ -9984,6 +10014,9 @@ void BlazeBackend::rollbackInstanceSnapshot(const QString& snapshotId,
                 if (restoreConfigs) {
                     parts << QString("%1 config file(s) restored").arg(res.files_restored);
                 }
+                if (!res.revert_commit_id.empty()) {
+                    parts << QStringLiteral("recorded as new commit");
+                }
                 notice_banner_ = QString("Rollback complete: %1.%2")
                                      .arg(parts.join(", "))
                                      .arg(res.safety_snapshot_id.empty() ? "" : " Uncommitted changes saved to a safety backup.");
@@ -9996,6 +10029,110 @@ void BlazeBackend::rollbackInstanceSnapshot(const QString& snapshotId,
             emit stateChanged();
         }, Qt::QueuedConnection);
     });
+}
+
+void BlazeBackend::recoverPendingCheckout(bool resumeTarget) {
+    if (snapshots_busy_) return;
+    const auto* inst = instances_.SelectedInstance();
+    if (!inst) return;
+    if (IsInstanceRunning(inst->id)) {
+        error_banner_ = QStringLiteral("Stop this instance before recovering an interrupted rollback.");
+        emit stateChanged();
+        return;
+    }
+    const auto game_dir = instances_.InstanceGameDir(*inst);
+    const auto journal = instances::SnapshotManager::GetPendingCheckoutJournal(game_dir);
+    if (!journal.active) {
+        refreshInstanceSnapshots();
+        return;
+    }
+
+    const std::string target_id = resumeTarget ? journal.target_snapshot_id : journal.safety_snapshot_id;
+    if (target_id.empty()) {
+        instances::SnapshotManager::ClearCheckoutJournal(game_dir);
+        refreshInstanceSnapshots();
+        return;
+    }
+
+    const bool restore_mods = resumeTarget ? journal.restore_mods : true;
+    const bool restore_configs = resumeTarget ? journal.restore_configs : true;
+
+    const std::string inst_id = inst->id;
+    const instances::SnapshotRuntimeState cur_rt{
+        inst->mc_version, inst->loader, inst->loader_version, inst->extra_jvm_args};
+    const std::string ignore_pat = EffectiveSnapshotIgnorePatternsFor(*inst);
+    const std::string storage_mode = instances_.Config().snapshot_storage_mode;
+    const std::string cf_key = instances_.Config().EffectiveCfApiKey();
+
+    bool do_auto = false;
+    int max_auto = 15;
+    bool backup_jars = true;
+    EffectiveSnapshotSettingsFor(*inst, do_auto, max_auto, backup_jars);
+
+    if (snapshot_thread_.joinable()) snapshot_thread_.join();
+    snapshots_busy_ = true;
+    emit snapshotsChanged();
+
+    snapshot_thread_ = std::thread([this, inst_id, cur_rt, ignore_pat, storage_mode, cf_key, game_dir, target_id,
+                                    restore_mods, restore_configs, backup_jars, max_auto, resumeTarget]() {
+        instances::SnapshotRollbackResult res;
+        std::string err;
+        // Never take another safety backup during crash recovery
+        bool ok = instances::SnapshotManager::RollbackSnapshot(
+            game_dir, cur_rt, target_id, restore_mods, restore_configs,
+            false, backup_jars, storage_mode, cf_key, max_auto, ignore_pat, res, err, false);
+
+        auto list = instances::SnapshotManager::ListSnapshots(game_dir);
+        std::string head_id = instances::SnapshotManager::GetHeadSnapshotId(game_dir);
+        uint64_t bytes = instances::SnapshotManager::GetTotalStorageBytes(game_dir);
+        auto j = instances::SnapshotManager::GetPendingCheckoutJournal(game_dir);
+        QVariantList qlist = SnapshotsToVariantList(list);
+        QString qhead = QString::fromStdString(head_id);
+        QString qbytes = bytes > 0 ? FormatBytesCompact(bytes) : QString();
+        QVariantMap qjournal = CheckoutJournalToVariantMap(j);
+
+        QMetaObject::invokeMethod(this, [this, inst_id, ok, res, err, qlist, qhead, qbytes, qjournal, restore_mods, resumeTarget]() {
+            snapshots_busy_ = false;
+            if (ok && restore_mods && res.has_restored_runtime) {
+                if (auto* target_inst = instances_.FindById(inst_id)) {
+                    if (!res.restored_runtime.mc_version.empty()) target_inst->mc_version = res.restored_runtime.mc_version;
+                    if (!res.restored_runtime.loader.empty()) target_inst->loader = res.restored_runtime.loader;
+                    target_inst->loader_version = res.restored_runtime.loader_version;
+                    target_inst->extra_jvm_args = res.restored_runtime.extra_jvm_args;
+                    instances_.Save();
+                }
+            }
+            if (selectedId().toStdString() == inst_id) {
+                instance_snapshots_ = qlist;
+                head_snapshot_id_ = qhead;
+                instance_snapshots_storage_label_ = qbytes;
+                pending_checkout_journal_ = qjournal;
+                if (ok) {
+                    LoadTrackedContentFast();
+                    emit contentChanged();
+                    emit modsChanged();
+                    emit filesChanged();
+                }
+            }
+            if (ok) {
+                notice_banner_ = resumeTarget
+                                     ? QStringLiteral("Resumed and completed the interrupted rollback cleanly.")
+                                     : QStringLiteral("Restored pre-rollback safety backup cleanly.");
+                error_banner_.clear();
+            } else {
+                error_banner_ = QString::fromStdString(err);
+            }
+            emit snapshotsChanged();
+            emit stateChanged();
+        }, Qt::QueuedConnection);
+    });
+}
+
+void BlazeBackend::dismissPendingCheckoutJournal() {
+    const auto* inst = instances_.SelectedInstance();
+    if (!inst) return;
+    instances::SnapshotManager::ClearCheckoutJournal(instances_.InstanceGameDir(*inst));
+    refreshInstanceSnapshots();
 }
 
 } // namespace blaze::ui

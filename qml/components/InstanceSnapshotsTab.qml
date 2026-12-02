@@ -255,6 +255,7 @@ Item {
     property bool rollbackIsDiscard: false
     property bool rollbackRestoreMods: true
     property bool rollbackRestoreConfigs: true
+    property bool rollbackCreateRevertCommit: false
 
     readonly property bool viewingWorkingTree: selectedItemId === "__WORKING__"
     readonly property bool canRevertIndividualOptions: (viewingWorkingTree || compareVsCurrentMode) && !Boolean(fileDiffData.isBinary)
@@ -531,6 +532,65 @@ Item {
                 font.pixelSize: 11
                 font.weight: Font.DemiBold
                 wrapMode: Text.WordWrap
+            }
+        }
+
+        // Crash / power-loss interrupted rollback recovery banner
+        Rectangle {
+            visible: Boolean(blaze.pendingCheckoutJournal && blaze.pendingCheckoutJournal.active)
+            Layout.fillWidth: true
+            implicitHeight: recBannerRow.implicitHeight + 16
+            radius: blaze.themeRadiusControl
+            color: "#2E2514"
+            border.color: "#9E6D24"
+            border.width: 1
+
+            RowLayout {
+                id: recBannerRow
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.leftMargin: 12
+                anchors.rightMargin: 10
+                spacing: 8
+
+                Text {
+                    text: "Interrupted rollback to '" + (blaze.pendingCheckoutJournal.targetLabel || "snapshot") + "' detected (crash or power loss)."
+                    color: "#FFD080"
+                    font.family: blaze.uiFontFamily
+                    font.pixelSize: 11
+                    font.weight: Font.DemiBold
+                    wrapMode: Text.WordWrap
+                    Layout.fillWidth: true
+                }
+
+                TactileButton {
+                    text: "Resume Rollback"
+                    variant: "emerald"
+                    fontSize: 9
+                    implicitHeight: 28
+                    enabledButton: !blaze.selectedRunning && !blaze.snapshotsBusy
+                    onClicked: blaze.recoverPendingCheckout(true)
+                }
+
+                TactileButton {
+                    visible: (blaze.pendingCheckoutJournal.safetySnapshotId || "").length > 0
+                    text: "Restore Pre-Rollback"
+                    variant: "ghost"
+                    fontSize: 9
+                    implicitHeight: 28
+                    enabledButton: !blaze.selectedRunning && !blaze.snapshotsBusy
+                    onClicked: blaze.recoverPendingCheckout(false)
+                }
+
+                TactileButton {
+                    text: "Dismiss"
+                    variant: "ghost"
+                    fontSize: 9
+                    implicitHeight: 28
+                    enabledButton: !blaze.snapshotsBusy
+                    onClicked: blaze.dismissPendingCheckoutJournal()
+                }
             }
         }
 
@@ -824,6 +884,16 @@ Item {
                                     color: blaze.themeTextMuted
                                     font.family: blaze.monoFontFamily
                                     font.pixelSize: 10
+                                    elide: Text.ElideRight
+                                    Layout.fillWidth: true
+                                }
+
+                                Text {
+                                    visible: Boolean(modelData.isDivergent) && (modelData.parentLabel || "").length > 0
+                                    text: "Branched from: " + (modelData.parentLabel || "")
+                                    color: "#9EC0FF"
+                                    font.family: blaze.monoFontFamily
+                                    font.pixelSize: 9
                                     elide: Text.ElideRight
                                     Layout.fillWidth: true
                                 }
@@ -2588,8 +2658,8 @@ Item {
         id: rollbackConfirmPopup
         parent: Overlay.overlay
         anchors.centerIn: Overlay.overlay
-        width: 470
-        height: 256
+        width: 496
+        height: (!snapRoot.rollbackIsDiscard && snapRoot.rollbackRestoreMods) ? 344 : 264
         padding: 20
         modal: true
         focus: true
@@ -2626,19 +2696,65 @@ Item {
                 Text {
                     text: {
                         if (snapRoot.rollbackIsDiscard) {
-                            return "Reset all uncommitted mod, pack, shader, datapack, and config changes in '" + blaze.selectedName + "' back to the active HEAD snapshot?"
+                            return "Reset all uncommitted runtime, mod, pack, shader, datapack, and config changes in '" + blaze.selectedName + "' back to the active HEAD snapshot?"
                         }
                         var lbl = snapRoot.rollbackTargetLabel || "this snapshot"
                         if (snapRoot.rollbackRestoreMods) {
-                            return "Restore ALL mods, resource packs, shaders, datapacks, and configs of '" + blaze.selectedName + "' back to '" + lbl + "' and move HEAD to it?"
+                            return "Restore Minecraft version, loader, JVM args, mods, packs, shaders, datapacks, and configs of '" + blaze.selectedName + "' from '" + lbl + "'?"
                         }
-                        return "Restore config/, defaultconfigs/, kubejs/, options.txt, and shader/pack settings of '" + blaze.selectedName + "' back to '" + lbl + "' (keeping current mods and packs)?"
+                        return "Restore config/, defaultconfigs/, kubejs/, scripts/, global_packs/, options.txt, and shader/pack settings of '" + blaze.selectedName + "' back to '" + lbl + "' (keeping current mods and packs)?"
                     }
                     color: blaze.themeTextSecondary
                     font.family: blaze.uiFontFamily
                     font.pixelSize: 12
                     wrapMode: Text.WordWrap
                     Layout.fillWidth: true
+                }
+
+                // Non-destructive history mode choice (Full Rollback only)
+                ColumnLayout {
+                    visible: !snapRoot.rollbackIsDiscard && snapRoot.rollbackRestoreMods
+                    Layout.fillWidth: true
+                    spacing: 6
+
+                    Text {
+                        text: "TIMELINE HISTORY MODE"
+                        color: blaze.themeTextMuted
+                        font.family: blaze.pixelFontFamily
+                        font.pixelSize: 9
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+
+                        TactileButton {
+                            text: "Switch HEAD Here"
+                            variant: !snapRoot.rollbackCreateRevertCommit ? "primary" : "ghost"
+                            fontSize: 10
+                            implicitHeight: 32
+                            onClicked: snapRoot.rollbackCreateRevertCommit = false
+                        }
+
+                        TactileButton {
+                            text: "Restore as New Commit"
+                            variant: snapRoot.rollbackCreateRevertCommit ? "primary" : "ghost"
+                            fontSize: 10
+                            implicitHeight: 32
+                            onClicked: snapRoot.rollbackCreateRevertCommit = true
+                        }
+                    }
+
+                    Text {
+                        text: snapRoot.rollbackCreateRevertCommit
+                              ? "Keeps history linear by recording the restored state as a new commit on top of HEAD."
+                              : "Moves HEAD to this snapshot. Future commits from here will be labeled as branched without deleting newer snapshots."
+                        color: blaze.themeTextDim
+                        font.family: blaze.uiFontFamily
+                        font.pixelSize: 11
+                        wrapMode: Text.WordWrap
+                        Layout.fillWidth: true
+                    }
                 }
 
                 Rectangle {
@@ -2654,7 +2770,7 @@ Item {
                         anchors.right: parent.right
                         anchors.verticalCenter: parent.verticalCenter
                         anchors.margins: 8
-                        text: "If you have uncommitted changes, a safety snapshot will be saved automatically before rolling back."
+                        text: "Uncommitted changes are auto-saved to a safety snapshot, and any missing remote mods are verified before live files are touched."
                         color: blaze.themeSuccessFg
                         font.family: blaze.uiFontFamily
                         font.pixelSize: 11
@@ -2678,7 +2794,9 @@ Item {
                     TactileButton {
                         text: snapRoot.rollbackIsDiscard
                               ? "Discard Changes"
-                              : (snapRoot.rollbackRestoreMods ? "Rollback Everything" : "Rollback Configs")
+                              : (snapRoot.rollbackRestoreMods
+                                 ? (snapRoot.rollbackCreateRevertCommit ? "Restore as Commit" : "Rollback Everything")
+                                 : "Rollback Configs")
                         variant: snapRoot.rollbackIsDiscard ? "danger" : "emerald"
                         fontSize: 10
                         implicitHeight: 36
@@ -2688,7 +2806,8 @@ Item {
                             blaze.rollbackInstanceSnapshot(
                                 snapRoot.rollbackTargetId,
                                 snapRoot.rollbackRestoreMods,
-                                snapRoot.rollbackRestoreConfigs
+                                snapRoot.rollbackRestoreConfigs,
+                                !snapRoot.rollbackIsDiscard && snapRoot.rollbackRestoreMods && snapRoot.rollbackCreateRevertCommit
                             )
                         }
                     }
