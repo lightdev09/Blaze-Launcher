@@ -9,9 +9,11 @@ namespace blaze::instances {
 
 struct SnapshotMeta {
     std::string id;
+    std::string parent_id; // Git-style parent snapshot ID (empty for initial commit)
     std::string label;
     std::string trigger; // "manual", "auto_update", "auto_modpack", "auto_bulk", "auto_rollback"
     bool is_auto = false;
+    bool is_head = false; // True when this snapshot is the active HEAD commit
     std::string created_at;
     std::string mc_version;
     std::string loader;
@@ -114,6 +116,7 @@ public:
     static std::filesystem::path SnapshotsRoot(const std::filesystem::path& game_dir);
 
     static std::vector<SnapshotMeta> ListSnapshots(const std::filesystem::path& game_dir);
+    static std::string GetHeadSnapshotId(const std::filesystem::path& game_dir);
     static uint64_t GetTotalStorageBytes(const std::filesystem::path& game_dir);
 
     static bool CreateSnapshot(const std::filesystem::path& game_dir,
@@ -136,15 +139,25 @@ public:
                                const std::string& snapshot_id,
                                std::string& out_error);
 
+    // Git-style diff:
+    //   - base_snapshot_id == "__EMPTY__" -> diffs Empty Tree -> target_snapshot_id (initial commit!)
+    //   - target_snapshot_id == ""        -> diffs base_snapshot_id -> Current Live Working Tree
+    //   - both non-empty                  -> diffs base_snapshot_id -> target_snapshot_id (commit diff!)
     static bool ComputeDiff(const std::filesystem::path& game_dir,
                             const std::string& base_snapshot_id,
-                            const std::string& target_snapshot_id, // empty = Current Live State
+                            const std::string& target_snapshot_id,
                             SnapshotDiffResult& out_diff,
                             std::string& out_error);
 
+    // Convenience Git `git show <snapshot_id>`: diffs snapshot's parent_id (or empty tree) -> snapshot_id
+    static bool ComputeCommitDiff(const std::filesystem::path& game_dir,
+                                  const std::string& snapshot_id,
+                                  SnapshotDiffResult& out_diff,
+                                  std::string& out_error);
+
     static bool ComputeFileSideBySideDiff(const std::filesystem::path& game_dir,
                                           const std::string& base_snapshot_id,
-                                          const std::string& target_snapshot_id, // empty = Current Live State
+                                          const std::string& target_snapshot_id,
                                           const std::string& rel_path,
                                           SideBySideFileDiff& out_diff,
                                           std::string& out_error);

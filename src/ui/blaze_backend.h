@@ -243,6 +243,7 @@ class BlazeBackend : public QObject {
     Q_PROPERTY(bool crashAnalysisBusy READ crashAnalysisBusy NOTIFY crashAnalysisChanged)
     Q_PROPERTY(QVariantList instanceSnapshots READ instanceSnapshots NOTIFY snapshotsChanged)
     Q_PROPERTY(int instanceSnapshotsCount READ instanceSnapshotsCount NOTIFY snapshotsChanged)
+    Q_PROPERTY(QString headSnapshotId READ headSnapshotId NOTIFY snapshotsChanged)
     Q_PROPERTY(QString instanceSnapshotsStorageLabel READ instanceSnapshotsStorageLabel NOTIFY snapshotsChanged)
     Q_PROPERTY(bool snapshotsBusy READ snapshotsBusy NOTIFY snapshotsChanged)
     Q_PROPERTY(QStringList versionOptions READ versionOptions NOTIFY stateChanged)
@@ -484,6 +485,7 @@ public:
     bool crashAnalysisBusy() const { return crash_analysis_busy_; }
     QVariantList instanceSnapshots() const { return instance_snapshots_; }
     int instanceSnapshotsCount() const { return instance_snapshots_.size(); }
+    QString headSnapshotId() const { return head_snapshot_id_; }
     QString instanceSnapshotsStorageLabel() const { return instance_snapshots_storage_label_; }
     bool snapshotsBusy() const { return snapshots_busy_; }
 
@@ -756,6 +758,7 @@ public:
     Q_INVOKABLE bool deleteInstanceSnapshot(const QString& snapshotId);
     Q_INVOKABLE QVariantMap computeSnapshotDiff(const QString& baseSnapshotId,
                                                 const QString& targetSnapshotId = QString());
+    Q_INVOKABLE QVariantMap computeSnapshotCommitDiff(const QString& snapshotId);
     Q_INVOKABLE QVariantMap computeSnapshotFileDiff(const QString& baseSnapshotId,
                                                     const QString& targetSnapshotId,
                                                     const QString& relPath);
@@ -1119,6 +1122,7 @@ private:
                          const std::string& trigger);
 
     QVariantList instance_snapshots_;
+    QString head_snapshot_id_;
     QString instance_snapshots_storage_label_;
     bool snapshots_busy_ = false;
     std::thread snapshot_thread_;

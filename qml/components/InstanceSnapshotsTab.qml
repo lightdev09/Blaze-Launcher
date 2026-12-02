@@ -6,10 +6,11 @@ Item {
     id: snapRoot
     signal requestOpenSnapshotSettings()
 
-    property string selectedSnapshotId: ""
-    property string compareTargetId: "" // empty = Current Live State
-    property string diffSubTab: "mods"  // "mods" or "configs"
+    // "__WORKING__" = Working Tree (uncommitted changes since HEAD); otherwise a committed snapshot ID
+    property string selectedItemId: ""
+    property string diffSubTab: "mods" // "mods" or "configs"
     property var diffData: ({})
+    property var workingDiffData: ({})
     property string selectedDiffFile: ""
     property var fileDiffData: ({})
 
@@ -19,53 +20,76 @@ Item {
     property bool rollbackRestoreMods: true
     property bool rollbackRestoreConfigs: true
 
+    readonly property bool viewingWorkingTree: selectedItemId === "__WORKING__"
+
     readonly property var selectedSnapObj: {
+        if (viewingWorkingTree) return null
         var list = blaze.instanceSnapshots || []
         for (var i = 0; i < list.length; ++i) {
-            if (list[i].id === selectedSnapshotId) return list[i]
+            if (list[i].id === selectedItemId) return list[i]
         }
         return null
     }
 
-    readonly property bool effectiveAutoEnabled: {
-        var c = blaze.selectedInstanceConfig || ({})
-        var mode = c.snapshotAutoMode || "inherit"
-        if (mode === "always") return true
-        if (mode === "never") return false
-        return blaze.autoSnapshotBeforeUpdates
+    readonly property int workingChangeCount: {
+        var wd = workingDiffData || ({})
+        if (!wd.valid) return 0
+        return (wd.modsAdded || 0) + (wd.modsRemoved || 0) + (wd.modsUpdated || 0) + (wd.modsToggled || 0) +
+               (wd.filesAdded || 0) + (wd.filesRemoved || 0) + (wd.filesModified || 0)
+    }
+
+    readonly property string activeBaseId: diffData.baseSnapshotId || ""
+    readonly property string activeTargetId: diffData.targetSnapshotId || ""
+
+    function refreshWorkingTreeStatus() {
+        var headId = blaze.headSnapshotId || ""
+        if (headId.length === 0) {
+            workingDiffData = ({})
+            return
+        }
+        workingDiffData = blaze.computeSnapshotDiff(headId, "") || ({})
     }
 
     function ensureSelectionAndDiff() {
         var list = blaze.instanceSnapshots || []
         if (list.length === 0) {
-            selectedSnapshotId = ""
-            compareTargetId = ""
+            selectedItemId = ""
             diffData = ({})
+            workingDiffData = ({})
             selectedDiffFile = ""
             fileDiffData = ({})
             return
         }
-        var exists = false
-        for (var i = 0; i < list.length; ++i) {
-            if (list[i].id === selectedSnapshotId) { exists = true; break }
-        }
-        if (!exists) {
-            selectedSnapshotId = list[0].id
-        }
-        if (compareTargetId === selectedSnapshotId) {
-            compareTargetId = ""
+        refreshWorkingTreeStatus()
+
+        if (selectedItemId !== "__WORKING__") {
+            var exists = false
+            for (var i = 0; i < list.length; ++i) {
+                if (list[i].id === selectedItemId) { exists = true; break }
+            }
+            if (!exists) {
+                // Default to Working Tree if there are uncommitted changes, otherwise HEAD commit
+                selectedItemId = (workingChangeCount > 0) ? "__WORKING__" : (blaze.headSnapshotId || list[0].id)
+            }
         }
         recomputeDiff()
     }
 
     function recomputeDiff() {
-        if (!selectedSnapshotId || selectedSnapshotId.length === 0) {
+        if (!selectedItemId || selectedItemId.length === 0) {
             diffData = ({})
             selectedDiffFile = ""
             fileDiffData = ({})
             return
         }
-        diffData = blaze.computeSnapshotDiff(selectedSnapshotId, compareTargetId) || ({})
+        if (selectedItemId === "__WORKING__") {
+            refreshWorkingTreeStatus()
+            diffData = workingDiffData || ({})
+        } else {
+            // Strict Git commit diff: Parent Snapshot -> This Snapshot (immutable!)
+            diffData = blaze.computeSnapshotCommitDiff(selectedItemId) || ({})
+        }
+
         var files = diffData.fileDiffs || []
         if (files.length === 0) {
             selectedDiffFile = ""
@@ -81,11 +105,15 @@ Item {
     }
 
     function recomputeFileDiff() {
-        if (!selectedSnapshotId || !selectedDiffFile) {
+        if (!diffData.valid || !selectedDiffFile) {
             fileDiffData = ({})
             return
         }
-        fileDiffData = blaze.computeSnapshotFileDiff(selectedSnapshotId, compareTargetId, selectedDiffFile) || ({})
+        fileDiffData = blaze.computeSnapshotFileDiff(
+            diffData.baseSnapshotId || "__EMPTY__",
+            diffData.targetSnapshotId || "",
+            selectedDiffFile
+        ) || ({})
     }
 
     function openSnapshotMenu(anchorBtn, snap) {
@@ -95,7 +123,7 @@ Item {
         if (ov && anchorBtn) {
             var pt = anchorBtn.mapToItem(ov, anchorBtn.width - snapRowMenu.width, anchorBtn.height + 4)
             snapRowMenu.x = Math.max(8, Math.min(ov.width - snapRowMenu.width - 8, pt.x))
-            var estH = 90
+            var estH = 88
             snapRowMenu.y = (pt.y + estH > ov.height - 8)
                 ? Math.max(8, pt.y - anchorBtn.height - estH - 8)
                 : Math.max(8, pt.y)
@@ -116,8 +144,9 @@ Item {
             if (snapRoot.visible) snapRoot.ensureSelectionAndDiff()
         }
         function onContentChanged() {
-            if (snapRoot.visible && snapRoot.selectedSnapshotId.length > 0 && snapRoot.compareTargetId.length === 0) {
-                snapRoot.recomputeDiff()
+            if (snapRoot.visible && blaze.instanceSnapshotsCount > 0) {
+                snapRoot.refreshWorkingTreeStatus()
+                if (snapRoot.viewingWorkingTree) snapRoot.recomputeDiff()
             }
         }
     }
@@ -127,7 +156,7 @@ Item {
         spacing: 10
 
         // =====================================================================
-        // TOP TOOLBAR: Status, Storage, Create Snapshot & Settings Shortcut
+        // TOP TOOLBAR (Clean: Status, Refresh, Create Snapshot — no duplicates)
         // =====================================================================
         RowLayout {
             Layout.fillWidth: true
@@ -135,34 +164,12 @@ Item {
 
             Text {
                 text: blaze.instanceSnapshotsCount + " snapshot" + (blaze.instanceSnapshotsCount === 1 ? "" : "s") +
-                      (blaze.instanceSnapshotsStorageLabel.length > 0 ? ("  |  " + blaze.instanceSnapshotsStorageLabel) : "")
+                      (blaze.instanceSnapshotsCount > 0 && blaze.instanceSnapshotsStorageLabel.length > 0
+                       ? ("  |  " + blaze.instanceSnapshotsStorageLabel)
+                       : "")
                 color: blaze.themeTextSecondary
                 font.family: blaze.monoFontFamily
                 font.pixelSize: 11
-            }
-
-            Rectangle {
-                radius: blaze.isModernTheme ? Math.round(height / 2) : blaze.themeRadiusSmall
-                color: snapRoot.effectiveAutoEnabled ? blaze.themeSuccessBg : blaze.themeBadgeBg
-                border.color: snapRoot.effectiveAutoEnabled ? blaze.themeSuccessBorder : blaze.themeBorder
-                border.width: 1
-                implicitWidth: autoBadgeLbl.implicitWidth + 14
-                implicitHeight: 24
-                Text {
-                    id: autoBadgeLbl
-                    anchors.centerIn: parent
-                    text: snapRoot.effectiveAutoEnabled ? "AUTO-SNAPSHOT: ON" : "AUTO-SNAPSHOT: OFF"
-                    color: snapRoot.effectiveAutoEnabled ? blaze.themeSuccessFg : blaze.themeTextMuted
-                    font.family: blaze.monoFontFamily
-                    font.pixelSize: 9
-                    font.weight: Font.Bold
-                }
-                MouseArea {
-                    anchors.fill: parent
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: snapRoot.requestOpenSnapshotSettings()
-                }
-                ToolTip.visible: false
             }
 
             BlazeSpinner {
@@ -181,17 +188,9 @@ Item {
                 enabledButton: !blaze.snapshotsBusy
                 onClicked: {
                     blaze.refreshInstanceSnapshots()
+                    snapRoot.refreshWorkingTreeStatus()
                     snapRoot.recomputeDiff()
                 }
-            }
-
-            TactileButton {
-                text: "Snapshot Settings"
-                iconKind: "gear"
-                variant: "ghost"
-                fontSize: 10
-                implicitHeight: 34
-                onClicked: snapRoot.requestOpenSnapshotSettings()
             }
 
             TactileButton {
@@ -208,7 +207,7 @@ Item {
         }
 
         // =====================================================================
-        // EMPTY STATE (when no snapshots exist yet)
+        // EMPTY STATE (Clean, zero duplicate buttons, zero text overflow)
         // =====================================================================
         Rectangle {
             visible: blaze.instanceSnapshotsCount === 0
@@ -216,6 +215,7 @@ Item {
             Layout.fillHeight: true
             color: blaze.themeBgFrame
             radius: blaze.themeRadiusCard
+            clip: true
             Rectangle {
                 anchors.fill: parent
                 anchors.margins: blaze.themeFrameWidth
@@ -227,43 +227,31 @@ Item {
 
             ColumnLayout {
                 anchors.centerIn: parent
-                width: Math.min(480, parent.width - 40)
-                spacing: 10
+                width: Math.min(500, parent.width - 48)
+                spacing: 8
 
                 Text {
-                    Layout.alignment: Qt.AlignHCenter
+                    Layout.fillWidth: true
+                    horizontalAlignment: Text.AlignHCenter
                     text: "No Snapshots Yet"
                     color: blaze.themeTextPrimary
                     font.family: blaze.pixelFontFamily
                     font.pixelSize: 14
                 }
                 Text {
-                    Layout.alignment: Qt.AlignHCenter
                     Layout.fillWidth: true
                     horizontalAlignment: Text.AlignHCenter
                     wrapMode: Text.WordWrap
-                    text: "Snapshots capture config/, defaultconfigs/, kubejs/, options.txt, shader settings, and your exact mod roster so you can inspect side-by-side diffs and roll back broken updates cleanly."
+                    text: "Click '+ Create Snapshot' above to record a Git-style commit of your current mods, config/, defaultconfigs/, kubejs/, options.txt, and shader settings. Each snapshot stays immutable and records changes up to that point so you can inspect diffs and roll back anytime."
                     color: blaze.themeTextMuted
                     font.family: blaze.uiFontFamily
                     font.pixelSize: 12
-                }
-                TactileButton {
-                    Layout.alignment: Qt.AlignHCenter
-                    text: "Create First Snapshot"
-                    variant: "emerald"
-                    fontSize: 11
-                    implicitHeight: 36
-                    enabledButton: !blaze.snapshotsBusy
-                    onClicked: {
-                        newSnapLabelField.text = "Initial Baseline"
-                        createSnapPopup.open()
-                    }
                 }
             }
         }
 
         // =====================================================================
-        // MAIN SPLIT WORKSPACE: Left Snapshot Timeline | Right Diff & Rollback
+        // MAIN SPLIT WORKSPACE: Left Git Commit History | Right Diff & Rollback
         // =====================================================================
         RowLayout {
             visible: blaze.instanceSnapshotsCount > 0
@@ -271,14 +259,15 @@ Item {
             Layout.fillHeight: true
             spacing: 10
 
-            // LEFT COLUMN: Snapshot Timeline List
+            // LEFT COLUMN: Working Tree + Immutable Snapshot History
             Rectangle {
-                Layout.preferredWidth: 286
-                Layout.minimumWidth: 240
-                Layout.maximumWidth: 320
+                Layout.preferredWidth: 280
+                Layout.minimumWidth: 236
+                Layout.maximumWidth: 310
                 Layout.fillHeight: true
                 color: blaze.themeBgFrame
                 radius: blaze.themeRadiusCard
+                clip: true
                 Rectangle {
                     anchors.fill: parent
                     anchors.margins: blaze.themeFrameWidth
@@ -294,10 +283,94 @@ Item {
                     spacing: 8
 
                     Text {
-                        text: "SNAPSHOT HISTORY"
+                        text: "WORKING TREE"
                         color: blaze.themeTextMuted
                         font.family: blaze.pixelFontFamily
-                        font.pixelSize: 10
+                        font.pixelSize: 9
+                    }
+
+                    // Pinned Working Tree card (Uncommitted changes since HEAD)
+                    Rectangle {
+                        id: wtCard
+                        readonly property bool isDirty: snapRoot.workingChangeCount > 0
+                        readonly property bool isSel: snapRoot.viewingWorkingTree
+                        Layout.fillWidth: true
+                        implicitHeight: wtCol.implicitHeight + 16
+                        radius: blaze.themeRadiusCard
+                        color: isSel ? blaze.accentTint : (wtMa.containsMouse ? blaze.themeBgCardHover : blaze.themeBgCardAlt)
+                        border.color: isSel ? blaze.accentBright : (isDirty ? "#9E6D24" : blaze.themeBorderSubtle)
+                        border.width: 1
+
+                        MouseArea {
+                            id: wtMa
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                snapRoot.selectedItemId = "__WORKING__"
+                                snapRoot.recomputeDiff()
+                            }
+                        }
+
+                        ColumnLayout {
+                            id: wtCol
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.top: parent.top
+                            anchors.margins: 8
+                            spacing: 4
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 6
+                                Text {
+                                    text: "Current Changes"
+                                    color: blaze.themeTextPrimary
+                                    font.family: blaze.uiFontFamily
+                                    font.pixelSize: 12
+                                    font.weight: Font.Bold
+                                    elide: Text.ElideRight
+                                    Layout.fillWidth: true
+                                }
+                                Rectangle {
+                                    radius: blaze.themeRadiusSmall
+                                    color: wtCard.isDirty ? "#2E2514" : blaze.themeSuccessBg
+                                    border.color: wtCard.isDirty ? "#9E6D24" : blaze.themeSuccessBorder
+                                    border.width: 1
+                                    implicitWidth: wtTagLbl.implicitWidth + 10
+                                    implicitHeight: 16
+                                    Text {
+                                        id: wtTagLbl
+                                        anchors.centerIn: parent
+                                        text: wtCard.isDirty ? (snapRoot.workingChangeCount + " UNCOMMITTED") : "CLEAN"
+                                        color: wtCard.isDirty ? "#FFD080" : blaze.themeSuccessFg
+                                        font.family: blaze.monoFontFamily
+                                        font.pixelSize: 8
+                                        font.weight: Font.Bold
+                                    }
+                                }
+                            }
+
+                            Text {
+                                text: snapRoot.workingChangeCount > 0
+                                      ? "Uncommitted changes since HEAD"
+                                      : "Matches latest HEAD snapshot"
+                                color: blaze.themeTextDim
+                                font.family: blaze.monoFontFamily
+                                font.pixelSize: 9
+                                elide: Text.ElideRight
+                                Layout.fillWidth: true
+                            }
+                        }
+                    }
+
+                    Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: blaze.themeDivider }
+
+                    Text {
+                        text: "SNAPSHOT COMMITS"
+                        color: blaze.themeTextMuted
+                        font.family: blaze.pixelFontFamily
+                        font.pixelSize: 9
                     }
 
                     ListView {
@@ -311,10 +384,12 @@ Item {
                         ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
                         delegate: Rectangle {
-                            readonly property bool isSel: modelData.id === snapRoot.selectedSnapshotId
-                            width: snapTimelineList.width - (snapTimelineList.ScrollBar.vertical.visible ? 10 : 0)
+                            readonly property bool isSel: modelData.id === snapRoot.selectedItemId
+                            readonly property bool isHeadSnap: Boolean(modelData.isHead) || (modelData.id === blaze.headSnapshotId)
+                            width: Math.max(120, snapTimelineList.width - (snapTimelineList.ScrollBar.vertical.visible ? 10 : 0))
                             height: snapRowCol.implicitHeight + 16
                             radius: blaze.themeRadiusCard
+                            clip: true
                             color: isSel ? blaze.accentTint : (sRowMa.containsMouse ? blaze.themeBgCardHover : blaze.themeBgCardAlt)
                             border.color: isSel ? blaze.accentBright : blaze.themeBorderSubtle
                             border.width: 1
@@ -325,8 +400,7 @@ Item {
                                 hoverEnabled: true
                                 cursorShape: Qt.PointingHandCursor
                                 onClicked: {
-                                    snapRoot.selectedSnapshotId = modelData.id
-                                    if (snapRoot.compareTargetId === modelData.id) snapRoot.compareTargetId = ""
+                                    snapRoot.selectedItemId = modelData.id
                                     snapRoot.recomputeDiff()
                                 }
                             }
@@ -369,7 +443,26 @@ Item {
 
                                 RowLayout {
                                     Layout.fillWidth: true
-                                    spacing: 6
+                                    spacing: 5
+
+                                    Rectangle {
+                                        visible: isHeadSnap
+                                        radius: blaze.themeRadiusSmall
+                                        color: blaze.accentTint
+                                        border.color: blaze.accentBright
+                                        border.width: 1
+                                        implicitWidth: headLbl.implicitWidth + 8
+                                        implicitHeight: 16
+                                        Text {
+                                            id: headLbl
+                                            anchors.centerIn: parent
+                                            text: "HEAD"
+                                            color: blaze.accentSoft
+                                            font.family: blaze.monoFontFamily
+                                            font.pixelSize: 8
+                                            font.weight: Font.Bold
+                                        }
+                                    }
 
                                     Rectangle {
                                         radius: blaze.themeRadiusSmall
@@ -389,25 +482,6 @@ Item {
                                         }
                                     }
 
-                                    Rectangle {
-                                        visible: Boolean(modelData.hasJarBackups)
-                                        radius: blaze.themeRadiusSmall
-                                        color: blaze.themeBadgeBg
-                                        border.color: blaze.themeBorder
-                                        border.width: 1
-                                        implicitWidth: jarLbl.implicitWidth + 8
-                                        implicitHeight: 16
-                                        Text {
-                                            id: jarLbl
-                                            anchors.centerIn: parent
-                                            text: "JARS"
-                                            color: blaze.themeBadgeFg
-                                            font.family: blaze.monoFontFamily
-                                            font.pixelSize: 8
-                                            font.weight: Font.Bold
-                                        }
-                                    }
-
                                     Text {
                                         text: modelData.createdAt || ""
                                         color: blaze.themeTextDim
@@ -419,10 +493,12 @@ Item {
                                 }
 
                                 Text {
-                                    text: (modelData.modCount || 0) + " mods  |  " + (modelData.configFileCount || 0) + " config/script files"
+                                    text: (modelData.modCount || 0) + " mods  |  " + (modelData.configFileCount || 0) + " configs"
                                     color: blaze.themeTextMuted
                                     font.family: blaze.monoFontFamily
                                     font.pixelSize: 10
+                                    elide: Text.ElideRight
+                                    Layout.fillWidth: true
                                 }
                             }
                         }
@@ -430,12 +506,13 @@ Item {
                 }
             }
 
-            // RIGHT WORKSPACE: Diff & Rollback Pane
+            // RIGHT WORKSPACE: Strict Git Commit Diff / Working Tree Diff & Rollback
             Rectangle {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 color: blaze.themeBgFrame
                 radius: blaze.themeRadiusCard
+                clip: true
                 Rectangle {
                     anchors.fill: parent
                     anchors.margins: blaze.themeFrameWidth
@@ -450,7 +527,7 @@ Item {
                     anchors.margins: 12
                     spacing: 10
 
-                    // Selected Snapshot Header & Rollback Controls
+                    // Header & Rollback Controls
                     RowLayout {
                         Layout.fillWidth: true
                         spacing: 8
@@ -459,7 +536,9 @@ Item {
                             Layout.fillWidth: true
                             spacing: 2
                             Text {
-                                text: snapRoot.selectedSnapObj ? (snapRoot.selectedSnapObj.label || "Snapshot") : "Select a Snapshot"
+                                text: snapRoot.viewingWorkingTree
+                                      ? "Uncommitted Working Tree Changes"
+                                      : (snapRoot.selectedSnapObj ? (snapRoot.selectedSnapObj.label || "Snapshot") : "Select a Snapshot")
                                 color: blaze.themeTextPrimary
                                 font.family: blaze.uiFontFamily
                                 font.pixelSize: 14
@@ -468,9 +547,18 @@ Item {
                                 Layout.fillWidth: true
                             }
                             Text {
-                                text: snapRoot.diffData.valid
-                                      ? ("Comparing: " + (snapRoot.diffData.baseLabel || "Snapshot") + "  ->  " + (snapRoot.diffData.targetLabel || "Current Instance"))
-                                      : "Select a snapshot on the left to inspect changes"
+                                text: {
+                                    if (!snapRoot.diffData.valid) return "Select a snapshot on the left to inspect its exact changes"
+                                    if (snapRoot.viewingWorkingTree) {
+                                        return "Diff since HEAD: " + (snapRoot.diffData.baseLabel || "HEAD") + "  ->  Current Instance"
+                                    }
+                                    if (snapRoot.diffData.baseSnapshotId === "__EMPTY__") {
+                                        return "Initial snapshot commit — recorded " +
+                                               (snapRoot.selectedSnapObj ? snapRoot.selectedSnapObj.modCount : 0) + " mod(s) & " +
+                                               (snapRoot.selectedSnapObj ? snapRoot.selectedSnapObj.configFileCount : 0) + " config file(s)"
+                                    }
+                                    return "Commit diff: " + (snapRoot.diffData.baseLabel || "Parent") + "  ->  " + (snapRoot.diffData.targetLabel || "Snapshot")
+                                }
                                 color: blaze.themeTextMuted
                                 font.family: blaze.monoFontFamily
                                 font.pixelSize: 10
@@ -479,8 +567,27 @@ Item {
                             }
                         }
 
+                        // Working Tree Discard Button (reverts uncommitted changes back to HEAD)
                         TactileButton {
-                            visible: snapRoot.selectedSnapObj !== null
+                            visible: snapRoot.viewingWorkingTree && snapRoot.workingChangeCount > 0 && blaze.headSnapshotId.length > 0
+                            text: "Discard Changes"
+                            variant: "danger"
+                            fontSize: 10
+                            implicitHeight: 32
+                            enabledButton: !blaze.snapshotsBusy && !blaze.selectedRunning
+                            ToolTip.visible: isHovered
+                            ToolTip.delay: 200
+                            ToolTip.text: "Reset uncommitted mods and configs back to the active HEAD snapshot"
+                            onClicked: {
+                                snapRoot.rollbackRestoreMods = true
+                                snapRoot.rollbackRestoreConfigs = true
+                                rollbackConfirmPopup.open()
+                            }
+                        }
+
+                        // Committed Snapshot Rollback Controls
+                        TactileButton {
+                            visible: !snapRoot.viewingWorkingTree && snapRoot.selectedSnapObj !== null
                             text: "Rollback Configs"
                             variant: "primary"
                             fontSize: 10
@@ -488,7 +595,7 @@ Item {
                             enabledButton: !blaze.snapshotsBusy && !blaze.selectedRunning
                             ToolTip.visible: isHovered
                             ToolTip.delay: 200
-                            ToolTip.text: "Restore config/, defaultconfigs/, kubejs/, options.txt, and shader settings while keeping current mods"
+                            ToolTip.text: "Restore config/, defaultconfigs/, kubejs/, options.txt, and shader settings to this snapshot"
                             onClicked: {
                                 snapRoot.rollbackRestoreMods = false
                                 snapRoot.rollbackRestoreConfigs = true
@@ -497,7 +604,7 @@ Item {
                         }
 
                         TactileButton {
-                            visible: snapRoot.selectedSnapObj !== null
+                            visible: !snapRoot.viewingWorkingTree && snapRoot.selectedSnapObj !== null
                             text: "Full Rollback"
                             variant: "emerald"
                             fontSize: 10
@@ -505,7 +612,7 @@ Item {
                             enabledButton: !blaze.snapshotsBusy && !blaze.selectedRunning
                             ToolTip.visible: isHovered
                             ToolTip.delay: 200
-                            ToolTip.text: "Restore both mods and configs to this snapshot (automatically saves a safety backup first)"
+                            ToolTip.text: "Restore both mods and configs back to this snapshot (auto-saves uncommitted changes first)"
                             onClicked: {
                                 snapRoot.rollbackRestoreMods = true
                                 snapRoot.rollbackRestoreConfigs = true
@@ -514,7 +621,7 @@ Item {
                         }
                     }
 
-                    // Sub-view Switcher: Mods Diff vs Config Side-by-Side Diff + Compare Target
+                    // Sub-view Switcher: Mods Diff vs Config Side-by-Side Diff
                     RowLayout {
                         Layout.fillWidth: true
                         spacing: 8
@@ -525,7 +632,7 @@ Item {
                                                                (snapRoot.diffData.filesModified || 0)
 
                         TactileButton {
-                            text: "Mods Diff (" + parent.modChangeTotal + ")"
+                            text: "Mods (" + parent.modChangeTotal + ")"
                             variant: snapRoot.diffSubTab === "mods" ? "primary" : "ghost"
                             fontSize: 10
                             implicitHeight: 30
@@ -533,7 +640,7 @@ Item {
                         }
 
                         TactileButton {
-                            text: "Config & Script Diff (" + parent.fileChangeTotal + ")"
+                            text: "Configs & Scripts (" + parent.fileChangeTotal + ")"
                             variant: snapRoot.diffSubTab === "configs" ? "primary" : "ghost"
                             fontSize: 10
                             implicitHeight: 30
@@ -542,7 +649,6 @@ Item {
 
                         Item { Layout.fillWidth: true }
 
-                        // Summary badges
                         Text {
                             visible: (snapRoot.diffData.modsAdded || 0) > 0 && snapRoot.diffSubTab === "mods"
                             text: "+" + snapRoot.diffData.modsAdded + " added"
@@ -575,6 +681,7 @@ Item {
                         visible: snapRoot.diffSubTab === "mods"
                         Layout.fillWidth: true
                         Layout.fillHeight: true
+                        clip: true
 
                         ListView {
                             id: modDiffListView
@@ -587,9 +694,10 @@ Item {
 
                             delegate: Rectangle {
                                 readonly property string st: modelData.status || ""
-                                width: modDiffListView.width - (modDiffListView.ScrollBar.vertical.visible ? 10 : 0)
+                                width: Math.max(120, modDiffListView.width - (modDiffListView.ScrollBar.vertical.visible ? 10 : 0))
                                 height: 42
                                 radius: blaze.themeRadiusControl
+                                clip: true
                                 color: blaze.themeBgCardAlt
                                 border.color: st === "removed" ? blaze.themeDangerBorder
                                             : (st === "added" ? blaze.themeSuccessBorder
@@ -638,8 +746,8 @@ Item {
                                     Text {
                                         text: {
                                             if (st === "updated") return (modelData.oldVersion || "") + "  ->  " + (modelData.newVersion || "")
-                                            if (st === "removed") return "Was: " + (modelData.oldVersion || modelData.oldFile || "")
-                                            if (st === "added") return "Now: " + (modelData.newVersion || modelData.newFile || "")
+                                            if (st === "removed") return "Removed: " + (modelData.oldVersion || modelData.oldFile || "")
+                                            if (st === "added") return (modelData.newVersion || modelData.newFile || "")
                                             if (st === "toggled") return (modelData.oldEnabled ? "Enabled" : "Disabled") + "  ->  " + (modelData.newEnabled ? "Enabled" : "Disabled")
                                             return ""
                                         }
@@ -656,7 +764,12 @@ Item {
                         Text {
                             visible: (snapRoot.diffData.modDiffs || []).length === 0
                             anchors.centerIn: parent
-                            text: "No mod changes between this snapshot and Current Instance."
+                            width: Math.min(420, parent.width - 24)
+                            horizontalAlignment: Text.AlignHCenter
+                            wrapMode: Text.WordWrap
+                            text: snapRoot.viewingWorkingTree
+                                  ? "Working tree is clean — no uncommitted mod changes since HEAD."
+                                  : "No mod changes were recorded in this snapshot commit."
                             color: blaze.themeTextMuted
                             font.family: blaze.uiFontFamily
                             font.pixelSize: 12
@@ -675,10 +788,11 @@ Item {
                         // Changed Files List (Left)
                         Rectangle {
                             visible: (snapRoot.diffData.fileDiffs || []).length > 0
-                            Layout.preferredWidth: 218
-                            Layout.minimumWidth: 180
+                            Layout.preferredWidth: 210
+                            Layout.minimumWidth: 170
                             Layout.fillHeight: true
                             radius: blaze.themeRadiusControl
+                            clip: true
                             color: blaze.themeBgCardAlt
                             border.color: blaze.themeBorderSubtle
                             border.width: 1
@@ -696,9 +810,10 @@ Item {
                                 delegate: Rectangle {
                                     readonly property bool isCur: modelData.relPath === snapRoot.selectedDiffFile
                                     readonly property string fst: modelData.status || "modified"
-                                    width: fileDiffList.width - (fileDiffList.ScrollBar.vertical.visible ? 8 : 0)
-                                    height: 34
+                                    width: Math.max(100, fileDiffList.width - (fileDiffList.ScrollBar.vertical.visible ? 8 : 0))
+                                    height: 32
                                     radius: blaze.themeRadiusSmall
+                                    clip: true
                                     color: isCur ? blaze.accentTint : (fMa.containsMouse ? blaze.themeBgCardHover : "transparent")
                                     border.color: isCur ? blaze.accentBright : "transparent"
                                     border.width: 1
@@ -747,6 +862,7 @@ Item {
                             Layout.fillWidth: true
                             Layout.fillHeight: true
                             radius: blaze.themeRadiusControl
+                            clip: true
                             color: "#090B0F"
                             border.color: blaze.themeBorderSubtle
                             border.width: 1
@@ -796,14 +912,17 @@ Item {
                                         }
 
                                         TactileButton {
-                                            visible: snapRoot.compareTargetId.length === 0 && snapRoot.selectedDiffFile.length > 0
-                                            text: "Restore This File"
+                                            visible: snapRoot.selectedDiffFile.length > 0 &&
+                                                     (snapRoot.viewingWorkingTree ? blaze.headSnapshotId.length > 0 : snapRoot.selectedItemId.length > 0)
+                                            text: snapRoot.viewingWorkingTree ? "Revert File" : "Restore File"
                                             variant: "emerald"
                                             fontSize: 9
                                             implicitHeight: 24
                                             enabledButton: !blaze.selectedRunning
                                             onClicked: {
-                                                if (blaze.restoreSnapshotFile(snapRoot.selectedSnapshotId, snapRoot.selectedDiffFile)) {
+                                                var snapId = snapRoot.viewingWorkingTree ? blaze.headSnapshotId : snapRoot.selectedItemId
+                                                if (blaze.restoreSnapshotFile(snapId, snapRoot.selectedDiffFile)) {
+                                                    snapRoot.refreshWorkingTreeStatus()
                                                     snapRoot.recomputeDiff()
                                                 }
                                             }
@@ -823,11 +942,14 @@ Item {
                                             Layout.fillWidth: true
                                             Layout.preferredWidth: 1
                                             Layout.fillHeight: true
+                                            clip: true
                                             Text {
                                                 anchors.verticalCenter: parent.verticalCenter
                                                 anchors.left: parent.left
                                                 anchors.leftMargin: 10
-                                                text: "SNAPSHOT (BEFORE)"
+                                                text: snapRoot.viewingWorkingTree
+                                                      ? "HEAD (BEFORE)"
+                                                      : (snapRoot.activeBaseId === "__EMPTY__" ? "INITIAL (EMPTY)" : "PARENT (BEFORE)")
                                                 color: "#FF9CA6"
                                                 font.family: blaze.monoFontFamily
                                                 font.pixelSize: 9
@@ -839,11 +961,12 @@ Item {
                                             Layout.fillWidth: true
                                             Layout.preferredWidth: 1
                                             Layout.fillHeight: true
+                                            clip: true
                                             Text {
                                                 anchors.verticalCenter: parent.verticalCenter
                                                 anchors.left: parent.left
                                                 anchors.leftMargin: 10
-                                                text: "CURRENT (AFTER)"
+                                                text: snapRoot.viewingWorkingTree ? "WORKING TREE (CURRENT)" : "SNAPSHOT (COMMIT)"
                                                 color: "#84EDA9"
                                                 font.family: blaze.monoFontFamily
                                                 font.pixelSize: 9
@@ -855,15 +978,19 @@ Item {
 
                                 Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: "#252C3D" }
 
-                                // Binary file message OR Virtualized Side-by-Side Diff Rows
+                                // Binary message OR Virtualized Side-by-Side Diff Rows
                                 Item {
                                     Layout.fillWidth: true
                                     Layout.fillHeight: true
+                                    clip: true
 
                                     Text {
                                         visible: Boolean(snapRoot.fileDiffData.isBinary)
                                         anchors.centerIn: parent
-                                        text: "Binary file changed — line diff unavailable. Use 'Restore This File' above to revert it."
+                                        width: Math.min(360, parent.width - 24)
+                                        horizontalAlignment: Text.AlignHCenter
+                                        wrapMode: Text.WordWrap
+                                        text: "Binary file changed — line diff unavailable. Use Restore File above to revert it."
                                         color: blaze.themeTextMuted
                                         font.family: blaze.uiFontFamily
                                         font.pixelSize: 12
@@ -883,7 +1010,7 @@ Item {
                                             width: halfW * 2 + 1
                                             height: 20
 
-                                            // LEFT HALF (Before)
+                                            // LEFT HALF
                                             Rectangle {
                                                 width: parent.halfW
                                                 height: 20
@@ -929,7 +1056,7 @@ Item {
                                             // CENTER DIVIDER
                                             Rectangle { width: 1; height: 20; color: "#252C3D" }
 
-                                            // RIGHT HALF (After)
+                                            // RIGHT HALF
                                             Rectangle {
                                                 width: parent.halfW
                                                 height: 20
@@ -984,7 +1111,12 @@ Item {
                             Layout.fillHeight: true
                             Text {
                                 anchors.centerIn: parent
-                                text: "No config, KubeJS, options.txt, or shader setting changes detected."
+                                width: Math.min(420, parent.width - 24)
+                                horizontalAlignment: Text.AlignHCenter
+                                wrapMode: Text.WordWrap
+                                text: snapRoot.viewingWorkingTree
+                                      ? "No uncommitted config, KubeJS, options.txt, or shader setting changes."
+                                      : "No config, KubeJS, options.txt, or shader setting changes in this commit."
                                 color: blaze.themeTextMuted
                                 font.family: blaze.uiFontFamily
                                 font.pixelSize: 12
@@ -1117,7 +1249,7 @@ Item {
                 }
 
                 Text {
-                    text: "Captures config/, defaultconfigs/, kubejs/, options.txt, shader settings, and your mod roster."
+                    text: "Commits your current mods, config/, defaultconfigs/, kubejs/, options.txt, and shader settings on top of HEAD."
                     color: blaze.themeTextMuted
                     font.family: blaze.uiFontFamily
                     font.pixelSize: 11
@@ -1129,7 +1261,7 @@ Item {
                     id: newSnapLabelField
                     Layout.fillWidth: true
                     implicitHeight: 38
-                    placeholderText: "Snapshot label (e.g. Before Create config tweaks)"
+                    placeholderText: "Snapshot label (e.g. Added optimization mods)"
                     placeholderTextColor: blaze.themeTextDim
                     color: blaze.themeTextPrimary
                     font.family: blaze.uiFontFamily
@@ -1309,7 +1441,7 @@ Item {
                 }
 
                 Text {
-                    text: "Delete '" + snapRoot.menuSnapLabel + "'? Unused blobs and cached JARs will be automatically cleaned up."
+                    text: "Delete '" + snapRoot.menuSnapLabel + "'? Child snapshots will re-link cleanly and unused blobs will be cleaned up."
                     color: blaze.themeTextSecondary
                     font.family: blaze.uiFontFamily
                     font.pixelSize: 12
@@ -1346,7 +1478,7 @@ Item {
     }
 
     // =========================================================================
-    // ROLLBACK CONFIRM POPUP
+    // ROLLBACK / DISCARD CONFIRM POPUP
     // =========================================================================
     Popup {
         id: rollbackConfirmPopup
@@ -1379,7 +1511,9 @@ Item {
                 spacing: 12
 
                 Text {
-                    text: snapRoot.rollbackRestoreMods ? "Confirm Full Rollback" : "Confirm Configs Rollback"
+                    text: snapRoot.viewingWorkingTree
+                          ? "Discard Uncommitted Changes?"
+                          : (snapRoot.rollbackRestoreMods ? "Confirm Full Rollback" : "Confirm Configs Rollback")
                     color: blaze.themeTextPrimary
                     font.family: blaze.pixelFontFamily
                     font.pixelSize: 14
@@ -1387,9 +1521,12 @@ Item {
 
                 Text {
                     text: {
+                        if (snapRoot.viewingWorkingTree) {
+                            return "Reset all uncommitted mod and config changes in '" + blaze.selectedName + "' back to the active HEAD snapshot?"
+                        }
                         var lbl = snapRoot.selectedSnapObj ? snapRoot.selectedSnapObj.label : "this snapshot"
                         if (snapRoot.rollbackRestoreMods) {
-                            return "Restore BOTH mods and configs/scripts/options.txt of '" + blaze.selectedName + "' back to '" + lbl + "'?"
+                            return "Restore BOTH mods and configs/scripts/options.txt of '" + blaze.selectedName + "' back to '" + lbl + "' and move HEAD to it?"
                         }
                         return "Restore config/, defaultconfigs/, kubejs/, options.txt, and shader settings of '" + blaze.selectedName + "' back to '" + lbl + "' (keeping your current mods)?"
                     }
@@ -1413,7 +1550,7 @@ Item {
                         anchors.right: parent.right
                         anchors.verticalCenter: parent.verticalCenter
                         anchors.margins: 8
-                        text: "A safety snapshot of your current state will be created automatically before rolling back."
+                        text: "If you have uncommitted changes, a safety snapshot will be saved automatically before rolling back."
                         color: blaze.themeSuccessFg
                         font.family: blaze.uiFontFamily
                         font.pixelSize: 11
@@ -1435,14 +1572,17 @@ Item {
                         onClicked: rollbackConfirmPopup.close()
                     }
                     TactileButton {
-                        text: snapRoot.rollbackRestoreMods ? "Rollback Everything" : "Rollback Configs"
-                        variant: "emerald"
+                        text: snapRoot.viewingWorkingTree
+                              ? "Discard Changes"
+                              : (snapRoot.rollbackRestoreMods ? "Rollback Everything" : "Rollback Configs")
+                        variant: snapRoot.viewingWorkingTree ? "danger" : "emerald"
                         fontSize: 10
                         implicitHeight: 36
                         onClicked: {
                             rollbackConfirmPopup.close()
+                            var targetId = snapRoot.viewingWorkingTree ? blaze.headSnapshotId : snapRoot.selectedItemId
                             blaze.rollbackInstanceSnapshot(
-                                snapRoot.selectedSnapshotId,
+                                targetId,
                                 snapRoot.rollbackRestoreMods,
                                 snapRoot.rollbackRestoreConfigs
                             )

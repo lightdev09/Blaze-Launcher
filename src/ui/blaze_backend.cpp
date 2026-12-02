@@ -1930,6 +1930,7 @@ void BlazeBackend::selectInstance(const QString& id) {
     crash_analysis_busy_ = false;
     emit crashAnalysisChanged();
     instance_snapshots_.clear();
+    head_snapshot_id_.clear();
     instance_snapshots_storage_label_.clear();
     emit snapshotsChanged();
     cached_screenshots_list_.clear();
@@ -9219,9 +9220,11 @@ QVariantList SnapshotsToVariantList(const std::vector<instances::SnapshotMeta>& 
     for (const auto& s : list) {
         QVariantMap m;
         m["id"] = QString::fromStdString(s.id);
+        m["parentId"] = QString::fromStdString(s.parent_id);
         m["label"] = QString::fromStdString(s.label);
         m["trigger"] = QString::fromStdString(s.trigger);
         m["isAuto"] = s.is_auto;
+        m["isHead"] = s.is_head;
         m["createdAt"] = QString::fromStdString(s.created_at);
         m["mcVersion"] = QString::fromStdString(s.mc_version);
         m["loader"] = QString::fromStdString(s.loader);
@@ -9234,21 +9237,67 @@ QVariantList SnapshotsToVariantList(const std::vector<instances::SnapshotMeta>& 
     return out;
 }
 
+QVariantMap SnapshotDiffToVariantMap(const instances::SnapshotDiffResult& diff) {
+    QVariantMap out;
+    QVariantList mod_diffs;
+    for (const auto& md : diff.mod_diffs) {
+        QVariantMap row;
+        row["status"] = QString::fromStdString(md.status);
+        row["modId"] = QString::fromStdString(md.mod_id);
+        row["displayName"] = QString::fromStdString(md.display_name);
+        row["oldVersion"] = QString::fromStdString(md.old_version);
+        row["newVersion"] = QString::fromStdString(md.new_version);
+        row["oldFile"] = QString::fromStdString(md.old_file);
+        row["newFile"] = QString::fromStdString(md.new_file);
+        row["oldEnabled"] = md.old_enabled;
+        row["newEnabled"] = md.new_enabled;
+        mod_diffs.append(std::move(row));
+    }
+    QVariantList file_diffs;
+    for (const auto& fd : diff.file_diffs) {
+        QVariantMap row;
+        row["relPath"] = QString::fromStdString(fd.rel_path);
+        row["status"] = QString::fromStdString(fd.status);
+        row["oldSize"] = static_cast<qint64>(fd.old_size);
+        row["newSize"] = static_cast<qint64>(fd.new_size);
+        row["isBinary"] = fd.is_binary;
+        file_diffs.append(std::move(row));
+    }
+    out["valid"] = true;
+    out["baseSnapshotId"] = QString::fromStdString(diff.base_snapshot_id);
+    out["baseLabel"] = QString::fromStdString(diff.base_label);
+    out["targetSnapshotId"] = QString::fromStdString(diff.target_snapshot_id);
+    out["targetLabel"] = QString::fromStdString(diff.target_label);
+    out["modsAdded"] = diff.mods_added;
+    out["modsRemoved"] = diff.mods_removed;
+    out["modsUpdated"] = diff.mods_updated;
+    out["modsToggled"] = diff.mods_toggled;
+    out["filesAdded"] = diff.files_added;
+    out["filesRemoved"] = diff.files_removed;
+    out["filesModified"] = diff.files_modified;
+    out["modDiffs"] = mod_diffs;
+    out["fileDiffs"] = file_diffs;
+    return out;
+}
+
 } // namespace
 
 void BlazeBackend::refreshInstanceSnapshots() {
     const auto* inst = instances_.SelectedInstance();
     if (!inst) {
         instance_snapshots_.clear();
+        head_snapshot_id_.clear();
         instance_snapshots_storage_label_.clear();
         emit snapshotsChanged();
         return;
     }
     const auto game_dir = instances_.InstanceGameDir(*inst);
     auto list = instances::SnapshotManager::ListSnapshots(game_dir);
+    std::string head_id = instances::SnapshotManager::GetHeadSnapshotId(game_dir);
     uint64_t bytes = instances::SnapshotManager::GetTotalStorageBytes(game_dir);
     instance_snapshots_ = SnapshotsToVariantList(list);
-    instance_snapshots_storage_label_ = FormatBytesCompact(bytes);
+    head_snapshot_id_ = QString::fromStdString(head_id);
+    instance_snapshots_storage_label_ = bytes > 0 ? FormatBytesCompact(bytes) : QString();
     emit snapshotsChanged();
 }
 
@@ -9279,14 +9328,17 @@ void BlazeBackend::createInstanceSnapshot(const QString& label) {
             game_dir, mc_ver, ldr, lbl, "manual", false, backup_jars, max_auto, meta, err);
 
         auto list = instances::SnapshotManager::ListSnapshots(game_dir);
+        std::string head_id = instances::SnapshotManager::GetHeadSnapshotId(game_dir);
         uint64_t bytes = instances::SnapshotManager::GetTotalStorageBytes(game_dir);
         QVariantList qlist = SnapshotsToVariantList(list);
-        QString qbytes = FormatBytesCompact(bytes);
+        QString qhead = QString::fromStdString(head_id);
+        QString qbytes = bytes > 0 ? FormatBytesCompact(bytes) : QString();
 
-        QMetaObject::invokeMethod(this, [this, inst_id, ok, meta, err, qlist, qbytes]() {
+        QMetaObject::invokeMethod(this, [this, inst_id, ok, meta, err, qlist, qhead, qbytes]() {
             snapshots_busy_ = false;
             if (selectedId().toStdString() == inst_id) {
                 instance_snapshots_ = qlist;
+                head_snapshot_id_ = qhead;
                 instance_snapshots_storage_label_ = qbytes;
             }
             if (ok) {
@@ -9364,48 +9416,28 @@ QVariantMap BlazeBackend::computeSnapshotDiff(const QString& baseSnapshotId,
         out["error"] = QString::fromStdString(err);
         return out;
     }
+    return SnapshotDiffToVariantMap(diff);
+}
 
-    QVariantList mod_diffs;
-    for (const auto& md : diff.mod_diffs) {
-        QVariantMap row;
-        row["status"] = QString::fromStdString(md.status);
-        row["modId"] = QString::fromStdString(md.mod_id);
-        row["displayName"] = QString::fromStdString(md.display_name);
-        row["oldVersion"] = QString::fromStdString(md.old_version);
-        row["newVersion"] = QString::fromStdString(md.new_version);
-        row["oldFile"] = QString::fromStdString(md.old_file);
-        row["newFile"] = QString::fromStdString(md.new_file);
-        row["oldEnabled"] = md.old_enabled;
-        row["newEnabled"] = md.new_enabled;
-        mod_diffs.append(std::move(row));
+QVariantMap BlazeBackend::computeSnapshotCommitDiff(const QString& snapshotId) {
+    QVariantMap out;
+    const auto* inst = instances_.SelectedInstance();
+    if (!inst || snapshotId.trimmed().isEmpty()) {
+        out["valid"] = false;
+        return out;
     }
 
-    QVariantList file_diffs;
-    for (const auto& fd : diff.file_diffs) {
-        QVariantMap row;
-        row["relPath"] = QString::fromStdString(fd.rel_path);
-        row["status"] = QString::fromStdString(fd.status);
-        row["oldSize"] = static_cast<qint64>(fd.old_size);
-        row["newSize"] = static_cast<qint64>(fd.new_size);
-        row["isBinary"] = fd.is_binary;
-        file_diffs.append(std::move(row));
+    instances::SnapshotDiffResult diff;
+    std::string err;
+    if (!instances::SnapshotManager::ComputeCommitDiff(
+            instances_.InstanceGameDir(*inst),
+            snapshotId.trimmed().toStdString(),
+            diff, err)) {
+        out["valid"] = false;
+        out["error"] = QString::fromStdString(err);
+        return out;
     }
-
-    out["valid"] = true;
-    out["baseSnapshotId"] = QString::fromStdString(diff.base_snapshot_id);
-    out["baseLabel"] = QString::fromStdString(diff.base_label);
-    out["targetSnapshotId"] = QString::fromStdString(diff.target_snapshot_id);
-    out["targetLabel"] = QString::fromStdString(diff.target_label);
-    out["modsAdded"] = diff.mods_added;
-    out["modsRemoved"] = diff.mods_removed;
-    out["modsUpdated"] = diff.mods_updated;
-    out["modsToggled"] = diff.mods_toggled;
-    out["filesAdded"] = diff.files_added;
-    out["filesRemoved"] = diff.files_removed;
-    out["filesModified"] = diff.files_modified;
-    out["modDiffs"] = mod_diffs;
-    out["fileDiffs"] = file_diffs;
-    return out;
+    return SnapshotDiffToVariantMap(diff);
 }
 
 QVariantMap BlazeBackend::computeSnapshotFileDiff(const QString& baseSnapshotId,
@@ -9517,14 +9549,17 @@ void BlazeBackend::rollbackInstanceSnapshot(const QString& snapshotId,
             true, backup_jars, max_auto, res, err);
 
         auto list = instances::SnapshotManager::ListSnapshots(game_dir);
+        std::string head_id = instances::SnapshotManager::GetHeadSnapshotId(game_dir);
         uint64_t bytes = instances::SnapshotManager::GetTotalStorageBytes(game_dir);
         QVariantList qlist = SnapshotsToVariantList(list);
-        QString qbytes = FormatBytesCompact(bytes);
+        QString qhead = QString::fromStdString(head_id);
+        QString qbytes = bytes > 0 ? FormatBytesCompact(bytes) : QString();
 
-        QMetaObject::invokeMethod(this, [this, inst_id, ok, res, err, qlist, qbytes, restoreMods, restoreConfigs]() {
+        QMetaObject::invokeMethod(this, [this, inst_id, ok, res, err, qlist, qhead, qbytes, restoreMods, restoreConfigs]() {
             snapshots_busy_ = false;
             if (selectedId().toStdString() == inst_id) {
                 instance_snapshots_ = qlist;
+                head_snapshot_id_ = qhead;
                 instance_snapshots_storage_label_ = qbytes;
                 if (ok) {
                     LoadTrackedContentFast();
@@ -9544,7 +9579,9 @@ void BlazeBackend::rollbackInstanceSnapshot(const QString& snapshotId,
                 if (restoreConfigs) {
                     parts << QString("%1 config file(s) restored").arg(res.files_restored);
                 }
-                notice_banner_ = QString("Rollback complete: %1. Safety backup created.").arg(parts.join(", "));
+                notice_banner_ = QString("Rollback complete: %1.%2")
+                                     .arg(parts.join(", "))
+                                     .arg(res.safety_snapshot_id.empty() ? "" : " Uncommitted changes saved to a safety backup.");
                 error_banner_.clear();
                 AppendLog("[SNAPSHOT] " + notice_banner_.toStdString(), inst_id);
             } else {

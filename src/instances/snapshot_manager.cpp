@@ -132,6 +132,7 @@ struct SnapshotManifestData {
 json MetaToJson(const SnapshotMeta& m) {
     return json{
         {"id", m.id},
+        {"parent_id", m.parent_id},
         {"label", m.label},
         {"trigger", m.trigger},
         {"is_auto", m.is_auto},
@@ -148,6 +149,7 @@ json MetaToJson(const SnapshotMeta& m) {
 SnapshotMeta MetaFromJson(const json& j) {
     SnapshotMeta m;
     m.id = j.value("id", "");
+    m.parent_id = j.value("parent_id", "");
     m.label = j.value("label", "");
     m.trigger = j.value("trigger", "manual");
     m.is_auto = j.value("is_auto", false);
@@ -161,10 +163,51 @@ SnapshotMeta MetaFromJson(const json& j) {
     return m;
 }
 
-bool SaveIndex(const std::filesystem::path& root, const std::vector<SnapshotMeta>& metas) {
+struct SnapshotIndexData {
+    std::string head_id;
+    std::vector<SnapshotMeta> snapshots;
+};
+
+SnapshotIndexData LoadIndexData(const std::filesystem::path& root) {
+    SnapshotIndexData idx;
+    std::string raw;
+    if (!ReadFileBytes(root / "index.json", raw)) return idx;
+    try {
+        auto j = json::parse(raw);
+        idx.head_id = j.value("head_id", "");
+        bool has_explicit_parents = false;
+        if (j.contains("snapshots") && j["snapshots"].is_array()) {
+            for (const auto& item : j["snapshots"]) {
+                auto m = MetaFromJson(item);
+                if (item.contains("parent_id")) has_explicit_parents = true;
+                if (!m.id.empty()) idx.snapshots.push_back(std::move(m));
+            }
+        }
+        // Backward-compat migration for v1 snapshots saved before parent_id existed
+        if (!has_explicit_parents && idx.snapshots.size() > 1) {
+            for (size_t i = 0; i + 1 < idx.snapshots.size(); ++i) {
+                idx.snapshots[i].parent_id = idx.snapshots[i + 1].id;
+            }
+        }
+        // Ensure head_id points to a valid snapshot if any exist
+        bool head_valid = false;
+        for (const auto& m : idx.snapshots) {
+            if (m.id == idx.head_id) { head_valid = true; break; }
+        }
+        if (!head_valid && !idx.snapshots.empty()) {
+            idx.head_id = idx.snapshots.front().id;
+        }
+        for (auto& m : idx.snapshots) {
+            m.is_head = (!idx.head_id.empty() && m.id == idx.head_id);
+        }
+    } catch (...) {}
+    return idx;
+}
+
+bool SaveIndexData(const std::filesystem::path& root, const SnapshotIndexData& idx) {
     json arr = json::array();
-    for (const auto& m : metas) arr.push_back(MetaToJson(m));
-    json doc = {{"schema", 1}, {"snapshots", arr}};
+    for (const auto& m : idx.snapshots) arr.push_back(MetaToJson(m));
+    json doc = {{"schema", 2}, {"head_id", idx.head_id}, {"snapshots", arr}};
     return WriteTextAtomic(root / "index.json", doc.dump(2));
 }
 
@@ -605,20 +648,11 @@ std::filesystem::path SnapshotManager::SnapshotsRoot(const std::filesystem::path
 }
 
 std::vector<SnapshotMeta> SnapshotManager::ListSnapshots(const std::filesystem::path& game_dir) {
-    std::vector<SnapshotMeta> out;
-    const auto root = SnapshotsRoot(game_dir);
-    std::string raw;
-    if (!ReadFileBytes(root / "index.json", raw)) return out;
-    try {
-        auto j = json::parse(raw);
-        if (j.contains("snapshots") && j["snapshots"].is_array()) {
-            for (const auto& item : j["snapshots"]) {
-                auto m = MetaFromJson(item);
-                if (!m.id.empty()) out.push_back(std::move(m));
-            }
-        }
-    } catch (...) {}
-    return out;
+    return LoadIndexData(SnapshotsRoot(game_dir)).snapshots;
+}
+
+std::string SnapshotManager::GetHeadSnapshotId(const std::filesystem::path& game_dir) {
+    return LoadIndexData(SnapshotsRoot(game_dir)).head_id;
 }
 
 uint64_t SnapshotManager::GetTotalStorageBytes(const std::filesystem::path& game_dir) {
@@ -656,14 +690,18 @@ bool SnapshotManager::CreateSnapshot(const std::filesystem::path& game_dir,
         return false;
     }
 
+    auto idx = LoadIndexData(root);
+
     int jar_backups = 0;
     SnapshotManifestData manifest = CaptureLiveState(game_dir, root, backup_jars, jar_backups);
 
     SnapshotMeta meta;
     meta.id = MakeSnapshotId();
+    meta.parent_id = idx.head_id; // Strict Git commit parent: builds on top of active HEAD
     meta.label = Trim(label).empty() ? ("Snapshot " + NowIsoLocal()) : Trim(label);
     meta.trigger = trigger.empty() ? (is_auto ? "auto_update" : "manual") : trigger;
     meta.is_auto = is_auto;
+    meta.is_head = true;
     meta.created_at = NowIsoLocal();
     meta.mc_version = mc_version;
     meta.loader = loader;
@@ -677,19 +715,22 @@ bool SnapshotManager::CreateSnapshot(const std::filesystem::path& game_dir,
         return false;
     }
 
-    auto metas = ListSnapshots(game_dir);
-    metas.insert(metas.begin(), meta);
+    for (auto& existing : idx.snapshots) existing.is_head = false;
+    idx.snapshots.insert(idx.snapshots.begin(), meta);
+    idx.head_id = meta.id;
 
     // Retention pruning for auto-snapshots only (manual snapshots are preserved)
     bool pruned = false;
     if (is_auto && max_auto_snapshots > 0) {
         int auto_seen = 0;
         std::vector<SnapshotMeta> kept;
-        kept.reserve(metas.size());
-        for (const auto& m : metas) {
+        kept.reserve(idx.snapshots.size());
+        std::unordered_map<std::string, std::string> pruned_parents;
+        for (const auto& m : idx.snapshots) {
             if (m.is_auto) {
                 ++auto_seen;
                 if (auto_seen > max_auto_snapshots) {
+                    pruned_parents[m.id] = m.parent_id;
                     std::filesystem::remove_all(root / m.id, ec);
                     pruned = true;
                     continue;
@@ -697,10 +738,16 @@ bool SnapshotManager::CreateSnapshot(const std::filesystem::path& game_dir,
             }
             kept.push_back(m);
         }
-        metas = std::move(kept);
+        // Re-link any surviving child whose parent was pruned
+        for (auto& m : kept) {
+            while (!m.parent_id.empty() && pruned_parents.count(m.parent_id)) {
+                m.parent_id = pruned_parents[m.parent_id];
+            }
+        }
+        idx.snapshots = std::move(kept);
     }
 
-    if (!SaveIndex(root, metas)) {
+    if (!SaveIndexData(root, idx)) {
         out_error = "Failed to update snapshots index.";
         return false;
     }
@@ -722,9 +769,9 @@ bool SnapshotManager::RenameSnapshot(const std::filesystem::path& game_dir,
         return false;
     }
     const auto root = SnapshotsRoot(game_dir);
-    auto metas = ListSnapshots(game_dir);
+    auto idx = LoadIndexData(root);
     bool found = false;
-    for (auto& m : metas) {
+    for (auto& m : idx.snapshots) {
         if (m.id == snapshot_id) {
             m.label = clean;
             found = true;
@@ -735,7 +782,7 @@ bool SnapshotManager::RenameSnapshot(const std::filesystem::path& game_dir,
         out_error = "Snapshot not found.";
         return false;
     }
-    if (!SaveIndex(root, metas)) {
+    if (!SaveIndexData(root, idx)) {
         out_error = "Failed to save renamed snapshot.";
         return false;
     }
@@ -746,18 +793,38 @@ bool SnapshotManager::DeleteSnapshot(const std::filesystem::path& game_dir,
                                      const std::string& snapshot_id,
                                      std::string& out_error) {
     const auto root = SnapshotsRoot(game_dir);
-    auto metas = ListSnapshots(game_dir);
-    auto old_size = metas.size();
-    metas.erase(std::remove_if(metas.begin(), metas.end(), [&](const SnapshotMeta& m) {
-        return m.id == snapshot_id;
-    }), metas.end());
-    if (metas.size() == old_size) {
+    auto idx = LoadIndexData(root);
+    std::string deleted_parent;
+    bool found = false;
+    for (const auto& m : idx.snapshots) {
+        if (m.id == snapshot_id) {
+            deleted_parent = m.parent_id;
+            found = true;
+            break;
+        }
+    }
+    if (!found) {
         out_error = "Snapshot not found.";
         return false;
     }
+    idx.snapshots.erase(std::remove_if(idx.snapshots.begin(), idx.snapshots.end(), [&](const SnapshotMeta& m) {
+        return m.id == snapshot_id;
+    }), idx.snapshots.end());
+
+    // Re-link any child commit pointing to the deleted snapshot
+    for (auto& m : idx.snapshots) {
+        if (m.parent_id == snapshot_id) {
+            m.parent_id = deleted_parent;
+        }
+    }
+    if (idx.head_id == snapshot_id) {
+        idx.head_id = !deleted_parent.empty() ? deleted_parent
+                                              : (!idx.snapshots.empty() ? idx.snapshots.front().id : "");
+    }
+
     std::error_code ec;
     std::filesystem::remove_all(root / snapshot_id, ec);
-    if (!SaveIndex(root, metas)) {
+    if (!SaveIndexData(root, idx)) {
         out_error = "Failed to update snapshots index.";
         return false;
     }
@@ -820,16 +887,21 @@ bool SnapshotManager::ComputeDiff(const std::filesystem::path& game_dir,
     };
 
     SnapshotManifestData base_data;
-    if (!LoadManifest(root, base_snapshot_id, base_data)) {
-        out_error = "Could not load base snapshot manifest.";
-        return false;
+    if (base_snapshot_id == "__EMPTY__") {
+        out_diff.base_label = "Initial State";
+    } else {
+        if (!LoadManifest(root, base_snapshot_id, base_data)) {
+            out_error = "Could not load base snapshot manifest.";
+            return false;
+        }
+        out_diff.base_label = find_label(base_snapshot_id);
     }
 
     SnapshotManifestData target_data;
     if (target_snapshot_id.empty()) {
         int dummy = 0;
         target_data = CaptureLiveState(game_dir, {}, false, dummy);
-        out_diff.target_label = "Current Instance";
+        out_diff.target_label = "Working Tree (Uncommitted)";
     } else {
         if (!LoadManifest(root, target_snapshot_id, target_data)) {
             out_error = "Could not load target snapshot manifest.";
@@ -839,7 +911,6 @@ bool SnapshotManager::ComputeDiff(const std::filesystem::path& game_dir,
     }
 
     out_diff.base_snapshot_id = base_snapshot_id;
-    out_diff.base_label = find_label(base_snapshot_id);
     out_diff.target_snapshot_id = target_snapshot_id;
 
     // 1. Diff Mods
@@ -970,6 +1041,21 @@ bool SnapshotManager::ComputeDiff(const std::filesystem::path& game_dir,
     return true;
 }
 
+bool SnapshotManager::ComputeCommitDiff(const std::filesystem::path& game_dir,
+                                        const std::string& snapshot_id,
+                                        SnapshotDiffResult& out_diff,
+                                        std::string& out_error) {
+    const auto metas = ListSnapshots(game_dir);
+    for (const auto& m : metas) {
+        if (m.id == snapshot_id) {
+            std::string base_id = m.parent_id.empty() ? "__EMPTY__" : m.parent_id;
+            return ComputeDiff(game_dir, base_id, snapshot_id, out_diff, out_error);
+        }
+    }
+    out_error = "Snapshot not found.";
+    return false;
+}
+
 bool SnapshotManager::ComputeFileSideBySideDiff(const std::filesystem::path& game_dir,
                                                 const std::string& base_snapshot_id,
                                                 const std::string& target_snapshot_id,
@@ -980,18 +1066,19 @@ bool SnapshotManager::ComputeFileSideBySideDiff(const std::filesystem::path& gam
     out_diff.rel_path = rel_path;
 
     const auto root = SnapshotsRoot(game_dir);
-    SnapshotManifestData base_data;
-    if (!LoadManifest(root, base_snapshot_id, base_data)) {
-        out_error = "Could not load snapshot manifest.";
-        return false;
-    }
-
     bool has_old = false;
     std::string old_bytes;
-    for (const auto& f : base_data.files) {
-        if (f.rel_path == rel_path) {
-            has_old = ReadFileBytes(root / "blobs" / f.sha1, old_bytes);
-            break;
+    if (base_snapshot_id != "__EMPTY__") {
+        SnapshotManifestData base_data;
+        if (!LoadManifest(root, base_snapshot_id, base_data)) {
+            out_error = "Could not load snapshot manifest.";
+            return false;
+        }
+        for (const auto& f : base_data.files) {
+            if (f.rel_path == rel_path) {
+                has_old = ReadFileBytes(root / "blobs" / f.sha1, old_bytes);
+                break;
+            }
         }
     }
 
@@ -1109,15 +1196,28 @@ bool SnapshotManager::RollbackSnapshot(const std::filesystem::path& game_dir,
         return false;
     }
 
-    // 1. Take automatic safety snapshot before mutating anything
+    // 1. Take automatic safety snapshot ONLY if working tree has uncommitted changes relative to HEAD
     if (create_safety_snapshot) {
-        SnapshotMeta safety_meta;
-        std::string safety_err;
-        if (CreateSnapshot(game_dir, mc_version, loader,
-                           "Safety backup before rollback to '" + target_label + "'",
-                           "auto_rollback", true, backup_jars, max_auto_snapshots,
-                           safety_meta, safety_err)) {
-            out_result.safety_snapshot_id = safety_meta.id;
+        std::string head_id = GetHeadSnapshotId(game_dir);
+        bool dirty = head_id.empty();
+        if (!head_id.empty()) {
+            SnapshotDiffResult head_diff;
+            std::string derr;
+            if (ComputeDiff(game_dir, head_id, "", head_diff, derr)) {
+                dirty = !head_diff.mod_diffs.empty() || !head_diff.file_diffs.empty();
+            } else {
+                dirty = true;
+            }
+        }
+        if (dirty) {
+            SnapshotMeta safety_meta;
+            std::string safety_err;
+            if (CreateSnapshot(game_dir, mc_version, loader,
+                               "Safety backup before rollback to '" + target_label + "'",
+                               "auto_rollback", true, backup_jars, max_auto_snapshots,
+                               safety_meta, safety_err)) {
+                out_result.safety_snapshot_id = safety_meta.id;
+            }
         }
     }
 
@@ -1250,6 +1350,13 @@ bool SnapshotManager::RollbackSnapshot(const std::filesystem::path& game_dir,
             existing_manifest.end());
         for (auto& m : restored_mod_meta) existing_manifest.push_back(std::move(m));
         mods::ModPlatform::SaveContentManifest(game_dir, existing_manifest);
+    }
+
+    // Move HEAD pointer to the restored snapshot when doing a full rollback (strict Git checkout model)
+    if (restore_mods && restore_configs) {
+        auto idx = LoadIndexData(root);
+        idx.head_id = snapshot_id;
+        SaveIndexData(root, idx);
     }
 
     return true;
