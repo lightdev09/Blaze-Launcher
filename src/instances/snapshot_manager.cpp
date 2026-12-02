@@ -14,6 +14,7 @@
 #include <iomanip>
 #include <map>
 #include <random>
+#include <set>
 #include <sstream>
 #include <unordered_map>
 #include <unordered_set>
@@ -140,6 +141,9 @@ json MetaToJson(const SnapshotMeta& m) {
         {"mc_version", m.mc_version},
         {"loader", m.loader},
         {"mod_count", m.mod_count},
+        {"resourcepack_count", m.resourcepack_count},
+        {"shader_count", m.shader_count},
+        {"datapack_count", m.datapack_count},
         {"config_file_count", m.config_file_count},
         {"jar_backup_count", m.jar_backup_count},
         {"has_jar_backups", m.has_jar_backups}
@@ -157,6 +161,9 @@ SnapshotMeta MetaFromJson(const json& j) {
     m.mc_version = j.value("mc_version", "");
     m.loader = j.value("loader", "");
     m.mod_count = j.value("mod_count", 0);
+    m.resourcepack_count = j.value("resourcepack_count", 0);
+    m.shader_count = j.value("shader_count", 0);
+    m.datapack_count = j.value("datapack_count", 0);
     m.config_file_count = j.value("config_file_count", 0);
     m.jar_backup_count = j.value("jar_backup_count", 0);
     m.has_jar_backups = j.value("has_jar_backups", false);
@@ -223,9 +230,12 @@ bool LoadManifest(const std::filesystem::path& root,
         if (j.contains("mods") && j["mods"].is_array()) {
             for (const auto& jm : j["mods"]) {
                 SnapshotModEntry e;
+                e.category = jm.value("category", "mods");
+                e.world_name = jm.value("world_name", "");
                 e.file_name = jm.value("file_name", "");
                 e.base_name = jm.value("base_name", StripDisabled(e.file_name));
                 e.enabled = jm.value("enabled", true);
+                e.is_dir = jm.value("is_dir", false);
                 e.mod_id = jm.value("mod_id", "");
                 e.display_name = jm.value("display_name", "");
                 e.version = jm.value("version", "");
@@ -262,9 +272,12 @@ bool SaveManifest(const std::filesystem::path& root,
     json mods_arr = json::array();
     for (const auto& e : data.mods) {
         mods_arr.push_back({
+            {"category", e.category},
+            {"world_name", e.world_name},
             {"file_name", e.file_name},
             {"base_name", e.base_name},
             {"enabled", e.enabled},
+            {"is_dir", e.is_dir},
             {"mod_id", e.mod_id},
             {"display_name", e.display_name},
             {"version", e.version},
@@ -338,15 +351,18 @@ std::vector<std::filesystem::path> EnumerateTrackedConfigRelPaths(const std::fil
         }
     }
 
-    // 3. Shader settings files: shaderpacks/*.txt (not the huge shaderpack ZIPs themselves)
-    auto sp_dir = game_dir / "shaderpacks";
-    if (std::filesystem::exists(sp_dir, ec) && std::filesystem::is_directory(sp_dir, ec)) {
-        for (const auto& entry : std::filesystem::directory_iterator(sp_dir, ec)) {
-            if (!entry.is_regular_file(ec)) continue;
-            std::string fn = entry.path().filename().string();
-            std::string fn_low = ToLower(fn);
-            if (fn_low.size() > 4 && fn_low.substr(fn_low.size() - 4) == ".txt") {
-                add_if_regular(entry.path(), "shaderpacks/" + fn);
+    // 3. Shader & resourcepack settings files: shaderpacks/*.txt, resourcepacks/*.txt
+    static const char* kPackCfgDirs[] = {"shaderpacks", "resourcepacks"};
+    for (const char* pdir : kPackCfgDirs) {
+        auto sp_dir = game_dir / pdir;
+        if (std::filesystem::exists(sp_dir, ec) && std::filesystem::is_directory(sp_dir, ec)) {
+            for (const auto& entry : std::filesystem::directory_iterator(sp_dir, ec)) {
+                if (!entry.is_regular_file(ec)) continue;
+                std::string fn = entry.path().filename().string();
+                std::string fn_low = ToLower(fn);
+                if (fn_low.size() > 4 && fn_low.substr(fn_low.size() - 4) == ".txt") {
+                    add_if_regular(entry.path(), std::string(pdir) + "/" + fn);
+                }
             }
         }
     }
@@ -357,7 +373,7 @@ std::vector<std::filesystem::path> EnumerateTrackedConfigRelPaths(const std::fil
     return rels;
 }
 
-// Captures live mod & config manifest (optionally storing blobs & JARs if store_root is non-empty)
+// Captures live mods, resourcepacks, shaderpacks, datapacks & config manifest
 SnapshotManifestData CaptureLiveState(const std::filesystem::path& game_dir,
                                       const std::filesystem::path& store_root,
                                       bool backup_jars,
@@ -368,32 +384,26 @@ SnapshotManifestData CaptureLiveState(const std::filesystem::path& game_dir,
 
     const auto indexed = debug::CrashAnalyzer::IndexInstanceMods(game_dir);
     const auto tracked = mods::ModPlatform::LoadContentManifest(game_dir);
-    std::unordered_map<std::string, const mods::InstalledContentMeta*> tracked_by_base;
+    std::unordered_map<std::string, const mods::InstalledContentMeta*> tracked_by_cat_base;
     for (const auto& tm : tracked) {
-        if (ToLower(tm.category) == "mods") {
-            tracked_by_base[ToLower(StripDisabled(tm.file_name))] = &tm;
-        }
+        tracked_by_cat_base[ToLower(tm.category) + "|" + ToLower(StripDisabled(tm.file_name))] = &tm;
     }
 
     const auto mods_dir = game_dir / "mods";
     const auto jars_dir = store_root.empty() ? std::filesystem::path{} : (store_root / "jars");
+    const auto packs_dir = store_root.empty() ? std::filesystem::path{} : (store_root / "packs");
     const auto blobs_dir = store_root.empty() ? std::filesystem::path{} : (store_root / "blobs");
     if (!store_root.empty()) {
         std::filesystem::create_directories(blobs_dir, ec);
-        if (backup_jars) std::filesystem::create_directories(jars_dir, ec);
+        if (backup_jars) {
+            std::filesystem::create_directories(jars_dir, ec);
+            std::filesystem::create_directories(packs_dir, ec);
+        }
     }
 
-    for (const auto& im : indexed) {
-        SnapshotModEntry e;
-        e.file_name = im.file_name;
-        e.base_name = StripDisabled(im.file_name);
-        e.enabled = im.enabled;
-        e.mod_id = im.mod_id;
-        e.display_name = im.display_name;
-        e.version = im.version;
-
-        const std::string base_low = ToLower(e.base_name);
-        if (auto it = tracked_by_base.find(base_low); it != tracked_by_base.end()) {
+    auto apply_tracked_meta = [&](SnapshotModEntry& e) {
+        const std::string key = ToLower(e.category) + "|" + ToLower(e.base_name);
+        if (auto it = tracked_by_cat_base.find(key); it != tracked_by_cat_base.end()) {
             const auto& tm = *it->second;
             e.platform = tm.platform;
             e.project_id = tm.project_id;
@@ -406,12 +416,23 @@ SnapshotManifestData CaptureLiveState(const std::filesystem::path& game_dir,
             if (!tm.title.empty()) e.display_name = tm.title;
             if (!tm.version_number.empty()) e.version = tm.version_number;
         }
+    };
+
+    // 1. Mods (mods/*.jar / *.jar.disabled)
+    for (const auto& im : indexed) {
+        SnapshotModEntry e;
+        e.category = "mods";
+        e.file_name = im.file_name;
+        e.base_name = StripDisabled(im.file_name);
+        e.enabled = im.enabled;
+        e.mod_id = im.mod_id;
+        e.display_name = im.display_name;
+        e.version = im.version;
+        apply_tracked_meta(e);
 
         const auto jar_path = mods_dir / im.file_name;
         if (e.sha1.empty() || (!store_root.empty() && backup_jars)) {
-            if (auto h = crypto::Sha1FileHex(jar_path)) {
-                e.sha1 = *h;
-            }
+            if (auto h = crypto::Sha1FileHex(jar_path)) e.sha1 = *h;
         }
 
         if (!store_root.empty() && backup_jars && !e.sha1.empty()) {
@@ -424,11 +445,77 @@ SnapshotManifestData CaptureLiveState(const std::filesystem::path& game_dir,
                 ++out_jar_backups;
             }
         }
-
         data.mods.push_back(std::move(e));
     }
 
+    // 2. Resource Packs & Shader Packs (zip/disabled + folder packs; skip *.txt which are tracked as configs)
+    auto scan_pack_dir = [&](const std::filesystem::path& dir,
+                             const std::string& category,
+                             const std::string& world_name) {
+        if (!std::filesystem::exists(dir, ec) || !std::filesystem::is_directory(dir, ec)) return;
+        constexpr uint64_t kMaxPackBackupBytes = 128ULL * 1024ULL * 1024ULL; // 128 MB per pack guard
+        for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+            std::string fn = entry.path().filename().string();
+            if (fn.empty() || fn[0] == '.') continue;
+            std::string fn_low = ToLower(fn);
+            if (fn_low.size() > 4 && fn_low.substr(fn_low.size() - 4) == ".txt") continue;
+            if (fn_low.size() > 5 && fn_low.substr(fn_low.size() - 5) == ".part") continue;
+
+            bool is_dir = entry.is_directory(ec);
+            bool is_file = entry.is_regular_file(ec);
+            if (!is_dir && !is_file) continue;
+
+            SnapshotModEntry e;
+            e.category = category;
+            e.world_name = world_name;
+            e.file_name = fn;
+            e.base_name = StripDisabled(fn);
+            e.enabled = (e.base_name == fn);
+            e.is_dir = is_dir;
+            e.display_name = e.base_name;
+            if (e.display_name.size() > 4 && ToLower(e.display_name.substr(e.display_name.size() - 4)) == ".zip") {
+                e.display_name.resize(e.display_name.size() - 4);
+            }
+            apply_tracked_meta(e);
+
+            if (is_file) {
+                uint64_t sz = entry.file_size(ec);
+                if (e.sha1.empty() || (!store_root.empty() && backup_jars)) {
+                    if (auto h = crypto::Sha1FileHex(entry.path())) e.sha1 = *h;
+                }
+                if (!store_root.empty() && backup_jars && !e.sha1.empty() && !ec && sz <= kMaxPackBackupBytes) {
+                    auto dst_pack = packs_dir / (e.sha1 + ".pack");
+                    if (!std::filesystem::exists(dst_pack, ec)) {
+                        std::filesystem::copy_file(entry.path(), dst_pack, std::filesystem::copy_options::overwrite_existing, ec);
+                    }
+                    if (std::filesystem::exists(dst_pack, ec)) {
+                        e.jar_backed_up = true;
+                        ++out_jar_backups;
+                    }
+                }
+            }
+            data.mods.push_back(std::move(e));
+        }
+    };
+
+    scan_pack_dir(game_dir / "resourcepacks", "resourcepacks", "");
+    scan_pack_dir(game_dir / "shaderpacks", "shaderpacks", "");
+    scan_pack_dir(game_dir / "datapacks", "datapacks", "");
+
+    // 3. Per-world Data Packs (saves/<world>/datapacks/)
+    auto saves_dir = game_dir / "saves";
+    if (std::filesystem::exists(saves_dir, ec) && std::filesystem::is_directory(saves_dir, ec)) {
+        for (const auto& w_entry : std::filesystem::directory_iterator(saves_dir, ec)) {
+            if (!w_entry.is_directory(ec)) continue;
+            std::string wname = w_entry.path().filename().string();
+            if (wname.empty() || wname[0] == '.') continue;
+            scan_pack_dir(w_entry.path() / "datapacks", "datapacks", wname);
+        }
+    }
+
     std::sort(data.mods.begin(), data.mods.end(), [](const auto& a, const auto& b) {
+        if (a.category != b.category) return a.category < b.category;
+        if (a.world_name != b.world_name) return a.world_name < b.world_name;
         return ToLower(a.display_name) < ToLower(b.display_name);
     });
 
@@ -458,16 +545,18 @@ SnapshotManifestData CaptureLiveState(const std::filesystem::path& game_dir,
 }
 
 std::string ModIdentityKey(const SnapshotModEntry& m) {
+    std::string prefix = ToLower(m.category.empty() ? "mods" : m.category) + "|";
+    if (!m.world_name.empty()) prefix += ToLower(m.world_name) + "|";
     if (!m.platform.empty() && !m.project_id.empty()) {
-        return "pid:" + ToLower(m.platform) + ":" + m.project_id;
+        return prefix + "pid:" + ToLower(m.platform) + ":" + m.project_id;
     }
     if (!m.mod_id.empty()) {
-        return "mid:" + ToLower(m.mod_id);
+        return prefix + "mid:" + ToLower(m.mod_id);
     }
     if (!m.slug.empty()) {
-        return "slug:" + ToLower(m.slug);
+        return prefix + "slug:" + ToLower(m.slug);
     }
-    return "file:" + ToLower(m.base_name);
+    return prefix + "file:" + ToLower(m.base_name);
 }
 
 std::vector<std::string> SplitLinesKeep(const std::string& text) {
@@ -491,13 +580,115 @@ std::vector<std::string> SplitLinesKeep(const std::string& text) {
     return out;
 }
 
-// Emits paired side-by-side rows for a hunk of removed/added lines
+struct LineChangeUnit {
+    int change_id = -1;
+    size_t right_pos = 0;         // 0-based start line index in right (live) file
+    size_t right_remove_count = 0; // number of lines to remove from right file
+    std::vector<std::string> left_replacement; // lines from snapshot (left) to insert in place
+};
+
+bool IsFlatLineConfigPath(const std::string& rel_path) {
+    std::string low = ToLower(rel_path);
+    static const char* kFlatExts[] = {".txt", ".properties", ".cfg", ".ini", ".toml", ".conf"};
+    for (const char* ext : kFlatExts) {
+        std::string e(ext);
+        if (low.size() >= e.size() && low.substr(low.size() - e.size()) == e) return true;
+    }
+    return false;
+}
+
+// Emits paired side-by-side rows and granular selectable change units for a diff hunk
 void FlushChangeHunk(const std::vector<std::pair<int, std::string>>& removed,
                      const std::vector<std::pair<int, std::string>>& added,
-                     std::vector<SideBySideDiffRow>& rows) {
+                     size_t right_anchor_idx, // 0-based index in `b` where this hunk starts
+                     bool split_pure_lines,
+                     int& next_change_id,
+                     std::vector<SideBySideDiffRow>& rows,
+                     std::vector<LineChangeUnit>* out_units) {
+    if (removed.empty() && added.empty()) return;
+
+    // 1) 1-to-1 line edits (e.g., multiple adjacent config options changed):
+    //    split each line pair into its own selectable option so users can revert individual options!
+    if (removed.size() == added.size()) {
+        for (size_t i = 0; i < removed.size(); ++i) {
+            int cid = next_change_id++;
+            SideBySideDiffRow r;
+            r.change_id = cid;
+            r.is_change_head = true;
+            r.left_line = removed[i].first;
+            r.left_text = removed[i].second;
+            r.left_kind = "removed";
+            r.right_line = added[i].first;
+            r.right_text = added[i].second;
+            r.right_kind = "added";
+            rows.push_back(std::move(r));
+            if (out_units) {
+                LineChangeUnit u;
+                u.change_id = cid;
+                u.right_pos = static_cast<size_t>(added[i].first - 1);
+                u.right_remove_count = 1;
+                u.left_replacement = {removed[i].second};
+                out_units->push_back(std::move(u));
+            }
+        }
+        return;
+    }
+
+    // 2) Pure additions or pure deletions in flat key-value configs (.txt, .properties, .cfg, .toml):
+    //    split each individual added/removed option line into its own selectable change!
+    if (split_pure_lines && (removed.empty() || added.empty())) {
+        if (removed.empty()) {
+            for (size_t i = 0; i < added.size(); ++i) {
+                int cid = next_change_id++;
+                SideBySideDiffRow r;
+                r.change_id = cid;
+                r.is_change_head = true;
+                r.left_line = 0;
+                r.left_kind = "empty";
+                r.right_line = added[i].first;
+                r.right_text = added[i].second;
+                r.right_kind = "added";
+                rows.push_back(std::move(r));
+                if (out_units) {
+                    LineChangeUnit u;
+                    u.change_id = cid;
+                    u.right_pos = static_cast<size_t>(added[i].first - 1);
+                    u.right_remove_count = 1;
+                    out_units->push_back(std::move(u));
+                }
+            }
+        } else {
+            for (size_t i = 0; i < removed.size(); ++i) {
+                int cid = next_change_id++;
+                SideBySideDiffRow r;
+                r.change_id = cid;
+                r.is_change_head = true;
+                r.left_line = removed[i].first;
+                r.left_text = removed[i].second;
+                r.left_kind = "removed";
+                r.right_line = 0;
+                r.right_kind = "empty";
+                rows.push_back(std::move(r));
+                if (out_units) {
+                    LineChangeUnit u;
+                    u.change_id = cid;
+                    u.right_pos = right_anchor_idx;
+                    u.right_remove_count = 0;
+                    u.left_replacement = {removed[i].second};
+                    out_units->push_back(std::move(u));
+                }
+            }
+        }
+        return;
+    }
+
+    // 3) Multi-line asymmetric structural hunk (e.g. JSON block or KubeJS function): keep atomic
+    const int cid = next_change_id++;
     const size_t n = std::max(removed.size(), added.size());
     for (size_t i = 0; i < n; ++i) {
         SideBySideDiffRow r;
+        r.change_id = cid;
+        r.is_change_head = (i == 0);
         if (i < removed.size()) {
             r.left_line = removed[i].first;
             r.left_text = removed[i].second;
@@ -516,11 +707,22 @@ void FlushChangeHunk(const std::vector<std::pair<int, std::string>>& removed,
         }
         rows.push_back(std::move(r));
     }
+    if (out_units) {
+        LineChangeUnit u;
+        u.change_id = cid;
+        u.right_pos = added.empty() ? right_anchor_idx : static_cast<size_t>(added.front().first - 1);
+        u.right_remove_count = added.size();
+        for (const auto& p : removed) u.left_replacement.push_back(p.second);
+        out_units->push_back(std::move(u));
+    }
 }
 
 void ComputeLcsSideBySide(const std::vector<std::string>& a,
                           const std::vector<std::string>& b,
-                          SideBySideFileDiff& out) {
+                          bool split_pure_lines,
+                          SideBySideFileDiff& out,
+                          std::vector<LineChangeUnit>* out_units = nullptr) {
+    int next_change_id = 0;
     // 1. Trim identical prefix & suffix for speed
     size_t prefix = 0;
     while (prefix < a.size() && prefix < b.size() && a[prefix] == b[prefix]) {
@@ -535,9 +737,10 @@ void ComputeLcsSideBySide(const std::vector<std::string>& a,
     const size_t n = a.size() - prefix - suffix;
     const size_t m = b.size() - prefix - suffix;
 
-    // Emit leading context (up to all lines; if file is huge, still keep reasonable cap)
     auto emit_same = [&](size_t a_idx, size_t b_idx) {
         SideBySideDiffRow r;
+        r.change_id = -1;
+        r.is_change_head = false;
         r.left_line = static_cast<int>(a_idx + 1);
         r.left_text = a[a_idx];
         r.left_kind = "same";
@@ -549,7 +752,6 @@ void ComputeLcsSideBySide(const std::vector<std::string>& a,
 
     for (size_t i = 0; i < prefix; ++i) emit_same(i, i);
 
-    // 2. If middle window is small enough for exact DP LCS (<= 2200x2200), compute exact LCS
     constexpr size_t kMaxDpCells = 4500000ULL;
     if (n == 0 || m == 0) {
         std::vector<std::pair<int, std::string>> rem, add;
@@ -561,7 +763,7 @@ void ComputeLcsSideBySide(const std::vector<std::string>& a,
             add.emplace_back(static_cast<int>(prefix + j + 1), b[prefix + j]);
             ++out.lines_added;
         }
-        FlushChangeHunk(rem, add, out.rows);
+        FlushChangeHunk(rem, add, prefix, split_pure_lines, next_change_id, out.rows, out_units);
     } else if (static_cast<uint64_t>(n + 1) * static_cast<uint64_t>(m + 1) <= kMaxDpCells) {
         const size_t cols = m + 1;
         std::vector<uint32_t> dp((n + 1) * cols, 0);
@@ -580,43 +782,49 @@ void ComputeLcsSideBySide(const std::vector<std::string>& a,
 
         std::vector<std::pair<int, std::string>> rem, add;
         size_t i = 0, j = 0;
+        size_t hunk_right_anchor = prefix;
         while (i < n || j < m) {
             if (i < n && j < m && a[prefix + i] == b[prefix + j]) {
                 if (!rem.empty() || !add.empty()) {
-                    FlushChangeHunk(rem, add, out.rows);
+                    FlushChangeHunk(rem, add, hunk_right_anchor, split_pure_lines, next_change_id, out.rows, out_units);
                     rem.clear();
                     add.clear();
                 }
                 emit_same(prefix + i, prefix + j);
                 ++i;
                 ++j;
+                hunk_right_anchor = prefix + j;
             } else if (i < n && (j == m || dp[(i + 1) * cols + j] >= dp[i * cols + (j + 1)])) {
+                if (rem.empty() && add.empty()) hunk_right_anchor = prefix + j;
                 rem.emplace_back(static_cast<int>(prefix + i + 1), a[prefix + i]);
                 ++out.lines_removed;
                 ++i;
             } else {
+                if (rem.empty() && add.empty()) hunk_right_anchor = prefix + j;
                 add.emplace_back(static_cast<int>(prefix + j + 1), b[prefix + j]);
                 ++out.lines_added;
                 ++j;
             }
         }
         if (!rem.empty() || !add.empty()) {
-            FlushChangeHunk(rem, add, out.rows);
+            FlushChangeHunk(rem, add, hunk_right_anchor, split_pure_lines, next_change_id, out.rows, out_units);
         }
     } else {
-        // Large file fallback: compare changed middle window line-by-line (capped at 800 rows)
         out.truncated = true;
         const size_t cap = std::min<size_t>(std::max(n, m), 800);
         std::vector<std::pair<int, std::string>> rem, add;
+        size_t hunk_right_anchor = prefix;
         for (size_t k = 0; k < cap; ++k) {
             if (k < n && k < m && a[prefix + k] == b[prefix + k]) {
                 if (!rem.empty() || !add.empty()) {
-                    FlushChangeHunk(rem, add, out.rows);
+                    FlushChangeHunk(rem, add, hunk_right_anchor, split_pure_lines, next_change_id, out.rows, out_units);
                     rem.clear();
                     add.clear();
                 }
                 emit_same(prefix + k, prefix + k);
+                hunk_right_anchor = prefix + k + 1;
             } else {
+                if (rem.empty() && add.empty()) hunk_right_anchor = prefix + std::min(k, m);
                 if (k < n) {
                     rem.emplace_back(static_cast<int>(prefix + k + 1), a[prefix + k]);
                     ++out.lines_removed;
@@ -628,13 +836,14 @@ void ComputeLcsSideBySide(const std::vector<std::string>& a,
             }
         }
         if (!rem.empty() || !add.empty()) {
-            FlushChangeHunk(rem, add, out.rows);
+            FlushChangeHunk(rem, add, hunk_right_anchor, split_pure_lines, next_change_id, out.rows, out_units);
         }
     }
 
     for (size_t s = 0; s < suffix; ++s) {
         emit_same(a.size() - suffix + s, b.size() - suffix + s);
     }
+    out.change_count = next_change_id;
 }
 
 } // namespace
@@ -705,7 +914,12 @@ bool SnapshotManager::CreateSnapshot(const std::filesystem::path& game_dir,
     meta.created_at = NowIsoLocal();
     meta.mc_version = mc_version;
     meta.loader = loader;
-    meta.mod_count = static_cast<int>(manifest.mods.size());
+    for (const auto& e : manifest.mods) {
+        if (e.category == "resourcepacks") ++meta.resourcepack_count;
+        else if (e.category == "shaderpacks") ++meta.shader_count;
+        else if (e.category == "datapacks") ++meta.datapack_count;
+        else ++meta.mod_count;
+    }
     meta.config_file_count = static_cast<int>(manifest.files.size());
     meta.jar_backup_count = jar_backups;
     meta.has_jar_backups = backup_jars && jar_backups > 0;
@@ -837,6 +1051,7 @@ void SnapshotManager::GarbageCollect(const std::filesystem::path& game_dir) {
     auto metas = ListSnapshots(game_dir);
     std::unordered_set<std::string> live_blobs;
     std::unordered_set<std::string> live_jars;
+    std::unordered_set<std::string> live_packs;
 
     for (const auto& m : metas) {
         SnapshotManifestData data;
@@ -845,7 +1060,10 @@ void SnapshotManager::GarbageCollect(const std::filesystem::path& game_dir) {
             if (!f.sha1.empty()) live_blobs.insert(f.sha1);
         }
         for (const auto& mod : data.mods) {
-            if (mod.jar_backed_up && !mod.sha1.empty()) live_jars.insert(mod.sha1 + ".jar");
+            if (mod.jar_backed_up && !mod.sha1.empty()) {
+                if (mod.category == "mods") live_jars.insert(mod.sha1 + ".jar");
+                else live_packs.insert(mod.sha1 + ".pack");
+            }
         }
     }
 
@@ -864,6 +1082,15 @@ void SnapshotManager::GarbageCollect(const std::filesystem::path& game_dir) {
         for (const auto& entry : std::filesystem::directory_iterator(jars_dir, ec)) {
             if (!entry.is_regular_file(ec)) continue;
             if (!live_jars.count(entry.path().filename().string())) {
+                std::filesystem::remove(entry.path(), ec);
+            }
+        }
+    }
+    auto packs_dir = root / "packs";
+    if (std::filesystem::exists(packs_dir, ec)) {
+        for (const auto& entry : std::filesystem::directory_iterator(packs_dir, ec)) {
+            if (!entry.is_regular_file(ec)) continue;
+            if (!live_packs.count(entry.path().filename().string())) {
                 std::filesystem::remove(entry.path(), ec);
             }
         }
@@ -913,21 +1140,30 @@ bool SnapshotManager::ComputeDiff(const std::filesystem::path& game_dir,
     out_diff.base_snapshot_id = base_snapshot_id;
     out_diff.target_snapshot_id = target_snapshot_id;
 
-    // 1. Diff Mods
+    // 1. Diff Mods, Resource Packs, Shaders, and Data Packs
     std::map<std::string, const SnapshotModEntry*> base_mods, target_mods;
     for (const auto& m : base_data.mods) base_mods[ModIdentityKey(m)] = &m;
     for (const auto& m : target_data.mods) target_mods[ModIdentityKey(m)] = &m;
+
+    auto bump_cat_count = [&](const std::string& cat) {
+        if (cat == "resourcepacks") ++out_diff.packs_changed;
+        else if (cat == "shaderpacks") ++out_diff.shaders_changed;
+        else if (cat == "datapacks") ++out_diff.datapacks_changed;
+    };
 
     for (const auto& [k, bm] : base_mods) {
         auto it = target_mods.find(k);
         if (it == target_mods.end()) {
             ModDiffItem d;
+            d.category = bm->category;
+            d.world_name = bm->world_name;
             d.status = "removed";
             d.mod_id = bm->mod_id;
             d.display_name = bm->display_name.empty() ? bm->base_name : bm->display_name;
             d.old_version = bm->version.empty() ? bm->base_name : bm->version;
             d.old_file = bm->file_name;
             d.old_enabled = bm->enabled;
+            bump_cat_count(d.category);
             out_diff.mod_diffs.push_back(std::move(d));
             ++out_diff.mods_removed;
         } else {
@@ -938,6 +1174,8 @@ bool SnapshotManager::ComputeDiff(const std::filesystem::path& game_dir,
             bool tog_changed = (bm->enabled != tm->enabled);
             if (ver_changed) {
                 ModDiffItem d;
+                d.category = tm->category;
+                d.world_name = tm->world_name;
                 d.status = "updated";
                 d.mod_id = tm->mod_id.empty() ? bm->mod_id : tm->mod_id;
                 d.display_name = !tm->display_name.empty() ? tm->display_name : bm->display_name;
@@ -947,10 +1185,13 @@ bool SnapshotManager::ComputeDiff(const std::filesystem::path& game_dir,
                 d.new_file = tm->file_name;
                 d.old_enabled = bm->enabled;
                 d.new_enabled = tm->enabled;
+                bump_cat_count(d.category);
                 out_diff.mod_diffs.push_back(std::move(d));
                 ++out_diff.mods_updated;
             } else if (tog_changed) {
                 ModDiffItem d;
+                d.category = tm->category;
+                d.world_name = tm->world_name;
                 d.status = "toggled";
                 d.mod_id = tm->mod_id.empty() ? bm->mod_id : tm->mod_id;
                 d.display_name = !tm->display_name.empty() ? tm->display_name : bm->display_name;
@@ -960,6 +1201,7 @@ bool SnapshotManager::ComputeDiff(const std::filesystem::path& game_dir,
                 d.new_file = tm->file_name;
                 d.old_enabled = bm->enabled;
                 d.new_enabled = tm->enabled;
+                bump_cat_count(d.category);
                 out_diff.mod_diffs.push_back(std::move(d));
                 ++out_diff.mods_toggled;
             }
@@ -968,17 +1210,26 @@ bool SnapshotManager::ComputeDiff(const std::filesystem::path& game_dir,
     for (const auto& [k, tm] : target_mods) {
         if (base_mods.find(k) == base_mods.end()) {
             ModDiffItem d;
+            d.category = tm->category;
+            d.world_name = tm->world_name;
             d.status = "added";
             d.mod_id = tm->mod_id;
             d.display_name = tm->display_name.empty() ? tm->base_name : tm->display_name;
             d.new_version = tm->version.empty() ? tm->base_name : tm->version;
             d.new_file = tm->file_name;
             d.new_enabled = tm->enabled;
+            bump_cat_count(d.category);
             out_diff.mod_diffs.push_back(std::move(d));
             ++out_diff.mods_added;
         }
     }
 
+    auto cat_order = [](const std::string& c) {
+        if (c == "mods") return 0;
+        if (c == "resourcepacks") return 1;
+        if (c == "shaderpacks") return 2;
+        return 3;
+    };
     auto mod_order = [](const std::string& st) {
         if (st == "updated") return 0;
         if (st == "removed") return 1;
@@ -986,6 +1237,7 @@ bool SnapshotManager::ComputeDiff(const std::filesystem::path& game_dir,
         return 3;
     };
     std::sort(out_diff.mod_diffs.begin(), out_diff.mod_diffs.end(), [&](const auto& a, const auto& b) {
+        if (cat_order(a.category) != cat_order(b.category)) return cat_order(a.category) < cat_order(b.category);
         if (mod_order(a.status) != mod_order(b.status)) return mod_order(a.status) < mod_order(b.status);
         return ToLower(a.display_name) < ToLower(b.display_name);
     });
@@ -1114,7 +1366,7 @@ bool SnapshotManager::ComputeFileSideBySideDiff(const std::filesystem::path& gam
 
     auto old_lines = has_old ? SplitLinesKeep(old_bytes) : std::vector<std::string>{};
     auto new_lines = has_new ? SplitLinesKeep(new_bytes) : std::vector<std::string>{};
-    ComputeLcsSideBySide(old_lines, new_lines, out_diff);
+    ComputeLcsSideBySide(old_lines, new_lines, IsFlatLineConfigPath(rel_path), out_diff);
     return true;
 }
 
@@ -1157,6 +1409,97 @@ bool SnapshotManager::RestoreSingleFile(const std::filesystem::path& game_dir,
             out_error = "Failed to remove added file: " + ec.message();
             return false;
         }
+    }
+    return true;
+}
+
+bool SnapshotManager::RestoreFileSelectedChanges(const std::filesystem::path& game_dir,
+                                                 const std::string& snapshot_id,
+                                                 const std::string& rel_path,
+                                                 const std::vector<int>& change_ids,
+                                                 int& out_applied_count,
+                                                 std::string& out_error) {
+    out_applied_count = 0;
+    if (rel_path.empty() || rel_path.find("..") != std::string::npos || change_ids.empty()) {
+        out_error = "Select at least one config option/change to restore.";
+        return false;
+    }
+
+    const auto root = SnapshotsRoot(game_dir);
+    SnapshotManifestData snap_data;
+    if (!LoadManifest(root, snapshot_id, snap_data)) {
+        out_error = "Snapshot manifest not found.";
+        return false;
+    }
+
+    bool has_old = false;
+    std::string old_bytes;
+    for (const auto& f : snap_data.files) {
+        if (f.rel_path == rel_path) {
+            has_old = ReadFileBytes(root / "blobs" / f.sha1, old_bytes);
+            break;
+        }
+    }
+
+    std::string new_bytes;
+    bool has_new = ReadFileBytes(game_dir / rel_path, new_bytes);
+    if (!has_old && !has_new) {
+        out_error = "Target config file does not exist.";
+        return false;
+    }
+    if (IsLikelyBinaryRelPath(rel_path) || IsLikelyBinaryData(old_bytes) || IsLikelyBinaryData(new_bytes)) {
+        out_error = "Per-option revert is only supported for text config files.";
+        return false;
+    }
+
+    auto old_lines = has_old ? SplitLinesKeep(old_bytes) : std::vector<std::string>{};
+    auto new_lines = has_new ? SplitLinesKeep(new_bytes) : std::vector<std::string>{};
+
+    SideBySideFileDiff tmp_diff;
+    std::vector<LineChangeUnit> units;
+    ComputeLcsSideBySide(old_lines, new_lines, IsFlatLineConfigPath(rel_path), tmp_diff, &units);
+
+    std::unordered_set<int> wanted(change_ids.begin(), change_ids.end());
+    std::vector<LineChangeUnit> selected;
+    for (const auto& u : units) {
+        if (wanted.count(u.change_id)) selected.push_back(u);
+    }
+    if (selected.empty()) {
+        out_error = "Selected config options already match the snapshot.";
+        return false;
+    }
+
+    // Apply edits from bottom of file to top so earlier line indices remain exact
+    std::stable_sort(selected.begin(), selected.end(), [](const LineChangeUnit& a, const LineChangeUnit& b) {
+        if (a.right_pos != b.right_pos) return a.right_pos > b.right_pos;
+        return a.change_id > b.change_id;
+    });
+
+    for (const auto& u : selected) {
+        size_t pos = std::min(u.right_pos, new_lines.size());
+        size_t end = std::min(pos + u.right_remove_count, new_lines.size());
+        new_lines.erase(new_lines.begin() + static_cast<std::ptrdiff_t>(pos),
+                        new_lines.begin() + static_cast<std::ptrdiff_t>(end));
+        new_lines.insert(new_lines.begin() + static_cast<std::ptrdiff_t>(pos),
+                         u.left_replacement.begin(), u.left_replacement.end());
+        ++out_applied_count;
+    }
+
+    // Preserve line ending style from existing live file (or snapshot)
+    const std::string& style_ref = has_new ? new_bytes : old_bytes;
+    const std::string eol = (style_ref.find("\r\n") != std::string::npos) ? "\r\n" : "\n";
+    const bool trailing_nl = style_ref.empty() || style_ref.back() == '\n';
+
+    std::ostringstream oss;
+    for (size_t i = 0; i < new_lines.size(); ++i) {
+        if (i > 0) oss << eol;
+        oss << new_lines[i];
+    }
+    if (trailing_nl && !new_lines.empty()) oss << eol;
+
+    if (!WriteTextAtomic(game_dir / rel_path, oss.str())) {
+        out_error = "Failed to save updated config file: " + rel_path;
+        return false;
     }
     return true;
 }
@@ -1246,109 +1589,151 @@ bool SnapshotManager::RollbackSnapshot(const std::filesystem::path& game_dir,
         }
     }
 
-    // 3. Restore mods/ and blaze-content.json
+    // 3. Restore mods/, resourcepacks/, shaderpacks/, datapacks/, and blaze-content.json
     if (restore_mods) {
-        const auto mods_dir = game_dir / "mods";
-        std::filesystem::create_directories(mods_dir, ec);
+        std::vector<mods::InstalledContentMeta> restored_all_meta;
+        std::unordered_set<std::string> restored_categories;
 
-        // Index current mod JARs by SHA-1 so we can reuse unchanged/renamed files even without JAR backup
-        std::unordered_map<std::string, std::filesystem::path> cur_jars_by_sha;
-        std::vector<std::filesystem::path> cur_jar_files;
-        for (const auto& entry : std::filesystem::directory_iterator(mods_dir, ec)) {
-            if (!entry.is_regular_file(ec)) continue;
-            std::string fn_low = ToLower(entry.path().filename().string());
-            bool is_mod = (fn_low.size() > 4 && fn_low.substr(fn_low.size() - 4) == ".jar") ||
-                          (fn_low.size() > 13 && fn_low.substr(fn_low.size() - 13) == ".jar.disabled");
-            if (!is_mod) continue;
-            cur_jar_files.push_back(entry.path());
-            if (auto h = crypto::Sha1FileHex(entry.path())) {
-                cur_jars_by_sha[*h] = entry.path();
-            }
-        }
-
-        // Stage restored mods in a temporary staging folder inside snapshots/ so renames never collide
-        const auto stage_dir = root / ("_stage_" + snapshot_id);
-        std::filesystem::remove_all(stage_dir, ec);
-        std::filesystem::create_directories(stage_dir, ec);
-
-        std::vector<mods::InstalledContentMeta> restored_mod_meta;
-        std::unordered_set<std::string> desired_filenames_low;
-
-        for (const auto& sm : snap.mods) {
-            std::filesystem::path src_jar;
-            auto cached_jar = root / "jars" / (sm.sha1 + ".jar");
-            if (!sm.sha1.empty() && std::filesystem::exists(cached_jar, ec)) {
-                src_jar = cached_jar;
-            } else if (!sm.sha1.empty() && cur_jars_by_sha.count(sm.sha1)) {
-                src_jar = cur_jars_by_sha[sm.sha1];
-            } else if (std::filesystem::exists(mods_dir / sm.file_name, ec)) {
-                src_jar = mods_dir / sm.file_name;
-            } else if (std::filesystem::exists(mods_dir / sm.base_name, ec)) {
-                src_jar = mods_dir / sm.base_name;
-            } else if (std::filesystem::exists(mods_dir / (sm.base_name + ".disabled"), ec)) {
-                src_jar = mods_dir / (sm.base_name + ".disabled");
-            }
-
-            if (src_jar.empty()) {
-                ++out_result.mods_missing_jar;
-                continue;
-            }
-
-            ec.clear();
-            std::filesystem::copy_file(src_jar, stage_dir / sm.file_name,
-                                       std::filesystem::copy_options::overwrite_existing, ec);
-            if (!ec) {
-                desired_filenames_low.insert(ToLower(sm.file_name));
-                ++out_result.mods_restored;
-
-                if (!sm.project_id.empty() || sm.pinned || !sm.sha1.empty()) {
-                    mods::InstalledContentMeta m;
-                    m.category = "mods";
-                    m.platform = sm.platform;
-                    m.project_id = sm.project_id;
-                    m.slug = sm.slug;
-                    m.title = sm.display_name;
-                    m.author = sm.author;
-                    m.icon_url = sm.icon_url;
-                    m.version_id = sm.version_id;
-                    m.version_number = sm.version;
-                    m.file_name = sm.base_name;
-                    m.sha1 = sm.sha1;
-                    m.installed_loader = ToLower(loader);
-                    m.pinned = sm.pinned;
-                    restored_mod_meta.push_back(std::move(m));
+        auto restore_category_dir = [&](const std::filesystem::path& target_dir,
+                                        const std::string& category,
+                                        const std::string& world_name,
+                                        bool is_mods_cat) {
+            std::vector<const SnapshotModEntry*> desired;
+            for (const auto& sm : snap.mods) {
+                if (sm.category == category && sm.world_name == world_name) {
+                    desired.push_back(&sm);
                 }
             }
-        }
+            if (desired.empty() && !std::filesystem::exists(target_dir, ec)) return;
 
-        // Remove all current mod JARs and move staged JARs into mods/
-        for (const auto& p : cur_jar_files) {
-            std::filesystem::remove(p, ec);
-            if (!desired_filenames_low.count(ToLower(p.filename().string()))) {
-                ++out_result.mods_removed;
+            std::filesystem::create_directories(target_dir, ec);
+
+            // Index current files by SHA-1 so unchanged files are preserved even without backup
+            std::unordered_map<std::string, std::filesystem::path> cur_by_sha;
+            std::vector<std::filesystem::path> cur_files;
+            for (const auto& entry : std::filesystem::directory_iterator(target_dir, ec)) {
+                if (!entry.is_regular_file(ec)) continue;
+                std::string fn = entry.path().filename().string();
+                std::string fn_low = ToLower(fn);
+                if (is_mods_cat) {
+                    bool is_mod = (fn_low.size() > 4 && fn_low.substr(fn_low.size() - 4) == ".jar") ||
+                                  (fn_low.size() > 13 && fn_low.substr(fn_low.size() - 13) == ".jar.disabled");
+                    if (!is_mod) continue;
+                } else {
+                    if (fn.empty() || fn[0] == '.') continue;
+                    if (fn_low.size() > 4 && fn_low.substr(fn_low.size() - 4) == ".txt") continue;
+                }
+                cur_files.push_back(entry.path());
+                if (auto h = crypto::Sha1FileHex(entry.path())) {
+                    cur_by_sha[*h] = entry.path();
+                }
             }
-        }
-        for (const auto& entry : std::filesystem::directory_iterator(stage_dir, ec)) {
-            if (!entry.is_regular_file(ec)) continue;
-            auto dst_p = mods_dir / entry.path().filename();
-            ec.clear();
-            std::filesystem::rename(entry.path(), dst_p, ec);
-            if (ec) {
+
+            const auto stage_dir = root / ("_stage_" + snapshot_id + "_" + category + (world_name.empty() ? "" : ("_" + world_name)));
+            std::filesystem::remove_all(stage_dir, ec);
+            std::filesystem::create_directories(stage_dir, ec);
+
+            std::unordered_set<std::string> desired_names_low;
+            for (const auto* smp : desired) {
+                const auto& sm = *smp;
+                if (sm.is_dir) continue; // unpacked folders left untouched in place
+                std::filesystem::path src_file;
+                auto cached = is_mods_cat ? (root / "jars" / (sm.sha1 + ".jar"))
+                                          : (root / "packs" / (sm.sha1 + ".pack"));
+                if (!sm.sha1.empty() && std::filesystem::exists(cached, ec)) {
+                    src_file = cached;
+                } else if (!sm.sha1.empty() && cur_by_sha.count(sm.sha1)) {
+                    src_file = cur_by_sha[sm.sha1];
+                } else if (std::filesystem::exists(target_dir / sm.file_name, ec)) {
+                    src_file = target_dir / sm.file_name;
+                } else if (std::filesystem::exists(target_dir / sm.base_name, ec)) {
+                    src_file = target_dir / sm.base_name;
+                } else if (std::filesystem::exists(target_dir / (sm.base_name + ".disabled"), ec)) {
+                    src_file = target_dir / (sm.base_name + ".disabled");
+                }
+
+                if (src_file.empty()) {
+                    ++out_result.mods_missing_jar;
+                    continue;
+                }
+
                 ec.clear();
-                std::filesystem::copy_file(entry.path(), dst_p,
+                std::filesystem::copy_file(src_file, stage_dir / sm.file_name,
                                            std::filesystem::copy_options::overwrite_existing, ec);
+                if (!ec) {
+                    desired_names_low.insert(ToLower(sm.file_name));
+                    ++out_result.mods_restored;
+
+                    if ((category == "mods" || category == "resourcepacks" || category == "shaderpacks") &&
+                        (!sm.project_id.empty() || sm.pinned || !sm.sha1.empty())) {
+                        mods::InstalledContentMeta m;
+                        m.category = category;
+                        m.platform = sm.platform;
+                        m.project_id = sm.project_id;
+                        m.slug = sm.slug;
+                        m.title = sm.display_name;
+                        m.author = sm.author;
+                        m.icon_url = sm.icon_url;
+                        m.version_id = sm.version_id;
+                        m.version_number = sm.version;
+                        m.file_name = sm.base_name;
+                        m.sha1 = sm.sha1;
+                        m.installed_loader = ToLower(loader);
+                        m.pinned = sm.pinned;
+                        restored_all_meta.push_back(std::move(m));
+                    }
+                }
+            }
+
+            for (const auto& p : cur_files) {
+                std::filesystem::remove(p, ec);
+                if (!desired_names_low.count(ToLower(p.filename().string()))) {
+                    ++out_result.mods_removed;
+                }
+            }
+            for (const auto& entry : std::filesystem::directory_iterator(stage_dir, ec)) {
+                if (!entry.is_regular_file(ec)) continue;
+                auto dst_p = target_dir / entry.path().filename();
+                ec.clear();
+                std::filesystem::rename(entry.path(), dst_p, ec);
+                if (ec) {
+                    ec.clear();
+                    std::filesystem::copy_file(entry.path(), dst_p,
+                                               std::filesystem::copy_options::overwrite_existing, ec);
+                }
+            }
+            std::filesystem::remove_all(stage_dir, ec);
+            restored_categories.insert(category);
+        };
+
+        restore_category_dir(game_dir / "mods", "mods", "", true);
+        restore_category_dir(game_dir / "resourcepacks", "resourcepacks", "", false);
+        restore_category_dir(game_dir / "shaderpacks", "shaderpacks", "", false);
+        restore_category_dir(game_dir / "datapacks", "datapacks", "", false);
+
+        // Restore per-world datapacks for any worlds present in snapshot or saves/
+        std::set<std::string> worlds;
+        for (const auto& sm : snap.mods) {
+            if (sm.category == "datapacks" && !sm.world_name.empty()) worlds.insert(sm.world_name);
+        }
+        auto saves_dir = game_dir / "saves";
+        if (std::filesystem::exists(saves_dir, ec) && std::filesystem::is_directory(saves_dir, ec)) {
+            for (const auto& we : std::filesystem::directory_iterator(saves_dir, ec)) {
+                if (we.is_directory(ec)) worlds.insert(we.path().filename().string());
             }
         }
-        std::filesystem::remove_all(stage_dir, ec);
+        for (const auto& w : worlds) {
+            restore_category_dir(saves_dir / w / "datapacks", "datapacks", w, false);
+        }
 
-        // Update blaze-content.json keeping non-mod categories intact
+        // Update blaze-content.json for restored categories
         auto existing_manifest = mods::ModPlatform::LoadContentManifest(game_dir);
         existing_manifest.erase(
-            std::remove_if(existing_manifest.begin(), existing_manifest.end(), [](const mods::InstalledContentMeta& m) {
-                return ToLower(m.category) == "mods";
+            std::remove_if(existing_manifest.begin(), existing_manifest.end(), [&](const mods::InstalledContentMeta& m) {
+                return restored_categories.count(ToLower(m.category)) > 0;
             }),
             existing_manifest.end());
-        for (auto& m : restored_mod_meta) existing_manifest.push_back(std::move(m));
+        for (auto& m : restored_all_meta) existing_manifest.push_back(std::move(m));
         mods::ModPlatform::SaveContentManifest(game_dir, existing_manifest);
     }
 

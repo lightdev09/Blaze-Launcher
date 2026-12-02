@@ -18,15 +18,21 @@ struct SnapshotMeta {
     std::string mc_version;
     std::string loader;
     int mod_count = 0;
+    int resourcepack_count = 0;
+    int shader_count = 0;
+    int datapack_count = 0;
     int config_file_count = 0;
     int jar_backup_count = 0;
     bool has_jar_backups = false;
 };
 
 struct SnapshotModEntry {
-    std::string file_name; // exact filename on disk (may end with .disabled)
-    std::string base_name; // filename without .disabled
+    std::string category = "mods"; // "mods", "resourcepacks", "shaderpacks", "datapacks"
+    std::string world_name;        // non-empty for per-world datapacks (saves/<world>/datapacks/)
+    std::string file_name;         // exact filename on disk (may end with .disabled)
+    std::string base_name;         // filename without .disabled
     bool enabled = true;
+    bool is_dir = false;           // true for unpacked folder resourcepacks/shaders/datapacks
     std::string mod_id;
     std::string display_name;
     std::string version;
@@ -48,7 +54,9 @@ struct SnapshotFileEntry {
 };
 
 struct ModDiffItem {
-    std::string status; // "added", "removed", "updated", "toggled"
+    std::string category = "mods"; // "mods", "resourcepacks", "shaderpacks", "datapacks"
+    std::string world_name;
+    std::string status;            // "added", "removed", "updated", "toggled"
     std::string mod_id;
     std::string display_name;
     std::string old_version;
@@ -76,14 +84,19 @@ struct SnapshotDiffResult {
     int mods_removed = 0;
     int mods_updated = 0;
     int mods_toggled = 0;
+    int packs_changed = 0;
+    int shaders_changed = 0;
+    int datapacks_changed = 0;
     int files_added = 0;
     int files_removed = 0;
     int files_modified = 0;
-    std::vector<ModDiffItem> mod_diffs;
+    std::vector<ModDiffItem> mod_diffs; // includes mods, resourcepacks, shaderpacks, datapacks
     std::vector<FileDiffSummary> file_diffs;
 };
 
 struct SideBySideDiffRow {
+    int change_id = -1;      // >= 0 for selectable revertible option/hunk; -1 for unchanged context line
+    bool is_change_head = false; // true on the first row of a change_id group (shows checkbox)
     int left_line = 0;       // 0 if blank filler
     std::string left_text;
     std::string left_kind;   // "same", "removed", "empty"
@@ -99,6 +112,7 @@ struct SideBySideFileDiff {
     bool truncated = false;
     int lines_added = 0;
     int lines_removed = 0;
+    int change_count = 0;
     std::vector<SideBySideDiffRow> rows;
 };
 
@@ -166,6 +180,16 @@ public:
                                   const std::string& snapshot_id,
                                   const std::string& rel_path,
                                   std::string& out_error);
+
+    // Granular per-option / per-change rollback: restores ONLY the chosen change_ids
+    // (from ComputeFileSideBySideDiff(snapshot_id, "", rel_path)) into the live file,
+    // leaving all other options/lines in the live file untouched!
+    static bool RestoreFileSelectedChanges(const std::filesystem::path& game_dir,
+                                           const std::string& snapshot_id,
+                                           const std::string& rel_path,
+                                           const std::vector<int>& change_ids,
+                                           int& out_applied_count,
+                                           std::string& out_error);
 
     static bool RollbackSnapshot(const std::filesystem::path& game_dir,
                                  const std::string& mc_version,

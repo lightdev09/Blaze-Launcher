@@ -9229,6 +9229,9 @@ QVariantList SnapshotsToVariantList(const std::vector<instances::SnapshotMeta>& 
         m["mcVersion"] = QString::fromStdString(s.mc_version);
         m["loader"] = QString::fromStdString(s.loader);
         m["modCount"] = s.mod_count;
+        m["resourcepackCount"] = s.resourcepack_count;
+        m["shaderCount"] = s.shader_count;
+        m["datapackCount"] = s.datapack_count;
         m["configFileCount"] = s.config_file_count;
         m["jarBackupCount"] = s.jar_backup_count;
         m["hasJarBackups"] = s.has_jar_backups;
@@ -9242,6 +9245,8 @@ QVariantMap SnapshotDiffToVariantMap(const instances::SnapshotDiffResult& diff) 
     QVariantList mod_diffs;
     for (const auto& md : diff.mod_diffs) {
         QVariantMap row;
+        row["category"] = QString::fromStdString(md.category);
+        row["worldName"] = QString::fromStdString(md.world_name);
         row["status"] = QString::fromStdString(md.status);
         row["modId"] = QString::fromStdString(md.mod_id);
         row["displayName"] = QString::fromStdString(md.display_name);
@@ -9467,6 +9472,8 @@ QVariantMap BlazeBackend::computeSnapshotFileDiff(const QString& baseSnapshotId,
     rows.reserve(static_cast<qsizetype>(fdiff.rows.size()));
     for (const auto& r : fdiff.rows) {
         QVariantMap rm;
+        rm["changeId"] = r.change_id;
+        rm["isChangeHead"] = r.is_change_head;
         rm["leftLine"] = r.left_line;
         rm["leftText"] = QString::fromStdString(r.left_text);
         rm["leftKind"] = QString::fromStdString(r.left_kind);
@@ -9483,6 +9490,7 @@ QVariantMap BlazeBackend::computeSnapshotFileDiff(const QString& baseSnapshotId,
     out["truncated"] = fdiff.truncated;
     out["linesAdded"] = fdiff.lines_added;
     out["linesRemoved"] = fdiff.lines_removed;
+    out["changeCount"] = fdiff.change_count;
     out["rows"] = rows;
     return out;
 }
@@ -9506,6 +9514,44 @@ bool BlazeBackend::restoreSnapshotFile(const QString& snapshotId, const QString&
         return false;
     }
     notice_banner_ = QString("Restored '%1' from snapshot.").arg(relPath.trimmed());
+    error_banner_.clear();
+    emit filesChanged();
+    emit stateChanged();
+    return true;
+}
+
+bool BlazeBackend::restoreSnapshotFileChanges(const QString& snapshotId,
+                                              const QString& relPath,
+                                              const QVariantList& changeIds) {
+    const auto* inst = instances_.SelectedInstance();
+    if (!inst) return false;
+    if (IsInstanceRunning(inst->id)) {
+        error_banner_ = QStringLiteral("Stop this instance before restoring config options.");
+        emit stateChanged();
+        return false;
+    }
+    std::vector<int> ids;
+    ids.reserve(static_cast<size_t>(changeIds.size()));
+    for (const QVariant& v : changeIds) {
+        bool ok = false;
+        int id = v.toInt(&ok);
+        if (ok && id >= 0) ids.push_back(id);
+    }
+    int applied = 0;
+    std::string err;
+    if (!instances::SnapshotManager::RestoreFileSelectedChanges(
+            instances_.InstanceGameDir(*inst),
+            snapshotId.trimmed().toStdString(),
+            relPath.trimmed().toStdString(),
+            ids, applied, err)) {
+        error_banner_ = QString::fromStdString(err);
+        emit stateChanged();
+        return false;
+    }
+    notice_banner_ = QString("Reverted %1 selected config option%2 in '%3'.")
+                         .arg(applied)
+                         .arg(applied == 1 ? "" : "s")
+                         .arg(relPath.trimmed());
     error_banner_.clear();
     emit filesChanged();
     emit stateChanged();

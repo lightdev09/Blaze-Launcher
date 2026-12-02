@@ -763,6 +763,9 @@ public:
                                                     const QString& targetSnapshotId,
                                                     const QString& relPath);
     Q_INVOKABLE bool restoreSnapshotFile(const QString& snapshotId, const QString& relPath);
+    Q_INVOKABLE bool restoreSnapshotFileChanges(const QString& snapshotId,
+                                                const QString& relPath,
+                                                const QVariantList& changeIds);
     Q_INVOKABLE void rollbackInstanceSnapshot(const QString& snapshotId,
                                               bool restoreMods,
                                               bool restoreConfigs);

@@ -8,19 +8,28 @@ Item {
 
     // "__WORKING__" = Working Tree (uncommitted changes since HEAD); otherwise a committed snapshot ID
     property string selectedItemId: ""
-    property string diffSubTab: "mods" // "mods" or "configs"
+    property bool compareVsCurrentMode: false // When viewing a past snapshot: false = git show (Parent->Snap), true = Snap->Current (enables selective option revert!)
+    property string diffSubTab: "content"     // "content" (mods/packs/shaders/datapacks) or "configs"
     property var diffData: ({})
     property var workingDiffData: ({})
     property string selectedDiffFile: ""
     property var fileDiffData: ({})
 
-    // Snapshot 3-dot action state
+    // Selective per-option config revert state (changeId -> true)
+    property var selectedChangeMap: ({})
+    property int selectedChangeCount: 0
+
+    // Snapshot 3-dot menu & rollback modal state
     property string menuSnapId: ""
     property string menuSnapLabel: ""
+    property string rollbackTargetId: ""
+    property string rollbackTargetLabel: ""
+    property bool rollbackIsDiscard: false
     property bool rollbackRestoreMods: true
     property bool rollbackRestoreConfigs: true
 
     readonly property bool viewingWorkingTree: selectedItemId === "__WORKING__"
+    readonly property bool canRevertIndividualOptions: (viewingWorkingTree || compareVsCurrentMode) && !Boolean(fileDiffData.isBinary)
 
     readonly property var selectedSnapObj: {
         if (viewingWorkingTree) return null
@@ -39,7 +48,52 @@ Item {
     }
 
     readonly property string activeBaseId: diffData.baseSnapshotId || ""
-    readonly property string activeTargetId: diffData.targetSnapshotId || ""
+
+    function clearSelectedChanges() {
+        selectedChangeMap = ({})
+        selectedChangeCount = 0
+    }
+
+    function toggleChangeId(cid) {
+        if (cid < 0) return
+        var copy = Object.assign({}, selectedChangeMap)
+        if (copy[cid]) delete copy[cid]
+        else copy[cid] = true
+        selectedChangeMap = copy
+        var cnt = 0
+        for (var k in copy) {
+            if (copy.hasOwnProperty(k) && copy[k]) ++cnt
+        }
+        selectedChangeCount = cnt
+    }
+
+    function selectedChangeIdsList() {
+        var out = []
+        for (var k in selectedChangeMap) {
+            if (selectedChangeMap.hasOwnProperty(k) && selectedChangeMap[k]) {
+                out.push(parseInt(k))
+            }
+        }
+        return out
+    }
+
+    function formatSnapSummary(s) {
+        if (!s) return ""
+        var parts = []
+        parts.push((s.modCount || 0) + " mods")
+        if ((s.resourcepackCount || 0) > 0) parts.push(s.resourcepackCount + " packs")
+        if ((s.shaderCount || 0) > 0) parts.push(s.shaderCount + " shaders")
+        if ((s.datapackCount || 0) > 0) parts.push(s.datapackCount + " datapacks")
+        parts.push((s.configFileCount || 0) + " configs")
+        return parts.join("  |  ")
+    }
+
+    function categoryTagLabel(cat) {
+        if (cat === "resourcepacks") return "PACK"
+        if (cat === "shaderpacks") return "SHADER"
+        if (cat === "datapacks") return "DATAPACK"
+        return "MOD"
+    }
 
     function refreshWorkingTreeStatus() {
         var headId = blaze.headSnapshotId || ""
@@ -58,6 +112,7 @@ Item {
             workingDiffData = ({})
             selectedDiffFile = ""
             fileDiffData = ({})
+            clearSelectedChanges()
             return
         }
         refreshWorkingTreeStatus()
@@ -68,14 +123,15 @@ Item {
                 if (list[i].id === selectedItemId) { exists = true; break }
             }
             if (!exists) {
-                // Default to Working Tree if there are uncommitted changes, otherwise HEAD commit
                 selectedItemId = (workingChangeCount > 0) ? "__WORKING__" : (blaze.headSnapshotId || list[0].id)
+                compareVsCurrentMode = false
             }
         }
         recomputeDiff()
     }
 
     function recomputeDiff() {
+        clearSelectedChanges()
         if (!selectedItemId || selectedItemId.length === 0) {
             diffData = ({})
             selectedDiffFile = ""
@@ -85,6 +141,9 @@ Item {
         if (selectedItemId === "__WORKING__") {
             refreshWorkingTreeStatus()
             diffData = workingDiffData || ({})
+        } else if (compareVsCurrentMode) {
+            // Compare selected past snapshot directly against live Working Tree (for cherry-picking options!)
+            diffData = blaze.computeSnapshotDiff(selectedItemId, "") || ({})
         } else {
             // Strict Git commit diff: Parent Snapshot -> This Snapshot (immutable!)
             diffData = blaze.computeSnapshotCommitDiff(selectedItemId) || ({})
@@ -105,6 +164,7 @@ Item {
     }
 
     function recomputeFileDiff() {
+        clearSelectedChanges()
         if (!diffData.valid || !selectedDiffFile) {
             fileDiffData = ({})
             return
@@ -123,7 +183,7 @@ Item {
         if (ov && anchorBtn) {
             var pt = anchorBtn.mapToItem(ov, anchorBtn.width - snapRowMenu.width, anchorBtn.height + 4)
             snapRowMenu.x = Math.max(8, Math.min(ov.width - snapRowMenu.width - 8, pt.x))
-            var estH = 88
+            var estH = 166
             snapRowMenu.y = (pt.y + estH > ov.height - 8)
                 ? Math.max(8, pt.y - anchorBtn.height - estH - 8)
                 : Math.max(8, pt.y)
@@ -146,7 +206,7 @@ Item {
         function onContentChanged() {
             if (snapRoot.visible && blaze.instanceSnapshotsCount > 0) {
                 snapRoot.refreshWorkingTreeStatus()
-                if (snapRoot.viewingWorkingTree) snapRoot.recomputeDiff()
+                if (snapRoot.viewingWorkingTree || snapRoot.compareVsCurrentMode) snapRoot.recomputeDiff()
             }
         }
     }
@@ -156,7 +216,7 @@ Item {
         spacing: 10
 
         // =====================================================================
-        // TOP TOOLBAR (Clean: Status, Refresh, Create Snapshot — no duplicates)
+        // TOP TOOLBAR (Clean: Status, Refresh, Create Snapshot)
         // =====================================================================
         RowLayout {
             Layout.fillWidth: true
@@ -207,7 +267,7 @@ Item {
         }
 
         // =====================================================================
-        // EMPTY STATE (Clean, zero duplicate buttons, zero text overflow)
+        // EMPTY STATE
         // =====================================================================
         Rectangle {
             visible: blaze.instanceSnapshotsCount === 0
@@ -227,7 +287,7 @@ Item {
 
             ColumnLayout {
                 anchors.centerIn: parent
-                width: Math.min(500, parent.width - 48)
+                width: Math.min(520, parent.width - 48)
                 spacing: 8
 
                 Text {
@@ -242,7 +302,7 @@ Item {
                     Layout.fillWidth: true
                     horizontalAlignment: Text.AlignHCenter
                     wrapMode: Text.WordWrap
-                    text: "Click '+ Create Snapshot' above to record a Git-style commit of your current mods, config/, defaultconfigs/, kubejs/, options.txt, and shader settings. Each snapshot stays immutable and records changes up to that point so you can inspect diffs and roll back anytime."
+                    text: "Click '+ Create Snapshot' above to record a Git-style commit of your mods, resource packs, shaders, data packs, config/, kubejs/, options.txt, and shader settings. Each snapshot stays immutable and lets you roll back full snapshots or individual config options anytime."
                     color: blaze.themeTextMuted
                     font.family: blaze.uiFontFamily
                     font.pixelSize: 12
@@ -251,7 +311,7 @@ Item {
         }
 
         // =====================================================================
-        // MAIN SPLIT WORKSPACE: Left Git Commit History | Right Diff & Rollback
+        // MAIN SPLIT WORKSPACE: Left Git History | Right Diff Viewer
         // =====================================================================
         RowLayout {
             visible: blaze.instanceSnapshotsCount > 0
@@ -308,6 +368,7 @@ Item {
                             cursorShape: Qt.PointingHandCursor
                             onClicked: {
                                 snapRoot.selectedItemId = "__WORKING__"
+                                snapRoot.compareVsCurrentMode = false
                                 snapRoot.recomputeDiff()
                             }
                         }
@@ -401,6 +462,7 @@ Item {
                                 cursorShape: Qt.PointingHandCursor
                                 onClicked: {
                                     snapRoot.selectedItemId = modelData.id
+                                    snapRoot.compareVsCurrentMode = false
                                     snapRoot.recomputeDiff()
                                 }
                             }
@@ -436,7 +498,7 @@ Item {
                                         implicitHeight: 26
                                         ToolTip.visible: isHovered
                                         ToolTip.delay: 220
-                                        ToolTip.text: "Rename or delete snapshot"
+                                        ToolTip.text: "Rollback, rename, or delete snapshot"
                                         onClicked: snapRoot.openSnapshotMenu(snapDotsBtn, modelData)
                                     }
                                 }
@@ -493,7 +555,7 @@ Item {
                                 }
 
                                 Text {
-                                    text: (modelData.modCount || 0) + " mods  |  " + (modelData.configFileCount || 0) + " configs"
+                                    text: snapRoot.formatSnapSummary(modelData)
                                     color: blaze.themeTextMuted
                                     font.family: blaze.monoFontFamily
                                     font.pixelSize: 10
@@ -506,7 +568,7 @@ Item {
                 }
             }
 
-            // RIGHT WORKSPACE: Strict Git Commit Diff / Working Tree Diff & Rollback
+            // RIGHT WORKSPACE: Diff Viewer (Rollback actions safely moved to 3-dot menu!)
             Rectangle {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
@@ -527,7 +589,7 @@ Item {
                     anchors.margins: 12
                     spacing: 10
 
-                    // Header & Rollback Controls
+                    // Clean Header: Title, Diff Subtitle, and Commit-vs-Current toggle
                     RowLayout {
                         Layout.fillWidth: true
                         spacing: 8
@@ -548,14 +610,15 @@ Item {
                             }
                             Text {
                                 text: {
-                                    if (!snapRoot.diffData.valid) return "Select a snapshot on the left to inspect its exact changes"
+                                    if (!snapRoot.diffData.valid) return "Select a snapshot on the left to inspect changes, or click '...' to roll back"
                                     if (snapRoot.viewingWorkingTree) {
                                         return "Diff since HEAD: " + (snapRoot.diffData.baseLabel || "HEAD") + "  ->  Current Instance"
                                     }
+                                    if (snapRoot.compareVsCurrentMode) {
+                                        return "Comparing snapshot vs live: " + (snapRoot.diffData.baseLabel || "Snapshot") + "  ->  Current Instance"
+                                    }
                                     if (snapRoot.diffData.baseSnapshotId === "__EMPTY__") {
-                                        return "Initial snapshot commit — recorded " +
-                                               (snapRoot.selectedSnapObj ? snapRoot.selectedSnapObj.modCount : 0) + " mod(s) & " +
-                                               (snapRoot.selectedSnapObj ? snapRoot.selectedSnapObj.configFileCount : 0) + " config file(s)"
+                                        return "Initial snapshot commit — " + snapRoot.formatSnapSummary(snapRoot.selectedSnapObj)
                                     }
                                     return "Commit diff: " + (snapRoot.diffData.baseLabel || "Parent") + "  ->  " + (snapRoot.diffData.targetLabel || "Snapshot")
                                 }
@@ -567,76 +630,71 @@ Item {
                             }
                         }
 
-                        // Working Tree Discard Button (reverts uncommitted changes back to HEAD)
+                        // Working Tree Discard Button
                         TactileButton {
                             visible: snapRoot.viewingWorkingTree && snapRoot.workingChangeCount > 0 && blaze.headSnapshotId.length > 0
                             text: "Discard Changes"
                             variant: "danger"
                             fontSize: 10
-                            implicitHeight: 32
+                            implicitHeight: 30
                             enabledButton: !blaze.snapshotsBusy && !blaze.selectedRunning
-                            ToolTip.visible: isHovered
-                            ToolTip.delay: 200
-                            ToolTip.text: "Reset uncommitted mods and configs back to the active HEAD snapshot"
                             onClicked: {
+                                snapRoot.rollbackIsDiscard = true
+                                snapRoot.rollbackTargetId = blaze.headSnapshotId
+                                snapRoot.rollbackTargetLabel = "HEAD"
                                 snapRoot.rollbackRestoreMods = true
                                 snapRoot.rollbackRestoreConfigs = true
                                 rollbackConfirmPopup.open()
                             }
                         }
 
-                        // Committed Snapshot Rollback Controls
-                        TactileButton {
+                        // Diff mode toggle on committed snapshots (Commit Changes vs Compare vs Current for cherry-pick revert)
+                        Row {
                             visible: !snapRoot.viewingWorkingTree && snapRoot.selectedSnapObj !== null
-                            text: "Rollback Configs"
-                            variant: "primary"
-                            fontSize: 10
-                            implicitHeight: 32
-                            enabledButton: !blaze.snapshotsBusy && !blaze.selectedRunning
-                            ToolTip.visible: isHovered
-                            ToolTip.delay: 200
-                            ToolTip.text: "Restore config/, defaultconfigs/, kubejs/, options.txt, and shader settings to this snapshot"
-                            onClicked: {
-                                snapRoot.rollbackRestoreMods = false
-                                snapRoot.rollbackRestoreConfigs = true
-                                rollbackConfirmPopup.open()
+                            spacing: 6
+                            TactileButton {
+                                text: "Commit Changes"
+                                variant: !snapRoot.compareVsCurrentMode ? "primary" : "ghost"
+                                fontSize: 10
+                                implicitHeight: 30
+                                onClicked: {
+                                    if (snapRoot.compareVsCurrentMode) {
+                                        snapRoot.compareVsCurrentMode = false
+                                        snapRoot.recomputeDiff()
+                                    }
+                                }
                             }
-                        }
-
-                        TactileButton {
-                            visible: !snapRoot.viewingWorkingTree && snapRoot.selectedSnapObj !== null
-                            text: "Full Rollback"
-                            variant: "emerald"
-                            fontSize: 10
-                            implicitHeight: 32
-                            enabledButton: !blaze.snapshotsBusy && !blaze.selectedRunning
-                            ToolTip.visible: isHovered
-                            ToolTip.delay: 200
-                            ToolTip.text: "Restore both mods and configs back to this snapshot (auto-saves uncommitted changes first)"
-                            onClicked: {
-                                snapRoot.rollbackRestoreMods = true
-                                snapRoot.rollbackRestoreConfigs = true
-                                rollbackConfirmPopup.open()
+                            TactileButton {
+                                text: "Compare vs Current"
+                                variant: snapRoot.compareVsCurrentMode ? "primary" : "ghost"
+                                fontSize: 10
+                                implicitHeight: 30
+                                onClicked: {
+                                    if (!snapRoot.compareVsCurrentMode) {
+                                        snapRoot.compareVsCurrentMode = true
+                                        snapRoot.recomputeDiff()
+                                    }
+                                }
                             }
                         }
                     }
 
-                    // Sub-view Switcher: Mods Diff vs Config Side-by-Side Diff
+                    // Sub-view Switcher: Content (Mods/Packs/Shaders/Datapacks) vs Configs & Scripts
                     RowLayout {
                         Layout.fillWidth: true
                         spacing: 8
 
-                        readonly property int modChangeTotal: (snapRoot.diffData.modsAdded || 0) + (snapRoot.diffData.modsRemoved || 0) +
-                                                              (snapRoot.diffData.modsUpdated || 0) + (snapRoot.diffData.modsToggled || 0)
+                        readonly property int contentChangeTotal: (snapRoot.diffData.modsAdded || 0) + (snapRoot.diffData.modsRemoved || 0) +
+                                                                  (snapRoot.diffData.modsUpdated || 0) + (snapRoot.diffData.modsToggled || 0)
                         readonly property int fileChangeTotal: (snapRoot.diffData.filesAdded || 0) + (snapRoot.diffData.filesRemoved || 0) +
                                                                (snapRoot.diffData.filesModified || 0)
 
                         TactileButton {
-                            text: "Mods (" + parent.modChangeTotal + ")"
-                            variant: snapRoot.diffSubTab === "mods" ? "primary" : "ghost"
+                            text: "Mods & Packs (" + parent.contentChangeTotal + ")"
+                            variant: snapRoot.diffSubTab === "content" ? "primary" : "ghost"
                             fontSize: 10
                             implicitHeight: 30
-                            onClicked: snapRoot.diffSubTab = "mods"
+                            onClicked: snapRoot.diffSubTab = "content"
                         }
 
                         TactileButton {
@@ -650,21 +708,21 @@ Item {
                         Item { Layout.fillWidth: true }
 
                         Text {
-                            visible: (snapRoot.diffData.modsAdded || 0) > 0 && snapRoot.diffSubTab === "mods"
+                            visible: (snapRoot.diffData.modsAdded || 0) > 0 && snapRoot.diffSubTab === "content"
                             text: "+" + snapRoot.diffData.modsAdded + " added"
                             color: "#7CE8A5"
                             font.family: blaze.monoFontFamily
                             font.pixelSize: 10
                         }
                         Text {
-                            visible: (snapRoot.diffData.modsUpdated || 0) > 0 && snapRoot.diffSubTab === "mods"
+                            visible: (snapRoot.diffData.modsUpdated || 0) > 0 && snapRoot.diffSubTab === "content"
                             text: "~" + snapRoot.diffData.modsUpdated + " updated"
                             color: "#FFD080"
                             font.family: blaze.monoFontFamily
                             font.pixelSize: 10
                         }
                         Text {
-                            visible: (snapRoot.diffData.modsRemoved || 0) > 0 && snapRoot.diffSubTab === "mods"
+                            visible: (snapRoot.diffData.modsRemoved || 0) > 0 && snapRoot.diffSubTab === "content"
                             text: "-" + snapRoot.diffData.modsRemoved + " removed"
                             color: "#FF8B96"
                             font.family: blaze.monoFontFamily
@@ -675,41 +733,52 @@ Item {
                     Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: blaze.themeDivider }
 
                     // =========================================================
-                    // VIEW A: MODS DIFF LIST
+                    // VIEW A: CONTENT DIFF LIST (Mods, Resource Packs, Shaders, Data Packs)
                     // =========================================================
                     Item {
-                        visible: snapRoot.diffSubTab === "mods"
+                        visible: snapRoot.diffSubTab === "content"
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         clip: true
 
                         ListView {
-                            id: modDiffListView
+                            id: contentDiffListView
                             anchors.fill: parent
                             clip: true
-                            spacing: 6
+                            spacing: 8
                             boundsBehavior: Flickable.StopAtBounds
                             model: snapRoot.diffData.modDiffs || []
                             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
                             delegate: Rectangle {
                                 readonly property string st: modelData.status || ""
-                                width: Math.max(120, modDiffListView.width - (modDiffListView.ScrollBar.vertical.visible ? 10 : 0))
-                                height: 42
+                                readonly property string cat: modelData.category || "mods"
+                                width: Math.max(120, contentDiffListView.width - (contentDiffListView.ScrollBar.vertical.visible ? 12 : 0))
+                                height: 46
                                 radius: blaze.themeRadiusControl
                                 clip: true
                                 color: blaze.themeBgCardAlt
-                                border.color: st === "removed" ? blaze.themeDangerBorder
-                                            : (st === "added" ? blaze.themeSuccessBorder
-                                            : (st === "updated" ? "#9E6D24" : blaze.themeBorder))
+                                border.color: blaze.themeBorderSubtle
                                 border.width: 1
+
+                                // Clean left status accent bar (eliminates stacked double-border visual clutter!)
+                                Rectangle {
+                                    anchors.left: parent.left
+                                    anchors.top: parent.top
+                                    anchors.bottom: parent.bottom
+                                    width: 3
+                                    color: st === "removed" ? "#E85A68"
+                                         : (st === "added" ? "#45C97B"
+                                         : (st === "updated" ? "#E6A545" : "#6E98E8"))
+                                }
 
                                 RowLayout {
                                     anchors.fill: parent
-                                    anchors.leftMargin: 10
-                                    anchors.rightMargin: 10
-                                    spacing: 10
+                                    anchors.leftMargin: 14
+                                    anchors.rightMargin: 12
+                                    spacing: 8
 
+                                    // Status Badge
                                     Rectangle {
                                         radius: blaze.themeRadiusSmall
                                         color: st === "removed" ? blaze.themeDangerBg
@@ -719,7 +788,7 @@ Item {
                                                     : (st === "added" ? blaze.themeSuccessBorder
                                                     : (st === "updated" ? "#9E6D24" : "#4D699B"))
                                         border.width: 1
-                                        implicitWidth: mStLbl.implicitWidth + 12
+                                        implicitWidth: mStLbl.implicitWidth + 10
                                         implicitHeight: 20
                                         Text {
                                             id: mStLbl
@@ -734,8 +803,28 @@ Item {
                                         }
                                     }
 
+                                    // Category Badge (MOD / PACK / SHADER / DATAPACK)
+                                    Rectangle {
+                                        radius: blaze.themeRadiusSmall
+                                        color: blaze.themeBadgeBg
+                                        border.color: blaze.themeBorder
+                                        border.width: 1
+                                        implicitWidth: catTagLbl.implicitWidth + 10
+                                        implicitHeight: 20
+                                        Text {
+                                            id: catTagLbl
+                                            anchors.centerIn: parent
+                                            text: snapRoot.categoryTagLabel(cat)
+                                            color: blaze.themeBadgeFg
+                                            font.family: blaze.monoFontFamily
+                                            font.pixelSize: 9
+                                            font.weight: Font.Bold
+                                        }
+                                    }
+
                                     Text {
-                                        text: modelData.displayName || modelData.modId || "Mod"
+                                        text: (modelData.displayName || modelData.modId || "Item") +
+                                              (modelData.worldName && modelData.worldName.length > 0 ? (" [" + modelData.worldName + "]") : "")
                                         color: blaze.themeTextPrimary
                                         font.family: blaze.uiFontFamily
                                         font.pixelSize: 12
@@ -764,12 +853,14 @@ Item {
                         Text {
                             visible: (snapRoot.diffData.modDiffs || []).length === 0
                             anchors.centerIn: parent
-                            width: Math.min(420, parent.width - 24)
+                            width: Math.min(440, parent.width - 24)
                             horizontalAlignment: Text.AlignHCenter
                             wrapMode: Text.WordWrap
                             text: snapRoot.viewingWorkingTree
-                                  ? "Working tree is clean — no uncommitted mod changes since HEAD."
-                                  : "No mod changes were recorded in this snapshot commit."
+                                  ? "Working tree is clean — no uncommitted mod, pack, shader, or datapack changes since HEAD."
+                                  : (snapRoot.compareVsCurrentMode
+                                     ? "Current instance has identical mods, resource packs, shaders, and datapacks as this snapshot."
+                                     : "No mod, resource pack, shader, or datapack changes in this snapshot commit.")
                             color: blaze.themeTextMuted
                             font.family: blaze.uiFontFamily
                             font.pixelSize: 12
@@ -777,7 +868,7 @@ Item {
                     }
 
                     // =========================================================
-                    // VIEW B: CONFIG & SCRIPT SIDE-BY-SIDE DIFF VIEWER
+                    // VIEW B: CONFIG & SCRIPT SIDE-BY-SIDE DIFF WITH PER-OPTION REVERT
                     // =========================================================
                     RowLayout {
                         visible: snapRoot.diffSubTab === "configs"
@@ -856,7 +947,7 @@ Item {
                             }
                         }
 
-                        // Side-by-Side Line Diff Viewer (Right)
+                        // Side-by-Side Line Diff Viewer with Per-Option Checkboxes (Right)
                         Rectangle {
                             visible: (snapRoot.diffData.fileDiffs || []).length > 0
                             Layout.fillWidth: true
@@ -871,10 +962,10 @@ Item {
                                 anchors.fill: parent
                                 spacing: 0
 
-                                // File Diff Header
+                                // File Diff Header with Revert Selected Options + Restore Full File
                                 Rectangle {
                                     Layout.fillWidth: true
-                                    Layout.preferredHeight: 36
+                                    Layout.preferredHeight: 38
                                     color: blaze.themeBgCardAlt
 
                                     RowLayout {
@@ -911,13 +1002,30 @@ Item {
                                             font.weight: Font.Bold
                                         }
 
+                                        // Granular Per-Option Revert Button
+                                        TactileButton {
+                                            visible: snapRoot.canRevertIndividualOptions && snapRoot.selectedChangeCount > 0
+                                            text: "Revert Selected (" + snapRoot.selectedChangeCount + ")"
+                                            variant: "emerald"
+                                            fontSize: 9
+                                            implicitHeight: 26
+                                            enabledButton: !blaze.selectedRunning
+                                            onClicked: {
+                                                var snapId = snapRoot.viewingWorkingTree ? blaze.headSnapshotId : snapRoot.selectedItemId
+                                                if (blaze.restoreSnapshotFileChanges(snapId, snapRoot.selectedDiffFile, snapRoot.selectedChangeIdsList())) {
+                                                    snapRoot.refreshWorkingTreeStatus()
+                                                    snapRoot.recomputeDiff()
+                                                }
+                                            }
+                                        }
+
                                         TactileButton {
                                             visible: snapRoot.selectedDiffFile.length > 0 &&
                                                      (snapRoot.viewingWorkingTree ? blaze.headSnapshotId.length > 0 : snapRoot.selectedItemId.length > 0)
-                                            text: snapRoot.viewingWorkingTree ? "Revert File" : "Restore File"
-                                            variant: "emerald"
+                                            text: "Restore Full File"
+                                            variant: (snapRoot.canRevertIndividualOptions && snapRoot.selectedChangeCount > 0) ? "ghost" : "primary"
                                             fontSize: 9
-                                            implicitHeight: 24
+                                            implicitHeight: 26
                                             enabledButton: !blaze.selectedRunning
                                             onClicked: {
                                                 var snapId = snapRoot.viewingWorkingTree ? blaze.headSnapshotId : snapRoot.selectedItemId
@@ -926,6 +1034,27 @@ Item {
                                                     snapRoot.recomputeDiff()
                                                 }
                                             }
+                                        }
+                                    }
+                                }
+
+                                // Helpful hint bar when selective option revert is active
+                                Rectangle {
+                                    visible: snapRoot.canRevertIndividualOptions && (snapRoot.fileDiffData.changeCount || 0) > 0
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: 24
+                                    color: "#141A26"
+                                    RowLayout {
+                                        anchors.fill: parent
+                                        anchors.leftMargin: 10
+                                        anchors.rightMargin: 10
+                                        Text {
+                                            text: "Check individual changed options below to roll back only those lines while keeping your other edits."
+                                            color: "#9DB2DF"
+                                            font.family: blaze.uiFontFamily
+                                            font.pixelSize: 10
+                                            elide: Text.ElideRight
+                                            Layout.fillWidth: true
                                         }
                                     }
                                 }
@@ -939,6 +1068,11 @@ Item {
                                         anchors.fill: parent
                                         spacing: 0
                                         Item {
+                                            visible: snapRoot.canRevertIndividualOptions
+                                            Layout.preferredWidth: 28
+                                            Layout.fillHeight: true
+                                        }
+                                        Item {
                                             Layout.fillWidth: true
                                             Layout.preferredWidth: 1
                                             Layout.fillHeight: true
@@ -948,8 +1082,10 @@ Item {
                                                 anchors.left: parent.left
                                                 anchors.leftMargin: 10
                                                 text: snapRoot.viewingWorkingTree
-                                                      ? "HEAD (BEFORE)"
-                                                      : (snapRoot.activeBaseId === "__EMPTY__" ? "INITIAL (EMPTY)" : "PARENT (BEFORE)")
+                                                      ? "HEAD (SNAPSHOT)"
+                                                      : (snapRoot.compareVsCurrentMode
+                                                         ? "SNAPSHOT (RESTORE FROM)"
+                                                         : (snapRoot.activeBaseId === "__EMPTY__" ? "INITIAL (EMPTY)" : "PARENT (BEFORE)"))
                                                 color: "#FF9CA6"
                                                 font.family: blaze.monoFontFamily
                                                 font.pixelSize: 9
@@ -966,7 +1102,9 @@ Item {
                                                 anchors.verticalCenter: parent.verticalCenter
                                                 anchors.left: parent.left
                                                 anchors.leftMargin: 10
-                                                text: snapRoot.viewingWorkingTree ? "WORKING TREE (CURRENT)" : "SNAPSHOT (COMMIT)"
+                                                text: (snapRoot.viewingWorkingTree || snapRoot.compareVsCurrentMode)
+                                                      ? "CURRENT LIVE FILE"
+                                                      : "SNAPSHOT (COMMIT)"
                                                 color: "#84EDA9"
                                                 font.family: blaze.monoFontFamily
                                                 font.pixelSize: 9
@@ -990,7 +1128,7 @@ Item {
                                         width: Math.min(360, parent.width - 24)
                                         horizontalAlignment: Text.AlignHCenter
                                         wrapMode: Text.WordWrap
-                                        text: "Binary file changed — line diff unavailable. Use Restore File above to revert it."
+                                        text: "Binary file changed — line diff unavailable. Use Restore Full File above to revert it."
                                         color: blaze.themeTextMuted
                                         font.family: blaze.uiFontFamily
                                         font.pixelSize: 12
@@ -1005,96 +1143,156 @@ Item {
                                         model: snapRoot.fileDiffData.rows || []
                                         ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
-                                        delegate: Row {
-                                            readonly property real halfW: Math.max(80, Math.floor((sbsListView.width - (sbsListView.ScrollBar.vertical.visible ? 10 : 0) - 1) / 2))
-                                            width: halfW * 2 + 1
-                                            height: 20
+                                        delegate: Rectangle {
+                                            id: diffRowItem
+                                            readonly property int cid: modelData.changeId !== undefined ? modelData.changeId : -1
+                                            readonly property bool isChanged: cid >= 0
+                                            readonly property bool isChecked: isChanged && Boolean(snapRoot.selectedChangeMap[cid])
+                                            readonly property real chkW: snapRoot.canRevertIndividualOptions ? 28 : 0
+                                            readonly property real availW: Math.max(160, sbsListView.width - (sbsListView.ScrollBar.vertical.visible ? 10 : 0) - chkW - 1)
+                                            readonly property real halfW: Math.floor(availW / 2)
+                                            width: chkW + halfW * 2 + 1
+                                            height: 22
+                                            color: isChecked ? "#1B2E24" : "transparent"
 
-                                            // LEFT HALF
-                                            Rectangle {
-                                                width: parent.halfW
-                                                height: 20
-                                                color: modelData.leftKind === "removed" ? "#2D1318"
-                                                     : (modelData.leftKind === "empty" ? "#0D1017" : "transparent")
-                                                clip: true
-                                                Row {
-                                                    anchors.fill: parent
-                                                    spacing: 6
-                                                    Text {
-                                                        width: 34
-                                                        height: 20
-                                                        verticalAlignment: Text.AlignVCenter
-                                                        horizontalAlignment: Text.AlignRight
-                                                        text: modelData.leftLine > 0 ? String(modelData.leftLine) : ""
-                                                        color: modelData.leftKind === "removed" ? "#E07D89" : "#4E576B"
-                                                        font.family: blaze.monoFontFamily
-                                                        font.pixelSize: 10
+                                            Row {
+                                                anchors.fill: parent
+
+                                                // PER-OPTION SELECTION GUTTER
+                                                Item {
+                                                    visible: snapRoot.canRevertIndividualOptions
+                                                    width: diffRowItem.chkW
+                                                    height: 22
+
+                                                    Rectangle {
+                                                        visible: diffRowItem.isChanged && Boolean(modelData.isChangeHead)
+                                                        anchors.centerIn: parent
+                                                        width: 14
+                                                        height: 14
+                                                        radius: 3
+                                                        color: diffRowItem.isChecked ? "#2EA05E" : "#161B26"
+                                                        border.color: diffRowItem.isChecked ? "#7CE8A5" : "#4F5D78"
+                                                        border.width: 1
+
+                                                        Text {
+                                                            visible: diffRowItem.isChecked
+                                                            anchors.centerIn: parent
+                                                            text: "x"
+                                                            color: "#FFFFFF"
+                                                            font.family: blaze.monoFontFamily
+                                                            font.pixelSize: 9
+                                                            font.weight: Font.Bold
+                                                        }
                                                     }
-                                                    Text {
-                                                        width: 10
-                                                        height: 20
-                                                        verticalAlignment: Text.AlignVCenter
-                                                        text: modelData.leftKind === "removed" ? "-" : " "
-                                                        color: "#FF7B89"
-                                                        font.family: blaze.monoFontFamily
-                                                        font.pixelSize: 10
-                                                        font.weight: Font.Bold
-                                                    }
-                                                    Text {
-                                                        width: Math.max(10, parent.width - 56)
-                                                        height: 20
-                                                        verticalAlignment: Text.AlignVCenter
-                                                        text: modelData.leftText || ""
-                                                        color: modelData.leftKind === "removed" ? "#FFC2C9" : "#BCC4D6"
-                                                        font.family: blaze.monoFontFamily
-                                                        font.pixelSize: 10
-                                                        elide: Text.ElideRight
+
+                                                    MouseArea {
+                                                        anchors.fill: parent
+                                                        enabled: diffRowItem.isChanged
+                                                        cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                                        onClicked: snapRoot.toggleChangeId(diffRowItem.cid)
                                                     }
                                                 }
-                                            }
 
-                                            // CENTER DIVIDER
-                                            Rectangle { width: 1; height: 20; color: "#252C3D" }
+                                                // LEFT HALF
+                                                Rectangle {
+                                                    width: diffRowItem.halfW
+                                                    height: 22
+                                                    color: diffRowItem.isChecked ? "#243D2E"
+                                                         : (modelData.leftKind === "removed" ? "#2D1318"
+                                                         : (modelData.leftKind === "empty" ? "#0D1017" : "transparent"))
+                                                    clip: true
+                                                    Row {
+                                                        anchors.fill: parent
+                                                        spacing: 6
+                                                        Text {
+                                                            width: 34
+                                                            height: 22
+                                                            verticalAlignment: Text.AlignVCenter
+                                                            horizontalAlignment: Text.AlignRight
+                                                            text: modelData.leftLine > 0 ? String(modelData.leftLine) : ""
+                                                            color: modelData.leftKind === "removed" ? "#E07D89" : "#4E576B"
+                                                            font.family: blaze.monoFontFamily
+                                                            font.pixelSize: 10
+                                                        }
+                                                        Text {
+                                                            width: 10
+                                                            height: 22
+                                                            verticalAlignment: Text.AlignVCenter
+                                                            text: modelData.leftKind === "removed" ? "-" : " "
+                                                            color: "#FF7B89"
+                                                            font.family: blaze.monoFontFamily
+                                                            font.pixelSize: 10
+                                                            font.weight: Font.Bold
+                                                        }
+                                                        Text {
+                                                            width: Math.max(10, parent.width - 56)
+                                                            height: 22
+                                                            verticalAlignment: Text.AlignVCenter
+                                                            text: modelData.leftText || ""
+                                                            color: modelData.leftKind === "removed" ? "#FFC2C9" : "#BCC4D6"
+                                                            font.family: blaze.monoFontFamily
+                                                            font.pixelSize: 10
+                                                            elide: Text.ElideRight
+                                                        }
+                                                    }
+                                                    MouseArea {
+                                                        anchors.fill: parent
+                                                        enabled: snapRoot.canRevertIndividualOptions && diffRowItem.isChanged
+                                                        cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                                        onClicked: snapRoot.toggleChangeId(diffRowItem.cid)
+                                                    }
+                                                }
 
-                                            // RIGHT HALF
-                                            Rectangle {
-                                                width: parent.halfW
-                                                height: 20
-                                                color: modelData.rightKind === "added" ? "#112B1C"
-                                                     : (modelData.rightKind === "empty" ? "#0D1017" : "transparent")
-                                                clip: true
-                                                Row {
-                                                    anchors.fill: parent
-                                                    spacing: 6
-                                                    Text {
-                                                        width: 34
-                                                        height: 20
-                                                        verticalAlignment: Text.AlignVCenter
-                                                        horizontalAlignment: Text.AlignRight
-                                                        text: modelData.rightLine > 0 ? String(modelData.rightLine) : ""
-                                                        color: modelData.rightKind === "added" ? "#67D890" : "#4E576B"
-                                                        font.family: blaze.monoFontFamily
-                                                        font.pixelSize: 10
+                                                // CENTER DIVIDER
+                                                Rectangle { width: 1; height: 22; color: "#252C3D" }
+
+                                                // RIGHT HALF
+                                                Rectangle {
+                                                    width: diffRowItem.halfW
+                                                    height: 22
+                                                    color: diffRowItem.isChecked ? "#243D2E"
+                                                         : (modelData.rightKind === "added" ? "#112B1C"
+                                                         : (modelData.rightKind === "empty" ? "#0D1017" : "transparent"))
+                                                    clip: true
+                                                    Row {
+                                                        anchors.fill: parent
+                                                        spacing: 6
+                                                        Text {
+                                                            width: 34
+                                                            height: 22
+                                                            verticalAlignment: Text.AlignVCenter
+                                                            horizontalAlignment: Text.AlignRight
+                                                            text: modelData.rightLine > 0 ? String(modelData.rightLine) : ""
+                                                            color: modelData.rightKind === "added" ? "#67D890" : "#4E576B"
+                                                            font.family: blaze.monoFontFamily
+                                                            font.pixelSize: 10
+                                                        }
+                                                        Text {
+                                                            width: 10
+                                                            height: 22
+                                                            verticalAlignment: Text.AlignVCenter
+                                                            text: modelData.rightKind === "added" ? "+" : " "
+                                                            color: "#67D890"
+                                                            font.family: blaze.monoFontFamily
+                                                            font.pixelSize: 10
+                                                            font.weight: Font.Bold
+                                                        }
+                                                        Text {
+                                                            width: Math.max(10, parent.width - 56)
+                                                            height: 22
+                                                            verticalAlignment: Text.AlignVCenter
+                                                            text: modelData.rightText || ""
+                                                            color: modelData.rightKind === "added" ? "#B8F7CE" : "#BCC4D6"
+                                                            font.family: blaze.monoFontFamily
+                                                            font.pixelSize: 10
+                                                            elide: Text.ElideRight
+                                                        }
                                                     }
-                                                    Text {
-                                                        width: 10
-                                                        height: 20
-                                                        verticalAlignment: Text.AlignVCenter
-                                                        text: modelData.rightKind === "added" ? "+" : " "
-                                                        color: "#67D890"
-                                                        font.family: blaze.monoFontFamily
-                                                        font.pixelSize: 10
-                                                        font.weight: Font.Bold
-                                                    }
-                                                    Text {
-                                                        width: Math.max(10, parent.width - 56)
-                                                        height: 20
-                                                        verticalAlignment: Text.AlignVCenter
-                                                        text: modelData.rightText || ""
-                                                        color: modelData.rightKind === "added" ? "#B8F7CE" : "#BCC4D6"
-                                                        font.family: blaze.monoFontFamily
-                                                        font.pixelSize: 10
-                                                        elide: Text.ElideRight
+                                                    MouseArea {
+                                                        anchors.fill: parent
+                                                        enabled: snapRoot.canRevertIndividualOptions && diffRowItem.isChanged
+                                                        cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                                        onClicked: snapRoot.toggleChangeId(diffRowItem.cid)
                                                     }
                                                 }
                                             }
@@ -1111,12 +1309,14 @@ Item {
                             Layout.fillHeight: true
                             Text {
                                 anchors.centerIn: parent
-                                width: Math.min(420, parent.width - 24)
+                                width: Math.min(440, parent.width - 24)
                                 horizontalAlignment: Text.AlignHCenter
                                 wrapMode: Text.WordWrap
                                 text: snapRoot.viewingWorkingTree
                                       ? "No uncommitted config, KubeJS, options.txt, or shader setting changes."
-                                      : "No config, KubeJS, options.txt, or shader setting changes in this commit."
+                                      : (snapRoot.compareVsCurrentMode
+                                         ? "All config, KubeJS, options.txt, and shader settings currently match this snapshot."
+                                         : "No config, KubeJS, options.txt, or shader setting changes in this commit.")
                                 color: blaze.themeTextMuted
                                 font.family: blaze.uiFontFamily
                                 font.pixelSize: 12
@@ -1129,12 +1329,12 @@ Item {
     }
 
     // =========================================================================
-    // 3-DOT SNAPSHOT ROW ACTION MENU (Rename, Delete)
+    // 3-DOT SNAPSHOT ROW ACTION MENU (Full Rollback, Rollback Configs, Rename, Delete)
     // =========================================================================
     Popup {
         id: snapRowMenu
         parent: Overlay.overlay
-        width: 176
+        width: 214
         padding: 6
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
@@ -1152,6 +1352,75 @@ Item {
 
         contentItem: ColumnLayout {
             spacing: 2
+
+            Rectangle {
+                Layout.fillWidth: true
+                implicitHeight: 34
+                radius: blaze.themeRadiusSmall
+                color: rbFullMa.containsMouse ? blaze.themeSuccessBg : "transparent"
+                opacity: (!blaze.snapshotsBusy && !blaze.selectedRunning) ? 1.0 : 0.45
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.left: parent.left
+                    anchors.leftMargin: 10
+                    text: "Full Rollback"
+                    color: blaze.themeSuccessFg
+                    font.family: blaze.uiFontFamily
+                    font.pixelSize: 12
+                    font.weight: Font.DemiBold
+                }
+                MouseArea {
+                    id: rbFullMa
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    enabled: !blaze.snapshotsBusy && !blaze.selectedRunning
+                    cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                    onClicked: {
+                        snapRowMenu.close()
+                        snapRoot.rollbackIsDiscard = false
+                        snapRoot.rollbackTargetId = snapRoot.menuSnapId
+                        snapRoot.rollbackTargetLabel = snapRoot.menuSnapLabel
+                        snapRoot.rollbackRestoreMods = true
+                        snapRoot.rollbackRestoreConfigs = true
+                        rollbackConfirmPopup.open()
+                    }
+                }
+            }
+
+            Rectangle {
+                Layout.fillWidth: true
+                implicitHeight: 34
+                radius: blaze.themeRadiusSmall
+                color: rbCfgMa.containsMouse ? blaze.accentTint : "transparent"
+                opacity: (!blaze.snapshotsBusy && !blaze.selectedRunning) ? 1.0 : 0.45
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.left: parent.left
+                    anchors.leftMargin: 10
+                    text: "Rollback Configs Only"
+                    color: blaze.themeTextPrimary
+                    font.family: blaze.uiFontFamily
+                    font.pixelSize: 12
+                }
+                MouseArea {
+                    id: rbCfgMa
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    enabled: !blaze.snapshotsBusy && !blaze.selectedRunning
+                    cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                    onClicked: {
+                        snapRowMenu.close()
+                        snapRoot.rollbackIsDiscard = false
+                        snapRoot.rollbackTargetId = snapRoot.menuSnapId
+                        snapRoot.rollbackTargetLabel = snapRoot.menuSnapLabel
+                        snapRoot.rollbackRestoreMods = false
+                        snapRoot.rollbackRestoreConfigs = true
+                        rollbackConfirmPopup.open()
+                    }
+                }
+            }
+
+            Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: blaze.themeDivider }
 
             Rectangle {
                 Layout.fillWidth: true
@@ -1216,7 +1485,7 @@ Item {
         parent: Overlay.overlay
         anchors.centerIn: Overlay.overlay
         width: 440
-        height: 224
+        height: 228
         padding: 20
         modal: true
         focus: true
@@ -1249,7 +1518,7 @@ Item {
                 }
 
                 Text {
-                    text: "Commits your current mods, config/, defaultconfigs/, kubejs/, options.txt, and shader settings on top of HEAD."
+                    text: "Commits your current mods, resource packs, shaders, data packs, config/, kubejs/, options.txt, and shader settings on top of HEAD."
                     color: blaze.themeTextMuted
                     font.family: blaze.uiFontFamily
                     font.pixelSize: 11
@@ -1261,7 +1530,7 @@ Item {
                     id: newSnapLabelField
                     Layout.fillWidth: true
                     implicitHeight: 38
-                    placeholderText: "Snapshot label (e.g. Added optimization mods)"
+                    placeholderText: "Snapshot label (e.g. Added shaders & resource packs)"
                     placeholderTextColor: blaze.themeTextDim
                     color: blaze.themeTextPrimary
                     font.family: blaze.uiFontFamily
@@ -1485,7 +1754,7 @@ Item {
         parent: Overlay.overlay
         anchors.centerIn: Overlay.overlay
         width: 470
-        height: 248
+        height: 256
         padding: 20
         modal: true
         focus: true
@@ -1511,7 +1780,7 @@ Item {
                 spacing: 12
 
                 Text {
-                    text: snapRoot.viewingWorkingTree
+                    text: snapRoot.rollbackIsDiscard
                           ? "Discard Uncommitted Changes?"
                           : (snapRoot.rollbackRestoreMods ? "Confirm Full Rollback" : "Confirm Configs Rollback")
                     color: blaze.themeTextPrimary
@@ -1521,14 +1790,14 @@ Item {
 
                 Text {
                     text: {
-                        if (snapRoot.viewingWorkingTree) {
-                            return "Reset all uncommitted mod and config changes in '" + blaze.selectedName + "' back to the active HEAD snapshot?"
+                        if (snapRoot.rollbackIsDiscard) {
+                            return "Reset all uncommitted mod, pack, shader, datapack, and config changes in '" + blaze.selectedName + "' back to the active HEAD snapshot?"
                         }
-                        var lbl = snapRoot.selectedSnapObj ? snapRoot.selectedSnapObj.label : "this snapshot"
+                        var lbl = snapRoot.rollbackTargetLabel || "this snapshot"
                         if (snapRoot.rollbackRestoreMods) {
-                            return "Restore BOTH mods and configs/scripts/options.txt of '" + blaze.selectedName + "' back to '" + lbl + "' and move HEAD to it?"
+                            return "Restore ALL mods, resource packs, shaders, datapacks, and configs of '" + blaze.selectedName + "' back to '" + lbl + "' and move HEAD to it?"
                         }
-                        return "Restore config/, defaultconfigs/, kubejs/, options.txt, and shader settings of '" + blaze.selectedName + "' back to '" + lbl + "' (keeping your current mods)?"
+                        return "Restore config/, defaultconfigs/, kubejs/, options.txt, and shader/pack settings of '" + blaze.selectedName + "' back to '" + lbl + "' (keeping current mods and packs)?"
                     }
                     color: blaze.themeTextSecondary
                     font.family: blaze.uiFontFamily
@@ -1572,17 +1841,16 @@ Item {
                         onClicked: rollbackConfirmPopup.close()
                     }
                     TactileButton {
-                        text: snapRoot.viewingWorkingTree
+                        text: snapRoot.rollbackIsDiscard
                               ? "Discard Changes"
                               : (snapRoot.rollbackRestoreMods ? "Rollback Everything" : "Rollback Configs")
-                        variant: snapRoot.viewingWorkingTree ? "danger" : "emerald"
+                        variant: snapRoot.rollbackIsDiscard ? "danger" : "emerald"
                         fontSize: 10
                         implicitHeight: 36
                         onClicked: {
                             rollbackConfirmPopup.close()
-                            var targetId = snapRoot.viewingWorkingTree ? blaze.headSnapshotId : snapRoot.selectedItemId
                             blaze.rollbackInstanceSnapshot(
-                                targetId,
+                                snapRoot.rollbackTargetId,
                                 snapRoot.rollbackRestoreMods,
                                 snapRoot.rollbackRestoreConfigs
                             )
