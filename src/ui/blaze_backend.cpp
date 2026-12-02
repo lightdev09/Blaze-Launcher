@@ -7352,25 +7352,48 @@ void BlazeBackend::RunCrashAnalysisAsync(const std::string& instance_id,
             sm["role"] = QString::fromStdString(s.role);
             sm["confidence"] = QString::fromStdString(s.confidence);
             sm["reason"] = QString::fromStdString(s.reason);
+            sm["suggestedAction"] = QString::fromStdString(s.suggested_action);
+            sm["targetVersionHint"] = QString::fromStdString(s.target_version_hint);
+            sm["targetSearchHint"] = QString::fromStdString(s.target_search_hint);
+            sm["exactSolution"] = QString::fromStdString(s.exact_solution);
             sm["canSwitchVersion"] = false;
             sm["hasUpdate"] = false;
 
             if (s.installed && !s.file_name.empty()) {
                 const std::string base_low = strip_disabled_low(s.file_name);
+                std::string mid_low = s.mod_id;
+                for (char& c : mid_low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                const mods::InstalledContentMeta* matched = nullptr;
                 for (const auto& tm : tracked_copy) {
-                    if (tm.category == "mods" && strip_disabled_low(tm.file_name) == base_low && !tm.project_id.empty()) {
-                        sm["platform"] = QString::fromStdString(tm.platform);
-                        sm["projectId"] = QString::fromStdString(tm.project_id);
-                        sm["projectTitle"] = QString::fromStdString(tm.title.empty() ? s.display_name : tm.title);
-                        sm["slug"] = QString::fromStdString(tm.slug);
-                        sm["iconUrl"] = QString::fromStdString(tm.icon_url);
-                        sm["versionId"] = QString::fromStdString(tm.version_id);
-                        sm["installedVersion"] = QString::fromStdString(tm.version_number.empty() ? s.version : tm.version_number);
-                        sm["hasUpdate"] = tm.has_update;
-                        sm["latestVersion"] = QString::fromStdString(tm.latest_version_number);
-                        sm["canSwitchVersion"] = true;
+                    if (tm.category == "mods" && !tm.project_id.empty() &&
+                        strip_disabled_low(tm.file_name) == base_low) {
+                        matched = &tm;
                         break;
                     }
+                }
+                if (!matched && !mid_low.empty()) {
+                    for (const auto& tm : tracked_copy) {
+                        if (tm.category == "mods" && !tm.project_id.empty()) {
+                            std::string slug_low = tm.slug;
+                            for (char& c : slug_low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                            if (slug_low == mid_low) {
+                                matched = &tm;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (matched) {
+                    sm["platform"] = QString::fromStdString(matched->platform);
+                    sm["projectId"] = QString::fromStdString(matched->project_id);
+                    sm["projectTitle"] = QString::fromStdString(matched->title.empty() ? s.display_name : matched->title);
+                    sm["slug"] = QString::fromStdString(matched->slug);
+                    sm["iconUrl"] = QString::fromStdString(matched->icon_url);
+                    sm["versionId"] = QString::fromStdString(matched->version_id);
+                    sm["installedVersion"] = QString::fromStdString(matched->version_number.empty() ? s.version : matched->version_number);
+                    sm["hasUpdate"] = matched->has_update;
+                    sm["latestVersion"] = QString::fromStdString(matched->latest_version_number);
+                    sm["canSwitchVersion"] = true;
                 }
             }
             suspects.append(sm);

@@ -25,9 +25,13 @@ struct SuspectMod {
     std::string file_name;
     bool installed = false;
     bool enabled = false;
-    std::string role;       // "Primary Culprit", "Conflicting Mod", "Missing Dependency", "Wrong Loader", "Suspected"
-    std::string confidence; // "High", "Medium", "Possible"
+    std::string role;                // "Primary Culprit", "Conflicting Mod", "Missing Dependency", "Wrong Loader", "Suspected"
+    std::string confidence;          // "High", "Medium", "Possible"
     std::string reason;
+    std::string suggested_action;    // "switch_version", "install", "remove", "update", ""
+    std::string target_version_hint; // e.g. "0.9.x", "1.12.0+", "0.5.8"
+    std::string target_search_hint;  // e.g. "0.9." for pre-filtering Version Switcher
+    std::string exact_solution;      // exact loader-determined fix instruction for this mod
     int score = 0;
 };
 

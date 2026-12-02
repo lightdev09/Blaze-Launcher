@@ -245,7 +245,56 @@ Popup {
                             }
                         }
 
-                        // 2. Environment Quick Fixes (RAM / Corrupt Config / Java Settings)
+                        // 2. Exact Solution / Recommended Steps (right below reason so the fix is immediately visible)
+                        ColumnLayout {
+                            visible: modal.recsList.length > 0
+                            Layout.fillWidth: true
+                            spacing: 6
+
+                            Text {
+                                text: modal.isCrash ? "RECOMMENDED SOLUTION" : "NOTES"
+                                color: blaze.themeTextMuted
+                                font.family: blaze.pixelFontFamily
+                                font.pixelSize: 10
+                            }
+
+                            Rectangle {
+                                Layout.fillWidth: true
+                                implicitHeight: recsCol.implicitHeight + 20
+                                color: blaze.themeBgFrame
+                                radius: blaze.themeRadiusCard
+                                Rectangle {
+                                    anchors.fill: parent
+                                    anchors.margins: blaze.themeFrameWidth
+                                    radius: blaze.themeRadiusCard
+                                    color: modal.isCrash ? blaze.themeSuccessBg : blaze.themeBgCardAlt
+                                    border.color: modal.isCrash ? blaze.themeSuccessBorder : blaze.themeBorder
+                                    border.width: 1
+                                }
+                                ColumnLayout {
+                                    id: recsCol
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.top: parent.top
+                                    anchors.margins: 10
+                                    spacing: 6
+                                    Repeater {
+                                        model: modal.recsList
+                                        delegate: Text {
+                                            text: (modal.recsList.length > 1 ? ((index + 1) + ". ") : "") + modelData
+                                            color: modal.isCrash ? blaze.themeSuccessFg : blaze.themeTextSecondary
+                                            font.family: blaze.uiFontFamily
+                                            font.pixelSize: 12
+                                            font.weight: modal.isCrash ? Font.DemiBold : Font.Normal
+                                            wrapMode: Text.WordWrap
+                                            Layout.fillWidth: true
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // 3. Environment Quick Fixes (RAM / Corrupt Config / Java Settings)
                         Rectangle {
                             visible: (modal.diag.recommendedRamMb || 0) > 0 ||
                                      Boolean(modal.diag.configFileRel) ||
@@ -317,14 +366,14 @@ Popup {
                             }
                         }
 
-                        // 3. Identified Mods & One-Click Solutions (Quick Install / Switch Version / Update / Disable / Remove)
+                        // 4. Identified Mods & One-Click Solutions (Quick Install / Switch Version / Update / Disable / Remove)
                         ColumnLayout {
                             visible: modal.suspectsList.length > 0
                             Layout.fillWidth: true
                             spacing: 8
 
                             Text {
-                                text: "IDENTIFIED MODS & SOLUTIONS"
+                                text: "IDENTIFIED MODS & QUICK ACTIONS"
                                 color: blaze.themeTextMuted
                                 font.family: blaze.pixelFontFamily
                                 font.pixelSize: 10
@@ -335,6 +384,10 @@ Popup {
                                 delegate: Rectangle {
                                     readonly property bool isPrimary: modelData.role === "Primary Culprit" || modelData.role === "Wrong Loader"
                                     readonly property bool isMissingDep: !Boolean(modelData.installed) && modelData.role === "Missing Dependency"
+                                    readonly property bool wantsSwitch: (modelData.suggestedAction || "") === "switch_version"
+                                    readonly property bool wantsRemove: (modelData.suggestedAction || "") === "remove"
+                                    readonly property string modNameShort: modelData.displayName || modelData.modId || "Mod"
+                                    readonly property string verHint: modelData.targetVersionHint || ""
                                     Layout.fillWidth: true
                                     implicitHeight: modCardCol.implicitHeight + 22
                                     color: blaze.themeBgFrame
@@ -379,8 +432,7 @@ Popup {
                                             }
 
                                             Text {
-                                                text: (modelData.displayName || modelData.modId || "Unknown Mod") +
-                                                      (modelData.version ? (" " + modelData.version) : "")
+                                                text: modNameShort + (modelData.version ? (" " + modelData.version) : "")
                                                 color: blaze.themeTextPrimary
                                                 font.family: blaze.uiFontFamily
                                                 font.pixelSize: 13
@@ -417,7 +469,7 @@ Popup {
                                             // Missing Dependency -> One-Click Quick Install + Browse Hub
                                             TactileButton {
                                                 visible: isMissingDep
-                                                text: "Quick Add Mod"
+                                                text: "Quick Add " + modNameShort
                                                 iconKind: "plus"
                                                 variant: "emerald"
                                                 fontSize: 10
@@ -425,7 +477,7 @@ Popup {
                                                 implicitHeight: 32
                                                 ToolTip.visible: isHovered
                                                 ToolTip.delay: 200
-                                                ToolTip.text: "Search & install '" + (modelData.modId || modelData.displayName) + "' compatible with " + blaze.selectedLoader + " " + blaze.selectedVersion
+                                                ToolTip.text: "Search & install '" + (modelData.modId || modNameShort) + "' compatible with " + blaze.selectedLoader + " " + blaze.selectedVersion
                                                 onClicked: blaze.quickInstallDependencyMod(modelData.modId || modelData.displayName)
                                             }
 
@@ -438,6 +490,26 @@ Popup {
                                                 onClicked: {
                                                     modal.close()
                                                     modal.requestBrowseHub("mod")
+                                                }
+                                            }
+
+                                            // Installed Mod -> Quick Switch Version (highlighted emerald when recommended fix!)
+                                            TactileButton {
+                                                visible: Boolean(modelData.installed) && Boolean(modelData.canSwitchVersion)
+                                                text: wantsSwitch
+                                                      ? ("Switch " + modNameShort + " Version" + (verHint.length > 0 ? (" (" + verHint + ")") : ""))
+                                                      : "Switch Version"
+                                                variant: (wantsSwitch && isPrimary) ? "emerald" : "primary"
+                                                fontSize: 10
+                                                implicitHeight: 32
+                                                ToolTip.visible: isHovered
+                                                ToolTip.delay: 200
+                                                ToolTip.text: modelData.exactSolution
+                                                              ? modelData.exactSolution
+                                                              : ("Pick a compatible version of " + modNameShort)
+                                                onClicked: {
+                                                    modal.close()
+                                                    modal.requestSwitchModVersion(modelData)
                                                 }
                                             }
 
@@ -462,27 +534,11 @@ Popup {
                                                 }
                                             }
 
-                                            // Installed Mod -> Quick Switch Version
-                                            TactileButton {
-                                                visible: Boolean(modelData.installed) && Boolean(modelData.canSwitchVersion)
-                                                text: "Switch Version"
-                                                variant: "primary"
-                                                fontSize: 10
-                                                implicitHeight: 32
-                                                ToolTip.visible: isHovered
-                                                ToolTip.delay: 200
-                                                ToolTip.text: "Pick an older or newer version of this mod"
-                                                onClicked: {
-                                                    modal.close()
-                                                    modal.requestSwitchModVersion(modelData)
-                                                }
-                                            }
-
                                             // Installed Mod -> Disable / Enable toggle
                                             TactileButton {
                                                 visible: Boolean(modelData.installed) && Boolean(modelData.fileName)
                                                 text: Boolean(modelData.enabled) ? "Disable Mod" : "Re-Enable Mod"
-                                                variant: Boolean(modelData.enabled) ? "danger" : "emerald"
+                                                variant: Boolean(modelData.enabled) ? (wantsRemove ? "danger" : "ghost") : "emerald"
                                                 fontSize: 10
                                                 implicitHeight: 32
                                                 onClicked: blaze.toggleModByFileName(modelData.fileName)
@@ -492,7 +548,7 @@ Popup {
                                             TactileButton {
                                                 visible: Boolean(modelData.installed) && Boolean(modelData.fileName)
                                                 text: modal.confirmRemoveFile === modelData.fileName ? "Confirm Remove?" : "Remove"
-                                                variant: modal.confirmRemoveFile === modelData.fileName ? "danger" : "ghost"
+                                                variant: (modal.confirmRemoveFile === modelData.fileName || wantsRemove) ? "danger" : "ghost"
                                                 fontSize: 10
                                                 implicitHeight: 32
                                                 onClicked: {
@@ -504,54 +560,6 @@ Popup {
                                                     }
                                                 }
                                             }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        // 4. Recommended Fix Steps
-                        ColumnLayout {
-                            visible: modal.recsList.length > 0
-                            Layout.fillWidth: true
-                            spacing: 6
-
-                            Text {
-                                text: "RECOMMENDED STEPS"
-                                color: blaze.themeTextMuted
-                                font.family: blaze.pixelFontFamily
-                                font.pixelSize: 10
-                            }
-
-                            Rectangle {
-                                Layout.fillWidth: true
-                                implicitHeight: recsCol.implicitHeight + 20
-                                color: blaze.themeBgFrame
-                                radius: blaze.themeRadiusCard
-                                Rectangle {
-                                    anchors.fill: parent
-                                    anchors.margins: blaze.themeFrameWidth
-                                    radius: blaze.themeRadiusCard
-                                    color: blaze.themeBgCardAlt
-                                    border.color: blaze.themeBorder
-                                    border.width: 1
-                                }
-                                ColumnLayout {
-                                    id: recsCol
-                                    anchors.left: parent.left
-                                    anchors.right: parent.right
-                                    anchors.top: parent.top
-                                    anchors.margins: 10
-                                    spacing: 5
-                                    Repeater {
-                                        model: modal.recsList
-                                        delegate: Text {
-                                            text: (index + 1) + ". " + modelData
-                                            color: blaze.themeTextSecondary
-                                            font.family: blaze.uiFontFamily
-                                            font.pixelSize: 12
-                                            wrapMode: Text.WordWrap
-                                            Layout.fillWidth: true
                                         }
                                     }
                                 }

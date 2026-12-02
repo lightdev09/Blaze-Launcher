@@ -278,7 +278,11 @@ void AddOrMergeSuspect(std::vector<SuspectMod>& suspects,
                        const std::string& role,
                        const std::string& confidence,
                        const std::string& reason,
-                       int score) {
+                       int score,
+                       const std::string& suggested_action = "",
+                       const std::string& target_version_hint = "",
+                       const std::string& target_search_hint = "",
+                       const std::string& exact_solution = "") {
     std::string key_id = mod ? ToLower(mod->mod_id) : ToLower(fallback_id);
     std::string key_file = mod ? ToLower(mod->file_name) : "";
     for (auto& existing : suspects) {
@@ -290,6 +294,20 @@ void AddOrMergeSuspect(std::vector<SuspectMod>& suspects,
                 existing.role = role;
                 existing.confidence = confidence;
                 if (!reason.empty()) existing.reason = reason;
+            } else if (existing.reason.empty() && !reason.empty()) {
+                existing.reason = reason;
+            }
+            if (!suggested_action.empty() && (existing.suggested_action.empty() || score >= existing.score)) {
+                existing.suggested_action = suggested_action;
+            }
+            if (!target_version_hint.empty() && existing.target_version_hint.empty()) {
+                existing.target_version_hint = target_version_hint;
+            }
+            if (!target_search_hint.empty() && existing.target_search_hint.empty()) {
+                existing.target_search_hint = target_search_hint;
+            }
+            if (!exact_solution.empty() && existing.exact_solution.empty()) {
+                existing.exact_solution = exact_solution;
             }
             return;
         }
@@ -311,18 +329,105 @@ void AddOrMergeSuspect(std::vector<SuspectMod>& suspects,
     s.role = role;
     s.confidence = confidence;
     s.reason = reason;
+    s.suggested_action = suggested_action;
+    s.target_version_hint = target_version_hint;
+    s.target_search_hint = target_search_hint;
+    s.exact_solution = exact_solution;
     s.score = score;
     suspects.push_back(std::move(s));
 }
 
-void PushEvidenceUnique(std::vector<std::string>& ev, const std::string& line, size_t max_lines = 10) {
-    std::string t = Trim(line);
-    if (t.empty() || ev.size() >= max_lines) return;
-    if (t.size() > 220) t = t.substr(0, 217) + "...";
-    for (const auto& existing : ev) {
-        if (existing == t) return;
+// Strips leading "[InstanceName] " tag added by Blaze's live console while preserving indentation after it.
+std::string StripInstancePrefix(const std::string& line, const std::string& instance_name) {
+    if (!instance_name.empty()) {
+        std::string prefix = "[" + instance_name + "] ";
+        if (line.size() >= prefix.size() && ToLower(line.substr(0, prefix.size())) == ToLower(prefix)) {
+            return line.substr(prefix.size());
+        }
     }
-    ev.push_back(std::move(t));
+    return line;
+}
+
+// Strips leading "[HH:MM:SS] [Thread/LEVEL]: " or "[HH:MM:SS] [Thread/LEVEL] (Source): " log4j headers.
+std::string StripLogHeader(const std::string& line) {
+    static const std::regex hdr_re(
+        R"(^\s*(?:\[\d{2}:\d{2}:\d{2}(?:\.\d+)?\]\s*)?(?:\[[^\]]+/(?:INFO|WARN|ERROR|FATAL|DEBUG|TRACE)\](?:\s*\([^\)]*\))?:\s*))",
+        std::regex::icase);
+    return std::regex_replace(line, hdr_re, "");
+}
+
+std::string NormalizeForDedup(const std::string& line, const std::string& instance_name = "") {
+    std::string s = StripLogHeader(StripInstancePrefix(line, instance_name));
+    std::string out;
+    out.reserve(s.size());
+    bool prev_ws = true;
+    for (char c : s) {
+        if (std::isspace(static_cast<unsigned char>(c))) {
+            if (!prev_ws) {
+                out.push_back(' ');
+                prev_ws = true;
+            }
+        } else {
+            out.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+            prev_ws = false;
+        }
+    }
+    if (!out.empty() && out.back() == ' ') out.pop_back();
+    return out;
+}
+
+int MeasureIndent(const std::string& s) {
+    int col = 0;
+    for (char c : s) {
+        if (c == '\t') col += 4;
+        else if (c == ' ') col += 1;
+        else break;
+    }
+    return col;
+}
+
+void ExtractVersionHint(const std::string& spec, std::string& out_label, std::string& out_search) {
+    out_label.clear();
+    out_search.clear();
+    std::smatch m;
+    static const std::regex major_minor_x(R"((\d+\.\d+)\.x\b)", std::regex::icase);
+    static const std::regex major_x(R"((\d+)\.x\b)", std::regex::icase);
+    static const std::regex ver_later(R"(version\s+([0-9][0-9A-Za-z._+\-]*)\s+or\s+later)", std::regex::icase);
+    static const std::regex ver_earlier(R"(version\s+([0-9][0-9A-Za-z._+\-]*)\s+or\s+earlier)", std::regex::icase);
+    static const std::regex ver_between(R"(between\s+([0-9][0-9A-Za-z._+\-]*)\s+and\s+([0-9][0-9A-Za-z._+\-]*))", std::regex::icase);
+    static const std::regex ver_exact(R"(version\s+([0-9][0-9A-Za-z._+\-]*))", std::regex::icase);
+
+    if (std::regex_search(spec, m, major_minor_x)) {
+        out_label = m[1].str() + ".x";
+        out_search = m[1].str() + ".";
+    } else if (std::regex_search(spec, m, major_x)) {
+        out_label = m[1].str() + ".x";
+        out_search = m[1].str() + ".";
+    } else if (std::regex_search(spec, m, ver_between)) {
+        out_label = m[1].str() + " - " + m[2].str();
+    } else if (std::regex_search(spec, m, ver_later)) {
+        out_label = m[1].str() + "+";
+    } else if (std::regex_search(spec, m, ver_earlier)) {
+        out_label = "<=" + m[1].str();
+    } else if (std::regex_search(spec, m, ver_exact)) {
+        out_label = m[1].str();
+        out_search = m[1].str();
+    }
+}
+
+void PushEvidenceUnique(std::vector<std::string>& ev,
+                        const std::string& line,
+                        const std::string& instance_name = "",
+                        size_t max_lines = 10) {
+    std::string cleaned = Trim(StripInstancePrefix(line, instance_name));
+    if (cleaned.empty() || ev.size() >= max_lines) return;
+    if (cleaned.size() > 220) cleaned = cleaned.substr(0, 217) + "...";
+    const std::string key = NormalizeForDedup(cleaned, instance_name);
+    if (key.empty()) return;
+    for (const auto& existing : ev) {
+        if (NormalizeForDedup(existing, instance_name) == key) return;
+    }
+    ev.push_back(std::move(cleaned));
 }
 
 // Scan stacktrace frames ("at ...") and score every installed mod referenced
@@ -711,108 +816,453 @@ CrashDiagnosis CrashAnalyzer::Analyze(const std::string& log_text,
              low.find("mod resolution failed") != std::string::npos ||
              low.find("unmet dependency listing:") != std::string::npos ||
              low.find("missing or unsupported mandatory dependencies:") != std::string::npos ||
-             low.find("could not find required mod:") != std::string::npos) {
+             low.find("could not find required mod:") != std::string::npos ||
+             low.find("a potential solution has been determined") != std::string::npos) {
         d.has_crash = true;
         d.category = "missing_dependency";
         d.category_label = "MISSING / INCOMPATIBLE DEPENDENCY";
         d.severity = "critical";
         d.confidence = "High";
 
-        // Fabric patterns:
-        //   "Install fabric-api, any version."
-        //   "Mod 'Iris' (iris) 1.7.0 requires version 0.5.8 or later of sodium, which is missing!"
-        //   "Mod 'X' (x) 1.0 requires any version of y, which is missing!"
-        //   "Replace mod 'X' (x) 1.0 with any version that is compatible with:"
-        static const std::regex fab_req_re(
-            R"(Mod '([^']+)' \(([^)]+)\)[^\r\n]*?requires\s+([^\r\n]+?)\s+of\s+([A-Za-z0-9_\-\s']+?)(?:,|\.|!|$))",
+        struct SolutionEntry {
+            std::string text;
+            std::vector<std::string> sub_items;
+            std::string formatted;
+        };
+
+        std::vector<SolutionEntry> solution_entries;
+        std::unordered_set<std::string> seen_solutions;
+        std::vector<std::string> detail_entries;
+        std::unordered_set<std::string> seen_details;
+
+        auto push_solution = [&](const SolutionEntry& entry) {
+            std::string key = NormalizeForDedup(entry.formatted);
+            if (key.empty() || seen_solutions.count(key)) return;
+            seen_solutions.insert(key);
+            solution_entries.push_back(entry);
+        };
+        auto push_detail = [&](const std::string& text) {
+            std::string clean = Trim(text);
+            if (clean.empty()) return;
+            std::string key = NormalizeForDedup(clean);
+            if (key.empty() || seen_details.count(key)) return;
+            seen_details.insert(key);
+            detail_entries.push_back(clean);
+        };
+
+        // Pass A: Parse Fabric / Quilt structured "A potential solution..." & "More details:" blocks
+        enum class FabricSection { None, Solution, Details };
+        FabricSection sec = FabricSection::None;
+        bool has_pending_sol = false;
+        SolutionEntry pending_sol;
+        int pending_sol_indent = -1;
+
+        auto flush_pending_sol = [&]() {
+            if (!has_pending_sol) return;
+            pending_sol.formatted = pending_sol.text;
+            if (!pending_sol.sub_items.empty()) {
+                if (!pending_sol.formatted.empty() && pending_sol.formatted.back() != ':') {
+                    pending_sol.formatted += ":";
+                }
+                pending_sol.formatted += " ";
+                for (size_t k = 0; k < pending_sol.sub_items.size(); ++k) {
+                    if (k > 0) pending_sol.formatted += ", ";
+                    pending_sol.formatted += pending_sol.sub_items[k];
+                }
+            }
+            push_solution(pending_sol);
+            has_pending_sol = false;
+            pending_sol = SolutionEntry{};
+            pending_sol_indent = -1;
+        };
+
+        for (const auto& raw_line : lines) {
+            const std::string no_inst = StripInstancePrefix(raw_line, ctx.instance_name);
+            const std::string no_hdr = StripLogHeader(no_inst);
+            const std::string trimmed = Trim(no_hdr);
+            const std::string tlow = ToLower(trimmed);
+
+            if (tlow.find("a potential solution has been determined") != std::string::npos) {
+                flush_pending_sol();
+                sec = FabricSection::Solution;
+                continue;
+            }
+            if (tlow == "more details:" || tlow.rfind("more details:", 0) == 0) {
+                flush_pending_sol();
+                sec = FabricSection::Details;
+                continue;
+            }
+            if (trimmed.empty() ||
+                tlow.rfind("at net.fabricmc.", 0) == 0 ||
+                tlow.rfind("at org.quiltmc.", 0) == 0 ||
+                tlow.rfind("--- ", 0) == 0 ||
+                tlow.find("formattedexception") != std::string::npos) {
+                flush_pending_sol();
+                sec = FabricSection::None;
+                continue;
+            }
+
+            if (sec == FabricSection::Solution) {
+                // Bullet lines start with "- " (or "* ")
+                if (trimmed.size() > 2 && (trimmed[0] == '-' || trimmed[0] == '*') && std::isspace(static_cast<unsigned char>(trimmed[1]))) {
+                    int indent = MeasureIndent(no_hdr);
+                    std::string body = Trim(trimmed.substr(2));
+                    if (has_pending_sol && indent > pending_sol_indent) {
+                        pending_sol.sub_items.push_back(body);
+                    } else {
+                        flush_pending_sol();
+                        pending_sol.text = body;
+                        pending_sol_indent = indent;
+                        has_pending_sol = true;
+                    }
+                    PushEvidenceUnique(d.evidence_lines, raw_line, ctx.instance_name);
+                } else {
+                    flush_pending_sol();
+                    sec = FabricSection::None;
+                }
+            } else if (sec == FabricSection::Details) {
+                if (trimmed.size() > 2 && (trimmed[0] == '-' || trimmed[0] == '*') && std::isspace(static_cast<unsigned char>(trimmed[1]))) {
+                    std::string body = Trim(trimmed.substr(2));
+                    push_detail(body);
+                    PushEvidenceUnique(d.evidence_lines, raw_line, ctx.instance_name);
+                } else {
+                    sec = FabricSection::None;
+                }
+            }
+        }
+        flush_pending_sol();
+
+        // Regexes for Fabric / Quilt solutions & details
+        static const std::regex sol_replace_re(
+            R"(^Replace\s+(?:mod\s+)?'([^']+)'\s*\(([^)]+)\)\s+([^\s]+)\s+with\s+(.+?)\.?$)",
             std::regex::icase);
-        static const std::regex fab_inst_re(
-            R"(Install\s+([A-Za-z0-9_\-]+),?\s*([^\r\n.]*))",
+        static const std::regex sol_install_named_re(
+            R"(^Install\s+(?:mod\s+)?'([^']+)'\s*\(([^)]+)\)(?:,\s*(.+?))?\.?$)",
             std::regex::icase);
-        static const std::regex forge_dep_re(
-            R"(Mod ID:\s*'([^']+)',\s*Requested by:\s*'([^']+)',\s*Expected range:\s*'([^']+)')",
+        static const std::regex sol_install_id_re(
+            R"(^Install\s+([A-Za-z0-9_\-]+)(?:,\s*(.+?))?\.?$)",
+            std::regex::icase);
+        static const std::regex sol_remove_re(
+            R"(^Remove\s+(?:mod\s+)?'([^']+)'\s*\(([^)]+)\)(?:\s+([^\s.]+))?\.?$)",
+            std::regex::icase);
+        static const std::regex sub_mod_re(R"(^([A-Za-z0-9_\-]+)\s+([^\s]+)$)");
+
+        static const std::regex det_incompat_re(
+            R"(Mod\s+'([^']+)'\s*\(([^)]+)\)\s+([^\s]+)\s+(?:is incompatible with|breaks with|conflicts with)\s+(.+?)\s+of\s+(?:mod\s+)?(?:'([^']+)'\s*\(([^)]+)\)|([A-Za-z0-9_\-]+))(?:,\s*(?:yet a conflicting version is present|which is present):\s*([^\r\n!]+))?)",
+            std::regex::icase);
+        static const std::regex det_req_re(
+            R"(Mod\s+'([^']+)'\s*\(([^)]+)\)\s+([^\s]+)\s+requires\s+(.+?)\s+of\s+(?:mod\s+)?(?:'([^']+)'\s*\(([^)]+)\)|([A-Za-z0-9_\-]+))(?:,\s*(which is missing|but only the wrong version is present:\s*[^\r\n!]+))?)",
             std::regex::icase);
 
+        std::string exact_title;
         std::vector<std::string> missing_names;
         std::vector<std::string> requiring_names;
 
-        for (const auto& l : lines) {
+        // Pass B: Extract suspects & exact actions from Fabric solutions
+        for (const auto& sol : solution_entries) {
             std::smatch m;
-            if (std::regex_search(l, m, fab_req_re)) {
-                std::string req_name = Trim(m[1].str());
-                std::string req_id = Trim(m[2].str());
-                std::string ver_spec = Trim(m[3].str());
-                std::string dep_raw = Trim(m[4].str());
-                // Clean dep id if formatted as "'Mod Name' (modid)" or "modid"
-                std::string dep_id = dep_raw;
-                auto lp = dep_raw.find('(');
-                auto rp = dep_raw.find(')');
-                if (lp != std::string::npos && rp != std::string::npos && rp > lp) {
-                    dep_id = Trim(dep_raw.substr(lp + 1, rp - lp - 1));
-                }
-                const auto* req_mod = lookup.FindById(req_id);
-                const auto* dep_mod = lookup.FindById(dep_id);
+            if (std::regex_search(sol.text, m, sol_replace_re)) {
+                std::string name = Trim(m[1].str());
+                std::string mid = Trim(m[2].str());
+                std::string cur_ver = Trim(m[3].str());
+                std::string target_spec = Trim(m[4].str());
 
-                AddOrMergeSuspect(d.suspects, req_mod, req_id, req_name,
-                                  "Primary Culprit", "High",
-                                  "Requires " + dep_raw + " (" + ver_spec + ")", 90);
-                if (!IsIgnoredModId(ToLower(dep_id))) {
-                    AddOrMergeSuspect(d.suspects, dep_mod, dep_id, dep_raw,
-                                      dep_mod ? "Conflicting Mod" : "Missing Dependency", "High",
-                                      dep_mod ? ("Installed version is incompatible with " + req_name + " (needs " + ver_spec + ")")
-                                              : ("Missing required dependency (" + ver_spec + ") needed by " + req_name),
-                                      85);
+                std::string ver_hint, search_hint;
+                ExtractVersionHint(target_spec, ver_hint, search_hint);
+
+                if (!IsIgnoredModId(ToLower(mid))) {
+                    const auto* mod = lookup.FindById(mid);
+                    AddOrMergeSuspect(d.suspects, mod, mid, name,
+                                      "Primary Culprit", "High",
+                                      sol.formatted, 98,
+                                      "switch_version", ver_hint, search_hint, sol.formatted);
+                    if (exact_title.empty()) {
+                        exact_title = "Replace " + name + " (" + cur_ver + ") with a compatible " +
+                                      (ver_hint.empty() ? "version" : (ver_hint + " version"));
+                    }
                 }
-                requiring_names.push_back(req_name);
-                missing_names.push_back(dep_raw);
-                PushEvidenceUnique(d.evidence_lines, l);
-            } else if (std::regex_search(l, m, forge_dep_re)) {
+                for (const auto& sub : sol.sub_items) {
+                    std::smatch sm;
+                    if (std::regex_search(sub, sm, sub_mod_re)) {
+                        std::string sub_id = Trim(sm[1].str());
+                        std::string sub_ver = Trim(sm[2].str());
+                        if (!IsIgnoredModId(ToLower(sub_id))) {
+                            const auto* sub_mod = lookup.FindById(sub_id);
+                            AddOrMergeSuspect(d.suspects, sub_mod, sub_id, sub_mod ? sub_mod->display_name : sub_id,
+                                              "Conflicting Mod", "High",
+                                              "Installed " + sub_ver + " conflicts with " + name + " " + cur_ver,
+                                              84, "switch_version", "", "", "");
+                        }
+                    }
+                }
+            } else if (std::regex_search(sol.text, m, sol_install_named_re)) {
+                std::string dep_name = Trim(m[1].str());
+                std::string dep_id = Trim(m[2].str());
+                std::string ver_spec = m[3].matched ? Trim(m[3].str()) : "any version";
+                std::string ver_hint, search_hint;
+                ExtractVersionHint(ver_spec, ver_hint, search_hint);
+                if (!IsIgnoredModId(ToLower(dep_id))) {
+                    const auto* dep_mod = lookup.FindById(dep_id);
+                    AddOrMergeSuspect(d.suspects, dep_mod, dep_id, dep_name,
+                                      dep_mod ? "Conflicting Mod" : "Missing Dependency", "High",
+                                      sol.formatted, 95,
+                                      dep_mod ? "switch_version" : "install", ver_hint, search_hint, sol.formatted);
+                    missing_names.push_back(dep_name);
+                }
+            } else if (std::regex_search(sol.text, m, sol_install_id_re)) {
                 std::string dep_id = Trim(m[1].str());
-                std::string req_id = Trim(m[2].str());
-                std::string range = Trim(m[3].str());
-                const auto* req_mod = lookup.FindById(req_id);
-                const auto* dep_mod = lookup.FindById(dep_id);
-                AddOrMergeSuspect(d.suspects, req_mod, req_id, req_id,
-                                  "Primary Culprit", "High",
-                                  "Requires '" + dep_id + "' version " + range, 90);
+                std::string ver_spec = m[2].matched ? Trim(m[2].str()) : "any version";
+                std::string ver_hint, search_hint;
+                ExtractVersionHint(ver_spec, ver_hint, search_hint);
                 if (!IsIgnoredModId(ToLower(dep_id))) {
-                    AddOrMergeSuspect(d.suspects, dep_mod, dep_id, dep_id,
+                    const auto* dep_mod = lookup.FindById(dep_id);
+                    AddOrMergeSuspect(d.suspects, dep_mod, dep_id, dep_mod ? dep_mod->display_name : dep_id,
                                       dep_mod ? "Conflicting Mod" : "Missing Dependency", "High",
-                                      "Required version range: " + range, 85);
+                                      sol.formatted, 95,
+                                      dep_mod ? "switch_version" : "install", ver_hint, search_hint, sol.formatted);
+                    missing_names.push_back(dep_mod ? dep_mod->display_name : dep_id);
                 }
-                requiring_names.push_back(req_mod ? req_mod->display_name : req_id);
-                missing_names.push_back(dep_id);
-                PushEvidenceUnique(d.evidence_lines, l);
-            } else if (std::regex_search(l, m, fab_inst_re)) {
-                std::string dep = Trim(m[1].str());
-                if (!IsIgnoredModId(ToLower(dep))) {
-                    const auto* dep_mod = lookup.FindById(dep);
-                    AddOrMergeSuspect(d.suspects, dep_mod, dep, dep, "Missing Dependency", "High",
-                                      "Loader specifically recommends: " + Trim(l), 80);
-                    missing_names.push_back(dep);
+            } else if (std::regex_search(sol.text, m, sol_remove_re)) {
+                std::string name = Trim(m[1].str());
+                std::string mid = Trim(m[2].str());
+                if (!IsIgnoredModId(ToLower(mid))) {
+                    const auto* mod = lookup.FindById(mid);
+                    AddOrMergeSuspect(d.suspects, mod, mid, name,
+                                      "Primary Culprit", "High",
+                                      sol.formatted, 96,
+                                      "remove", "", "", sol.formatted);
+                    if (exact_title.empty()) {
+                        exact_title = "Remove incompatible mod: " + name;
+                    }
                 }
-                PushEvidenceUnique(d.evidence_lines, l);
-            } else if (ToLower(l).find("incompatible mods found") != std::string::npos ||
-                       ToLower(l).find("replace mod") != std::string::npos ||
-                       ToLower(l).find("missing or unsupported") != std::string::npos ||
-                       ToLower(l).find("breaks with") != std::string::npos ||
-                       ToLower(l).find("conflicts with") != std::string::npos) {
-                PushEvidenceUnique(d.evidence_lines, l);
             }
         }
 
-        if (!missing_names.empty() && !requiring_names.empty()) {
-            d.title = "Missing or incompatible dependency: " + missing_names.front() + " (required by " + requiring_names.front() + ")";
+        // Pass C: Extract exact explanations & additional suspects from "More details:"
+        for (const auto& det : detail_entries) {
+            std::smatch m;
+            if (std::regex_search(det, m, det_incompat_re)) {
+                std::string a_name = Trim(m[1].str());
+                std::string a_id = Trim(m[2].str());
+                std::string a_ver = Trim(m[3].str());
+                std::string conflict_spec = Trim(m[4].str());
+                std::string b_name = m[5].matched ? Trim(m[5].str()) : Trim(m[7].str());
+                std::string b_id = m[6].matched ? Trim(m[6].str()) : Trim(m[7].str());
+                std::string b_ver = m[8].matched ? Trim(m[8].str()) : "";
+
+                // An incompatibility detail gives the clearest possible headline title
+                exact_title = a_name + " (" + a_ver + ") is incompatible with " + b_name +
+                              (b_ver.empty() ? "" : (" (" + b_ver + ")"));
+
+                if (!IsIgnoredModId(ToLower(a_id))) {
+                    const auto* a_mod = lookup.FindById(a_id);
+                    AddOrMergeSuspect(d.suspects, a_mod, a_id, a_name,
+                                      "Primary Culprit", "High", det, 97, "switch_version");
+                }
+                if (!IsIgnoredModId(ToLower(b_id))) {
+                    const auto* b_mod = lookup.FindById(b_id);
+                    std::string b_hint;
+                    if (ToLower(conflict_spec).find("or earlier") != std::string::npos) {
+                        std::string v, dummy;
+                        ExtractVersionHint(conflict_spec, v, dummy);
+                        if (v.rfind("<=", 0) == 0) b_hint = ">" + v.substr(2);
+                    }
+                    AddOrMergeSuspect(d.suspects, b_mod, b_id, b_name,
+                                      "Conflicting Mod", "High",
+                                      a_name + " " + a_ver + " is incompatible with " + b_name + " " + conflict_spec +
+                                          (b_ver.empty() ? "" : (" (installed: " + b_ver + ")")),
+                                      86, "switch_version", b_hint);
+                }
+            } else if (std::regex_search(det, m, det_req_re)) {
+                std::string req_name = Trim(m[1].str());
+                std::string req_id = Trim(m[2].str());
+                std::string req_ver = Trim(m[3].str());
+                std::string ver_spec = Trim(m[4].str());
+                std::string dep_name = m[5].matched ? Trim(m[5].str()) : Trim(m[7].str());
+                std::string dep_id = m[6].matched ? Trim(m[6].str()) : Trim(m[7].str());
+                std::string status = m[8].matched ? Trim(m[8].str()) : "";
+                bool is_missing = ToLower(status).find("missing") != std::string::npos;
+
+                std::string ver_hint, search_hint;
+                ExtractVersionHint(ver_spec, ver_hint, search_hint);
+
+                const auto* req_mod = lookup.FindById(req_id);
+                if (IsIgnoredModId(ToLower(dep_id))) {
+                    // Builtin requirement (minecraft / fabricloader / java) -> culprit is req_mod!
+                    AddOrMergeSuspect(d.suspects, req_mod, req_id, req_name,
+                                      "Primary Culprit", "High", det, 96, "switch_version");
+                    if (exact_title.empty()) {
+                        exact_title = req_name + " (" + req_ver + ") requires " + dep_name + " " +
+                                      (ver_hint.empty() ? ver_spec : ver_hint);
+                    }
+                } else {
+                    const auto* dep_mod = lookup.FindById(dep_id);
+                    if (is_missing || !dep_mod) {
+                        AddOrMergeSuspect(d.suspects, dep_mod, dep_id, dep_name,
+                                          "Missing Dependency", "High",
+                                          "Required by " + req_name + " (" + ver_spec + ")", 94,
+                                          "install", ver_hint, search_hint);
+                        AddOrMergeSuspect(d.suspects, req_mod, req_id, req_name,
+                                          "Requiring Mod", "High", det, 78, "switch_version");
+                        missing_names.push_back(dep_name);
+                        requiring_names.push_back(req_name);
+                    } else {
+                        AddOrMergeSuspect(d.suspects, dep_mod, dep_id, dep_name,
+                                          "Conflicting Mod", "High",
+                                          req_name + " requires " + ver_spec + " of " + dep_name, 92,
+                                          "switch_version", ver_hint, search_hint);
+                        AddOrMergeSuspect(d.suspects, req_mod, req_id, req_name,
+                                          "Primary Culprit", "High", det, 88, "switch_version");
+                        if (exact_title.empty()) {
+                            exact_title = req_name + " requires " + dep_name + " " +
+                                          (ver_hint.empty() ? ver_spec : ver_hint);
+                        }
+                    }
+                }
+            }
+        }
+
+        // Pass D: Forge / NeoForge dependency patterns (also fallback for single-line Fabric logs)
+        static const std::regex forge_dep_re(
+            R"(Mod ID:\s*'([^']+)',\s*Requested by:\s*'([^']+)',\s*Expected range:\s*'([^']+)'(?:,\s*Actual version:\s*'([^']+)')?)",
+            std::regex::icase);
+        static const std::regex forge_req_line_re(
+            R"(Mod\s+([A-Za-z0-9_\-]+)\s+requires\s+([A-Za-z0-9_\-]+)\s+([^\r\n]+))",
+            std::regex::icase);
+        static const std::regex forge_cur_line_re(
+            R"(Currently,\s+([A-Za-z0-9_\-]+)\s+is\s+([^\r\n]+))",
+            std::regex::icase);
+
+        for (size_t i = 0; i < lines.size(); ++i) {
+            const std::string& raw_l = lines[i];
+            const std::string l = StripLogHeader(StripInstancePrefix(raw_l, ctx.instance_name));
+            std::smatch m;
+            if (std::regex_search(l, m, forge_dep_re)) {
+                std::string dep_id = Trim(m[1].str());
+                std::string req_id = Trim(m[2].str());
+                std::string range = Trim(m[3].str());
+                std::string actual = m[4].matched ? Trim(m[4].str()) : "";
+                bool is_missing = ToLower(actual).find("missing") != std::string::npos ||
+                                  ToLower(actual).find("not installed") != std::string::npos;
+
+                const auto* req_mod = lookup.FindById(req_id);
+                const auto* dep_mod = lookup.FindById(dep_id);
+                std::string req_disp = req_mod ? req_mod->display_name : req_id;
+                std::string dep_disp = dep_mod ? dep_mod->display_name : dep_id;
+
+                std::string det_msg = "Mod '" + req_disp + "' requires '" + dep_disp + "' version " + range +
+                                      (actual.empty() ? "" : (" (currently: " + actual + ")")) + ".";
+                push_detail(det_msg);
+
+                if (IsIgnoredModId(ToLower(dep_id))) {
+                    std::string sol_msg = "Switch '" + req_disp + "' to a version built for " + dep_id + " " + range + ".";
+                    SolutionEntry se; se.text = sol_msg; se.formatted = sol_msg; push_solution(se);
+                    AddOrMergeSuspect(d.suspects, req_mod, req_id, req_disp,
+                                      "Primary Culprit", "High", det_msg, 95, "switch_version", "", "", sol_msg);
+                } else if (is_missing || !dep_mod) {
+                    std::string sol_msg = "Install '" + dep_disp + "' (" + range + ") required by " + req_disp + ".";
+                    SolutionEntry se; se.text = sol_msg; se.formatted = sol_msg; push_solution(se);
+                    AddOrMergeSuspect(d.suspects, dep_mod, dep_id, dep_disp,
+                                      "Missing Dependency", "High", det_msg, 94, "install", range, "", sol_msg);
+                    AddOrMergeSuspect(d.suspects, req_mod, req_id, req_disp,
+                                      "Requiring Mod", "High", det_msg, 78, "switch_version");
+                    missing_names.push_back(dep_disp);
+                    requiring_names.push_back(req_disp);
+                } else {
+                    std::string sol_msg = "Switch '" + dep_disp + "' to a version matching " + range + " (required by " + req_disp + ").";
+                    SolutionEntry se; se.text = sol_msg; se.formatted = sol_msg; push_solution(se);
+                    AddOrMergeSuspect(d.suspects, dep_mod, dep_id, dep_disp,
+                                      "Conflicting Mod", "High", det_msg, 94, "switch_version", range, "", sol_msg);
+                    AddOrMergeSuspect(d.suspects, req_mod, req_id, req_disp,
+                                      "Primary Culprit", "High", det_msg, 84, "switch_version");
+                    if (exact_title.empty()) {
+                        exact_title = req_disp + " requires " + dep_disp + " " + range +
+                                      (actual.empty() ? "" : (" (installed: " + actual + ")"));
+                    }
+                }
+                PushEvidenceUnique(d.evidence_lines, raw_l, ctx.instance_name);
+            } else if (std::regex_search(l, m, forge_req_line_re)) {
+                std::string req_id = Trim(m[1].str());
+                std::string dep_id = Trim(m[2].str());
+                std::string range = Trim(m[3].str());
+                std::string actual;
+                if (i + 1 < lines.size()) {
+                    std::smatch cm;
+                    std::string next_l = StripLogHeader(StripInstancePrefix(lines[i + 1], ctx.instance_name));
+                    if (std::regex_search(next_l, cm, forge_cur_line_re)) {
+                        actual = Trim(cm[2].str());
+                    }
+                }
+                const auto* req_mod = lookup.FindById(req_id);
+                const auto* dep_mod = lookup.FindById(dep_id);
+                std::string req_disp = req_mod ? req_mod->display_name : req_id;
+                std::string dep_disp = dep_mod ? dep_mod->display_name : dep_id;
+                bool is_missing = ToLower(actual).find("not installed") != std::string::npos || !dep_mod;
+
+                std::string det_msg = "Mod '" + req_disp + "' requires '" + dep_disp + "' " + range +
+                                      (actual.empty() ? "" : (", currently " + actual)) + ".";
+                push_detail(det_msg);
+
+                if (!IsIgnoredModId(ToLower(dep_id))) {
+                    std::string sol_msg = is_missing
+                                              ? ("Install '" + dep_disp + "' (" + range + ") required by " + req_disp + ".")
+                                              : ("Switch '" + dep_disp + "' to a version matching " + range + ".");
+                    SolutionEntry se; se.text = sol_msg; se.formatted = sol_msg; push_solution(se);
+                    AddOrMergeSuspect(d.suspects, dep_mod, dep_id, dep_disp,
+                                      is_missing ? "Missing Dependency" : "Conflicting Mod", "High",
+                                      det_msg, 94, is_missing ? "install" : "switch_version", range, "", sol_msg);
+                    if (is_missing) {
+                        missing_names.push_back(dep_disp);
+                        requiring_names.push_back(req_disp);
+                    } else if (exact_title.empty()) {
+                        exact_title = req_disp + " requires " + dep_disp + " " + range +
+                                      (actual.empty() ? "" : (" (installed: " + actual + ")"));
+                    }
+                }
+                if (!IsIgnoredModId(ToLower(req_id))) {
+                    AddOrMergeSuspect(d.suspects, req_mod, req_id, req_disp,
+                                      IsIgnoredModId(ToLower(dep_id)) ? "Primary Culprit" : "Requiring Mod",
+                                      "High", det_msg, IsIgnoredModId(ToLower(dep_id)) ? 94 : 80, "switch_version");
+                }
+                PushEvidenceUnique(d.evidence_lines, raw_l, ctx.instance_name);
+            } else if (ToLower(l).find("incompatible mods found") != std::string::npos ||
+                       ToLower(l).find("missing or unsupported mandatory dependencies") != std::string::npos) {
+                PushEvidenceUnique(d.evidence_lines, raw_l, ctx.instance_name);
+            }
+        }
+
+        // Compose exact Title, Summary (More details), and Recommendations (A potential solution)
+        if (!exact_title.empty()) {
+            d.title = exact_title;
+        } else if (!missing_names.empty() && !requiring_names.empty()) {
+            d.title = "Missing required dependency: " + missing_names.front() + " (required by " + requiring_names.front() + ")";
         } else if (!missing_names.empty()) {
             d.title = "Missing required dependency: " + missing_names.front();
         } else {
             d.title = "Mod dependency or version conflict prevented Minecraft from starting";
         }
-        d.summary = "The mod loader stopped during startup because one or more mods are missing a required library/dependency, or an installed mod version does not match the required Minecraft or dependency version.";
-        d.recommendations = {
-            "Install or update the missing/incompatible dependency listed above via Browse Hub.",
-            "If a mod targets a different Minecraft version than " + ctx.mc_version + ", switch its version or disable it."
-        };
+
+        if (!detail_entries.empty()) {
+            std::ostringstream ss;
+            for (size_t k = 0; k < detail_entries.size(); ++k) {
+                if (k > 0) ss << " ";
+                ss << detail_entries[k];
+            }
+            d.summary = ss.str();
+        } else {
+            d.summary = "The mod loader stopped during startup because one or more mods are missing a required library/dependency, or an installed mod version does not match the required Minecraft or dependency version.";
+        }
+
+        if (!solution_entries.empty()) {
+            for (const auto& se : solution_entries) {
+                d.recommendations.push_back(se.formatted);
+            }
+        } else {
+            d.recommendations = {
+                "Install or update the missing/incompatible dependency listed above via Browse Hub.",
+                "If a mod targets a different Minecraft version than " + ctx.mc_version + ", switch its version or disable it."
+            };
+        }
     }
 
     // -------------------------------------------------------------------------
@@ -1327,6 +1777,27 @@ CrashDiagnosis CrashAnalyzer::Analyze(const std::string& log_text,
             d.confidence = "High";
             d.title = "No crash signatures found in this log";
             d.summary = "This log does not contain fatal errors, unhandled exceptions, or dependency failures.";
+        }
+    }
+
+    // Normalize & deduplicate evidence lines across latest.log + live console prefixes
+    {
+        std::vector<std::string> clean_ev;
+        for (const auto& line : d.evidence_lines) {
+            PushEvidenceUnique(clean_ev, line, ctx.instance_name, 10);
+        }
+        d.evidence_lines = std::move(clean_ev);
+    }
+
+    // Fill smart default suggested_action for suspects across all categories
+    for (auto& s : d.suspects) {
+        if (!s.suggested_action.empty()) continue;
+        if (!s.installed && s.role == "Missing Dependency") {
+            s.suggested_action = "install";
+        } else if (d.category == "duplicate_mod" || d.category == "wrong_loader" || s.role == "Wrong Loader") {
+            s.suggested_action = "remove";
+        } else if (d.category == "outdated_mod" || d.category == "mixin_conflict" || d.category == "mod_crash") {
+            s.suggested_action = "switch_version";
         }
     }
 

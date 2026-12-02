@@ -87,6 +87,7 @@ Rectangle {
     property string swCurrentVersion: ""
     property bool swCompatibleOnly: true
     property string swSearchQuery: ""
+    property string swSolutionHint: ""
     property bool swPinAfter: true
 
     readonly property var filteredSwitchVersions: {
@@ -131,12 +132,13 @@ Rectangle {
         swProjectId = rowModel.projectId || ""
         swTitle = (rowModel.projectTitle && rowModel.projectTitle.length > 0) ? rowModel.projectTitle : (rowModel.displayName || "")
         swSlug = rowModel.slug || ""
-        swOldFileName = rowModel.displayName || rowModel.fileName || ""
+        swOldFileName = (rowModel.fileName && rowModel.fileName.length > 0) ? rowModel.fileName : (rowModel.displayName || "")
         swIconUrl = rowModel.iconUrl || ""
         swCurrentVersionId = rowModel.versionId || ""
         swCurrentVersion = rowModel.installedVersion || ""
         swCompatibleOnly = true
-        swSearchQuery = ""
+        swSearchQuery = rowModel.targetSearchHint || ""
+        swSolutionHint = rowModel.exactSolution || ""
         swPinAfter = true
         blaze.fetchItemVersions(swPlatform, swProjectId, hubType, swCurrentVersionId)
         versionSwitcherPopup.open()
@@ -3828,6 +3830,28 @@ Rectangle {
                     implicitWidth: 32
                     implicitHeight: 32
                     onClicked: versionSwitcherPopup.close()
+                }
+            }
+
+            Rectangle {
+                visible: homeRoot.swSolutionHint.length > 0
+                Layout.fillWidth: true
+                implicitHeight: swHintTxt.implicitHeight + 14
+                radius: blaze.themeRadiusControl
+                color: blaze.themeSuccessBg
+                border.color: blaze.themeSuccessBorder
+                border.width: 1
+                Text {
+                    id: swHintTxt
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.margins: 10
+                    text: "Crash Fix: " + homeRoot.swSolutionHint
+                    color: blaze.themeSuccessFg
+                    font.family: blaze.uiFontFamily
+                    font.pixelSize: 11
+                    wrapMode: Text.WordWrap
                 }
             }
 
