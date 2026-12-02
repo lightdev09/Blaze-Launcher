@@ -916,50 +916,44 @@ Item {
                     // =========================================================
                     // VIEW B: CONFIG & SCRIPT SIDE-BY-SIDE DIFF WITH PER-OPTION REVERT
                     // =========================================================
-                    ColumnLayout {
+                    RowLayout {
                         visible: snapRoot.diffSubTab === "configs"
                         Layout.fillWidth: true
                         Layout.fillHeight: true
-                        spacing: 8
+                        spacing: 10
 
-                        // Changed Files Horizontal Tab Strip (Top — untruncated filenames + full width for side-by-side diff!)
-                        Item {
+                        // Changed Files List (Left — clean 2-line cards, no overlapping tooltips)
+                        Rectangle {
                             visible: (snapRoot.diffData.fileDiffs || []).length > 0
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: 36
+                            Layout.preferredWidth: 236
+                            Layout.minimumWidth: 196
+                            Layout.fillHeight: true
+                            radius: blaze.themeRadiusControl
                             clip: true
+                            color: blaze.themeBgCardAlt
+                            border.color: blaze.themeBorderSubtle
+                            border.width: 1
 
                             ListView {
                                 id: fileDiffList
                                 anchors.fill: parent
-                                orientation: ListView.Horizontal
+                                anchors.margins: 8
+                                topMargin: 2
+                                bottomMargin: 2
                                 clip: true
                                 spacing: 6
                                 boundsBehavior: Flickable.StopAtBounds
                                 model: snapRoot.diffData.fileDiffs || []
-                                ScrollBar.horizontal: ScrollBar {
-                                    policy: ScrollBar.AsNeeded
-                                    height: 4
-                                }
-
-                                // Allow vertical mouse wheel to scroll the file tabs horizontally
-                                WheelHandler {
-                                    acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-                                    onWheel: function(event) {
-                                        var delta = event.angleDelta.y !== 0 ? event.angleDelta.y : event.angleDelta.x
-                                        var maxX = Math.max(0, fileDiffList.contentWidth - fileDiffList.width)
-                                        fileDiffList.contentX = Math.max(0, Math.min(maxX, fileDiffList.contentX - delta * 0.6))
-                                    }
-                                }
+                                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
                                 delegate: Rectangle {
                                     readonly property bool isCur: modelData.relPath === snapRoot.selectedDiffFile
                                     readonly property string fst: modelData.status || "modified"
-                                    y: 1
-                                    width: fTabRow.implicitWidth + 18
-                                    height: 30
-                                    radius: blaze.themeRadiusControl
-                                    color: isCur ? blaze.accentTint : (fMa.containsMouse ? blaze.themeBgCardHover : blaze.themeBgCardAlt)
+                                    width: Math.max(120, fileDiffList.width - (fileDiffList.ScrollBar.vertical.visible ? 10 : 0))
+                                    height: Math.max(48, fileCardCol.implicitHeight + 14)
+                                    radius: blaze.themeRadiusSmall
+                                    clip: true
+                                    color: isCur ? blaze.accentTint : (fMa.containsMouse ? blaze.themeBgCardHover : blaze.themeBgCard)
                                     border.color: isCur ? blaze.accentBright : blaze.themeBorderSubtle
                                     border.width: 1
 
@@ -974,42 +968,62 @@ Item {
                                         }
                                     }
 
-                                    Row {
-                                        id: fTabRow
-                                        anchors.centerIn: parent
-                                        spacing: 6
+                                    ColumnLayout {
+                                        id: fileCardCol
+                                        anchors.left: parent.left
+                                        anchors.right: parent.right
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        anchors.leftMargin: 9
+                                        anchors.rightMargin: 9
+                                        spacing: 3
 
-                                        Rectangle {
-                                            width: 6
-                                            height: 6
-                                            radius: 3
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            color: fst === "added" ? "#45C97B" : (fst === "removed" ? "#E85A68" : "#E6A545")
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 6
+
+                                            Rectangle {
+                                                radius: 3
+                                                color: fst === "added" ? blaze.themeSuccessBg : (fst === "removed" ? blaze.themeDangerBg : "#2E2514")
+                                                border.color: fst === "added" ? blaze.themeSuccessBorder : (fst === "removed" ? blaze.themeDangerBorder : "#9E6D24")
+                                                border.width: 1
+                                                implicitWidth: fStTxt.implicitWidth + 8
+                                                implicitHeight: 16
+                                                Text {
+                                                    id: fStTxt
+                                                    anchors.centerIn: parent
+                                                    text: fst === "added" ? "ADD" : (fst === "removed" ? "DEL" : "MOD")
+                                                    color: fst === "added" ? "#7CE8A5" : (fst === "removed" ? "#FF8B96" : "#FFD080")
+                                                    font.family: blaze.monoFontFamily
+                                                    font.pixelSize: 8
+                                                    font.weight: Font.Bold
+                                                }
+                                            }
+
+                                            Text {
+                                                text: snapRoot.fileBaseName(modelData.relPath)
+                                                color: blaze.themeTextPrimary
+                                                font.family: blaze.monoFontFamily
+                                                font.pixelSize: 10
+                                                font.weight: Font.DemiBold
+                                                elide: Text.ElideRight
+                                                Layout.fillWidth: true
+                                            }
                                         }
 
                                         Text {
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            text: fst === "added" ? "ADD" : (fst === "removed" ? "DEL" : "MOD")
-                                            color: fst === "added" ? "#7CE8A5" : (fst === "removed" ? "#FF8B96" : "#FFD080")
+                                            text: snapRoot.fileDirLabel(modelData.relPath)
+                                            color: blaze.themeTextDim
                                             font.family: blaze.monoFontFamily
                                             font.pixelSize: 9
-                                            font.weight: Font.Bold
-                                        }
-
-                                        Text {
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            text: snapRoot.fileBaseName(modelData.relPath)
-                                            color: isCur ? blaze.themeTextPrimary : blaze.themeTextSecondary
-                                            font.family: blaze.monoFontFamily
-                                            font.pixelSize: 11
-                                            font.weight: isCur ? Font.Bold : Font.Normal
+                                            elide: Text.ElideRight
+                                            Layout.fillWidth: true
                                         }
                                     }
                                 }
                             }
                         }
 
-                        // Side-by-Side Line Diff Viewer with Per-Option Checkboxes (Full Width!)
+                        // Side-by-Side Line Diff Viewer with Per-Option Checkboxes (Right)
                         Rectangle {
                             visible: (snapRoot.diffData.fileDiffs || []).length > 0
                             Layout.fillWidth: true
