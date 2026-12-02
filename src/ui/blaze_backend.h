@@ -517,6 +517,13 @@ public:
     Q_INVOKABLE void toggleContentItem(const QString& category, const QString& fileName);
     Q_INVOKABLE void deleteContentItem(const QString& category, const QString& fileName);
     Q_INVOKABLE void togglePinContentItem(const QString& category, const QString& fileName);
+    Q_INVOKABLE QVariantMap previewTransferModsToInstance(const QString& targetInstanceId,
+                                                          const QStringList& fileNames);
+    Q_INVOKABLE bool transferModsToInstance(const QString& targetInstanceId,
+                                            const QStringList& fileNames,
+                                            bool moveInsteadOfCopy,
+                                            bool includeConfigs,
+                                            bool replaceExisting);
     Q_INVOKABLE void fetchItemVersions(const QString& platform,
                                        const QString& projectId,
                                        const QString& projectType,

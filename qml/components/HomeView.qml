@@ -90,6 +90,25 @@ Rectangle {
     property string swSolutionHint: ""
     property bool swPinAfter: true
 
+    // Mod Transfer (Move / Copy / Replace with configs) state
+    property var trFiles: []
+    property string trTitleLabel: ""
+    property string trTargetId: ""
+    property bool trMoveMode: true
+    property bool trIncludeConfigs: true
+    property bool trReplaceExisting: true
+    property var trPreview: ({})
+    property var trOnDone: null
+    readonly property var trTargetInstances: {
+        var all = blaze.instances || []
+        var curId = blaze.selectedId
+        var out = []
+        for (var i = 0; i < all.length; ++i) {
+            if (all[i].id !== curId) out.push(all[i])
+        }
+        return out
+    }
+
     readonly property var filteredSwitchVersions: {
         var src = blaze.itemVersions || []
         var compat = homeRoot.swCompatibleOnly
@@ -152,6 +171,39 @@ Rectangle {
         screenshotLightboxPopup.open()
     }
 
+    function refreshTransferPreview() {
+        if (!trTargetId || trTargetId.length === 0 || !trFiles || trFiles.length === 0) {
+            trPreview = ({})
+            return
+        }
+        trPreview = blaze.previewTransferModsToInstance(trTargetId, trFiles) || ({})
+    }
+
+    function openTransferModsPopup(fileNames, titleLabel, onDoneCallback) {
+        if (!fileNames || fileNames.length === 0) return
+        trFiles = fileNames
+        trTitleLabel = titleLabel || (fileNames.length === 1 ? fileNames[0] : (fileNames.length + " selected mods"))
+        trMoveMode = true
+        trIncludeConfigs = true
+        trReplaceExisting = true
+        trOnDone = onDoneCallback || null
+
+        var targets = trTargetInstances || []
+        var bestId = ""
+        for (var i = 0; i < targets.length; ++i) {
+            var inst = targets[i]
+            if ((inst.loader || "").toLowerCase() === (blaze.selectedLoader || "").toLowerCase() &&
+                inst.mcVersion === blaze.selectedVersion) {
+                bestId = inst.id
+                break
+            }
+        }
+        if (bestId.length === 0 && targets.length > 0) bestId = targets[0].id
+        trTargetId = bestId
+        refreshTransferPreview()
+        transferModsPopup.open()
+    }
+
     function openContentItemMenu(anchorBtn, category, hubType, rowModel, isLocked) {
         cmCategory = category
         cmHubType = hubType
@@ -173,7 +225,11 @@ Rectangle {
         if (ov && anchorBtn) {
             var pt = anchorBtn.mapToItem(ov, anchorBtn.width - contentItemMenu.width, anchorBtn.height + 4)
             contentItemMenu.x = Math.max(8, Math.min(ov.width - contentItemMenu.width - 8, pt.x))
-            var estH = 86
+            var visibleItems = 0
+            if (!cmLocked && cmProjectId.length > 0) visibleItems += 1
+            if (!cmLocked) visibleItems += 1
+            if (cmCategory === "mods") visibleItems += 1
+            var estH = Math.max(48, visibleItems * 36 + 16)
             contentItemMenu.y = (pt.y + estH > ov.height - 8)
                 ? Math.max(8, pt.y - anchorBtn.height - estH - 8)
                 : Math.max(8, pt.y)
@@ -1024,6 +1080,28 @@ Rectangle {
                 Item { Layout.fillWidth: true }
 
                 TactileButton {
+                    visible: ipm.category === "mods"
+                    text: "Move / Copy"
+                    variant: "primary"
+                    fontSize: 10
+                    enabledButton: ipm.selectedCount > 0 && homeRoot.trTargetInstances.length > 0
+                    implicitHeight: 30
+                    ToolTip.visible: isHovered
+                    ToolTip.delay: 200
+                    ToolTip.text: homeRoot.trTargetInstances.length === 0
+                                  ? "Create another instance first to transfer mods"
+                                  : "Move or copy selected mods (exact versions + configs) to another instance"
+                    onClicked: {
+                        var files = ipm.selectedFileNamesList()
+                        homeRoot.openTransferModsPopup(
+                            files,
+                            files.length + " selected mod" + (files.length === 1 ? "" : "s"),
+                            function() { ipm.exitSelectionMode() }
+                        )
+                    }
+                }
+
+                TactileButton {
                     text: "Enable"
                     variant: "emerald"
                     fontSize: 10
@@ -1389,25 +1467,6 @@ Rectangle {
                                         ToolTip.delay: 220
                                         ToolTip.text: "View changes for " + (model.installedVersion || "this version")
                                     }
-
-                                    // Compact Pinned Badge (read-only indicator when version is pinned)
-                                    Rectangle {
-                                        visible: model.pinned
-                                        implicitWidth: pinTagLbl.implicitWidth + 10
-                                        implicitHeight: 18
-                                        color: "#1D2440"
-                                        border.color: "#6E8CFF"
-                                        border.width: 1
-                                        Text {
-                                            id: pinTagLbl
-                                            anchors.centerIn: parent
-                                            text: "PINNED"
-                                            color: "#B5C5FF"
-                                            font.family: blaze.monoFontFamily
-                                            font.pixelSize: 9
-                                            font.weight: Font.Bold
-                                        }
-                                    }
                                 }
 
                                 Text {
@@ -1532,7 +1591,7 @@ Rectangle {
 
                             TactileButton {
                                 id: rowMoreBtn
-                                visible: !packRow.itemManagedLocked && model.projectId.length > 0
+                                visible: ipm.category === "mods" || (!packRow.itemManagedLocked && model.projectId.length > 0)
                                 text: ""
                                 iconKind: "dots"
                                 variant: "ghost"
@@ -1540,7 +1599,7 @@ Rectangle {
                                 implicitHeight: 32
                                 ToolTip.visible: isHovered
                                 ToolTip.delay: 250
-                                ToolTip.text: "Version actions"
+                                ToolTip.text: ipm.category === "mods" ? "Mod actions" : "Version actions"
                                 onClicked: homeRoot.openContentItemMenu(rowMoreBtn, ipm.category, ipm.hubType, model, packRow.itemManagedLocked)
                             }
                         }
@@ -3508,11 +3567,11 @@ Rectangle {
             } // end subTabStage
     }
 
-    // Shared Content Item Action Popup (Switch Version, Pin/Unpin)
+    // Shared Content Item Action Popup (Switch Version, Pin/Unpin, Move/Copy to Instance)
     Popup {
         id: contentItemMenu
         parent: Overlay.overlay
-        width: 184
+        width: 218
         padding: 6
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
         enter: Transition {
@@ -3538,6 +3597,7 @@ Rectangle {
             spacing: 2
 
             MenuRowItem {
+                visible: !homeRoot.cmLocked && homeRoot.cmProjectId.length > 0
                 label: "Switch Version"
                 onTriggered: {
                     contentItemMenu.close()
@@ -3555,10 +3615,498 @@ Rectangle {
                 }
             }
             MenuRowItem {
-                label: homeRoot.cmPinned ? "Unpin Version" : "Pin Version"
+                visible: !homeRoot.cmLocked
+                label: homeRoot.cmPinned ? "Unpin from Top" : "Pin to Top"
                 onTriggered: {
                     contentItemMenu.close()
                     blaze.togglePinContentItem(homeRoot.cmCategory, homeRoot.cmDisplayName)
+                }
+            }
+            MenuRowItem {
+                visible: homeRoot.cmCategory === "mods"
+                label: "Move / Copy to Instance..."
+                onTriggered: {
+                    contentItemMenu.close()
+                    var label = homeRoot.cmTitle.length > 0 ? homeRoot.cmTitle : homeRoot.cmDisplayName
+                    if (homeRoot.cmInstalledVersion.length > 0) {
+                        label += " (" + homeRoot.cmInstalledVersion + ")"
+                    }
+                    homeRoot.openTransferModsPopup([homeRoot.cmFileName], label, null)
+                }
+            }
+        }
+    }
+
+    // =========================================================================
+    // Transfer / Replace Mods to Another Instance (Exact Version + Configs)
+    // =========================================================================
+    Popup {
+        id: transferModsPopup
+        parent: Overlay.overlay
+        anchors.centerIn: Overlay.overlay
+        width: Math.min(680, Math.max(520, Overlay.overlay ? Overlay.overlay.width - 64 : 680))
+        height: Math.min(620, Math.max(400, Overlay.overlay ? Overlay.overlay.height - 64 : 600))
+        padding: 20
+        modal: true
+        focus: true
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+
+        enter: Transition {
+            ParallelAnimation {
+                NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 130; easing.type: Easing.OutCubic }
+                NumberAnimation { property: "scale"; from: 0.96; to: 1.0; duration: 150; easing.type: Easing.OutCubic }
+            }
+        }
+        exit: Transition {
+            NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 85; easing.type: Easing.InQuad }
+        }
+
+        Overlay.modal: Rectangle { color: blaze.themeOverlayScrim }
+        background: Rectangle {
+            color: blaze.themeBgFrame
+            radius: blaze.themeRadiusModal
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: blaze.themeFrameWidth
+                radius: blaze.themeRadiusModal
+                color: blaze.themeBgCard
+                border.color: blaze.themeBorderStrong
+                border.width: 1
+            }
+        }
+
+        contentItem: Item {
+            ColumnLayout {
+                anchors.fill: parent
+                spacing: 12
+
+                // Header
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 10
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 3
+                        Text {
+                            text: "Transfer Mods to Instance"
+                            color: blaze.themeTextPrimary
+                            font.family: blaze.pixelFontFamily
+                            font.pixelSize: 15
+                            font.weight: blaze.isVolcanicTheme ? Font.Normal : Font.Bold
+                        }
+                        Text {
+                            text: homeRoot.trTitleLabel + "  |  From: " + blaze.selectedName + " (" + blaze.selectedLoader + " " + blaze.selectedVersion + ")"
+                            color: blaze.themeTextMuted
+                            font.family: blaze.monoFontFamily
+                            font.pixelSize: 11
+                            elide: Text.ElideMiddle
+                            Layout.fillWidth: true
+                        }
+                    }
+                    TactileButton {
+                        text: ""
+                        iconKind: "close"
+                        variant: "ghost"
+                        implicitWidth: 32
+                        implicitHeight: 32
+                        onClicked: transferModsPopup.close()
+                    }
+                }
+
+                Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: blaze.themeDivider }
+
+                // Scrollable Body
+                Flickable {
+                    id: trScroll
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    clip: true
+                    contentWidth: Math.max(100, width - 8)
+                    contentHeight: trInner.implicitHeight + 8
+                    boundsBehavior: Flickable.StopAtBounds
+                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                    ColumnLayout {
+                        id: trInner
+                        width: trScroll.contentWidth
+                        spacing: 12
+
+                        // 1. Target Instance List
+                        Text {
+                            text: "SELECT TARGET INSTANCE"
+                            color: blaze.themeTextMuted
+                            font.family: blaze.pixelFontFamily
+                            font.pixelSize: 10
+                        }
+
+                        Rectangle {
+                            visible: homeRoot.trTargetInstances.length === 0
+                            Layout.fillWidth: true
+                            implicitHeight: 54
+                            radius: blaze.themeRadiusCard
+                            color: blaze.themeBgCardAlt
+                            border.color: blaze.themeBorder
+                            border.width: 1
+                            Text {
+                                anchors.centerIn: parent
+                                text: "No other instances found. Create another instance first."
+                                color: blaze.themeTextMuted
+                                font.family: blaze.uiFontFamily
+                                font.pixelSize: 12
+                            }
+                        }
+
+                        ColumnLayout {
+                            visible: homeRoot.trTargetInstances.length > 0
+                            Layout.fillWidth: true
+                            spacing: 6
+
+                            Repeater {
+                                model: homeRoot.trTargetInstances
+                                delegate: Rectangle {
+                                    readonly property bool isChosen: homeRoot.trTargetId === modelData.id
+                                    readonly property bool sameLoader: (modelData.loader || "").toLowerCase() === (blaze.selectedLoader || "").toLowerCase()
+                                    readonly property bool sameMc: (modelData.mcVersion || "") === (blaze.selectedVersion || "")
+                                    readonly property bool exactMatch: sameLoader && sameMc
+                                    Layout.fillWidth: true
+                                    implicitHeight: 46
+                                    radius: blaze.themeRadiusCard
+                                    color: isChosen ? blaze.accentTint : (instRowMa.containsMouse ? blaze.themeBgCardHover : blaze.themeBgCardAlt)
+                                    border.color: isChosen ? blaze.accentBright : blaze.themeBorder
+                                    border.width: 1
+
+                                    MouseArea {
+                                        id: instRowMa
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: {
+                                            homeRoot.trTargetId = modelData.id
+                                            homeRoot.refreshTransferPreview()
+                                        }
+                                    }
+
+                                    RowLayout {
+                                        anchors.fill: parent
+                                        anchors.leftMargin: 10
+                                        anchors.rightMargin: 10
+                                        spacing: 10
+
+                                        Image {
+                                            Layout.preferredWidth: 28
+                                            Layout.preferredHeight: 28
+                                            source: modelData.iconUrl || ""
+                                            fillMode: Image.PreserveAspectCrop
+                                            smooth: false
+                                            mipmap: true
+                                        }
+
+                                        ColumnLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 1
+                                            Text {
+                                                text: modelData.name || ""
+                                                color: blaze.themeTextPrimary
+                                                font.family: blaze.uiFontFamily
+                                                font.pixelSize: 12
+                                                font.weight: Font.Bold
+                                                elide: Text.ElideRight
+                                                Layout.fillWidth: true
+                                            }
+                                            Text {
+                                                text: (modelData.loader || "vanilla").toUpperCase() + "  " + (modelData.mcVersion || "")
+                                                color: blaze.themeTextMuted
+                                                font.family: blaze.monoFontFamily
+                                                font.pixelSize: 10
+                                            }
+                                        }
+
+                                        Rectangle {
+                                            radius: blaze.themeRadiusSmall
+                                            color: exactMatch ? blaze.themeSuccessBg : "#2E2514"
+                                            border.color: exactMatch ? blaze.themeSuccessBorder : "#9E6D24"
+                                            border.width: 1
+                                            implicitWidth: matchBadgeLbl.implicitWidth + 12
+                                            implicitHeight: 20
+                                            Text {
+                                                id: matchBadgeLbl
+                                                anchors.centerIn: parent
+                                                text: exactMatch ? "MATCH" : (!sameLoader ? "DIFF LOADER" : "DIFF MC")
+                                                color: exactMatch ? blaze.themeSuccessFg : "#FFD080"
+                                                font.family: blaze.monoFontFamily
+                                                font.pixelSize: 9
+                                                font.weight: Font.Bold
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // 2. Transfer Mode & Options
+                        Rectangle {
+                            Layout.fillWidth: true
+                            implicitHeight: trOptsCol.implicitHeight + 20
+                            radius: blaze.themeRadiusCard
+                            color: blaze.themeBgCardAlt
+                            border.color: blaze.themeBorder
+                            border.width: 1
+
+                            ColumnLayout {
+                                id: trOptsCol
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.top: parent.top
+                                anchors.margins: 10
+                                spacing: 10
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 8
+                                    Text {
+                                        text: "ACTION"
+                                        color: blaze.themeTextMuted
+                                        font.family: blaze.pixelFontFamily
+                                        font.pixelSize: 10
+                                    }
+                                    Item { Layout.fillWidth: true }
+                                    TactileButton {
+                                        text: "Move"
+                                        variant: homeRoot.trMoveMode ? "primary" : "ghost"
+                                        fontSize: 10
+                                        implicitHeight: 30
+                                        implicitWidth: 82
+                                        onClicked: homeRoot.trMoveMode = true
+                                    }
+                                    TactileButton {
+                                        text: "Copy"
+                                        variant: !homeRoot.trMoveMode ? "primary" : "ghost"
+                                        fontSize: 10
+                                        implicitHeight: 30
+                                        implicitWidth: 82
+                                        onClicked: homeRoot.trMoveMode = false
+                                    }
+                                }
+
+                                Text {
+                                    text: homeRoot.trMoveMode
+                                          ? "Moves exact JAR version(s) to target instance and removes them from " + blaze.selectedName + "."
+                                          : "Copies exact JAR version(s) to target instance while keeping them in " + blaze.selectedName + "."
+                                    color: blaze.themeTextDim
+                                    font.family: blaze.uiFontFamily
+                                    font.pixelSize: 11
+                                    wrapMode: Text.WordWrap
+                                    Layout.fillWidth: true
+                                }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 8
+                                    PackCheckBox {
+                                        checked: homeRoot.trReplaceExisting
+                                        onToggled: homeRoot.trReplaceExisting = !homeRoot.trReplaceExisting
+                                    }
+                                    Text {
+                                        text: "Replace existing version of the same mod in target" +
+                                              ((homeRoot.trPreview.replaceCount || 0) > 0
+                                               ? (" (" + homeRoot.trPreview.replaceCount + " will be replaced)")
+                                               : "")
+                                        color: blaze.themeTextSecondary
+                                        font.family: blaze.uiFontFamily
+                                        font.pixelSize: 12
+                                        wrapMode: Text.WordWrap
+                                        Layout.fillWidth: true
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: homeRoot.trReplaceExisting = !homeRoot.trReplaceExisting
+                                        }
+                                    }
+                                }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 8
+                                    PackCheckBox {
+                                        checked: homeRoot.trIncludeConfigs
+                                        onToggled: homeRoot.trIncludeConfigs = !homeRoot.trIncludeConfigs
+                                    }
+                                    Text {
+                                        text: "Copy mod config files intact" +
+                                              ((homeRoot.trPreview.configCount || 0) > 0
+                                               ? (" (" + homeRoot.trPreview.configCount + " config item" + (homeRoot.trPreview.configCount === 1 ? "" : "s") + " matched)")
+                                               : " (no matching config files found)")
+                                        color: blaze.themeTextSecondary
+                                        font.family: blaze.uiFontFamily
+                                        font.pixelSize: 12
+                                        wrapMode: Text.WordWrap
+                                        Layout.fillWidth: true
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: homeRoot.trIncludeConfigs = !homeRoot.trIncludeConfigs
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // 3. Compatibility Notice (when loader/MC version differs)
+                        Rectangle {
+                            visible: Boolean(homeRoot.trPreview.loaderMismatch || homeRoot.trPreview.mcMismatch)
+                            Layout.fillWidth: true
+                            implicitHeight: trWarnTxt.implicitHeight + 16
+                            radius: blaze.themeRadiusControl
+                            color: "#2E2514"
+                            border.color: "#9E6D24"
+                            border.width: 1
+                            Text {
+                                id: trWarnTxt
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                anchors.margins: 8
+                                text: "Target instance runs " + (homeRoot.trPreview.targetLoader || "") + " " +
+                                      (homeRoot.trPreview.targetMcVersion || "") + " (current is " +
+                                      blaze.selectedLoader + " " + blaze.selectedVersion + "). Transferring exact JARs anyway may require a version switch in the target."
+                                color: "#FFD080"
+                                font.family: blaze.uiFontFamily
+                                font.pixelSize: 11
+                                wrapMode: Text.WordWrap
+                            }
+                        }
+
+                        // 4. Live Impact Preview
+                        ColumnLayout {
+                            visible: Boolean(homeRoot.trPreview.valid) && (homeRoot.trPreview.items || []).length > 0
+                            Layout.fillWidth: true
+                            spacing: 6
+
+                            Text {
+                                text: "PREVIEW (" + (homeRoot.trPreview.totalMods || 0) + " MOD" + ((homeRoot.trPreview.totalMods || 0) === 1 ? "" : "S") + ")"
+                                color: blaze.themeTextMuted
+                                font.family: blaze.pixelFontFamily
+                                font.pixelSize: 10
+                            }
+
+                            Repeater {
+                                model: homeRoot.trPreview.items || []
+                                delegate: Rectangle {
+                                    readonly property bool isReplace: modelData.action === "replace"
+                                    readonly property bool willSkip: isReplace && !homeRoot.trReplaceExisting
+                                    readonly property var cfgs: modelData.configFiles || []
+                                    Layout.fillWidth: true
+                                    implicitHeight: prevRowCol.implicitHeight + 16
+                                    radius: blaze.themeRadiusControl
+                                    color: blaze.themeBgCardAlt
+                                    border.color: isReplace ? "#9E6D24" : blaze.themeBorderSubtle
+                                    border.width: 1
+
+                                    ColumnLayout {
+                                        id: prevRowCol
+                                        anchors.left: parent.left
+                                        anchors.right: parent.right
+                                        anchors.top: parent.top
+                                        anchors.margins: 8
+                                        spacing: 3
+
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 8
+                                            Rectangle {
+                                                radius: blaze.themeRadiusSmall
+                                                color: willSkip ? "#222634" : (isReplace ? "#2E2514" : blaze.themeSuccessBg)
+                                                border.color: willSkip ? blaze.themeBorderStrong : (isReplace ? "#9E6D24" : blaze.themeSuccessBorder)
+                                                border.width: 1
+                                                implicitWidth: actTagLbl.implicitWidth + 10
+                                                implicitHeight: 18
+                                                Text {
+                                                    id: actTagLbl
+                                                    anchors.centerIn: parent
+                                                    text: willSkip ? "SKIP" : (isReplace ? "REPLACE" : "ADD")
+                                                    color: willSkip ? "#98A0B5" : (isReplace ? "#FFD080" : blaze.themeSuccessFg)
+                                                    font.family: blaze.monoFontFamily
+                                                    font.pixelSize: 9
+                                                    font.weight: Font.Bold
+                                                }
+                                            }
+                                            Text {
+                                                text: modelData.displayName || modelData.fileName || ""
+                                                color: blaze.themeTextPrimary
+                                                font.family: blaze.uiFontFamily
+                                                font.pixelSize: 12
+                                                font.weight: Font.Bold
+                                                elide: Text.ElideRight
+                                            }
+                                            Text {
+                                                text: isReplace
+                                                      ? ((modelData.existingVersion || modelData.existingFileName || "existing") + " -> " + (modelData.sourceVersion || modelData.fileName))
+                                                      : (modelData.sourceVersion || modelData.fileName || "")
+                                                color: isReplace ? "#FFD080" : blaze.themeTextMuted
+                                                font.family: blaze.monoFontFamily
+                                                font.pixelSize: 10
+                                                elide: Text.ElideMiddle
+                                                Layout.fillWidth: true
+                                            }
+                                        }
+
+                                        Text {
+                                            visible: homeRoot.trIncludeConfigs && cfgs.length > 0
+                                            text: "Configs: " + cfgs.join(", ")
+                                            color: blaze.themeTextDim
+                                            font.family: blaze.monoFontFamily
+                                            font.pixelSize: 10
+                                            elide: Text.ElideRight
+                                            Layout.fillWidth: true
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: blaze.themeDivider }
+
+                // Footer
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    Item { Layout.fillWidth: true }
+                    TactileButton {
+                        text: "Cancel"
+                        variant: "ghost"
+                        fontSize: 11
+                        implicitHeight: 36
+                        implicitWidth: 96
+                        onClicked: transferModsPopup.close()
+                    }
+                    TactileButton {
+                        readonly property int repCnt: homeRoot.trReplaceExisting ? (homeRoot.trPreview.replaceCount || 0) : 0
+                        readonly property int totCnt: homeRoot.trFiles ? homeRoot.trFiles.length : 0
+                        text: {
+                            var verb = homeRoot.trMoveMode ? "Move" : "Copy"
+                            if (repCnt > 0) verb += " & Replace"
+                            return verb + " (" + totCnt + ")"
+                        }
+                        variant: "emerald"
+                        fontSize: 11
+                        enabledButton: homeRoot.trTargetId.length > 0 && totCnt > 0
+                        implicitHeight: 36
+                        onClicked: {
+                            var ok = blaze.transferModsToInstance(
+                                homeRoot.trTargetId,
+                                homeRoot.trFiles,
+                                homeRoot.trMoveMode,
+                                homeRoot.trIncludeConfigs,
+                                homeRoot.trReplaceExisting
+                            )
+                            transferModsPopup.close()
+                            if (ok && homeRoot.trOnDone) {
+                                homeRoot.trOnDone()
+                            }
+                        }
+                    }
                 }
             }
         }

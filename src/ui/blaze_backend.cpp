@@ -37,6 +37,7 @@
 #include <ctime>
 #include <fstream>
 #include <iomanip>
+#include <unordered_set>
 #include <memory>
 #include <mutex>
 #include <sstream>
@@ -577,6 +578,10 @@ QVariantList BuildContentVariantList(const std::filesystem::path& game_dir,
         m["latestVersion"] = lat_ver_q;
         out.append(std::move(m));
     }
+    // Keep pinned items at the top of the list while preserving alphabetical order within each group
+    std::stable_sort(out.begin(), out.end(), [](const QVariant& a, const QVariant& b) {
+        return a.toMap().value("pinned").toBool() && !b.toMap().value("pinned").toBool();
+    });
     return out;
 }
 
@@ -6533,12 +6538,509 @@ void BlazeBackend::togglePinContentItem(const QString& category, const QString& 
     mods::ModPlatform::SaveContentManifest(instances_.InstanceGameDir(*inst), tracked_content_);
     RebuildContentCache();
     notice_banner_ = now_pinned
-                         ? QString("Pinned '%1' (skipped by Update All).").arg(QString::fromStdString(label))
+                         ? QString("Pinned '%1' to top (skipped by Update All).").arg(QString::fromStdString(label))
                          : QString("Unpinned '%1'.").arg(QString::fromStdString(label));
     error_banner_.clear();
     emit contentChanged();
     emit modsChanged();
     emit stateChanged();
+}
+
+namespace {
+
+std::string StripDisabledExtLow(std::string fn) {
+    fn = ToLowerAscii(fn);
+    if (fn.size() > 9 && fn.substr(fn.size() - 9) == ".disabled") {
+        fn.resize(fn.size() - 9);
+    }
+    return fn;
+}
+
+std::string StripDisabledExtPreserveCase(std::string fn) {
+    if (fn.size() > 9 && ToLowerAscii(fn.substr(fn.size() - 9)) == ".disabled") {
+        fn.resize(fn.size() - 9);
+    }
+    return fn;
+}
+
+std::string NormalizeCompactId(const std::string& s) {
+    std::string out;
+    out.reserve(s.size());
+    for (char c : s) {
+        if (std::isalnum(static_cast<unsigned char>(c))) {
+            out.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+        }
+    }
+    return out;
+}
+
+bool IsGenericConfigToken(const std::string& tok) {
+    static const std::unordered_set<std::string> kGeneric = {
+        "mod", "mods", "api", "lib", "core", "common", "client", "server",
+        "fabric", "forge", "neoforge", "quilt", "mc", "minecraft", "java",
+        "util", "utils", "data", "config", "configs", "pack", "plus", "extra"
+    };
+    return tok.size() < 3 || kGeneric.count(tok) > 0;
+}
+
+// Collects candidate config-matching keys for a mod from its metadata + indexed JAR mod IDs
+std::vector<std::string> CollectModConfigKeys(const debug::IndexedMod* indexed,
+                                              const mods::InstalledContentMeta* meta,
+                                              const std::string& file_name) {
+    std::vector<std::string> keys;
+    std::unordered_set<std::string> seen;
+    auto add_key = [&](std::string raw) {
+        raw = ToLowerAscii(raw);
+        while (!raw.empty() && (raw.front() == '-' || raw.front() == '_' || raw.front() == '.')) raw.erase(raw.begin());
+        while (!raw.empty() && (raw.back() == '-' || raw.back() == '_' || raw.back() == '.')) raw.pop_back();
+        if (IsGenericConfigToken(raw)) return;
+        if (seen.insert(raw).second) keys.push_back(raw);
+        // Also strip trailing loader suffixes (-fabric, -forge, -neoforge, -quilt)
+        static const char* kSuffixes[] = {"-fabric", "_fabric", "-forge", "_forge", "-neoforge", "_neoforge", "-quilt", "_quilt"};
+        for (const char* suf : kSuffixes) {
+            std::string s(suf);
+            if (raw.size() > s.size() + 2 && raw.substr(raw.size() - s.size()) == s) {
+                std::string trimmed = raw.substr(0, raw.size() - s.size());
+                if (!IsGenericConfigToken(trimmed) && seen.insert(trimmed).second) {
+                    keys.push_back(trimmed);
+                }
+            }
+        }
+    };
+
+    if (indexed) {
+        add_key(indexed->mod_id);
+        for (const auto& aid : indexed->all_mod_ids) add_key(aid);
+    }
+    if (meta) {
+        add_key(meta->slug);
+    }
+    // Fallback: leading alphabetical stem before version digits in filename (e.g. "sodium-fabric-0.9.3..." -> "sodium")
+    std::string stem = StripDisabledExtLow(file_name);
+    if (stem.size() > 4 && stem.substr(stem.size() - 4) == ".jar") stem.resize(stem.size() - 4);
+    size_t cut = stem.size();
+    for (size_t i = 0; i < stem.size(); ++i) {
+        if ((stem[i] == '-' || stem[i] == '_') && i + 1 < stem.size() &&
+            std::isdigit(static_cast<unsigned char>(stem[i + 1]))) {
+            cut = i;
+            break;
+        }
+    }
+    if (cut >= 3) add_key(stem.substr(0, cut));
+    return keys;
+}
+
+bool EntryMatchesModConfigKeys(const std::string& entry_name, const std::vector<std::string>& keys) {
+    std::string low = ToLowerAscii(entry_name);
+    // Strip file extension for stem comparison
+    std::string stem = low;
+    auto dot = stem.find('.');
+    if (dot != std::string::npos && dot > 0) stem = stem.substr(0, dot);
+    std::string stem_compact = NormalizeCompactId(stem);
+
+    for (const auto& k : keys) {
+        if (low == k || stem == k) return true;
+        if (low.size() > k.size() && low.rfind(k, 0) == 0) {
+            char next = low[k.size()];
+            if (next == '.' || next == '-' || next == '_') return true;
+        }
+        std::string kc = NormalizeCompactId(k);
+        if (kc.size() >= 5 && (stem_compact == kc ||
+                               (stem_compact.size() > kc.size() && stem_compact.rfind(kc, 0) == 0 &&
+                                (low.find("client") != std::string::npos || low.find("common") != std::string::npos ||
+                                 low.find("server") != std::string::npos || low.find("options") != std::string::npos ||
+                                 low.find("config") != std::string::npos)))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+std::vector<std::string> FindMatchingConfigRelPaths(const std::filesystem::path& game_dir,
+                                                    const std::vector<std::string>& keys) {
+    std::vector<std::string> rels;
+    if (keys.empty()) return rels;
+    std::error_code ec;
+    static const char* kCfgRoots[] = {"config", "defaultconfigs"};
+    for (const char* root_name : kCfgRoots) {
+        auto root = game_dir / root_name;
+        if (!std::filesystem::exists(root, ec) || !std::filesystem::is_directory(root, ec)) continue;
+        for (const auto& entry : std::filesystem::directory_iterator(root, ec)) {
+            std::string ename = entry.path().filename().string();
+            if (ename.empty() || ename[0] == '.') continue;
+            if (EntryMatchesModConfigKeys(ename, keys)) {
+                std::string rel = std::string(root_name) + "/" + ename;
+                if (entry.is_directory(ec)) rel += "/";
+                rels.push_back(std::move(rel));
+            }
+        }
+    }
+    std::sort(rels.begin(), rels.end());
+    rels.erase(std::unique(rels.begin(), rels.end()), rels.end());
+    return rels;
+}
+
+struct ModMatchTarget {
+    std::string existing_file_name;
+    std::string existing_version;
+    bool found = false;
+};
+
+ModMatchTarget FindMatchingModInTarget(const debug::IndexedMod* src_idx,
+                                       const mods::InstalledContentMeta* src_meta,
+                                       const std::string& src_file_name,
+                                       const std::vector<debug::IndexedMod>& dst_indexed,
+                                       const std::vector<mods::InstalledContentMeta>& dst_tracked) {
+    ModMatchTarget res;
+    const std::string src_base_low = StripDisabledExtLow(src_file_name);
+
+    // 1. Match by tracked platform + project_id or slug
+    if (src_meta && (!src_meta->project_id.empty() || !src_meta->slug.empty())) {
+        for (const auto& dm : dst_tracked) {
+            if (ToLowerAscii(dm.category) != "mods") continue;
+            bool id_match = !src_meta->project_id.empty() && !dm.project_id.empty() &&
+                            ToLowerAscii(dm.platform) == ToLowerAscii(src_meta->platform) &&
+                            dm.project_id == src_meta->project_id;
+            bool slug_match = !src_meta->slug.empty() && !dm.slug.empty() &&
+                              ToLowerAscii(dm.slug) == ToLowerAscii(src_meta->slug);
+            if (id_match || slug_match) {
+                const std::string dbase = StripDisabledExtLow(dm.file_name);
+                for (const auto& di : dst_indexed) {
+                    if (StripDisabledExtLow(di.file_name) == dbase) {
+                        res.found = true;
+                        res.existing_file_name = di.file_name;
+                        res.existing_version = !dm.version_number.empty() ? dm.version_number : di.version;
+                        return res;
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Match by indexed mod_id (fabric.mod.json / quilt.mod.json / mods.toml)
+    if (src_idx && !src_idx->mod_id.empty()) {
+        const std::string src_id = ToLowerAscii(src_idx->mod_id);
+        for (const auto& di : dst_indexed) {
+            if (!di.mod_id.empty() && ToLowerAscii(di.mod_id) == src_id) {
+                res.found = true;
+                res.existing_file_name = di.file_name;
+                res.existing_version = di.version;
+                // Prefer tracked version_number if available
+                const std::string dbase = StripDisabledExtLow(di.file_name);
+                for (const auto& dm : dst_tracked) {
+                    if (ToLowerAscii(dm.category) == "mods" && StripDisabledExtLow(dm.file_name) == dbase && !dm.version_number.empty()) {
+                        res.existing_version = dm.version_number;
+                        break;
+                    }
+                }
+                return res;
+            }
+        }
+    }
+
+    // 3. Match by exact base filename (ignoring .disabled)
+    for (const auto& di : dst_indexed) {
+        if (StripDisabledExtLow(di.file_name) == src_base_low) {
+            res.found = true;
+            res.existing_file_name = di.file_name;
+            res.existing_version = di.version;
+            return res;
+        }
+    }
+    return res;
+}
+
+} // namespace
+
+QVariantMap BlazeBackend::previewTransferModsToInstance(const QString& targetInstanceId,
+                                                        const QStringList& fileNames) {
+    QVariantMap result;
+    const auto* src_inst = instances_.SelectedInstance();
+    const auto* dst_inst = instances_.FindById(targetInstanceId.trimmed().toStdString());
+    if (!src_inst || !dst_inst || src_inst->id == dst_inst->id || fileNames.isEmpty()) {
+        result["valid"] = false;
+        return result;
+    }
+
+    const auto src_game_dir = instances_.InstanceGameDir(*src_inst);
+    const auto dst_game_dir = instances_.InstanceGameDir(*dst_inst);
+    const auto src_indexed = debug::CrashAnalyzer::IndexInstanceMods(src_game_dir);
+    const auto dst_indexed = debug::CrashAnalyzer::IndexInstanceMods(dst_game_dir);
+    const auto dst_tracked = mods::ModPlatform::LoadContentManifest(dst_game_dir);
+
+    std::unordered_map<std::string, const debug::IndexedMod*> src_idx_map;
+    for (const auto& m : src_indexed) src_idx_map[StripDisabledExtLow(m.file_name)] = &m;
+
+    std::unordered_map<std::string, const mods::InstalledContentMeta*> src_meta_map;
+    for (const auto& tm : tracked_content_) {
+        if (ToLowerAscii(tm.category) == "mods") src_meta_map[StripDisabledExtLow(tm.file_name)] = &tm;
+    }
+
+    QVariantList items_list;
+    std::set<std::string> all_configs;
+    int replace_count = 0;
+    int new_count = 0;
+
+    for (const QString& qfn : fileNames) {
+        const std::string fn = qfn.trimmed().toStdString();
+        if (fn.empty()) continue;
+        const std::string base_low = StripDisabledExtLow(fn);
+        const debug::IndexedMod* s_idx = src_idx_map.count(base_low) ? src_idx_map[base_low] : nullptr;
+        const mods::InstalledContentMeta* s_meta = src_meta_map.count(base_low) ? src_meta_map[base_low] : nullptr;
+
+        auto match = FindMatchingModInTarget(s_idx, s_meta, fn, dst_indexed, dst_tracked);
+        auto keys = CollectModConfigKeys(s_idx, s_meta, fn);
+        auto cfgs = FindMatchingConfigRelPaths(src_game_dir, keys);
+        QStringList cfg_qlist;
+        for (const auto& c : cfgs) {
+            all_configs.insert(c);
+            cfg_qlist << QString::fromStdString(c);
+        }
+
+        QVariantMap row;
+        row["fileName"] = QString::fromStdString(s_idx ? s_idx->file_name : fn);
+        row["displayName"] = QString::fromStdString(
+            (s_meta && !s_meta->title.empty()) ? s_meta->title
+            : (s_idx && !s_idx->display_name.empty() ? s_idx->display_name : StripDisabledExtPreserveCase(fn)));
+        row["sourceVersion"] = QString::fromStdString(
+            (s_meta && !s_meta->version_number.empty()) ? s_meta->version_number
+            : (s_idx ? s_idx->version : ""));
+        row["action"] = match.found ? QStringLiteral("replace") : QStringLiteral("add");
+        row["existingFileName"] = QString::fromStdString(match.existing_file_name);
+        row["existingVersion"] = QString::fromStdString(match.existing_version);
+        row["configFiles"] = cfg_qlist;
+        items_list.append(row);
+
+        if (match.found) ++replace_count;
+        else ++new_count;
+    }
+
+    QStringList all_cfg_q;
+    for (const auto& c : all_configs) all_cfg_q << QString::fromStdString(c);
+
+    result["valid"] = true;
+    result["totalMods"] = items_list.size();
+    result["newCount"] = new_count;
+    result["replaceCount"] = replace_count;
+    result["configCount"] = static_cast<int>(all_configs.size());
+    result["configPaths"] = all_cfg_q;
+    result["items"] = items_list;
+    result["targetName"] = QString::fromStdString(dst_inst->name);
+    result["targetLoader"] = QString::fromStdString(dst_inst->loader);
+    result["targetMcVersion"] = QString::fromStdString(dst_inst->mc_version);
+    result["loaderMismatch"] = (ToLowerAscii(src_inst->loader) != ToLowerAscii(dst_inst->loader));
+    result["mcMismatch"] = (src_inst->mc_version != dst_inst->mc_version);
+    return result;
+}
+
+bool BlazeBackend::transferModsToInstance(const QString& targetInstanceId,
+                                          const QStringList& fileNames,
+                                          bool moveInsteadOfCopy,
+                                          bool includeConfigs,
+                                          bool replaceExisting) {
+    const auto* src_inst = instances_.SelectedInstance();
+    const auto* dst_inst = instances_.FindById(targetInstanceId.trimmed().toStdString());
+    if (!src_inst || !dst_inst || src_inst->id == dst_inst->id || fileNames.isEmpty()) {
+        error_banner_ = QStringLiteral("Select a valid target instance and at least one mod.");
+        emit stateChanged();
+        return false;
+    }
+
+    const auto src_game_dir = instances_.InstanceGameDir(*src_inst);
+    const auto dst_game_dir = instances_.InstanceGameDir(*dst_inst);
+    const auto src_mods_dir = src_game_dir / "mods";
+    const auto dst_mods_dir = dst_game_dir / "mods";
+
+    std::error_code ec;
+    std::filesystem::create_directories(dst_mods_dir, ec);
+    if (ec) {
+        error_banner_ = QString("Could not create target mods folder: %1").arg(QString::fromStdString(ec.message()));
+        emit stateChanged();
+        return false;
+    }
+
+    const auto src_indexed = debug::CrashAnalyzer::IndexInstanceMods(src_game_dir);
+    auto dst_indexed = debug::CrashAnalyzer::IndexInstanceMods(dst_game_dir);
+    auto dst_tracked = mods::ModPlatform::LoadContentManifest(dst_game_dir);
+
+    std::unordered_map<std::string, const debug::IndexedMod*> src_idx_map;
+    for (const auto& m : src_indexed) src_idx_map[StripDisabledExtLow(m.file_name)] = &m;
+
+    std::unordered_map<std::string, const mods::InstalledContentMeta*> src_meta_map;
+    for (const auto& tm : tracked_content_) {
+        if (ToLowerAscii(tm.category) == "mods") src_meta_map[StripDisabledExtLow(tm.file_name)] = &tm;
+    }
+
+    const bool src_mp_locked = !src_inst->modpack_project_id.empty() && !src_inst->modpack_unlocked;
+
+    int transferred = 0;
+    int replaced = 0;
+    int skipped = 0;
+    int moved_removed = 0;
+    std::set<std::string> copied_configs;
+    std::unordered_set<std::string> remove_from_src_tracked;
+
+    for (const QString& qfn : fileNames) {
+        const std::string raw_fn = qfn.trimmed().toStdString();
+        if (raw_fn.empty()) continue;
+        const std::string base_low = StripDisabledExtLow(raw_fn);
+        const debug::IndexedMod* s_idx = src_idx_map.count(base_low) ? src_idx_map[base_low] : nullptr;
+        const mods::InstalledContentMeta* s_meta = src_meta_map.count(base_low) ? src_meta_map[base_low] : nullptr;
+
+        // Resolve actual file on disk (check raw_fn, indexed file_name, and .disabled variants)
+        std::filesystem::path src_path;
+        std::string actual_fn;
+        std::vector<std::string> candidates = {raw_fn};
+        if (s_idx && s_idx->file_name != raw_fn) candidates.push_back(s_idx->file_name);
+        candidates.push_back(StripDisabledExtPreserveCase(raw_fn));
+        candidates.push_back(StripDisabledExtPreserveCase(raw_fn) + ".disabled");
+        for (const auto& cand : candidates) {
+            auto p = src_mods_dir / cand;
+            if (std::filesystem::exists(p, ec) && std::filesystem::is_regular_file(p, ec)) {
+                src_path = p;
+                actual_fn = cand;
+                break;
+            }
+        }
+        if (src_path.empty()) {
+            ++skipped;
+            continue;
+        }
+
+        // Check if target already has a version of this mod
+        auto match = FindMatchingModInTarget(s_idx, s_meta, actual_fn, dst_indexed, dst_tracked);
+        if (match.found) {
+            if (!replaceExisting) {
+                ++skipped;
+                continue;
+            }
+            // Remove existing JAR(s) for that mod in target
+            std::filesystem::remove(dst_mods_dir / match.existing_file_name, ec);
+            const std::string old_base_low = StripDisabledExtLow(match.existing_file_name);
+            dst_tracked.erase(
+                std::remove_if(dst_tracked.begin(), dst_tracked.end(), [&](const mods::InstalledContentMeta& dm) {
+                    return ToLowerAscii(dm.category) == "mods" && StripDisabledExtLow(dm.file_name) == old_base_low;
+                }),
+                dst_tracked.end());
+            ++replaced;
+        }
+
+        // Copy exact JAR file to target instance
+        const auto dst_path = dst_mods_dir / actual_fn;
+        ec.clear();
+        std::filesystem::copy_file(src_path, dst_path, std::filesystem::copy_options::overwrite_existing, ec);
+        if (ec) {
+            ++skipped;
+            continue;
+        }
+
+        // Preserve exact tracked metadata (exact version_id, version_number, project_id, slug, pinned, sha1)
+        const std::string actual_base = StripDisabledExtPreserveCase(actual_fn);
+        const std::string actual_base_low = ToLowerAscii(actual_base);
+        dst_tracked.erase(
+            std::remove_if(dst_tracked.begin(), dst_tracked.end(), [&](const mods::InstalledContentMeta& dm) {
+                return ToLowerAscii(dm.category) == "mods" && StripDisabledExtLow(dm.file_name) == actual_base_low;
+            }),
+            dst_tracked.end());
+        if (s_meta) {
+            mods::InstalledContentMeta copy_meta = *s_meta;
+            copy_meta.category = "mods";
+            copy_meta.file_name = actual_base;
+            copy_meta.has_update = false;
+            copy_meta.latest_version_id.clear();
+            copy_meta.latest_version_number.clear();
+            dst_tracked.push_back(std::move(copy_meta));
+        }
+
+        // Copy matching config files & folders intact
+        if (includeConfigs) {
+            auto keys = CollectModConfigKeys(s_idx, s_meta, actual_fn);
+            auto cfgs = FindMatchingConfigRelPaths(src_game_dir, keys);
+            for (const auto& rel : cfgs) {
+                std::string clean_rel = rel;
+                bool is_dir = !clean_rel.empty() && clean_rel.back() == '/';
+                if (is_dir) clean_rel.pop_back();
+                auto c_src = src_game_dir / clean_rel;
+                auto c_dst = dst_game_dir / clean_rel;
+                ec.clear();
+                std::filesystem::create_directories(c_dst.parent_path(), ec);
+                ec.clear();
+                if (is_dir) {
+                    std::filesystem::copy(c_src, c_dst,
+                                          std::filesystem::copy_options::recursive |
+                                              std::filesystem::copy_options::overwrite_existing,
+                                          ec);
+                } else {
+                    std::filesystem::copy_file(c_src, c_dst,
+                                               std::filesystem::copy_options::overwrite_existing, ec);
+                }
+                if (!ec) copied_configs.insert(rel);
+            }
+        }
+
+        ++transferred;
+
+        // If moving, remove source JAR (unless source mod is locked by a managed modpack)
+        if (moveInsteadOfCopy) {
+            bool is_locked_mp_item = src_mp_locked &&
+                                     mods::ModPlatform::IsModpackManagedFile(modpack_managed_files_, "mods", actual_base);
+            if (!is_locked_mp_item) {
+                ec.clear();
+                std::filesystem::remove(src_path, ec);
+                if (!ec) {
+                    remove_from_src_tracked.insert(actual_base_low);
+                    ++moved_removed;
+                }
+            }
+        }
+    }
+
+    mods::ModPlatform::SaveContentManifest(dst_game_dir, dst_tracked);
+
+    if (!remove_from_src_tracked.empty()) {
+        tracked_content_.erase(
+            std::remove_if(tracked_content_.begin(), tracked_content_.end(), [&](const mods::InstalledContentMeta& tm) {
+                return ToLowerAscii(tm.category) == "mods" &&
+                       remove_from_src_tracked.count(StripDisabledExtLow(tm.file_name)) > 0;
+            }),
+            tracked_content_.end());
+        mods::ModPlatform::SaveContentManifest(src_game_dir, tracked_content_);
+    }
+
+    RebuildContentCache();
+    emit contentChanged();
+    emit modsChanged();
+
+    if (transferred == 0) {
+        error_banner_ = skipped > 0
+                            ? QStringLiteral("No mods were transferred (existing versions skipped).")
+                            : QStringLiteral("Failed to transfer selected mod(s).");
+        emit stateChanged();
+        return false;
+    }
+
+    QString verb = (moveInsteadOfCopy && moved_removed > 0) ? QStringLiteral("Moved") : QStringLiteral("Copied");
+    QString msg = QString("%1 %2 mod%3 to '%4'")
+                      .arg(verb)
+                      .arg(transferred)
+                      .arg(transferred == 1 ? "" : "s")
+                      .arg(QString::fromStdString(dst_inst->name));
+    if (replaced > 0) {
+        msg += QString(" (%1 replaced)").arg(replaced);
+    }
+    if (!copied_configs.empty()) {
+        msg += QString(" + %1 config%2 intact")
+                   .arg(static_cast<int>(copied_configs.size()))
+                   .arg(copied_configs.size() == 1 ? "" : "s");
+    }
+    if (skipped > 0) {
+        msg += QString(" (%1 skipped)").arg(skipped);
+    }
+    msg += ".";
+    notice_banner_ = msg;
+    error_banner_.clear();
+    emit stateChanged();
+    return true;
 }
 
 void BlazeBackend::fetchItemVersions(const QString& platform,
