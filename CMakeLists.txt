@@ -137,6 +137,7 @@ qt_add_executable(BlazeLauncher
     src/core/process.cpp
     src/core/shortcut.cpp
     src/core/discord_rpc.cpp
+    src/debug/crash_analyzer.cpp
     src/auth/microsoft_auth.cpp
     src/auth/skin_cape_service.cpp
     src/mojang/java_finder.cpp
@@ -184,6 +185,7 @@ qt_add_qml_module(BlazeLauncher
         qml/components/InstallTargetInstanceModal.qml
         qml/components/DependencyPromptModal.qml
         qml/components/VersionChangelogModal.qml
+        qml/components/CrashDiagnosisModal.qml
     RESOURCES
         assets/fonts/MinecraftOfficial.ttf
         assets/fonts/JetBrainsMono-Medium.ttf

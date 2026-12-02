@@ -166,6 +166,9 @@ ApplicationWindow {
             win.viewingInstancePage = false
             win.activeTab = "console"
         }
+        function onRequestOpenCrashDiagnosisModal() {
+            crashDiagnosisModal.open()
+        }
         function onDependencyPromptReady(promptData) {
             dependencyPromptModal.openWithData(promptData)
         }
@@ -1435,6 +1438,9 @@ ApplicationWindow {
                                 function onRequestOpenVersionChangelog(platform, projectId, versionId, projectTitle, versionNumber, iconKey, author, projectType) {
                                     versionChangelogModal.openForVersion(platform, projectId, versionId, projectTitle, versionNumber, iconKey, author, projectType)
                                 }
+                                function onRequestOpenCrashDiagnosis() {
+                                    crashDiagnosisModal.open()
+                                }
                             }
                         }
 
@@ -1865,6 +1871,46 @@ ApplicationWindow {
                 })
             })
             if (p) p.openForVersion(platform, projectId, versionId, projectTitle, versionNumber, iconKey, author, projectType)
+        }
+        function close() { if (popupObj) popupObj.close() }
+    }
+
+    QtObject {
+        id: crashDiagnosisModal
+        objectName: "crashDiagnosisModal"
+        property var popupObj: null
+        function open() {
+            var p = win.createLazyModal("components/CrashDiagnosisModal.qml", crashDiagnosisModal, function(obj) {
+                obj.requestBrowseHub.connect(function(projectType) {
+                    win.openInstanceContentBrowser(projectType, "")
+                })
+                obj.requestOpenInstanceSettings.connect(function(sec) {
+                    instanceDetailModal.openSection(sec)
+                })
+                obj.requestOpenLogsTab.connect(function() {
+                    win.projectNavStack = []
+                    win.browsingInstanceContent = false
+                    win.viewingInstancePage = true
+                    win.activeTab = "home"
+                    blaze.refreshInstanceLogs()
+                    Qt.callLater(function() {
+                        if (homeViewLoader.item) homeViewLoader.item.activeSubTab = "logs"
+                    })
+                })
+                obj.requestSwitchModVersion.connect(function(modRow) {
+                    win.projectNavStack = []
+                    win.browsingInstanceContent = false
+                    win.viewingInstancePage = true
+                    win.activeTab = "home"
+                    Qt.callLater(function() {
+                        if (homeViewLoader.item) {
+                            homeViewLoader.item.activeSubTab = "mods"
+                            homeViewLoader.item.openVersionSwitcher("mods", "mod", modRow)
+                        }
+                    })
+                })
+            })
+            if (p) p.open()
         }
         function close() { if (popupObj) popupObj.close() }
     }

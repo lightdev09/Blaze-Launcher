@@ -2,6 +2,7 @@
 #include "core/http_client.h"
 #include "core/paths.h"
 #include "core/shortcut.h"
+#include "debug/crash_analyzer.h"
 #include "mojang/downloader.h"
 #include "mojang/loader_installer.h"
 #include "ui/hero_scene_3d.h"
@@ -36,6 +37,7 @@
 #include <ctime>
 #include <fstream>
 #include <iomanip>
+#include <unordered_set>
 #include <memory>
 #include <mutex>
 #include <sstream>
@@ -91,6 +93,8 @@ BlazeBackend::~BlazeBackend() {
     if (screenshots_thread_.joinable()) screenshots_thread_.join();
     if (external_import_thread_.joinable()) external_import_thread_.join();
     if (storage_thread_.joinable()) storage_thread_.join();
+    if (crash_analysis_thread_.joinable()) crash_analysis_thread_.join();
+    if (quick_dep_thread_.joinable()) quick_dep_thread_.join();
 }
 
 void BlazeBackend::Initialize() {
@@ -574,6 +578,10 @@ QVariantList BuildContentVariantList(const std::filesystem::path& game_dir,
         m["latestVersion"] = lat_ver_q;
         out.append(std::move(m));
     }
+    // Keep pinned items at the top of the list while preserving alphabetical order within each group
+    std::stable_sort(out.begin(), out.end(), [](const QVariant& a, const QVariant& b) {
+        return a.toMap().value("pinned").toBool() && !b.toMap().value("pinned").toBool();
+    });
     return out;
 }
 
@@ -1912,6 +1920,10 @@ void BlazeBackend::selectInstance(const QString& id) {
     instance_log_files_.clear();
     selected_instance_log_file_.clear();
     instance_log_lines_.clear();
+    crash_diagnosis_.clear();
+    ++crash_analysis_gen_;
+    crash_analysis_busy_ = false;
+    emit crashAnalysisChanged();
     cached_screenshots_list_.clear();
     modpack_versions_.clear();
     emit modpackVersionsChanged();
@@ -3411,6 +3423,9 @@ void BlazeBackend::StartLaunchWorkflow(const std::string& instance_id,
                     refreshInstanceScreenshots();
                     emit stateChanged();
                     emit launchProgressChanged();
+                    if (exit_code != 0 && selectedId().toStdString() == inst_id) {
+                        analyzeLatestInstanceCrash(exit_code);
+                    }
                     if (instances_.Config().refocus_on_exit) {
                         emit requestRefocusWindow();
                     }
@@ -6523,12 +6538,509 @@ void BlazeBackend::togglePinContentItem(const QString& category, const QString& 
     mods::ModPlatform::SaveContentManifest(instances_.InstanceGameDir(*inst), tracked_content_);
     RebuildContentCache();
     notice_banner_ = now_pinned
-                         ? QString("Pinned '%1' (skipped by Update All).").arg(QString::fromStdString(label))
+                         ? QString("Pinned '%1' to top (skipped by Update All).").arg(QString::fromStdString(label))
                          : QString("Unpinned '%1'.").arg(QString::fromStdString(label));
     error_banner_.clear();
     emit contentChanged();
     emit modsChanged();
     emit stateChanged();
+}
+
+namespace {
+
+std::string StripDisabledExtLow(std::string fn) {
+    fn = ToLowerAscii(fn);
+    if (fn.size() > 9 && fn.substr(fn.size() - 9) == ".disabled") {
+        fn.resize(fn.size() - 9);
+    }
+    return fn;
+}
+
+std::string StripDisabledExtPreserveCase(std::string fn) {
+    if (fn.size() > 9 && ToLowerAscii(fn.substr(fn.size() - 9)) == ".disabled") {
+        fn.resize(fn.size() - 9);
+    }
+    return fn;
+}
+
+std::string NormalizeCompactId(const std::string& s) {
+    std::string out;
+    out.reserve(s.size());
+    for (char c : s) {
+        if (std::isalnum(static_cast<unsigned char>(c))) {
+            out.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+        }
+    }
+    return out;
+}
+
+bool IsGenericConfigToken(const std::string& tok) {
+    static const std::unordered_set<std::string> kGeneric = {
+        "mod", "mods", "api", "lib", "core", "common", "client", "server",
+        "fabric", "forge", "neoforge", "quilt", "mc", "minecraft", "java",
+        "util", "utils", "data", "config", "configs", "pack", "plus", "extra"
+    };
+    return tok.size() < 3 || kGeneric.count(tok) > 0;
+}
+
+// Collects candidate config-matching keys for a mod from its metadata + indexed JAR mod IDs
+std::vector<std::string> CollectModConfigKeys(const debug::IndexedMod* indexed,
+                                              const mods::InstalledContentMeta* meta,
+                                              const std::string& file_name) {
+    std::vector<std::string> keys;
+    std::unordered_set<std::string> seen;
+    auto add_key = [&](std::string raw) {
+        raw = ToLowerAscii(raw);
+        while (!raw.empty() && (raw.front() == '-' || raw.front() == '_' || raw.front() == '.')) raw.erase(raw.begin());
+        while (!raw.empty() && (raw.back() == '-' || raw.back() == '_' || raw.back() == '.')) raw.pop_back();
+        if (IsGenericConfigToken(raw)) return;
+        if (seen.insert(raw).second) keys.push_back(raw);
+        // Also strip trailing loader suffixes (-fabric, -forge, -neoforge, -quilt)
+        static const char* kSuffixes[] = {"-fabric", "_fabric", "-forge", "_forge", "-neoforge", "_neoforge", "-quilt", "_quilt"};
+        for (const char* suf : kSuffixes) {
+            std::string s(suf);
+            if (raw.size() > s.size() + 2 && raw.substr(raw.size() - s.size()) == s) {
+                std::string trimmed = raw.substr(0, raw.size() - s.size());
+                if (!IsGenericConfigToken(trimmed) && seen.insert(trimmed).second) {
+                    keys.push_back(trimmed);
+                }
+            }
+        }
+    };
+
+    if (indexed) {
+        add_key(indexed->mod_id);
+        for (const auto& aid : indexed->all_mod_ids) add_key(aid);
+    }
+    if (meta) {
+        add_key(meta->slug);
+    }
+    // Fallback: leading alphabetical stem before version digits in filename (e.g. "sodium-fabric-0.9.3..." -> "sodium")
+    std::string stem = StripDisabledExtLow(file_name);
+    if (stem.size() > 4 && stem.substr(stem.size() - 4) == ".jar") stem.resize(stem.size() - 4);
+    size_t cut = stem.size();
+    for (size_t i = 0; i < stem.size(); ++i) {
+        if ((stem[i] == '-' || stem[i] == '_') && i + 1 < stem.size() &&
+            std::isdigit(static_cast<unsigned char>(stem[i + 1]))) {
+            cut = i;
+            break;
+        }
+    }
+    if (cut >= 3) add_key(stem.substr(0, cut));
+    return keys;
+}
+
+bool EntryMatchesModConfigKeys(const std::string& entry_name, const std::vector<std::string>& keys) {
+    std::string low = ToLowerAscii(entry_name);
+    // Strip file extension for stem comparison
+    std::string stem = low;
+    auto dot = stem.find('.');
+    if (dot != std::string::npos && dot > 0) stem = stem.substr(0, dot);
+    std::string stem_compact = NormalizeCompactId(stem);
+
+    for (const auto& k : keys) {
+        if (low == k || stem == k) return true;
+        if (low.size() > k.size() && low.rfind(k, 0) == 0) {
+            char next = low[k.size()];
+            if (next == '.' || next == '-' || next == '_') return true;
+        }
+        std::string kc = NormalizeCompactId(k);
+        if (kc.size() >= 5 && (stem_compact == kc ||
+                               (stem_compact.size() > kc.size() && stem_compact.rfind(kc, 0) == 0 &&
+                                (low.find("client") != std::string::npos || low.find("common") != std::string::npos ||
+                                 low.find("server") != std::string::npos || low.find("options") != std::string::npos ||
+                                 low.find("config") != std::string::npos)))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+std::vector<std::string> FindMatchingConfigRelPaths(const std::filesystem::path& game_dir,
+                                                    const std::vector<std::string>& keys) {
+    std::vector<std::string> rels;
+    if (keys.empty()) return rels;
+    std::error_code ec;
+    static const char* kCfgRoots[] = {"config", "defaultconfigs"};
+    for (const char* root_name : kCfgRoots) {
+        auto root = game_dir / root_name;
+        if (!std::filesystem::exists(root, ec) || !std::filesystem::is_directory(root, ec)) continue;
+        for (const auto& entry : std::filesystem::directory_iterator(root, ec)) {
+            std::string ename = entry.path().filename().string();
+            if (ename.empty() || ename[0] == '.') continue;
+            if (EntryMatchesModConfigKeys(ename, keys)) {
+                std::string rel = std::string(root_name) + "/" + ename;
+                if (entry.is_directory(ec)) rel += "/";
+                rels.push_back(std::move(rel));
+            }
+        }
+    }
+    std::sort(rels.begin(), rels.end());
+    rels.erase(std::unique(rels.begin(), rels.end()), rels.end());
+    return rels;
+}
+
+struct ModMatchTarget {
+    std::string existing_file_name;
+    std::string existing_version;
+    bool found = false;
+};
+
+ModMatchTarget FindMatchingModInTarget(const debug::IndexedMod* src_idx,
+                                       const mods::InstalledContentMeta* src_meta,
+                                       const std::string& src_file_name,
+                                       const std::vector<debug::IndexedMod>& dst_indexed,
+                                       const std::vector<mods::InstalledContentMeta>& dst_tracked) {
+    ModMatchTarget res;
+    const std::string src_base_low = StripDisabledExtLow(src_file_name);
+
+    // 1. Match by tracked platform + project_id or slug
+    if (src_meta && (!src_meta->project_id.empty() || !src_meta->slug.empty())) {
+        for (const auto& dm : dst_tracked) {
+            if (ToLowerAscii(dm.category) != "mods") continue;
+            bool id_match = !src_meta->project_id.empty() && !dm.project_id.empty() &&
+                            ToLowerAscii(dm.platform) == ToLowerAscii(src_meta->platform) &&
+                            dm.project_id == src_meta->project_id;
+            bool slug_match = !src_meta->slug.empty() && !dm.slug.empty() &&
+                              ToLowerAscii(dm.slug) == ToLowerAscii(src_meta->slug);
+            if (id_match || slug_match) {
+                const std::string dbase = StripDisabledExtLow(dm.file_name);
+                for (const auto& di : dst_indexed) {
+                    if (StripDisabledExtLow(di.file_name) == dbase) {
+                        res.found = true;
+                        res.existing_file_name = di.file_name;
+                        res.existing_version = !dm.version_number.empty() ? dm.version_number : di.version;
+                        return res;
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Match by indexed mod_id (fabric.mod.json / quilt.mod.json / mods.toml)
+    if (src_idx && !src_idx->mod_id.empty()) {
+        const std::string src_id = ToLowerAscii(src_idx->mod_id);
+        for (const auto& di : dst_indexed) {
+            if (!di.mod_id.empty() && ToLowerAscii(di.mod_id) == src_id) {
+                res.found = true;
+                res.existing_file_name = di.file_name;
+                res.existing_version = di.version;
+                // Prefer tracked version_number if available
+                const std::string dbase = StripDisabledExtLow(di.file_name);
+                for (const auto& dm : dst_tracked) {
+                    if (ToLowerAscii(dm.category) == "mods" && StripDisabledExtLow(dm.file_name) == dbase && !dm.version_number.empty()) {
+                        res.existing_version = dm.version_number;
+                        break;
+                    }
+                }
+                return res;
+            }
+        }
+    }
+
+    // 3. Match by exact base filename (ignoring .disabled)
+    for (const auto& di : dst_indexed) {
+        if (StripDisabledExtLow(di.file_name) == src_base_low) {
+            res.found = true;
+            res.existing_file_name = di.file_name;
+            res.existing_version = di.version;
+            return res;
+        }
+    }
+    return res;
+}
+
+} // namespace
+
+QVariantMap BlazeBackend::previewTransferModsToInstance(const QString& targetInstanceId,
+                                                        const QStringList& fileNames) {
+    QVariantMap result;
+    const auto* src_inst = instances_.SelectedInstance();
+    const auto* dst_inst = instances_.FindById(targetInstanceId.trimmed().toStdString());
+    if (!src_inst || !dst_inst || src_inst->id == dst_inst->id || fileNames.isEmpty()) {
+        result["valid"] = false;
+        return result;
+    }
+
+    const auto src_game_dir = instances_.InstanceGameDir(*src_inst);
+    const auto dst_game_dir = instances_.InstanceGameDir(*dst_inst);
+    const auto src_indexed = debug::CrashAnalyzer::IndexInstanceMods(src_game_dir);
+    const auto dst_indexed = debug::CrashAnalyzer::IndexInstanceMods(dst_game_dir);
+    const auto dst_tracked = mods::ModPlatform::LoadContentManifest(dst_game_dir);
+
+    std::unordered_map<std::string, const debug::IndexedMod*> src_idx_map;
+    for (const auto& m : src_indexed) src_idx_map[StripDisabledExtLow(m.file_name)] = &m;
+
+    std::unordered_map<std::string, const mods::InstalledContentMeta*> src_meta_map;
+    for (const auto& tm : tracked_content_) {
+        if (ToLowerAscii(tm.category) == "mods") src_meta_map[StripDisabledExtLow(tm.file_name)] = &tm;
+    }
+
+    QVariantList items_list;
+    std::set<std::string> all_configs;
+    int replace_count = 0;
+    int new_count = 0;
+
+    for (const QString& qfn : fileNames) {
+        const std::string fn = qfn.trimmed().toStdString();
+        if (fn.empty()) continue;
+        const std::string base_low = StripDisabledExtLow(fn);
+        const debug::IndexedMod* s_idx = src_idx_map.count(base_low) ? src_idx_map[base_low] : nullptr;
+        const mods::InstalledContentMeta* s_meta = src_meta_map.count(base_low) ? src_meta_map[base_low] : nullptr;
+
+        auto match = FindMatchingModInTarget(s_idx, s_meta, fn, dst_indexed, dst_tracked);
+        auto keys = CollectModConfigKeys(s_idx, s_meta, fn);
+        auto cfgs = FindMatchingConfigRelPaths(src_game_dir, keys);
+        QStringList cfg_qlist;
+        for (const auto& c : cfgs) {
+            all_configs.insert(c);
+            cfg_qlist << QString::fromStdString(c);
+        }
+
+        QVariantMap row;
+        row["fileName"] = QString::fromStdString(s_idx ? s_idx->file_name : fn);
+        row["displayName"] = QString::fromStdString(
+            (s_meta && !s_meta->title.empty()) ? s_meta->title
+            : (s_idx && !s_idx->display_name.empty() ? s_idx->display_name : StripDisabledExtPreserveCase(fn)));
+        row["sourceVersion"] = QString::fromStdString(
+            (s_meta && !s_meta->version_number.empty()) ? s_meta->version_number
+            : (s_idx ? s_idx->version : ""));
+        row["action"] = match.found ? QStringLiteral("replace") : QStringLiteral("add");
+        row["existingFileName"] = QString::fromStdString(match.existing_file_name);
+        row["existingVersion"] = QString::fromStdString(match.existing_version);
+        row["configFiles"] = cfg_qlist;
+        items_list.append(row);
+
+        if (match.found) ++replace_count;
+        else ++new_count;
+    }
+
+    QStringList all_cfg_q;
+    for (const auto& c : all_configs) all_cfg_q << QString::fromStdString(c);
+
+    result["valid"] = true;
+    result["totalMods"] = items_list.size();
+    result["newCount"] = new_count;
+    result["replaceCount"] = replace_count;
+    result["configCount"] = static_cast<int>(all_configs.size());
+    result["configPaths"] = all_cfg_q;
+    result["items"] = items_list;
+    result["targetName"] = QString::fromStdString(dst_inst->name);
+    result["targetLoader"] = QString::fromStdString(dst_inst->loader);
+    result["targetMcVersion"] = QString::fromStdString(dst_inst->mc_version);
+    result["loaderMismatch"] = (ToLowerAscii(src_inst->loader) != ToLowerAscii(dst_inst->loader));
+    result["mcMismatch"] = (src_inst->mc_version != dst_inst->mc_version);
+    return result;
+}
+
+bool BlazeBackend::transferModsToInstance(const QString& targetInstanceId,
+                                          const QStringList& fileNames,
+                                          bool moveInsteadOfCopy,
+                                          bool includeConfigs,
+                                          bool replaceExisting) {
+    const auto* src_inst = instances_.SelectedInstance();
+    const auto* dst_inst = instances_.FindById(targetInstanceId.trimmed().toStdString());
+    if (!src_inst || !dst_inst || src_inst->id == dst_inst->id || fileNames.isEmpty()) {
+        error_banner_ = QStringLiteral("Select a valid target instance and at least one mod.");
+        emit stateChanged();
+        return false;
+    }
+
+    const auto src_game_dir = instances_.InstanceGameDir(*src_inst);
+    const auto dst_game_dir = instances_.InstanceGameDir(*dst_inst);
+    const auto src_mods_dir = src_game_dir / "mods";
+    const auto dst_mods_dir = dst_game_dir / "mods";
+
+    std::error_code ec;
+    std::filesystem::create_directories(dst_mods_dir, ec);
+    if (ec) {
+        error_banner_ = QString("Could not create target mods folder: %1").arg(QString::fromStdString(ec.message()));
+        emit stateChanged();
+        return false;
+    }
+
+    const auto src_indexed = debug::CrashAnalyzer::IndexInstanceMods(src_game_dir);
+    auto dst_indexed = debug::CrashAnalyzer::IndexInstanceMods(dst_game_dir);
+    auto dst_tracked = mods::ModPlatform::LoadContentManifest(dst_game_dir);
+
+    std::unordered_map<std::string, const debug::IndexedMod*> src_idx_map;
+    for (const auto& m : src_indexed) src_idx_map[StripDisabledExtLow(m.file_name)] = &m;
+
+    std::unordered_map<std::string, const mods::InstalledContentMeta*> src_meta_map;
+    for (const auto& tm : tracked_content_) {
+        if (ToLowerAscii(tm.category) == "mods") src_meta_map[StripDisabledExtLow(tm.file_name)] = &tm;
+    }
+
+    const bool src_mp_locked = !src_inst->modpack_project_id.empty() && !src_inst->modpack_unlocked;
+
+    int transferred = 0;
+    int replaced = 0;
+    int skipped = 0;
+    int moved_removed = 0;
+    std::set<std::string> copied_configs;
+    std::unordered_set<std::string> remove_from_src_tracked;
+
+    for (const QString& qfn : fileNames) {
+        const std::string raw_fn = qfn.trimmed().toStdString();
+        if (raw_fn.empty()) continue;
+        const std::string base_low = StripDisabledExtLow(raw_fn);
+        const debug::IndexedMod* s_idx = src_idx_map.count(base_low) ? src_idx_map[base_low] : nullptr;
+        const mods::InstalledContentMeta* s_meta = src_meta_map.count(base_low) ? src_meta_map[base_low] : nullptr;
+
+        // Resolve actual file on disk (check raw_fn, indexed file_name, and .disabled variants)
+        std::filesystem::path src_path;
+        std::string actual_fn;
+        std::vector<std::string> candidates = {raw_fn};
+        if (s_idx && s_idx->file_name != raw_fn) candidates.push_back(s_idx->file_name);
+        candidates.push_back(StripDisabledExtPreserveCase(raw_fn));
+        candidates.push_back(StripDisabledExtPreserveCase(raw_fn) + ".disabled");
+        for (const auto& cand : candidates) {
+            auto p = src_mods_dir / cand;
+            if (std::filesystem::exists(p, ec) && std::filesystem::is_regular_file(p, ec)) {
+                src_path = p;
+                actual_fn = cand;
+                break;
+            }
+        }
+        if (src_path.empty()) {
+            ++skipped;
+            continue;
+        }
+
+        // Check if target already has a version of this mod
+        auto match = FindMatchingModInTarget(s_idx, s_meta, actual_fn, dst_indexed, dst_tracked);
+        if (match.found) {
+            if (!replaceExisting) {
+                ++skipped;
+                continue;
+            }
+            // Remove existing JAR(s) for that mod in target
+            std::filesystem::remove(dst_mods_dir / match.existing_file_name, ec);
+            const std::string old_base_low = StripDisabledExtLow(match.existing_file_name);
+            dst_tracked.erase(
+                std::remove_if(dst_tracked.begin(), dst_tracked.end(), [&](const mods::InstalledContentMeta& dm) {
+                    return ToLowerAscii(dm.category) == "mods" && StripDisabledExtLow(dm.file_name) == old_base_low;
+                }),
+                dst_tracked.end());
+            ++replaced;
+        }
+
+        // Copy exact JAR file to target instance
+        const auto dst_path = dst_mods_dir / actual_fn;
+        ec.clear();
+        std::filesystem::copy_file(src_path, dst_path, std::filesystem::copy_options::overwrite_existing, ec);
+        if (ec) {
+            ++skipped;
+            continue;
+        }
+
+        // Preserve exact tracked metadata (exact version_id, version_number, project_id, slug, pinned, sha1)
+        const std::string actual_base = StripDisabledExtPreserveCase(actual_fn);
+        const std::string actual_base_low = ToLowerAscii(actual_base);
+        dst_tracked.erase(
+            std::remove_if(dst_tracked.begin(), dst_tracked.end(), [&](const mods::InstalledContentMeta& dm) {
+                return ToLowerAscii(dm.category) == "mods" && StripDisabledExtLow(dm.file_name) == actual_base_low;
+            }),
+            dst_tracked.end());
+        if (s_meta) {
+            mods::InstalledContentMeta copy_meta = *s_meta;
+            copy_meta.category = "mods";
+            copy_meta.file_name = actual_base;
+            copy_meta.has_update = false;
+            copy_meta.latest_version_id.clear();
+            copy_meta.latest_version_number.clear();
+            dst_tracked.push_back(std::move(copy_meta));
+        }
+
+        // Copy matching config files & folders intact
+        if (includeConfigs) {
+            auto keys = CollectModConfigKeys(s_idx, s_meta, actual_fn);
+            auto cfgs = FindMatchingConfigRelPaths(src_game_dir, keys);
+            for (const auto& rel : cfgs) {
+                std::string clean_rel = rel;
+                bool is_dir = !clean_rel.empty() && clean_rel.back() == '/';
+                if (is_dir) clean_rel.pop_back();
+                auto c_src = src_game_dir / clean_rel;
+                auto c_dst = dst_game_dir / clean_rel;
+                ec.clear();
+                std::filesystem::create_directories(c_dst.parent_path(), ec);
+                ec.clear();
+                if (is_dir) {
+                    std::filesystem::copy(c_src, c_dst,
+                                          std::filesystem::copy_options::recursive |
+                                              std::filesystem::copy_options::overwrite_existing,
+                                          ec);
+                } else {
+                    std::filesystem::copy_file(c_src, c_dst,
+                                               std::filesystem::copy_options::overwrite_existing, ec);
+                }
+                if (!ec) copied_configs.insert(rel);
+            }
+        }
+
+        ++transferred;
+
+        // If moving, remove source JAR (unless source mod is locked by a managed modpack)
+        if (moveInsteadOfCopy) {
+            bool is_locked_mp_item = src_mp_locked &&
+                                     mods::ModPlatform::IsModpackManagedFile(modpack_managed_files_, "mods", actual_base);
+            if (!is_locked_mp_item) {
+                ec.clear();
+                std::filesystem::remove(src_path, ec);
+                if (!ec) {
+                    remove_from_src_tracked.insert(actual_base_low);
+                    ++moved_removed;
+                }
+            }
+        }
+    }
+
+    mods::ModPlatform::SaveContentManifest(dst_game_dir, dst_tracked);
+
+    if (!remove_from_src_tracked.empty()) {
+        tracked_content_.erase(
+            std::remove_if(tracked_content_.begin(), tracked_content_.end(), [&](const mods::InstalledContentMeta& tm) {
+                return ToLowerAscii(tm.category) == "mods" &&
+                       remove_from_src_tracked.count(StripDisabledExtLow(tm.file_name)) > 0;
+            }),
+            tracked_content_.end());
+        mods::ModPlatform::SaveContentManifest(src_game_dir, tracked_content_);
+    }
+
+    RebuildContentCache();
+    emit contentChanged();
+    emit modsChanged();
+
+    if (transferred == 0) {
+        error_banner_ = skipped > 0
+                            ? QStringLiteral("No mods were transferred (existing versions skipped).")
+                            : QStringLiteral("Failed to transfer selected mod(s).");
+        emit stateChanged();
+        return false;
+    }
+
+    QString verb = (moveInsteadOfCopy && moved_removed > 0) ? QStringLiteral("Moved") : QStringLiteral("Copied");
+    QString msg = QString("%1 %2 mod%3 to '%4'")
+                      .arg(verb)
+                      .arg(transferred)
+                      .arg(transferred == 1 ? "" : "s")
+                      .arg(QString::fromStdString(dst_inst->name));
+    if (replaced > 0) {
+        msg += QString(" (%1 replaced)").arg(replaced);
+    }
+    if (!copied_configs.empty()) {
+        msg += QString(" + %1 config%2 intact")
+                   .arg(static_cast<int>(copied_configs.size()))
+                   .arg(copied_configs.size() == 1 ? "" : "s");
+    }
+    if (skipped > 0) {
+        msg += QString(" (%1 skipped)").arg(skipped);
+    }
+    msg += ".";
+    notice_banner_ = msg;
+    error_banner_.clear();
+    emit stateChanged();
+    return true;
 }
 
 void BlazeBackend::fetchItemVersions(const QString& platform,
@@ -7184,6 +7696,22 @@ void BlazeBackend::refreshInstanceLogs() {
         }
     }
 
+    // Also surface JVM native crash logs (hs_err_pid*.log) sitting in the instance root
+    if (std::filesystem::exists(game_dir, ec)) {
+        for (const auto& entry : std::filesystem::directory_iterator(game_dir, ec)) {
+            if (!entry.is_regular_file(ec)) continue;
+            QString qfn = QString::fromStdString(entry.path().filename().string());
+            if (qfn.startsWith(QStringLiteral("hs_err_pid"), Qt::CaseInsensitive) &&
+                qfn.endsWith(QStringLiteral(".log"), Qt::CaseInsensitive)) {
+                LogEntry le;
+                le.rel = qfn;
+                le.mtime = entry.last_write_time(ec);
+                le.is_latest = false;
+                found.push_back(std::move(le));
+            }
+        }
+    }
+
     std::sort(found.begin(), found.end(), [](const LogEntry& a, const LogEntry& b) {
         if (a.is_latest != b.is_latest) return a.is_latest > b.is_latest;
         return a.mtime > b.mtime;
@@ -7254,6 +7782,430 @@ void BlazeBackend::LoadSelectedInstanceLogContent() {
         all_lines = all_lines.mid(all_lines.size() - 1000);
     }
     instance_log_lines_ = std::move(all_lines);
+}
+
+void BlazeBackend::RunCrashAnalysisAsync(const std::string& instance_id,
+                                         const QString& source_label,
+                                         const std::string& log_text,
+                                         int exit_code,
+                                         bool open_modal_on_crash) {
+    const auto* inst = instances_.FindById(instance_id);
+    if (!inst) return;
+
+    debug::CrashAnalysisContext ctx;
+    ctx.game_dir = instances_.InstanceGameDir(*inst);
+    ctx.instance_name = inst->name;
+    ctx.loader = inst->loader;
+    ctx.mc_version = inst->mc_version;
+    ctx.ram_mb = inst->ram_mb;
+    ctx.exit_code = exit_code;
+    ctx.source_label = source_label.toStdString();
+
+    const auto tracked_copy = (tracked_content_instance_id_ == inst->id)
+                                  ? tracked_content_
+                                  : mods::ModPlatform::LoadContentManifest(ctx.game_dir);
+
+    if (crash_analysis_thread_.joinable()) crash_analysis_thread_.join();
+    const uint64_t gen = ++crash_analysis_gen_;
+    crash_analysis_busy_ = true;
+    emit crashAnalysisChanged();
+
+    crash_analysis_thread_ = std::thread([this, gen, instance_id, log_text, ctx, tracked_copy, open_modal_on_crash]() {
+        auto diag = debug::CrashAnalyzer::Analyze(log_text, ctx);
+
+        auto strip_disabled_low = [](std::string fn) {
+            for (char& c : fn) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            if (fn.size() > 9 && fn.substr(fn.size() - 9) == ".disabled") {
+                fn.resize(fn.size() - 9);
+            }
+            return fn;
+        };
+
+        QVariantMap map;
+        map["hasCrash"] = diag.has_crash;
+        map["analyzedSource"] = QString::fromStdString(diag.analyzed_source);
+        map["category"] = QString::fromStdString(diag.category);
+        map["categoryLabel"] = QString::fromStdString(diag.category_label);
+        map["severity"] = QString::fromStdString(diag.severity);
+        map["confidence"] = QString::fromStdString(diag.confidence);
+        map["title"] = QString::fromStdString(diag.title);
+        map["summary"] = QString::fromStdString(diag.summary);
+        map["configFileRel"] = QString::fromStdString(diag.config_file_rel);
+        map["recommendedRamMb"] = diag.recommended_ram_mb;
+        map["simplifiedReport"] = QString::fromStdString(diag.simplified_report);
+
+        QStringList recs;
+        for (const auto& r : diag.recommendations) recs << QString::fromStdString(r);
+        map["recommendations"] = recs;
+
+        QStringList ev;
+        for (const auto& e : diag.evidence_lines) ev << QString::fromStdString(e);
+        map["evidenceLines"] = ev;
+
+        QVariantList suspects;
+        for (const auto& s : diag.suspects) {
+            QVariantMap sm;
+            sm["modId"] = QString::fromStdString(s.mod_id);
+            sm["displayName"] = QString::fromStdString(s.display_name);
+            sm["version"] = QString::fromStdString(s.version);
+            sm["fileName"] = QString::fromStdString(s.file_name);
+            sm["installed"] = s.installed;
+            sm["enabled"] = s.enabled;
+            sm["role"] = QString::fromStdString(s.role);
+            sm["confidence"] = QString::fromStdString(s.confidence);
+            sm["reason"] = QString::fromStdString(s.reason);
+            sm["suggestedAction"] = QString::fromStdString(s.suggested_action);
+            sm["targetVersionHint"] = QString::fromStdString(s.target_version_hint);
+            sm["targetSearchHint"] = QString::fromStdString(s.target_search_hint);
+            sm["exactSolution"] = QString::fromStdString(s.exact_solution);
+            sm["canSwitchVersion"] = false;
+            sm["hasUpdate"] = false;
+
+            if (s.installed && !s.file_name.empty()) {
+                const std::string base_low = strip_disabled_low(s.file_name);
+                std::string mid_low = s.mod_id;
+                for (char& c : mid_low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                const mods::InstalledContentMeta* matched = nullptr;
+                for (const auto& tm : tracked_copy) {
+                    if (tm.category == "mods" && !tm.project_id.empty() &&
+                        strip_disabled_low(tm.file_name) == base_low) {
+                        matched = &tm;
+                        break;
+                    }
+                }
+                if (!matched && !mid_low.empty()) {
+                    for (const auto& tm : tracked_copy) {
+                        if (tm.category == "mods" && !tm.project_id.empty()) {
+                            std::string slug_low = tm.slug;
+                            for (char& c : slug_low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                            if (slug_low == mid_low) {
+                                matched = &tm;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (matched) {
+                    sm["platform"] = QString::fromStdString(matched->platform);
+                    sm["projectId"] = QString::fromStdString(matched->project_id);
+                    sm["projectTitle"] = QString::fromStdString(matched->title.empty() ? s.display_name : matched->title);
+                    sm["slug"] = QString::fromStdString(matched->slug);
+                    sm["iconUrl"] = QString::fromStdString(matched->icon_url);
+                    sm["versionId"] = QString::fromStdString(matched->version_id);
+                    sm["installedVersion"] = QString::fromStdString(matched->version_number.empty() ? s.version : matched->version_number);
+                    sm["hasUpdate"] = matched->has_update;
+                    sm["latestVersion"] = QString::fromStdString(matched->latest_version_number);
+                    sm["canSwitchVersion"] = true;
+                }
+            }
+            suspects.append(sm);
+        }
+        map["suspects"] = suspects;
+
+        QMetaObject::invokeMethod(this, [this, gen, instance_id, map, open_modal_on_crash]() {
+            if (gen != crash_analysis_gen_ || selectedId().toStdString() != instance_id) return;
+            crash_analysis_busy_ = false;
+            crash_diagnosis_ = map;
+            emit crashAnalysisChanged();
+            if (open_modal_on_crash && map.value("hasCrash").toBool()) {
+                emit requestOpenCrashDiagnosisModal();
+            }
+        }, Qt::QueuedConnection);
+    });
+}
+
+void BlazeBackend::analyzeSelectedInstanceLog() {
+    const auto* inst = instances_.SelectedInstance();
+    if (!inst) return;
+    if (selected_instance_log_file_.isEmpty()) {
+        analyzeLatestInstanceCrash(-1);
+        return;
+    }
+
+    std::string full_text;
+    if (selected_instance_log_file_ == QStringLiteral("Live Session Output")) {
+        const std::string sel_id = inst->id;
+        auto it = live_instance_logs_.find(sel_id);
+        const QStringList& src = (it != live_instance_logs_.end() && !it->second.isEmpty()) ? it->second : logs_;
+        full_text = src.join(QStringLiteral("\n")).toStdString();
+    } else {
+        std::filesystem::path target;
+        if (ResolveSafeInstancePath(instances_.InstanceGameDir(*inst), selected_instance_log_file_, target)) {
+            std::ifstream ifs(target, std::ios::binary);
+            if (ifs) {
+                std::string raw((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+                if (selected_instance_log_file_.endsWith(QStringLiteral(".gz"), Qt::CaseInsensitive)) {
+                    DecompressGzipBytes(raw, full_text);
+                } else {
+                    full_text = std::move(raw);
+                }
+            }
+        }
+    }
+
+    RunCrashAnalysisAsync(inst->id, selected_instance_log_file_, full_text, -1);
+}
+
+void BlazeBackend::analyzeLatestInstanceCrash(int exitCode) {
+    const auto* inst = instances_.SelectedInstance();
+    if (!inst) return;
+
+    auto game_dir = instances_.InstanceGameDir(*inst);
+    std::error_code ec;
+    std::filesystem::path best_crash_file;
+    std::filesystem::file_time_type best_mtime{};
+    QString best_label;
+
+    // Prefer newest crash-reports/*.txt or root hs_err_pid*.log
+    auto check_file = [&](const std::filesystem::path& p, const QString& label) {
+        auto mt = std::filesystem::last_write_time(p, ec);
+        if (ec) return;
+        if (best_crash_file.empty() || mt > best_mtime) {
+            best_crash_file = p;
+            best_mtime = mt;
+            best_label = label;
+        }
+    };
+
+    auto cr_dir = game_dir / "crash-reports";
+    if (std::filesystem::exists(cr_dir, ec)) {
+        for (const auto& entry : std::filesystem::directory_iterator(cr_dir, ec)) {
+            if (!entry.is_regular_file(ec)) continue;
+            QString fn = QString::fromStdString(entry.path().filename().string());
+            if (fn.endsWith(QStringLiteral(".txt"), Qt::CaseInsensitive) ||
+                fn.endsWith(QStringLiteral(".log"), Qt::CaseInsensitive)) {
+                check_file(entry.path(), QStringLiteral("crash-reports/") + fn);
+            }
+        }
+    }
+    if (std::filesystem::exists(game_dir, ec)) {
+        for (const auto& entry : std::filesystem::directory_iterator(game_dir, ec)) {
+            if (!entry.is_regular_file(ec)) continue;
+            QString fn = QString::fromStdString(entry.path().filename().string());
+            if (fn.startsWith(QStringLiteral("hs_err_pid"), Qt::CaseInsensitive) &&
+                fn.endsWith(QStringLiteral(".log"), Qt::CaseInsensitive)) {
+                check_file(entry.path(), fn);
+            }
+        }
+    }
+
+    auto read_file_text = [](const std::filesystem::path& p) {
+        std::ifstream ifs(p, std::ios::binary);
+        if (!ifs) return std::string();
+        return std::string((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+    };
+
+    std::string combined;
+    QString label = best_label;
+
+    // If a crash report exists and is recent (or when manually invoked), combine with latest.log / live output
+    if (!best_crash_file.empty()) {
+        combined = read_file_text(best_crash_file);
+    }
+    auto latest_log = game_dir / "logs" / "latest.log";
+    if (std::filesystem::exists(latest_log, ec)) {
+        std::string latest_txt = read_file_text(latest_log);
+        if (combined.empty()) {
+            combined = std::move(latest_txt);
+            label = QStringLiteral("logs/latest.log");
+        } else if (latest_txt.size() < 400000) {
+            combined += "\n\n--- logs/latest.log ---\n" + latest_txt;
+        }
+    }
+    auto live_it = live_instance_logs_.find(inst->id);
+    if (live_it != live_instance_logs_.end() && !live_it->second.isEmpty()) {
+        std::string live_txt = live_it->second.join(QStringLiteral("\n")).toStdString();
+        if (combined.empty()) {
+            combined = std::move(live_txt);
+            label = QStringLiteral("Live Session Output");
+        } else {
+            combined += "\n\n--- Live Session Output ---\n" + live_txt;
+        }
+    }
+
+    if (label.isEmpty()) label = QStringLiteral("Instance Logs");
+    RunCrashAnalysisAsync(inst->id, label, combined, exitCode, exitCode != 0 && exitCode != -1);
+}
+
+void BlazeBackend::clearCrashDiagnosis() {
+    ++crash_analysis_gen_;
+    crash_analysis_busy_ = false;
+    crash_diagnosis_.clear();
+    emit crashAnalysisChanged();
+}
+
+void BlazeBackend::disableModByFileName(const QString& fileName) {
+    if (fileName.trimmed().endsWith(QStringLiteral(".disabled"), Qt::CaseInsensitive)) return;
+    toggleModByFileName(fileName);
+}
+
+void BlazeBackend::toggleModByFileName(const QString& fileName) {
+    const auto* inst = instances_.SelectedInstance();
+    if (!inst || fileName.trimmed().isEmpty()) return;
+    const QString clean = fileName.trimmed();
+    const bool was_disabled = clean.endsWith(QStringLiteral(".disabled"), Qt::CaseInsensitive);
+    const QString base_name = was_disabled ? clean.left(clean.size() - 9) : clean;
+
+    std::string err;
+    if (instances::InstanceContent::ToggleItem(
+            instances_.InstanceGameDir(*inst), "mods", clean.toStdString(), err)) {
+        RebuildContentCache();
+        emit contentChanged();
+        notice_banner_ = was_disabled
+                             ? QString("Re-enabled mod '%1'.").arg(base_name)
+                             : QString("Disabled mod '%1'.").arg(base_name);
+        emit stateChanged();
+
+        if (!crash_diagnosis_.isEmpty() && crash_diagnosis_.contains("suspects")) {
+            QVariantList list = crash_diagnosis_.value("suspects").toList();
+            for (int i = 0; i < list.size(); ++i) {
+                QVariantMap sm = list[i].toMap();
+                if (sm.value("fileName").toString().compare(clean, Qt::CaseInsensitive) == 0) {
+                    sm["enabled"] = was_disabled;
+                    sm["fileName"] = was_disabled ? base_name : (base_name + QStringLiteral(".disabled"));
+                    list[i] = sm;
+                }
+            }
+            crash_diagnosis_["suspects"] = list;
+            emit crashAnalysisChanged();
+        }
+    } else {
+        error_banner_ = QString::fromStdString(err);
+        emit stateChanged();
+    }
+}
+
+void BlazeBackend::removeModByFileName(const QString& fileName) {
+    const auto* inst = instances_.SelectedInstance();
+    if (!inst || fileName.trimmed().isEmpty()) return;
+    const QString clean = fileName.trimmed();
+
+    std::string err;
+    if (instances::InstanceContent::DeleteItem(
+            instances_.InstanceGameDir(*inst), "mods", clean.toStdString(), err)) {
+        RebuildContentCache();
+        emit contentChanged();
+        notice_banner_ = QString("Removed mod '%1'.").arg(clean);
+        emit stateChanged();
+
+        if (!crash_diagnosis_.isEmpty() && crash_diagnosis_.contains("suspects")) {
+            QVariantList list = crash_diagnosis_.value("suspects").toList();
+            for (int i = 0; i < list.size(); ++i) {
+                QVariantMap sm = list[i].toMap();
+                if (sm.value("fileName").toString().compare(clean, Qt::CaseInsensitive) == 0) {
+                    sm["installed"] = false;
+                    sm["enabled"] = false;
+                    sm["canSwitchVersion"] = false;
+                    list[i] = sm;
+                }
+            }
+            crash_diagnosis_["suspects"] = list;
+            emit crashAnalysisChanged();
+        }
+    } else {
+        error_banner_ = QString::fromStdString(err);
+        emit stateChanged();
+    }
+}
+
+void BlazeBackend::quickInstallDependencyMod(const QString& modQueryOrId) {
+    if (mods_busy_) {
+        notice_banner_ = QStringLiteral("Another mod download is already in progress.");
+        emit stateChanged();
+        return;
+    }
+    const auto* inst = instances_.SelectedInstance();
+    if (!inst || modQueryOrId.trimmed().isEmpty()) return;
+
+    const std::string inst_id = inst->id;
+    const std::string mc_ver = inst->mc_version;
+    const std::string loader = inst->loader;
+    const std::string cf_key = instances_.Config().EffectiveCfApiKey();
+    const std::string query = modQueryOrId.trimmed().toStdString();
+
+    notice_banner_ = QString("Searching Modrinth for '%1' (%2 %3)...")
+                         .arg(modQueryOrId.trimmed(), QString::fromStdString(loader), QString::fromStdString(mc_ver));
+    emit stateChanged();
+
+    if (quick_dep_thread_.joinable()) quick_dep_thread_.join();
+    quick_dep_thread_ = std::thread([this, inst_id, mc_ver, loader, cf_key, query]() {
+        std::vector<mods::ModSearchHit> hits;
+        std::string err;
+        std::string chosen_platform = "modrinth";
+        bool ok = mods::ModPlatform::SearchProjects(
+            "modrinth", query, "mod", mc_ver, loader, cf_key, hits, err, "relevance", 1, 8);
+        if ((!ok || hits.empty()) && !cf_key.empty()) {
+            chosen_platform = "curseforge";
+            ok = mods::ModPlatform::SearchProjects(
+                "curseforge", query, "mod", mc_ver, loader, cf_key, hits, err, "relevance", 1, 8);
+        }
+
+        if (!ok || hits.empty()) {
+            QMetaObject::invokeMethod(this, [this, query, loader, mc_ver]() {
+                error_banner_ = QString("Could not auto-find a compatible '%1' mod for %2 %3. Try Browse Hub instead.")
+                                    .arg(QString::fromStdString(query), QString::fromStdString(loader), QString::fromStdString(mc_ver));
+                emit stateChanged();
+            }, Qt::QueuedConnection);
+            return;
+        }
+
+        auto norm = [](std::string s) {
+            std::string out;
+            for (char c : s) {
+                if (std::isalnum(static_cast<unsigned char>(c))) {
+                    out.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+                }
+            }
+            return out;
+        };
+        const std::string qnorm = norm(query);
+        const mods::ModSearchHit* best = &hits.front();
+        for (const auto& h : hits) {
+            if (norm(h.slug) == qnorm || norm(h.title) == qnorm) {
+                best = &h;
+                break;
+            }
+        }
+
+        mods::ModSearchHit pick = *best;
+        QMetaObject::invokeMethod(this, [this, inst_id, chosen_platform, pick]() {
+            installProjectToInstance(
+                QString::fromStdString(inst_id),
+                QString::fromStdString(chosen_platform),
+                QString::fromStdString(pick.project_id),
+                QStringLiteral("mod"),
+                QString(),
+                QString::fromStdString(pick.title),
+                QString::fromStdString(pick.slug),
+                QString(),
+                QString::fromStdString(pick.icon_url));
+        }, Qt::QueuedConnection);
+    });
+}
+
+void BlazeBackend::increaseSelectedInstanceRam(int newRamMb) {
+    auto* inst = instances_.SelectedInstance();
+    if (!inst) return;
+    inst->ram_mb = std::clamp(newRamMb, 1024, 32768);
+    if (inst->min_ram_mb > inst->ram_mb) inst->min_ram_mb = inst->ram_mb;
+    instances_.Save();
+    notice_banner_ = QString("Increased '%1' RAM allocation to %2 MB.")
+                         .arg(QString::fromStdString(inst->name))
+                         .arg(inst->ram_mb);
+    emit stateChanged();
+}
+
+void BlazeBackend::revealInstanceRelativePath(const QString& relativePath) {
+    const auto* inst = instances_.SelectedInstance();
+    if (!inst || relativePath.trimmed().isEmpty()) return;
+    std::filesystem::path target;
+    if (!ResolveSafeInstancePath(instances_.InstanceGameDir(*inst), relativePath.trimmed(), target)) return;
+    std::error_code ec;
+    if (std::filesystem::exists(target, ec)) {
+        proc::OpenFolderInExplorer(target.parent_path());
+    } else {
+        proc::OpenFolderInExplorer(instances_.InstanceGameDir(*inst));
+    }
 }
 
 // =============================================================================
