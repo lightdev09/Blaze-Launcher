@@ -236,6 +236,8 @@ class BlazeBackend : public QObject {
     Q_PROPERTY(bool externalImportBusy READ externalImportBusy NOTIFY externalImportChanged)
     Q_PROPERTY(QString externalImportStatus READ externalImportStatus NOTIFY externalImportChanged)
     Q_PROPERTY(QVariantList accounts READ accounts NOTIFY stateChanged)
+    Q_PROPERTY(QVariantMap crashDiagnosis READ crashDiagnosis NOTIFY crashAnalysisChanged)
+    Q_PROPERTY(bool crashAnalysisBusy READ crashAnalysisBusy NOTIFY crashAnalysisChanged)
     Q_PROPERTY(QStringList versionOptions READ versionOptions NOTIFY stateChanged)
     Q_PROPERTY(QVariantList javaRuntimes READ javaRuntimes NOTIFY stateChanged)
     Q_PROPERTY(QStringList logs READ logs NOTIFY logsChanged)
@@ -468,6 +470,9 @@ public:
     QString serverStatus() const { return server_status_; }
     QStringList serverLogs() const { return server_logs_; }
 
+    QVariantMap crashDiagnosis() const { return crash_diagnosis_; }
+    bool crashAnalysisBusy() const { return crash_analysis_busy_; }
+
     Q_INVOKABLE void selectInstance(const QString& id);
     Q_INVOKABLE void playSelected();
     Q_INVOKABLE void playInstance(const QString& id);
@@ -612,6 +617,12 @@ public:
 
     Q_INVOKABLE void refreshInstanceLogs();
     Q_INVOKABLE void selectInstanceLogFile(const QString& relName);
+    Q_INVOKABLE void analyzeSelectedInstanceLog();
+    Q_INVOKABLE void analyzeLatestInstanceCrash(int exitCode = -1);
+    Q_INVOKABLE void clearCrashDiagnosis();
+    Q_INVOKABLE void disableModByFileName(const QString& fileName);
+    Q_INVOKABLE void increaseSelectedInstanceRam(int newRamMb);
+    Q_INVOKABLE void revealInstanceRelativePath(const QString& relativePath);
 
     Q_INVOKABLE void searchMods(const QString& platform,
                                 const QString& query,
@@ -755,6 +766,7 @@ signals:
     void contentSyncingChanged();
     void filesChanged();
     void instanceLogsChanged();
+    void crashAnalysisChanged();
     void modpackVersionsChanged();
     void loaderVersionsChanged();
     void worldsChanged();
@@ -819,6 +831,10 @@ private:
     void StartBatchContentUpdate(const std::string& category_filter,
                                  const std::set<std::string>& only_files_lower);
     void LoadSelectedInstanceLogContent();
+    void RunCrashAnalysisAsync(const std::string& instance_id,
+                               const QString& source_label,
+                               const std::string& log_text,
+                               int exit_code);
     void RefreshManifestAsync(bool force_online);
     void StartLaunchWorkflow(const std::string& instance_id,
                              const std::string& quick_play_world = "",
@@ -868,6 +884,10 @@ private:
     std::thread screenshots_thread_;
     std::thread external_import_thread_;
     std::thread storage_thread_;
+    std::thread crash_analysis_thread_;
+    uint64_t crash_analysis_gen_ = 0;
+    bool crash_analysis_busy_ = false;
+    QVariantMap crash_diagnosis_;
 
     struct PendingLogEntry {
         std::string line;

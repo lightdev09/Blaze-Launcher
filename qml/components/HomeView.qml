@@ -31,6 +31,7 @@ Rectangle {
     property string renamingOldName: ""
     property bool renamingScreenshotMode: false
     property string logSearchQuery: ""
+    property bool showCrashEvidence: false
     property bool confirmingHeroDelete: false
 
     // Per-instance Data Packs state
@@ -1825,6 +1826,22 @@ Rectangle {
                                 onClicked: blaze.reinstallOrSwitchModpack(blaze.selectedModpackLatestVersionId)
                             }
 
+                            // Clickable Crash Diagnosis Pill (visible when an instance crash was diagnosed)
+                            TactileButton {
+                                visible: Boolean(blaze.crashDiagnosis && blaze.crashDiagnosis.hasCrash) && homeRoot.activeSubTab !== "logs"
+                                text: "CRASH: " + (blaze.crashDiagnosis.categoryLabel || "DIAGNOSIS")
+                                variant: "danger"
+                                fontSize: 10
+                                implicitHeight: 28
+                                ToolTip.visible: isHovered
+                                ToolTip.delay: 200
+                                ToolTip.text: (blaze.crashDiagnosis.title || "Crash detected") + " — click to view diagnosis"
+                                onClicked: {
+                                    blaze.refreshInstanceLogs()
+                                    homeRoot.activeSubTab = "logs"
+                                }
+                            }
+
                             Item { Layout.fillWidth: true }
 
                             // Collapsed Modrinth-Style [ Settings ] + [ ... ] Buttons!
@@ -3372,6 +3389,19 @@ Rectangle {
                     }
 
                     TactileButton {
+                        visible: blaze.instanceLogLines.length > 0 || blaze.instanceLogFiles.length > 0
+                        text: blaze.crashAnalysisBusy ? "Analyzing..." : "Analyze Crash"
+                        variant: "primary"
+                        fontSize: 11
+                        enabledButton: !blaze.crashAnalysisBusy
+                        implicitHeight: 42
+                        ToolTip.visible: isHovered
+                        ToolTip.delay: 250
+                        ToolTip.text: "Scan this log and installed mod JARs to pinpoint broken, outdated, or conflicting mods"
+                        onClicked: blaze.analyzeSelectedInstanceLog()
+                    }
+
+                    TactileButton {
                         text: "Refresh"
                         variant: "ghost"
                         fontSize: 11
@@ -3395,6 +3425,407 @@ Rectangle {
                         fontSize: 11
                         implicitHeight: 42
                         onClicked: blaze.openInstanceSubfolder("logs")
+                    }
+                }
+
+                // =============================================================
+                // SMART CRASH DIAGNOSIS PANEL (Auto-populated on crash or via Analyze)
+                // =============================================================
+                Rectangle {
+                    id: crashDiagCard
+                    readonly property var diag: blaze.crashDiagnosis || ({})
+                    readonly property bool hasDiag: Boolean(diag && diag.category && diag.category.length > 0)
+                    readonly property bool isCrash: Boolean(diag && diag.hasCrash)
+                    readonly property var suspectsList: (diag && diag.suspects) ? diag.suspects : []
+                    readonly property var recsList: (diag && diag.recommendations) ? diag.recommendations : []
+                    readonly property var evList: (diag && diag.evidenceLines) ? diag.evidenceLines : []
+
+                    visible: blaze.crashAnalysisBusy || hasDiag
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: Math.min(300, crashDiagInner.implicitHeight + 28)
+                    color: blaze.themeBgFrame
+                    radius: blaze.themeRadiusCard
+
+                    Rectangle {
+                        anchors.fill: parent
+                        anchors.margins: blaze.themeFrameWidth
+                        radius: blaze.themeRadiusCard
+                        color: crashDiagCard.isCrash ? blaze.themeBgCard : blaze.themeBgCardAlt
+                        border.color: blaze.crashAnalysisBusy
+                                      ? blaze.accentBorderMuted
+                                      : (crashDiagCard.isCrash ? blaze.themeDangerBorder : blaze.themeSuccessBorder)
+                        border.width: 1
+                    }
+
+                    ScrollView {
+                        anchors.fill: parent
+                        anchors.margins: 14
+                        clip: true
+                        contentWidth: availableWidth
+
+                        ColumnLayout {
+                            id: crashDiagInner
+                            width: parent.width
+                            spacing: 10
+
+                            // Busy indicator row
+                            RowLayout {
+                                visible: blaze.crashAnalysisBusy
+                                Layout.fillWidth: true
+                                spacing: 10
+                                BlazeSpinner { size: 22; running: blaze.crashAnalysisBusy }
+                                Text {
+                                    text: "Indexing installed mod JARs and analyzing crash signatures..."
+                                    color: blaze.accentSoft
+                                    font.family: blaze.monoFontFamily
+                                    font.pixelSize: 11
+                                    Layout.fillWidth: true
+                                }
+                            }
+
+                            // Diagnosis Header Row
+                            RowLayout {
+                                visible: !blaze.crashAnalysisBusy && crashDiagCard.hasDiag
+                                Layout.fillWidth: true
+                                spacing: 8
+
+                                Rectangle {
+                                    radius: blaze.isModernTheme ? Math.round(height / 2) : blaze.themeRadiusSmall
+                                    color: crashDiagCard.isCrash ? blaze.themeDangerBg : blaze.themeSuccessBg
+                                    border.color: crashDiagCard.isCrash ? blaze.themeDangerBorder : blaze.themeSuccessBorder
+                                    border.width: 1
+                                    implicitWidth: diagCatLbl.implicitWidth + 14
+                                    implicitHeight: 22
+                                    Text {
+                                        id: diagCatLbl
+                                        anchors.centerIn: parent
+                                        text: crashDiagCard.diag.categoryLabel || "DIAGNOSIS"
+                                        color: crashDiagCard.isCrash ? blaze.themeDangerFg : blaze.themeSuccessFg
+                                        font.family: blaze.monoFontFamily
+                                        font.pixelSize: 10
+                                        font.weight: Font.Bold
+                                    }
+                                }
+
+                                Rectangle {
+                                    visible: crashDiagCard.isCrash && Boolean(crashDiagCard.diag.confidence)
+                                    radius: blaze.isModernTheme ? Math.round(height / 2) : blaze.themeRadiusSmall
+                                    color: blaze.themeBadgeBg
+                                    border.color: blaze.themeBorder
+                                    border.width: 1
+                                    implicitWidth: diagConfLbl.implicitWidth + 12
+                                    implicitHeight: 22
+                                    Text {
+                                        id: diagConfLbl
+                                        anchors.centerIn: parent
+                                        text: (crashDiagCard.diag.confidence || "High") + " Confidence"
+                                        color: blaze.themeBadgeFg
+                                        font.family: blaze.monoFontFamily
+                                        font.pixelSize: 10
+                                    }
+                                }
+
+                                Text {
+                                    text: crashDiagCard.diag.analyzedSource ? ("Source: " + crashDiagCard.diag.analyzedSource) : ""
+                                    color: blaze.themeTextDim
+                                    font.family: blaze.monoFontFamily
+                                    font.pixelSize: 10
+                                    elide: Text.ElideMiddle
+                                    Layout.fillWidth: true
+                                }
+
+                                TactileButton {
+                                    visible: Boolean(crashDiagCard.diag.simplifiedReport)
+                                    text: "Copy Summary"
+                                    variant: "ghost"
+                                    fontSize: 10
+                                    implicitHeight: 28
+                                    onClicked: blaze.copyToClipboard(crashDiagCard.diag.simplifiedReport || "")
+                                }
+
+                                TactileButton {
+                                    text: ""
+                                    iconKind: "close"
+                                    variant: "ghost"
+                                    implicitWidth: 28
+                                    implicitHeight: 28
+                                    ToolTip.visible: isHovered
+                                    ToolTip.delay: 250
+                                    ToolTip.text: "Dismiss diagnosis"
+                                    onClicked: blaze.clearCrashDiagnosis()
+                                }
+                            }
+
+                            // Plain-English Headline + Summary
+                            ColumnLayout {
+                                visible: !blaze.crashAnalysisBusy && crashDiagCard.hasDiag
+                                Layout.fillWidth: true
+                                spacing: 3
+
+                                Text {
+                                    text: crashDiagCard.diag.title || ""
+                                    color: blaze.themeTextPrimary
+                                    font.family: blaze.uiFontFamily
+                                    font.pixelSize: 14
+                                    font.weight: Font.Bold
+                                    wrapMode: Text.WordWrap
+                                    Layout.fillWidth: true
+                                }
+
+                                Text {
+                                    text: crashDiagCard.diag.summary || ""
+                                    color: blaze.themeTextSecondary
+                                    font.family: blaze.uiFontFamily
+                                    font.pixelSize: 12
+                                    wrapMode: Text.WordWrap
+                                    Layout.fillWidth: true
+                                }
+                            }
+
+                            // Blamed / Suspected Mods List with One-Click Actions
+                            ColumnLayout {
+                                visible: !blaze.crashAnalysisBusy && crashDiagCard.suspectsList.length > 0
+                                Layout.fillWidth: true
+                                spacing: 6
+
+                                Text {
+                                    text: "IDENTIFIED MODS"
+                                    color: blaze.themeTextMuted
+                                    font.family: blaze.pixelFontFamily
+                                    font.pixelSize: 9
+                                }
+
+                                Repeater {
+                                    model: crashDiagCard.suspectsList
+                                    delegate: Rectangle {
+                                        Layout.fillWidth: true
+                                        implicitHeight: suspRow.implicitHeight + 14
+                                        color: blaze.themeBgFrame
+                                        radius: blaze.themeRadiusControl
+                                        Rectangle {
+                                            anchors.fill: parent
+                                            anchors.margins: blaze.themeFrameWidth
+                                            radius: blaze.themeRadiusControl
+                                            color: blaze.themeBgInput
+                                            border.color: modelData.role === "Primary Culprit" || modelData.role === "Wrong Loader"
+                                                          ? blaze.themeDangerBorder
+                                                          : blaze.themeBorder
+                                            border.width: 1
+                                        }
+
+                                        RowLayout {
+                                            id: suspRow
+                                            anchors.left: parent.left
+                                            anchors.right: parent.right
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            anchors.leftMargin: 10
+                                            anchors.rightMargin: 10
+                                            spacing: 10
+
+                                            ColumnLayout {
+                                                Layout.fillWidth: true
+                                                spacing: 2
+
+                                                RowLayout {
+                                                    Layout.fillWidth: true
+                                                    spacing: 6
+
+                                                    Rectangle {
+                                                        radius: blaze.isModernTheme ? Math.round(height / 2) : blaze.themeRadiusSmall
+                                                        color: (modelData.role === "Primary Culprit" || modelData.role === "Wrong Loader")
+                                                               ? blaze.themeDangerBg
+                                                               : (modelData.role === "Missing Dependency" ? blaze.accentTint : blaze.themeBadgeBg)
+                                                        border.color: (modelData.role === "Primary Culprit" || modelData.role === "Wrong Loader")
+                                                                      ? blaze.themeDangerBorder
+                                                                      : (modelData.role === "Missing Dependency" ? blaze.accentBorderMuted : blaze.themeBorder)
+                                                        border.width: 1
+                                                        implicitWidth: roleBadgeLbl.implicitWidth + 10
+                                                        implicitHeight: 18
+                                                        Text {
+                                                            id: roleBadgeLbl
+                                                            anchors.centerIn: parent
+                                                            text: (modelData.role || "SUSPECT").toUpperCase()
+                                                            color: (modelData.role === "Primary Culprit" || modelData.role === "Wrong Loader")
+                                                                   ? blaze.themeDangerFg
+                                                                   : (modelData.role === "Missing Dependency" ? blaze.accentSoft : blaze.themeBadgeFg)
+                                                            font.family: blaze.monoFontFamily
+                                                            font.pixelSize: 9
+                                                            font.weight: Font.Bold
+                                                        }
+                                                    }
+
+                                                    Text {
+                                                        text: (modelData.displayName || modelData.modId || "Unknown Mod") +
+                                                              (modelData.version ? (" " + modelData.version) : "")
+                                                        color: blaze.themeTextPrimary
+                                                        font.family: blaze.uiFontFamily
+                                                        font.pixelSize: 12
+                                                        font.weight: Font.Bold
+                                                        elide: Text.ElideRight
+                                                    }
+
+                                                    Text {
+                                                        visible: Boolean(modelData.fileName)
+                                                        text: modelData.fileName || ""
+                                                        color: blaze.themeTextDim
+                                                        font.family: blaze.monoFontFamily
+                                                        font.pixelSize: 10
+                                                        elide: Text.ElideMiddle
+                                                        Layout.fillWidth: true
+                                                    }
+                                                }
+
+                                                Text {
+                                                    visible: Boolean(modelData.reason)
+                                                    text: modelData.reason || ""
+                                                    color: blaze.themeTextMuted
+                                                    font.family: blaze.monoFontFamily
+                                                    font.pixelSize: 10
+                                                    elide: Text.ElideRight
+                                                    Layout.fillWidth: true
+                                                }
+                                            }
+
+                                            TactileButton {
+                                                visible: Boolean(modelData.installed) && Boolean(modelData.enabled) && Boolean(modelData.fileName)
+                                                text: "Disable Mod"
+                                                variant: "danger"
+                                                fontSize: 10
+                                                implicitHeight: 28
+                                                onClicked: blaze.disableModByFileName(modelData.fileName)
+                                            }
+
+                                            Rectangle {
+                                                visible: Boolean(modelData.installed) && !Boolean(modelData.enabled)
+                                                radius: blaze.isModernTheme ? Math.round(height / 2) : blaze.themeRadiusSmall
+                                                color: blaze.themeBadgeBg
+                                                border.color: blaze.themeBorder
+                                                border.width: 1
+                                                implicitWidth: disModLbl.implicitWidth + 12
+                                                implicitHeight: 24
+                                                Text {
+                                                    id: disModLbl
+                                                    anchors.centerIn: parent
+                                                    text: "DISABLED"
+                                                    color: blaze.themeTextMuted
+                                                    font.family: blaze.monoFontFamily
+                                                    font.pixelSize: 9
+                                                    font.weight: Font.Bold
+                                                }
+                                            }
+
+                                            TactileButton {
+                                                visible: !Boolean(modelData.installed) && modelData.role === "Missing Dependency"
+                                                text: "Browse Hub"
+                                                variant: "primary"
+                                                fontSize: 10
+                                                implicitHeight: 28
+                                                onClicked: homeRoot.requestBrowseHub("mod", "")
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // One-Click Environment Fix Actions (RAM / Corrupt Config / Java Settings)
+                            RowLayout {
+                                visible: !blaze.crashAnalysisBusy && (
+                                         (crashDiagCard.diag.recommendedRamMb || 0) > 0 ||
+                                         Boolean(crashDiagCard.diag.configFileRel) ||
+                                         crashDiagCard.diag.category === "java_mismatch")
+                                Layout.fillWidth: true
+                                spacing: 8
+
+                                TactileButton {
+                                    visible: (crashDiagCard.diag.recommendedRamMb || 0) > 0
+                                    text: "Increase RAM to " + Math.round((crashDiagCard.diag.recommendedRamMb || 4096) / 1024) + " GB"
+                                    variant: "primary"
+                                    fontSize: 10
+                                    implicitHeight: 32
+                                    onClicked: blaze.increaseSelectedInstanceRam(crashDiagCard.diag.recommendedRamMb)
+                                }
+
+                                TactileButton {
+                                    visible: Boolean(crashDiagCard.diag.configFileRel)
+                                    text: "Open Config Folder"
+                                    iconKind: "folder"
+                                    variant: "primary"
+                                    fontSize: 10
+                                    implicitHeight: 32
+                                    onClicked: blaze.revealInstanceRelativePath(crashDiagCard.diag.configFileRel)
+                                }
+
+                                TactileButton {
+                                    visible: crashDiagCard.diag.category === "java_mismatch" || (crashDiagCard.diag.recommendedRamMb || 0) > 0
+                                    text: "Java & Memory Settings"
+                                    iconKind: "gear"
+                                    variant: "ghost"
+                                    fontSize: 10
+                                    implicitHeight: 32
+                                    onClicked: homeRoot.requestInstanceSettings("java")
+                                }
+
+                                Item { Layout.fillWidth: true }
+                            }
+
+                            // Recommended Steps + Toggleable Key Evidence
+                            ColumnLayout {
+                                visible: !blaze.crashAnalysisBusy && (crashDiagCard.recsList.length > 0 || crashDiagCard.evList.length > 0)
+                                Layout.fillWidth: true
+                                spacing: 4
+
+                                Repeater {
+                                    model: crashDiagCard.recsList
+                                    delegate: Text {
+                                        text: "- " + modelData
+                                        color: blaze.themeTextSecondary
+                                        font.family: blaze.uiFontFamily
+                                        font.pixelSize: 11
+                                        wrapMode: Text.WordWrap
+                                        Layout.fillWidth: true
+                                    }
+                                }
+
+                                TactileButton {
+                                    visible: crashDiagCard.evList.length > 0
+                                    text: (homeRoot.showCrashEvidence ? "Hide Key Evidence (" : "Show Key Evidence (") + crashDiagCard.evList.length + " lines)"
+                                    variant: "link"
+                                    fontSize: 10
+                                    onClicked: homeRoot.showCrashEvidence = !homeRoot.showCrashEvidence
+                                }
+
+                                Rectangle {
+                                    visible: homeRoot.showCrashEvidence && crashDiagCard.evList.length > 0
+                                    Layout.fillWidth: true
+                                    implicitHeight: evCol.implicitHeight + 14
+                                    radius: blaze.themeRadiusSmall
+                                    color: "#0A0C11"
+                                    border.color: blaze.themeBorderSubtle
+                                    border.width: 1
+
+                                    ColumnLayout {
+                                        id: evCol
+                                        anchors.left: parent.left
+                                        anchors.right: parent.right
+                                        anchors.top: parent.top
+                                        anchors.margins: 7
+                                        spacing: 2
+
+                                        Repeater {
+                                            model: crashDiagCard.evList
+                                            delegate: Text {
+                                                text: modelData
+                                                color: "#FFB4BC"
+                                                font.family: blaze.monoFontFamily
+                                                font.pixelSize: 10
+                                                wrapMode: Text.WrapAnywhere
+                                                Layout.fillWidth: true
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 

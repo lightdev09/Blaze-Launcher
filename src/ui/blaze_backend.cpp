@@ -2,6 +2,7 @@
 #include "core/http_client.h"
 #include "core/paths.h"
 #include "core/shortcut.h"
+#include "debug/crash_analyzer.h"
 #include "mojang/downloader.h"
 #include "mojang/loader_installer.h"
 #include "ui/hero_scene_3d.h"
@@ -91,6 +92,7 @@ BlazeBackend::~BlazeBackend() {
     if (screenshots_thread_.joinable()) screenshots_thread_.join();
     if (external_import_thread_.joinable()) external_import_thread_.join();
     if (storage_thread_.joinable()) storage_thread_.join();
+    if (crash_analysis_thread_.joinable()) crash_analysis_thread_.join();
 }
 
 void BlazeBackend::Initialize() {
@@ -1912,6 +1914,10 @@ void BlazeBackend::selectInstance(const QString& id) {
     instance_log_files_.clear();
     selected_instance_log_file_.clear();
     instance_log_lines_.clear();
+    crash_diagnosis_.clear();
+    ++crash_analysis_gen_;
+    crash_analysis_busy_ = false;
+    emit crashAnalysisChanged();
     cached_screenshots_list_.clear();
     modpack_versions_.clear();
     emit modpackVersionsChanged();
@@ -3411,6 +3417,9 @@ void BlazeBackend::StartLaunchWorkflow(const std::string& instance_id,
                     refreshInstanceScreenshots();
                     emit stateChanged();
                     emit launchProgressChanged();
+                    if (exit_code != 0 && selectedId().toStdString() == inst_id) {
+                        analyzeLatestInstanceCrash(exit_code);
+                    }
                     if (instances_.Config().refocus_on_exit) {
                         emit requestRefocusWindow();
                     }
@@ -7184,6 +7193,22 @@ void BlazeBackend::refreshInstanceLogs() {
         }
     }
 
+    // Also surface JVM native crash logs (hs_err_pid*.log) sitting in the instance root
+    if (std::filesystem::exists(game_dir, ec)) {
+        for (const auto& entry : std::filesystem::directory_iterator(game_dir, ec)) {
+            if (!entry.is_regular_file(ec)) continue;
+            QString qfn = QString::fromStdString(entry.path().filename().string());
+            if (qfn.startsWith(QStringLiteral("hs_err_pid"), Qt::CaseInsensitive) &&
+                qfn.endsWith(QStringLiteral(".log"), Qt::CaseInsensitive)) {
+                LogEntry le;
+                le.rel = qfn;
+                le.mtime = entry.last_write_time(ec);
+                le.is_latest = false;
+                found.push_back(std::move(le));
+            }
+        }
+    }
+
     std::sort(found.begin(), found.end(), [](const LogEntry& a, const LogEntry& b) {
         if (a.is_latest != b.is_latest) return a.is_latest > b.is_latest;
         return a.mtime > b.mtime;
@@ -7254,6 +7279,255 @@ void BlazeBackend::LoadSelectedInstanceLogContent() {
         all_lines = all_lines.mid(all_lines.size() - 1000);
     }
     instance_log_lines_ = std::move(all_lines);
+}
+
+void BlazeBackend::RunCrashAnalysisAsync(const std::string& instance_id,
+                                         const QString& source_label,
+                                         const std::string& log_text,
+                                         int exit_code) {
+    const auto* inst = instances_.FindById(instance_id);
+    if (!inst) return;
+
+    debug::CrashAnalysisContext ctx;
+    ctx.game_dir = instances_.InstanceGameDir(*inst);
+    ctx.instance_name = inst->name;
+    ctx.loader = inst->loader;
+    ctx.mc_version = inst->mc_version;
+    ctx.ram_mb = inst->ram_mb;
+    ctx.exit_code = exit_code;
+    ctx.source_label = source_label.toStdString();
+
+    if (crash_analysis_thread_.joinable()) crash_analysis_thread_.join();
+    const uint64_t gen = ++crash_analysis_gen_;
+    crash_analysis_busy_ = true;
+    emit crashAnalysisChanged();
+
+    crash_analysis_thread_ = std::thread([this, gen, instance_id, log_text, ctx]() {
+        auto diag = debug::CrashAnalyzer::Analyze(log_text, ctx);
+
+        QVariantMap map;
+        map["hasCrash"] = diag.has_crash;
+        map["analyzedSource"] = QString::fromStdString(diag.analyzed_source);
+        map["category"] = QString::fromStdString(diag.category);
+        map["categoryLabel"] = QString::fromStdString(diag.category_label);
+        map["severity"] = QString::fromStdString(diag.severity);
+        map["confidence"] = QString::fromStdString(diag.confidence);
+        map["title"] = QString::fromStdString(diag.title);
+        map["summary"] = QString::fromStdString(diag.summary);
+        map["configFileRel"] = QString::fromStdString(diag.config_file_rel);
+        map["recommendedRamMb"] = diag.recommended_ram_mb;
+        map["simplifiedReport"] = QString::fromStdString(diag.simplified_report);
+
+        QStringList recs;
+        for (const auto& r : diag.recommendations) recs << QString::fromStdString(r);
+        map["recommendations"] = recs;
+
+        QStringList ev;
+        for (const auto& e : diag.evidence_lines) ev << QString::fromStdString(e);
+        map["evidenceLines"] = ev;
+
+        QVariantList suspects;
+        for (const auto& s : diag.suspects) {
+            QVariantMap sm;
+            sm["modId"] = QString::fromStdString(s.mod_id);
+            sm["displayName"] = QString::fromStdString(s.display_name);
+            sm["version"] = QString::fromStdString(s.version);
+            sm["fileName"] = QString::fromStdString(s.file_name);
+            sm["installed"] = s.installed;
+            sm["enabled"] = s.enabled;
+            sm["role"] = QString::fromStdString(s.role);
+            sm["confidence"] = QString::fromStdString(s.confidence);
+            sm["reason"] = QString::fromStdString(s.reason);
+            suspects.append(sm);
+        }
+        map["suspects"] = suspects;
+
+        QMetaObject::invokeMethod(this, [this, gen, instance_id, map]() {
+            if (gen != crash_analysis_gen_ || selectedId().toStdString() != instance_id) return;
+            crash_analysis_busy_ = false;
+            crash_diagnosis_ = map;
+            emit crashAnalysisChanged();
+        }, Qt::QueuedConnection);
+    });
+}
+
+void BlazeBackend::analyzeSelectedInstanceLog() {
+    const auto* inst = instances_.SelectedInstance();
+    if (!inst) return;
+    if (selected_instance_log_file_.isEmpty()) {
+        analyzeLatestInstanceCrash(-1);
+        return;
+    }
+
+    std::string full_text;
+    if (selected_instance_log_file_ == QStringLiteral("Live Session Output")) {
+        const std::string sel_id = inst->id;
+        auto it = live_instance_logs_.find(sel_id);
+        const QStringList& src = (it != live_instance_logs_.end() && !it->second.isEmpty()) ? it->second : logs_;
+        full_text = src.join(QStringLiteral("\n")).toStdString();
+    } else {
+        std::filesystem::path target;
+        if (ResolveSafeInstancePath(instances_.InstanceGameDir(*inst), selected_instance_log_file_, target)) {
+            std::ifstream ifs(target, std::ios::binary);
+            if (ifs) {
+                std::string raw((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+                if (selected_instance_log_file_.endsWith(QStringLiteral(".gz"), Qt::CaseInsensitive)) {
+                    DecompressGzipBytes(raw, full_text);
+                } else {
+                    full_text = std::move(raw);
+                }
+            }
+        }
+    }
+
+    RunCrashAnalysisAsync(inst->id, selected_instance_log_file_, full_text, -1);
+}
+
+void BlazeBackend::analyzeLatestInstanceCrash(int exitCode) {
+    const auto* inst = instances_.SelectedInstance();
+    if (!inst) return;
+
+    auto game_dir = instances_.InstanceGameDir(*inst);
+    std::error_code ec;
+    std::filesystem::path best_crash_file;
+    std::filesystem::file_time_type best_mtime{};
+    QString best_label;
+
+    // Prefer newest crash-reports/*.txt or root hs_err_pid*.log
+    auto check_file = [&](const std::filesystem::path& p, const QString& label) {
+        auto mt = std::filesystem::last_write_time(p, ec);
+        if (ec) return;
+        if (best_crash_file.empty() || mt > best_mtime) {
+            best_crash_file = p;
+            best_mtime = mt;
+            best_label = label;
+        }
+    };
+
+    auto cr_dir = game_dir / "crash-reports";
+    if (std::filesystem::exists(cr_dir, ec)) {
+        for (const auto& entry : std::filesystem::directory_iterator(cr_dir, ec)) {
+            if (!entry.is_regular_file(ec)) continue;
+            QString fn = QString::fromStdString(entry.path().filename().string());
+            if (fn.endsWith(QStringLiteral(".txt"), Qt::CaseInsensitive) ||
+                fn.endsWith(QStringLiteral(".log"), Qt::CaseInsensitive)) {
+                check_file(entry.path(), QStringLiteral("crash-reports/") + fn);
+            }
+        }
+    }
+    if (std::filesystem::exists(game_dir, ec)) {
+        for (const auto& entry : std::filesystem::directory_iterator(game_dir, ec)) {
+            if (!entry.is_regular_file(ec)) continue;
+            QString fn = QString::fromStdString(entry.path().filename().string());
+            if (fn.startsWith(QStringLiteral("hs_err_pid"), Qt::CaseInsensitive) &&
+                fn.endsWith(QStringLiteral(".log"), Qt::CaseInsensitive)) {
+                check_file(entry.path(), fn);
+            }
+        }
+    }
+
+    auto read_file_text = [](const std::filesystem::path& p) {
+        std::ifstream ifs(p, std::ios::binary);
+        if (!ifs) return std::string();
+        return std::string((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+    };
+
+    std::string combined;
+    QString label = best_label;
+
+    // If a crash report exists and is recent (or when manually invoked), combine with latest.log / live output
+    if (!best_crash_file.empty()) {
+        combined = read_file_text(best_crash_file);
+    }
+    auto latest_log = game_dir / "logs" / "latest.log";
+    if (std::filesystem::exists(latest_log, ec)) {
+        std::string latest_txt = read_file_text(latest_log);
+        if (combined.empty()) {
+            combined = std::move(latest_txt);
+            label = QStringLiteral("logs/latest.log");
+        } else if (latest_txt.size() < 400000) {
+            combined += "\n\n--- logs/latest.log ---\n" + latest_txt;
+        }
+    }
+    auto live_it = live_instance_logs_.find(inst->id);
+    if (live_it != live_instance_logs_.end() && !live_it->second.isEmpty()) {
+        std::string live_txt = live_it->second.join(QStringLiteral("\n")).toStdString();
+        if (combined.empty()) {
+            combined = std::move(live_txt);
+            label = QStringLiteral("Live Session Output");
+        } else {
+            combined += "\n\n--- Live Session Output ---\n" + live_txt;
+        }
+    }
+
+    if (label.isEmpty()) label = QStringLiteral("Instance Logs");
+    RunCrashAnalysisAsync(inst->id, label, combined, exitCode);
+}
+
+void BlazeBackend::clearCrashDiagnosis() {
+    ++crash_analysis_gen_;
+    crash_analysis_busy_ = false;
+    crash_diagnosis_.clear();
+    emit crashAnalysisChanged();
+}
+
+void BlazeBackend::disableModByFileName(const QString& fileName) {
+    const auto* inst = instances_.SelectedInstance();
+    if (!inst || fileName.trimmed().isEmpty()) return;
+    const QString clean = fileName.trimmed();
+    if (clean.endsWith(QStringLiteral(".disabled"), Qt::CaseInsensitive)) return;
+
+    std::string err;
+    if (instances::InstanceContent::ToggleItem(
+            instances_.InstanceGameDir(*inst), "mods", clean.toStdString(), err)) {
+        RebuildContentCache();
+        emit contentChanged();
+        notice_banner_ = QString("Disabled mod '%1'.").arg(clean);
+        emit stateChanged();
+
+        // Reflect disabled state immediately in the active crashDiagnosis suspects list
+        if (!crash_diagnosis_.isEmpty() && crash_diagnosis_.contains("suspects")) {
+            QVariantList list = crash_diagnosis_.value("suspects").toList();
+            for (int i = 0; i < list.size(); ++i) {
+                QVariantMap sm = list[i].toMap();
+                if (sm.value("fileName").toString().compare(clean, Qt::CaseInsensitive) == 0) {
+                    sm["enabled"] = false;
+                    sm["fileName"] = clean + QStringLiteral(".disabled");
+                    list[i] = sm;
+                }
+            }
+            crash_diagnosis_["suspects"] = list;
+            emit crashAnalysisChanged();
+        }
+    } else {
+        error_banner_ = QString::fromStdString(err);
+        emit stateChanged();
+    }
+}
+
+void BlazeBackend::increaseSelectedInstanceRam(int newRamMb) {
+    auto* inst = instances_.SelectedInstance();
+    if (!inst) return;
+    inst->ram_mb = std::clamp(newRamMb, 1024, 32768);
+    if (inst->min_ram_mb > inst->ram_mb) inst->min_ram_mb = inst->ram_mb;
+    instances_.Save();
+    notice_banner_ = QString("Increased '%1' RAM allocation to %2 MB.")
+                         .arg(QString::fromStdString(inst->name))
+                         .arg(inst->ram_mb);
+    emit stateChanged();
+}
+
+void BlazeBackend::revealInstanceRelativePath(const QString& relativePath) {
+    const auto* inst = instances_.SelectedInstance();
+    if (!inst || relativePath.trimmed().isEmpty()) return;
+    std::filesystem::path target;
+    if (!ResolveSafeInstancePath(instances_.InstanceGameDir(*inst), relativePath.trimmed(), target)) return;
+    std::error_code ec;
+    if (std::filesystem::exists(target, ec)) {
+        proc::OpenFolderInExplorer(target.parent_path());
+    } else {
+        proc::OpenFolderInExplorer(instances_.InstanceGameDir(*inst));
+    }
 }
 
 // =============================================================================
