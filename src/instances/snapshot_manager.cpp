@@ -536,14 +536,37 @@ std::vector<std::filesystem::path> EnumerateTrackedConfigRelPaths(const std::fil
     return rels;
 }
 
+std::string NormalizeStorageMode(const std::string& raw) {
+    std::string low = ToLower(Trim(raw));
+    if (low == "redownload" || low == "copy") return low;
+    return "hardlink";
+}
+
+bool StoreBinaryFile(const std::filesystem::path& src,
+                     const std::filesystem::path& dst,
+                     bool use_hardlink) {
+    std::error_code ec;
+    if (std::filesystem::exists(dst, ec)) return true;
+    if (use_hardlink) {
+        std::filesystem::create_hard_link(src, dst, ec);
+        if (!ec && std::filesystem::exists(dst, ec)) return true;
+        ec.clear();
+    }
+    std::filesystem::copy_file(src, dst, std::filesystem::copy_options::overwrite_existing, ec);
+    return !ec && std::filesystem::exists(dst, ec);
+}
+
 // Captures live runtime, mods, resourcepacks, shaderpacks, datapacks & config manifest
 SnapshotManifestData CaptureLiveState(const std::filesystem::path& game_dir,
                                       const SnapshotRuntimeState& runtime,
                                       const std::vector<IgnoreRule>& ignore_rules,
                                       const std::filesystem::path& store_root,
                                       bool backup_jars,
+                                      const std::string& storage_mode_raw,
                                       int& out_jar_backups) {
     out_jar_backups = 0;
+    const std::string storage_mode = NormalizeStorageMode(storage_mode_raw);
+    const bool use_hardlink = (storage_mode != "copy");
     SnapshotManifestData data;
     data.has_runtime = true;
     data.runtime = runtime;
@@ -603,12 +626,12 @@ SnapshotManifestData CaptureLiveState(const std::filesystem::path& game_dir,
             if (auto h = crypto::Sha1FileHex(jar_path)) e.sha1 = *h;
         }
 
-        if (!store_root.empty() && backup_jars && !e.sha1.empty()) {
+        const bool is_online_tracked = !e.platform.empty() && !e.project_id.empty() && !e.version_id.empty();
+        const bool should_store_bin = !store_root.empty() && backup_jars && !e.sha1.empty() &&
+                                      !(storage_mode == "redownload" && is_online_tracked);
+        if (should_store_bin) {
             auto dst_jar = jars_dir / (e.sha1 + ".jar");
-            if (!std::filesystem::exists(dst_jar, ec)) {
-                std::filesystem::copy_file(jar_path, dst_jar, std::filesystem::copy_options::overwrite_existing, ec);
-            }
-            if (std::filesystem::exists(dst_jar, ec)) {
+            if (StoreBinaryFile(jar_path, dst_jar, use_hardlink)) {
                 e.jar_backed_up = true;
                 ++out_jar_backups;
             }
@@ -655,12 +678,14 @@ SnapshotManifestData CaptureLiveState(const std::filesystem::path& game_dir,
                 if (e.sha1.empty() || (!store_root.empty() && backup_jars)) {
                     if (auto h = crypto::Sha1FileHex(entry.path())) e.sha1 = *h;
                 }
-                if (!store_root.empty() && backup_jars && !e.sha1.empty() && !ec && sz <= kMaxPackBackupBytes) {
+                const bool is_online_pack = !e.platform.empty() && !e.project_id.empty() && !e.version_id.empty() &&
+                                            (category == "resourcepacks" || category == "shaderpacks");
+                const bool should_store_pack = !store_root.empty() && backup_jars && !e.sha1.empty() && !ec &&
+                                               sz <= kMaxPackBackupBytes &&
+                                               !(storage_mode == "redownload" && is_online_pack);
+                if (should_store_pack) {
                     auto dst_pack = packs_dir / (e.sha1 + ".pack");
-                    if (!std::filesystem::exists(dst_pack, ec)) {
-                        std::filesystem::copy_file(entry.path(), dst_pack, std::filesystem::copy_options::overwrite_existing, ec);
-                    }
-                    if (std::filesystem::exists(dst_pack, ec)) {
+                    if (StoreBinaryFile(entry.path(), dst_pack, use_hardlink)) {
                         e.jar_backed_up = true;
                         ++out_jar_backups;
                     }
@@ -1089,15 +1114,23 @@ uint64_t SnapshotManager::GetTotalStorageBytes(const std::filesystem::path& game
     const auto root = SnapshotsRoot(game_dir);
     std::error_code ec;
     if (!std::filesystem::exists(root, ec)) return 0;
+    const auto jars_dir = root / "jars";
+    const auto packs_dir = root / "packs";
     uint64_t total = 0;
     for (auto it = std::filesystem::recursive_directory_iterator(
              root, std::filesystem::directory_options::skip_permission_denied, ec);
          !ec && it != std::filesystem::recursive_directory_iterator();
          it.increment(ec)) {
-        if (it->is_regular_file(ec)) {
-            uint64_t sz = it->file_size(ec);
-            if (!ec) total += sz;
+        if (!it->is_regular_file(ec)) continue;
+        // Hard-linked JAR/pack backups shared with the live instance take 0 extra disk bytes
+        auto parent = it->path().parent_path();
+        if (parent == jars_dir || parent == packs_dir) {
+            std::error_code lec;
+            auto links = std::filesystem::hard_link_count(it->path(), lec);
+            if (!lec && links > 1) continue;
         }
+        uint64_t sz = it->file_size(ec);
+        if (!ec) total += sz;
     }
     return total;
 }
@@ -1108,6 +1141,7 @@ bool SnapshotManager::CreateSnapshot(const std::filesystem::path& game_dir,
                                      const std::string& trigger,
                                      bool is_auto,
                                      bool backup_jars,
+                                     const std::string& storage_mode,
                                      int max_auto_snapshots,
                                      const std::string& ignore_patterns,
                                      SnapshotMeta& out_meta,
@@ -1124,7 +1158,7 @@ bool SnapshotManager::CreateSnapshot(const std::filesystem::path& game_dir,
     const auto rules = ParseIgnoreRules(ignore_patterns);
 
     int jar_backups = 0;
-    SnapshotManifestData manifest = CaptureLiveState(game_dir, runtime, rules, root, backup_jars, jar_backups);
+    SnapshotManifestData manifest = CaptureLiveState(game_dir, runtime, rules, root, backup_jars, storage_mode, jar_backups);
 
     SnapshotMeta meta;
     meta.id = MakeSnapshotId();
@@ -1364,7 +1398,7 @@ bool SnapshotManager::ComputeDiff(const std::filesystem::path& game_dir,
     if (target_snapshot_id.empty()) {
         int dummy = 0;
         const auto rules = ParseIgnoreRules(ignore_patterns);
-        target_data = CaptureLiveState(game_dir, current_runtime, rules, {}, false, dummy);
+        target_data = CaptureLiveState(game_dir, current_runtime, rules, {}, false, "hardlink", dummy);
         out_diff.target_label = "Working Tree (Uncommitted)";
     } else {
         if (!LoadManifest(root, target_snapshot_id, target_data)) {
@@ -1779,6 +1813,8 @@ bool SnapshotManager::RollbackSnapshot(const std::filesystem::path& game_dir,
                                        bool restore_configs,
                                        bool create_safety_snapshot,
                                        bool backup_jars,
+                                       const std::string& storage_mode_raw,
+                                       const std::string& cf_api_key,
                                        int max_auto_snapshots,
                                        const std::string& ignore_patterns,
                                        SnapshotRollbackResult& out_result,
@@ -1786,6 +1822,8 @@ bool SnapshotManager::RollbackSnapshot(const std::filesystem::path& game_dir,
     out_result = SnapshotRollbackResult{};
     const auto root = SnapshotsRoot(game_dir);
     const auto rules = ParseIgnoreRules(ignore_patterns);
+    const std::string storage_mode = NormalizeStorageMode(storage_mode_raw);
+    const bool use_hardlink = (storage_mode != "copy");
 
     auto metas = ListSnapshots(game_dir);
     SnapshotMeta target_meta;
@@ -1826,7 +1864,7 @@ bool SnapshotManager::RollbackSnapshot(const std::filesystem::path& game_dir,
             std::string safety_err;
             if (CreateSnapshot(game_dir, current_runtime,
                                "Safety backup before rollback to '" + target_meta.label + "'",
-                               "auto_rollback", true, backup_jars, max_auto_snapshots,
+                               "auto_rollback", true, backup_jars, storage_mode, max_auto_snapshots,
                                ignore_patterns, safety_meta, safety_err)) {
                 out_result.safety_snapshot_id = safety_meta.id;
             }
@@ -1872,6 +1910,9 @@ bool SnapshotManager::RollbackSnapshot(const std::filesystem::path& game_dir,
             if (!target_meta.loader_version.empty()) out_result.restored_runtime.loader_version = target_meta.loader_version;
         }
 
+        const std::string effective_mc = out_result.has_restored_runtime && !out_result.restored_runtime.mc_version.empty()
+                                             ? out_result.restored_runtime.mc_version
+                                             : current_runtime.mc_version;
         const std::string effective_loader = out_result.has_restored_runtime && !out_result.restored_runtime.loader.empty()
                                                  ? out_result.restored_runtime.loader
                                                  : current_runtime.loader;
@@ -1941,36 +1982,65 @@ bool SnapshotManager::RollbackSnapshot(const std::filesystem::path& game_dir,
                     src_file = target_dir / (sm.base_name + ".disabled");
                 }
 
-                if (src_file.empty()) {
+                bool staged_ok = false;
+                if (!src_file.empty()) {
+                    staged_ok = StoreBinaryFile(src_file, stage_dir / sm.file_name, use_hardlink);
+                } else if (!sm.platform.empty() && !sm.project_id.empty() && !sm.version_id.empty() &&
+                           (category == "mods" || category == "resourcepacks" || category == "shaderpacks")) {
+                    // On-demand re-download of exact Modrinth/CurseForge version
+                    auto dl_root = root / ("_dl_" + snapshot_id);
+                    std::filesystem::remove_all(dl_root, ec);
+                    std::filesystem::create_directories(dl_root, ec);
+                    std::string installed_fn;
+                    std::string dl_err;
+                    std::string pt = mods::ModPlatform::ProjectTypeForCategory(category);
+                    if (mods::ModPlatform::InstallProjectToInstance(
+                            sm.platform, sm.project_id, pt, dl_root,
+                            effective_mc, effective_loader, cf_api_key,
+                            installed_fn, dl_err, nullptr, "", sm.version_id)) {
+                        auto dl_file = dl_root / category / installed_fn;
+                        if (std::filesystem::exists(dl_file, ec)) {
+                            ec.clear();
+                            std::filesystem::rename(dl_file, stage_dir / sm.file_name, ec);
+                            if (ec) {
+                                ec.clear();
+                                std::filesystem::copy_file(dl_file, stage_dir / sm.file_name,
+                                                           std::filesystem::copy_options::overwrite_existing, ec);
+                            }
+                            if (!ec) {
+                                staged_ok = true;
+                                ++out_result.mods_redownloaded;
+                            }
+                        }
+                    }
+                    std::filesystem::remove_all(dl_root, ec);
+                }
+
+                if (!staged_ok) {
                     ++out_result.mods_missing_jar;
                     continue;
                 }
 
-                ec.clear();
-                std::filesystem::copy_file(src_file, stage_dir / sm.file_name,
-                                           std::filesystem::copy_options::overwrite_existing, ec);
-                if (!ec) {
-                    desired_names_low.insert(ToLower(sm.file_name));
-                    ++out_result.mods_restored;
+                desired_names_low.insert(ToLower(sm.file_name));
+                ++out_result.mods_restored;
 
-                    if ((category == "mods" || category == "resourcepacks" || category == "shaderpacks") &&
-                        (!sm.project_id.empty() || sm.pinned || !sm.sha1.empty())) {
-                        mods::InstalledContentMeta m;
-                        m.category = category;
-                        m.platform = sm.platform;
-                        m.project_id = sm.project_id;
-                        m.slug = sm.slug;
-                        m.title = sm.display_name;
-                        m.author = sm.author;
-                        m.icon_url = sm.icon_url;
-                        m.version_id = sm.version_id;
-                        m.version_number = sm.version;
-                        m.file_name = sm.base_name;
-                        m.sha1 = sm.sha1;
-                        m.installed_loader = ToLower(effective_loader);
-                        m.pinned = sm.pinned;
-                        restored_all_meta.push_back(std::move(m));
-                    }
+                if ((category == "mods" || category == "resourcepacks" || category == "shaderpacks") &&
+                    (!sm.project_id.empty() || sm.pinned || !sm.sha1.empty())) {
+                    mods::InstalledContentMeta m;
+                    m.category = category;
+                    m.platform = sm.platform;
+                    m.project_id = sm.project_id;
+                    m.slug = sm.slug;
+                    m.title = sm.display_name;
+                    m.author = sm.author;
+                    m.icon_url = sm.icon_url;
+                    m.version_id = sm.version_id;
+                    m.version_number = sm.version;
+                    m.file_name = sm.base_name;
+                    m.sha1 = sm.sha1;
+                    m.installed_loader = ToLower(effective_loader);
+                    m.pinned = sm.pinned;
+                    restored_all_meta.push_back(std::move(m));
                 }
             }
 

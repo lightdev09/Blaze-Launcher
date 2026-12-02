@@ -279,6 +279,10 @@ void InstanceManager::Load() {
             config_.auto_snapshot_before_updates = cj.value("auto_snapshot_before_updates", true);
             config_.max_auto_snapshots = std::clamp(cj.value("max_auto_snapshots", 15), 1, 100);
             config_.snapshot_backup_jars = cj.value("snapshot_backup_jars", true);
+            {
+                std::string ssm = LowerAscii(TrimAscii(cj.value("snapshot_storage_mode", "hardlink")));
+                config_.snapshot_storage_mode = (ssm == "redownload" || ssm == "copy") ? ssm : "hardlink";
+            }
             config_.snapshot_ignore_customized = cj.value("snapshot_ignore_customized", false);
             if (config_.snapshot_ignore_customized && cj.contains("snapshot_ignore_patterns")) {
                 config_.snapshot_ignore_patterns = cj.value("snapshot_ignore_patterns", "");
@@ -406,6 +410,7 @@ void InstanceManager::SaveConfig() const {
         {"auto_snapshot_before_updates", config_.auto_snapshot_before_updates},
         {"max_auto_snapshots", config_.max_auto_snapshots},
         {"snapshot_backup_jars", config_.snapshot_backup_jars},
+        {"snapshot_storage_mode", config_.snapshot_storage_mode},
         {"snapshot_ignore_customized", config_.snapshot_ignore_customized},
         {"snapshot_ignore_patterns", config_.snapshot_ignore_patterns}
     };

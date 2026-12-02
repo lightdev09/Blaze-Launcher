@@ -2627,12 +2627,13 @@ void BlazeBackend::StartBatchContentUpdate(const std::string& category_filter,
     const std::string snap_ignore = EffectiveSnapshotIgnorePatternsFor(*inst);
     const std::filesystem::path game_dir = instances_.InstanceGameDir(*inst);
     const std::string cf_key = instances_.Config().EffectiveCfApiKey();
+    const std::string snap_storage = instances_.Config().snapshot_storage_mode;
     bool snap_auto = false;
     int snap_max_auto = 15;
     bool snap_jars = true;
     EffectiveSnapshotSettingsFor(*inst, snap_auto, snap_max_auto, snap_jars);
 
-    mods_thread_ = std::thread([this, inst_id, inst_name, snap_rt, snap_ignore, game_dir, cf_key,
+    mods_thread_ = std::thread([this, inst_id, inst_name, snap_rt, snap_ignore, snap_storage, game_dir, cf_key,
                                 snap_auto, snap_max_auto, snap_jars,
                                 queue = std::move(queue)]() {
         const std::string& mc_ver = snap_rt.mc_version;
@@ -2642,7 +2643,7 @@ void BlazeBackend::StartBatchContentUpdate(const std::string& category_filter,
             std::string serr;
             std::string slabel = "Before Update (" + std::to_string(queue.size()) + " item" + (queue.size() == 1 ? "" : "s") + ")";
             if (instances::SnapshotManager::CreateSnapshot(
-                    game_dir, snap_rt, slabel, "auto_update", true, snap_jars, snap_max_auto, snap_ignore, sm, serr)) {
+                    game_dir, snap_rt, slabel, "auto_update", true, snap_jars, snap_storage, snap_max_auto, snap_ignore, sm, serr)) {
                 AppendLog("[SNAPSHOT] Auto-created '" + sm.label + "' (" + std::to_string(sm.mod_count) +
                           " mods, " + std::to_string(sm.config_file_count) + " configs)", inst_id);
             }
@@ -6047,19 +6048,20 @@ void BlazeBackend::reinstallOrSwitchModpack(const QString& targetVersionId) {
         sel->mc_version, sel->loader, sel->loader_version, sel->extra_jvm_args};
     std::string snap_ignore = EffectiveSnapshotIgnorePatternsFor(*sel);
     std::string cur_mp_ver = sel->modpack_version_name;
+    std::string snap_storage = instances_.Config().snapshot_storage_mode;
     bool snap_auto = false;
     int snap_max_auto = 15;
     bool snap_jars = true;
     EffectiveSnapshotSettingsFor(*sel, snap_auto, snap_max_auto, snap_jars);
 
     mods_thread_ = std::thread([this, inst_id, plat, pid, req_ver, cf_key, game_dir,
-                                snap_rt, snap_ignore, cur_mp_ver, snap_auto, snap_max_auto, snap_jars]() {
+                                snap_rt, snap_ignore, snap_storage, cur_mp_ver, snap_auto, snap_max_auto, snap_jars]() {
         if (snap_auto) {
             instances::SnapshotMeta sm;
             std::string serr;
             std::string slabel = "Before Modpack Update" + (cur_mp_ver.empty() ? "" : (" (from " + cur_mp_ver + ")"));
             if (instances::SnapshotManager::CreateSnapshot(
-                    game_dir, snap_rt, slabel, "auto_modpack", true, snap_jars, snap_max_auto, snap_ignore, sm, serr)) {
+                    game_dir, snap_rt, slabel, "auto_modpack", true, snap_jars, snap_storage, snap_max_auto, snap_ignore, sm, serr)) {
                 AppendLog("[SNAPSHOT] Auto-created '" + sm.label + "'", inst_id);
             }
         }
@@ -9259,11 +9261,12 @@ void BlazeBackend::TryAutoSnapshot(const instances::Instance& inst,
     const instances::SnapshotRuntimeState rt{
         inst.mc_version, inst.loader, inst.loader_version, inst.extra_jvm_args};
     const std::string ignore_pat = EffectiveSnapshotIgnorePatternsFor(inst);
+    const std::string storage_mode = instances_.Config().snapshot_storage_mode;
     instances::SnapshotMeta meta;
     std::string err;
     if (instances::SnapshotManager::CreateSnapshot(
             instances_.InstanceGameDir(inst), rt,
-            label, trigger, true, backup_jars, max_auto, ignore_pat, meta, err)) {
+            label, trigger, true, backup_jars, storage_mode, max_auto, ignore_pat, meta, err)) {
         AppendLog("[SNAPSHOT] Auto-created '" + meta.label + "' (" +
                       std::to_string(meta.mod_count) + " mods, " +
                       std::to_string(meta.config_file_count) + " configs)",
@@ -9273,11 +9276,16 @@ void BlazeBackend::TryAutoSnapshot(const instances::Instance& inst,
 
 void BlazeBackend::setGlobalSnapshotSettings(bool autoBeforeUpdates,
                                              int maxAutoSnapshots,
-                                             bool backupJars) {
+                                             bool backupJars,
+                                             const QString& storageMode) {
     auto& cfg = instances_.Config();
     cfg.auto_snapshot_before_updates = autoBeforeUpdates;
     cfg.max_auto_snapshots = std::clamp(maxAutoSnapshots, 1, 100);
     cfg.snapshot_backup_jars = backupJars;
+    if (!storageMode.trimmed().isEmpty()) {
+        std::string sm = ToLowerAscii(storageMode.trimmed().toStdString());
+        cfg.snapshot_storage_mode = (sm == "redownload" || sm == "copy") ? sm : "hardlink";
+    }
     instances_.SaveConfig();
     settings_notice_ = QStringLiteral("Saved global snapshot settings.");
     emit settingsChanged();
@@ -9431,6 +9439,7 @@ void BlazeBackend::createInstanceSnapshotWithOptions(const QString& label,
     const instances::SnapshotRuntimeState snap_rt{
         inst->mc_version, inst->loader, inst->loader_version, inst->extra_jvm_args};
     const std::string snap_ignore = effective_ignore;
+    const std::string snap_storage = instances_.Config().snapshot_storage_mode;
     const auto game_dir = instances_.InstanceGameDir(*inst);
     const std::string lbl = label.trimmed().toStdString();
 
@@ -9443,11 +9452,11 @@ void BlazeBackend::createInstanceSnapshotWithOptions(const QString& label,
     snapshots_busy_ = true;
     emit snapshotsChanged();
 
-    snapshot_thread_ = std::thread([this, inst_id, snap_rt, snap_ignore, game_dir, lbl, backup_jars, max_auto]() {
+    snapshot_thread_ = std::thread([this, inst_id, snap_rt, snap_ignore, snap_storage, game_dir, lbl, backup_jars, max_auto]() {
         instances::SnapshotMeta meta;
         std::string err;
         bool ok = instances::SnapshotManager::CreateSnapshot(
-            game_dir, snap_rt, lbl, "manual", false, backup_jars, max_auto, snap_ignore, meta, err);
+            game_dir, snap_rt, lbl, "manual", false, backup_jars, snap_storage, max_auto, snap_ignore, meta, err);
 
         auto list = instances::SnapshotManager::ListSnapshots(game_dir);
         std::string head_id = instances::SnapshotManager::GetHeadSnapshotId(game_dir);
@@ -9890,6 +9899,8 @@ void BlazeBackend::rollbackInstanceSnapshot(const QString& snapshotId,
     const instances::SnapshotRuntimeState cur_rt{
         inst->mc_version, inst->loader, inst->loader_version, inst->extra_jvm_args};
     const std::string ignore_pat = EffectiveSnapshotIgnorePatternsFor(*inst);
+    const std::string storage_mode = instances_.Config().snapshot_storage_mode;
+    const std::string cf_key = instances_.Config().EffectiveCfApiKey();
     const auto game_dir = instances_.InstanceGameDir(*inst);
     const std::string sid = snapshotId.trimmed().toStdString();
 
@@ -9902,13 +9913,13 @@ void BlazeBackend::rollbackInstanceSnapshot(const QString& snapshotId,
     snapshots_busy_ = true;
     emit snapshotsChanged();
 
-    snapshot_thread_ = std::thread([this, inst_id, cur_rt, ignore_pat, game_dir, sid,
+    snapshot_thread_ = std::thread([this, inst_id, cur_rt, ignore_pat, storage_mode, cf_key, game_dir, sid,
                                     restoreMods, restoreConfigs, backup_jars, max_auto]() {
         instances::SnapshotRollbackResult res;
         std::string err;
         bool ok = instances::SnapshotManager::RollbackSnapshot(
             game_dir, cur_rt, sid, restoreMods, restoreConfigs,
-            true, backup_jars, max_auto, ignore_pat, res, err);
+            true, backup_jars, storage_mode, cf_key, max_auto, ignore_pat, res, err);
 
         auto list = instances::SnapshotManager::ListSnapshots(game_dir);
         std::string head_id = instances::SnapshotManager::GetHeadSnapshotId(game_dir);
@@ -9963,6 +9974,9 @@ void BlazeBackend::rollbackInstanceSnapshot(const QString& snapshotId,
                 }
                 if (restoreMods) {
                     parts << QString("%1 mod(s)/pack(s) restored").arg(res.mods_restored);
+                    if (res.mods_redownloaded > 0) {
+                        parts << QString("%1 re-downloaded").arg(res.mods_redownloaded);
+                    }
                     if (res.mods_missing_jar > 0) {
                         parts << QString("%1 file(s) not backed up").arg(res.mods_missing_jar);
                     }

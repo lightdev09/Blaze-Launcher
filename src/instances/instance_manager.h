@@ -42,6 +42,7 @@ struct LauncherConfig {
     bool auto_snapshot_before_updates = true;
     int max_auto_snapshots = 15;
     bool snapshot_backup_jars = true;
+    std::string snapshot_storage_mode = "hardlink"; // "hardlink", "redownload", "copy"
     bool snapshot_ignore_customized = false;
     std::string snapshot_ignore_patterns;
 

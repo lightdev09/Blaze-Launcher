@@ -137,6 +137,7 @@ struct SnapshotRollbackResult {
     int mods_restored = 0;
     int mods_removed = 0;
     int mods_missing_jar = 0;
+    int mods_redownloaded = 0;
     int files_restored = 0;
     int files_removed = 0;
     std::string safety_snapshot_id;
@@ -156,12 +157,14 @@ public:
     static std::string GetHeadSnapshotId(const std::filesystem::path& game_dir);
     static uint64_t GetTotalStorageBytes(const std::filesystem::path& game_dir);
 
+    // storage_mode: "hardlink" (0 extra space, instant offline), "redownload" (skip Modrinth/CF binaries, backup locals only), "copy" (independent full copies)
     static bool CreateSnapshot(const std::filesystem::path& game_dir,
                                const SnapshotRuntimeState& runtime,
                                const std::string& label,
                                const std::string& trigger,
                                bool is_auto,
                                bool backup_jars,
+                               const std::string& storage_mode,
                                int max_auto_snapshots,
                                const std::string& ignore_patterns,
                                SnapshotMeta& out_meta,
@@ -223,6 +226,8 @@ public:
                                  bool restore_configs,
                                  bool create_safety_snapshot,
                                  bool backup_jars,
+                                 const std::string& storage_mode,
+                                 const std::string& cf_api_key,
                                  int max_auto_snapshots,
                                  const std::string& ignore_patterns,
                                  SnapshotRollbackResult& out_result,
