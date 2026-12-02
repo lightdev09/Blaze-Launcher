@@ -185,6 +185,7 @@ qt_add_qml_module(BlazeLauncher
         qml/components/InstallTargetInstanceModal.qml
         qml/components/DependencyPromptModal.qml
         qml/components/VersionChangelogModal.qml
+        qml/components/CrashDiagnosisModal.qml
     RESOURCES
         assets/fonts/MinecraftOfficial.ttf
         assets/fonts/JetBrainsMono-Medium.ttf

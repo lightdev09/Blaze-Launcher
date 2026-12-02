@@ -93,6 +93,7 @@ BlazeBackend::~BlazeBackend() {
     if (external_import_thread_.joinable()) external_import_thread_.join();
     if (storage_thread_.joinable()) storage_thread_.join();
     if (crash_analysis_thread_.joinable()) crash_analysis_thread_.join();
+    if (quick_dep_thread_.joinable()) quick_dep_thread_.join();
 }
 
 void BlazeBackend::Initialize() {
@@ -7284,7 +7285,8 @@ void BlazeBackend::LoadSelectedInstanceLogContent() {
 void BlazeBackend::RunCrashAnalysisAsync(const std::string& instance_id,
                                          const QString& source_label,
                                          const std::string& log_text,
-                                         int exit_code) {
+                                         int exit_code,
+                                         bool open_modal_on_crash) {
     const auto* inst = instances_.FindById(instance_id);
     if (!inst) return;
 
@@ -7297,13 +7299,25 @@ void BlazeBackend::RunCrashAnalysisAsync(const std::string& instance_id,
     ctx.exit_code = exit_code;
     ctx.source_label = source_label.toStdString();
 
+    const auto tracked_copy = (tracked_content_instance_id_ == inst->id)
+                                  ? tracked_content_
+                                  : mods::ModPlatform::LoadContentManifest(ctx.game_dir);
+
     if (crash_analysis_thread_.joinable()) crash_analysis_thread_.join();
     const uint64_t gen = ++crash_analysis_gen_;
     crash_analysis_busy_ = true;
     emit crashAnalysisChanged();
 
-    crash_analysis_thread_ = std::thread([this, gen, instance_id, log_text, ctx]() {
+    crash_analysis_thread_ = std::thread([this, gen, instance_id, log_text, ctx, tracked_copy, open_modal_on_crash]() {
         auto diag = debug::CrashAnalyzer::Analyze(log_text, ctx);
+
+        auto strip_disabled_low = [](std::string fn) {
+            for (char& c : fn) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            if (fn.size() > 9 && fn.substr(fn.size() - 9) == ".disabled") {
+                fn.resize(fn.size() - 9);
+            }
+            return fn;
+        };
 
         QVariantMap map;
         map["hasCrash"] = diag.has_crash;
@@ -7338,15 +7352,39 @@ void BlazeBackend::RunCrashAnalysisAsync(const std::string& instance_id,
             sm["role"] = QString::fromStdString(s.role);
             sm["confidence"] = QString::fromStdString(s.confidence);
             sm["reason"] = QString::fromStdString(s.reason);
+            sm["canSwitchVersion"] = false;
+            sm["hasUpdate"] = false;
+
+            if (s.installed && !s.file_name.empty()) {
+                const std::string base_low = strip_disabled_low(s.file_name);
+                for (const auto& tm : tracked_copy) {
+                    if (tm.category == "mods" && strip_disabled_low(tm.file_name) == base_low && !tm.project_id.empty()) {
+                        sm["platform"] = QString::fromStdString(tm.platform);
+                        sm["projectId"] = QString::fromStdString(tm.project_id);
+                        sm["projectTitle"] = QString::fromStdString(tm.title.empty() ? s.display_name : tm.title);
+                        sm["slug"] = QString::fromStdString(tm.slug);
+                        sm["iconUrl"] = QString::fromStdString(tm.icon_url);
+                        sm["versionId"] = QString::fromStdString(tm.version_id);
+                        sm["installedVersion"] = QString::fromStdString(tm.version_number.empty() ? s.version : tm.version_number);
+                        sm["hasUpdate"] = tm.has_update;
+                        sm["latestVersion"] = QString::fromStdString(tm.latest_version_number);
+                        sm["canSwitchVersion"] = true;
+                        break;
+                    }
+                }
+            }
             suspects.append(sm);
         }
         map["suspects"] = suspects;
 
-        QMetaObject::invokeMethod(this, [this, gen, instance_id, map]() {
+        QMetaObject::invokeMethod(this, [this, gen, instance_id, map, open_modal_on_crash]() {
             if (gen != crash_analysis_gen_ || selectedId().toStdString() != instance_id) return;
             crash_analysis_busy_ = false;
             crash_diagnosis_ = map;
             emit crashAnalysisChanged();
+            if (open_modal_on_crash && map.value("hasCrash").toBool()) {
+                emit requestOpenCrashDiagnosisModal();
+            }
         }, Qt::QueuedConnection);
     });
 }
@@ -7461,7 +7499,7 @@ void BlazeBackend::analyzeLatestInstanceCrash(int exitCode) {
     }
 
     if (label.isEmpty()) label = QStringLiteral("Instance Logs");
-    RunCrashAnalysisAsync(inst->id, label, combined, exitCode);
+    RunCrashAnalysisAsync(inst->id, label, combined, exitCode, exitCode != 0 && exitCode != -1);
 }
 
 void BlazeBackend::clearCrashDiagnosis() {
@@ -7472,27 +7510,34 @@ void BlazeBackend::clearCrashDiagnosis() {
 }
 
 void BlazeBackend::disableModByFileName(const QString& fileName) {
+    if (fileName.trimmed().endsWith(QStringLiteral(".disabled"), Qt::CaseInsensitive)) return;
+    toggleModByFileName(fileName);
+}
+
+void BlazeBackend::toggleModByFileName(const QString& fileName) {
     const auto* inst = instances_.SelectedInstance();
     if (!inst || fileName.trimmed().isEmpty()) return;
     const QString clean = fileName.trimmed();
-    if (clean.endsWith(QStringLiteral(".disabled"), Qt::CaseInsensitive)) return;
+    const bool was_disabled = clean.endsWith(QStringLiteral(".disabled"), Qt::CaseInsensitive);
+    const QString base_name = was_disabled ? clean.left(clean.size() - 9) : clean;
 
     std::string err;
     if (instances::InstanceContent::ToggleItem(
             instances_.InstanceGameDir(*inst), "mods", clean.toStdString(), err)) {
         RebuildContentCache();
         emit contentChanged();
-        notice_banner_ = QString("Disabled mod '%1'.").arg(clean);
+        notice_banner_ = was_disabled
+                             ? QString("Re-enabled mod '%1'.").arg(base_name)
+                             : QString("Disabled mod '%1'.").arg(base_name);
         emit stateChanged();
 
-        // Reflect disabled state immediately in the active crashDiagnosis suspects list
         if (!crash_diagnosis_.isEmpty() && crash_diagnosis_.contains("suspects")) {
             QVariantList list = crash_diagnosis_.value("suspects").toList();
             for (int i = 0; i < list.size(); ++i) {
                 QVariantMap sm = list[i].toMap();
                 if (sm.value("fileName").toString().compare(clean, Qt::CaseInsensitive) == 0) {
-                    sm["enabled"] = false;
-                    sm["fileName"] = clean + QStringLiteral(".disabled");
+                    sm["enabled"] = was_disabled;
+                    sm["fileName"] = was_disabled ? base_name : (base_name + QStringLiteral(".disabled"));
                     list[i] = sm;
                 }
             }
@@ -7503,6 +7548,114 @@ void BlazeBackend::disableModByFileName(const QString& fileName) {
         error_banner_ = QString::fromStdString(err);
         emit stateChanged();
     }
+}
+
+void BlazeBackend::removeModByFileName(const QString& fileName) {
+    const auto* inst = instances_.SelectedInstance();
+    if (!inst || fileName.trimmed().isEmpty()) return;
+    const QString clean = fileName.trimmed();
+
+    std::string err;
+    if (instances::InstanceContent::DeleteItem(
+            instances_.InstanceGameDir(*inst), "mods", clean.toStdString(), err)) {
+        RebuildContentCache();
+        emit contentChanged();
+        notice_banner_ = QString("Removed mod '%1'.").arg(clean);
+        emit stateChanged();
+
+        if (!crash_diagnosis_.isEmpty() && crash_diagnosis_.contains("suspects")) {
+            QVariantList list = crash_diagnosis_.value("suspects").toList();
+            for (int i = 0; i < list.size(); ++i) {
+                QVariantMap sm = list[i].toMap();
+                if (sm.value("fileName").toString().compare(clean, Qt::CaseInsensitive) == 0) {
+                    sm["installed"] = false;
+                    sm["enabled"] = false;
+                    sm["canSwitchVersion"] = false;
+                    list[i] = sm;
+                }
+            }
+            crash_diagnosis_["suspects"] = list;
+            emit crashAnalysisChanged();
+        }
+    } else {
+        error_banner_ = QString::fromStdString(err);
+        emit stateChanged();
+    }
+}
+
+void BlazeBackend::quickInstallDependencyMod(const QString& modQueryOrId) {
+    if (mods_busy_) {
+        notice_banner_ = QStringLiteral("Another mod download is already in progress.");
+        emit stateChanged();
+        return;
+    }
+    const auto* inst = instances_.SelectedInstance();
+    if (!inst || modQueryOrId.trimmed().isEmpty()) return;
+
+    const std::string inst_id = inst->id;
+    const std::string mc_ver = inst->mc_version;
+    const std::string loader = inst->loader;
+    const std::string cf_key = instances_.Config().EffectiveCfApiKey();
+    const std::string query = modQueryOrId.trimmed().toStdString();
+
+    notice_banner_ = QString("Searching Modrinth for '%1' (%2 %3)...")
+                         .arg(modQueryOrId.trimmed(), QString::fromStdString(loader), QString::fromStdString(mc_ver));
+    emit stateChanged();
+
+    if (quick_dep_thread_.joinable()) quick_dep_thread_.join();
+    quick_dep_thread_ = std::thread([this, inst_id, mc_ver, loader, cf_key, query]() {
+        std::vector<mods::ModSearchHit> hits;
+        std::string err;
+        std::string chosen_platform = "modrinth";
+        bool ok = mods::ModPlatform::SearchProjects(
+            "modrinth", query, "mod", mc_ver, loader, cf_key, hits, err, "relevance", 1, 8);
+        if ((!ok || hits.empty()) && !cf_key.empty()) {
+            chosen_platform = "curseforge";
+            ok = mods::ModPlatform::SearchProjects(
+                "curseforge", query, "mod", mc_ver, loader, cf_key, hits, err, "relevance", 1, 8);
+        }
+
+        if (!ok || hits.empty()) {
+            QMetaObject::invokeMethod(this, [this, query, loader, mc_ver]() {
+                error_banner_ = QString("Could not auto-find a compatible '%1' mod for %2 %3. Try Browse Hub instead.")
+                                    .arg(QString::fromStdString(query), QString::fromStdString(loader), QString::fromStdString(mc_ver));
+                emit stateChanged();
+            }, Qt::QueuedConnection);
+            return;
+        }
+
+        auto norm = [](std::string s) {
+            std::string out;
+            for (char c : s) {
+                if (std::isalnum(static_cast<unsigned char>(c))) {
+                    out.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+                }
+            }
+            return out;
+        };
+        const std::string qnorm = norm(query);
+        const mods::ModSearchHit* best = &hits.front();
+        for (const auto& h : hits) {
+            if (norm(h.slug) == qnorm || norm(h.title) == qnorm) {
+                best = &h;
+                break;
+            }
+        }
+
+        mods::ModSearchHit pick = *best;
+        QMetaObject::invokeMethod(this, [this, inst_id, chosen_platform, pick]() {
+            installProjectToInstance(
+                QString::fromStdString(inst_id),
+                QString::fromStdString(chosen_platform),
+                QString::fromStdString(pick.project_id),
+                QStringLiteral("mod"),
+                QString(),
+                QString::fromStdString(pick.title),
+                QString::fromStdString(pick.slug),
+                QString(),
+                QString::fromStdString(pick.icon_url));
+        }, Qt::QueuedConnection);
+    });
 }
 
 void BlazeBackend::increaseSelectedInstanceRam(int newRamMb) {

@@ -286,6 +286,19 @@ int main(int argc, char* argv[]) {
             });
             add_shot(350, QStringLiteral("home_logs.png"));
 
+            add_step(120, [root_win, &backend]() {
+                backend.analyzeSelectedInstanceLog();
+                if (auto* cdm = root_win->findChild<QObject*>(QStringLiteral("crashDiagnosisModal"))) {
+                    QMetaObject::invokeMethod(cdm, "open");
+                }
+            });
+            add_shot(550, QStringLiteral("crash_diagnosis_modal.png"));
+            add_step(80, [root_win]() {
+                if (auto* cdm = root_win->findChild<QObject*>(QStringLiteral("crashDiagnosisModal"))) {
+                    QMetaObject::invokeMethod(cdm, "close");
+                }
+            });
+
             add_step(120, [root_win, &backend, orig_sel]() {
                 if (!orig_sel.isEmpty()) backend.selectInstance(orig_sel);
                 if (auto* hv = root_win->findChild<QObject*>(QStringLiteral("homeView"))) {

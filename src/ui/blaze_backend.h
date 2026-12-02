@@ -621,6 +621,9 @@ public:
     Q_INVOKABLE void analyzeLatestInstanceCrash(int exitCode = -1);
     Q_INVOKABLE void clearCrashDiagnosis();
     Q_INVOKABLE void disableModByFileName(const QString& fileName);
+    Q_INVOKABLE void toggleModByFileName(const QString& fileName);
+    Q_INVOKABLE void removeModByFileName(const QString& fileName);
+    Q_INVOKABLE void quickInstallDependencyMod(const QString& modQueryOrId);
     Q_INVOKABLE void increaseSelectedInstanceRam(int newRamMb);
     Q_INVOKABLE void revealInstanceRelativePath(const QString& relativePath);
 
@@ -790,6 +793,7 @@ signals:
     void requestMinimizeWindow();
     void requestRefocusWindow();
     void requestOpenConsoleTab();
+    void requestOpenCrashDiagnosisModal();
     void authSucceeded();
     void dependencyPromptReady(const QVariantMap& promptData);
 
@@ -834,7 +838,8 @@ private:
     void RunCrashAnalysisAsync(const std::string& instance_id,
                                const QString& source_label,
                                const std::string& log_text,
-                               int exit_code);
+                               int exit_code,
+                               bool open_modal_on_crash = false);
     void RefreshManifestAsync(bool force_online);
     void StartLaunchWorkflow(const std::string& instance_id,
                              const std::string& quick_play_world = "",
@@ -885,6 +890,7 @@ private:
     std::thread external_import_thread_;
     std::thread storage_thread_;
     std::thread crash_analysis_thread_;
+    std::thread quick_dep_thread_;
     uint64_t crash_analysis_gen_ = 0;
     bool crash_analysis_busy_ = false;
     QVariantMap crash_diagnosis_;
