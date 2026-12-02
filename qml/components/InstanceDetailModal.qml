@@ -41,7 +41,26 @@ Popup {
     property int editSnapMaxAutoOverride: 0
     property string editSnapBackupJarsMode: "inherit"
     property string editSnapIgnoreMode: "inherit"
-    property string editSnapIgnorePatterns: ""
+    property string editSnapExtendPatterns: ""
+    property string editSnapCustomPatterns: ""
+
+    function switchSnapIgnoreMode(nextMode) {
+        if (modal.editSnapIgnoreMode === nextMode) return
+        if (modal.editSnapIgnoreMode === "extend") {
+            modal.editSnapExtendPatterns = instSnapIgnoreEdit.text
+        } else if (modal.editSnapIgnoreMode === "custom") {
+            modal.editSnapCustomPatterns = instSnapIgnoreEdit.text
+        }
+        modal.editSnapIgnoreMode = nextMode
+        if (nextMode === "extend") {
+            instSnapIgnoreEdit.text = modal.editSnapExtendPatterns
+        } else if (nextMode === "custom") {
+            if (modal.editSnapCustomPatterns.trim().length === 0) {
+                modal.editSnapCustomPatterns = blaze.snapshotIgnorePatterns
+            }
+            instSnapIgnoreEdit.text = modal.editSnapCustomPatterns
+        }
+    }
     property bool creatingGroupInline: false
     property bool includeSavesInExport: false
     property bool confirmingDelete: false
@@ -121,8 +140,11 @@ Popup {
         editSnapMaxAutoOverride = c.snapshotMaxAutoOverride || 0
         editSnapBackupJarsMode = c.snapshotBackupJarsMode || "inherit"
         editSnapIgnoreMode = c.snapshotIgnoreMode || "inherit"
-        editSnapIgnorePatterns = c.snapshotIgnorePatterns || ""
-        instSnapIgnoreEdit.text = editSnapIgnorePatterns
+        var savedPat = c.snapshotIgnorePatterns || ""
+        editSnapExtendPatterns = (editSnapIgnoreMode === "extend") ? savedPat : ""
+        editSnapCustomPatterns = (editSnapIgnoreMode === "custom" && savedPat.trim().length > 0)
+                                 ? savedPat : (blaze.snapshotIgnorePatterns || "")
+        instSnapIgnoreEdit.text = (editSnapIgnoreMode === "custom") ? editSnapCustomPatterns : editSnapExtendPatterns
         blaze.refreshInstanceSnapshots()
 
         if (c.isModpack && blaze.modpackVersions.length === 0 && !blaze.modpackVersionsBusy) {
@@ -155,7 +177,7 @@ Popup {
         cur.snapshotMaxAutoOverride = modal.editSnapMaxAutoOverride
         cur.snapshotBackupJarsMode = modal.editSnapBackupJarsMode
         cur.snapshotIgnoreMode = modal.editSnapIgnoreMode
-        cur.snapshotIgnorePatterns = instSnapIgnoreEdit.text
+        cur.snapshotIgnorePatterns = (modal.editSnapIgnoreMode === "inherit") ? "" : instSnapIgnoreEdit.text
         blaze.saveInstanceSettings(cur)
     }
 
@@ -2443,26 +2465,21 @@ Popup {
                                             variant: modal.editSnapIgnoreMode === "inherit" ? "primary" : "ghost"
                                             fontSize: 10
                                             implicitHeight: 32
-                                            onClicked: modal.editSnapIgnoreMode = "inherit"
+                                            onClicked: modal.switchSnapIgnoreMode("inherit")
                                         }
                                         TactileButton {
                                             text: "Add to Global"
                                             variant: modal.editSnapIgnoreMode === "extend" ? "emerald" : "ghost"
                                             fontSize: 10
                                             implicitHeight: 32
-                                            onClicked: modal.editSnapIgnoreMode = "extend"
+                                            onClicked: modal.switchSnapIgnoreMode("extend")
                                         }
                                         TactileButton {
                                             text: "Custom Override"
                                             variant: modal.editSnapIgnoreMode === "custom" ? "amber" : "ghost"
                                             fontSize: 10
                                             implicitHeight: 32
-                                            onClicked: {
-                                                modal.editSnapIgnoreMode = "custom"
-                                                if (instSnapIgnoreEdit.text.trim().length === 0) {
-                                                    instSnapIgnoreEdit.text = blaze.snapshotIgnorePatterns
-                                                }
-                                            }
+                                            onClicked: modal.switchSnapIgnoreMode("custom")
                                         }
                                     }
 
