@@ -1,0 +1,172 @@
+#pragma once
+
+#include <cstdint>
+#include <filesystem>
+#include <string>
+#include <vector>
+
+namespace blaze::instances {
+
+struct SnapshotMeta {
+    std::string id;
+    std::string label;
+    std::string trigger; // "manual", "auto_update", "auto_modpack", "auto_bulk", "auto_rollback"
+    bool is_auto = false;
+    std::string created_at;
+    std::string mc_version;
+    std::string loader;
+    int mod_count = 0;
+    int config_file_count = 0;
+    int jar_backup_count = 0;
+    bool has_jar_backups = false;
+};
+
+struct SnapshotModEntry {
+    std::string file_name; // exact filename on disk (may end with .disabled)
+    std::string base_name; // filename without .disabled
+    bool enabled = true;
+    std::string mod_id;
+    std::string display_name;
+    std::string version;
+    std::string platform;
+    std::string project_id;
+    std::string slug;
+    std::string author;
+    std::string icon_url;
+    std::string version_id;
+    std::string sha1;
+    bool pinned = false;
+    bool jar_backed_up = false;
+};
+
+struct SnapshotFileEntry {
+    std::string rel_path; // forward-slash relative path inside game_dir (e.g. "config/sodium-options.json")
+    std::string sha1;
+    uint64_t size_bytes = 0;
+};
+
+struct ModDiffItem {
+    std::string status; // "added", "removed", "updated", "toggled"
+    std::string mod_id;
+    std::string display_name;
+    std::string old_version;
+    std::string new_version;
+    std::string old_file;
+    std::string new_file;
+    bool old_enabled = true;
+    bool new_enabled = true;
+};
+
+struct FileDiffSummary {
+    std::string rel_path;
+    std::string status; // "added", "removed", "modified"
+    uint64_t old_size = 0;
+    uint64_t new_size = 0;
+    bool is_binary = false;
+};
+
+struct SnapshotDiffResult {
+    std::string base_snapshot_id;
+    std::string base_label;
+    std::string target_snapshot_id; // empty => Current Live State
+    std::string target_label;
+    int mods_added = 0;
+    int mods_removed = 0;
+    int mods_updated = 0;
+    int mods_toggled = 0;
+    int files_added = 0;
+    int files_removed = 0;
+    int files_modified = 0;
+    std::vector<ModDiffItem> mod_diffs;
+    std::vector<FileDiffSummary> file_diffs;
+};
+
+struct SideBySideDiffRow {
+    int left_line = 0;       // 0 if blank filler
+    std::string left_text;
+    std::string left_kind;   // "same", "removed", "empty"
+    int right_line = 0;      // 0 if blank filler
+    std::string right_text;
+    std::string right_kind;  // "same", "added", "empty"
+};
+
+struct SideBySideFileDiff {
+    std::string rel_path;
+    std::string status; // "added", "removed", "modified", "unchanged"
+    bool is_binary = false;
+    bool truncated = false;
+    int lines_added = 0;
+    int lines_removed = 0;
+    std::vector<SideBySideDiffRow> rows;
+};
+
+struct SnapshotRollbackResult {
+    int mods_restored = 0;
+    int mods_removed = 0;
+    int mods_missing_jar = 0;
+    int files_restored = 0;
+    int files_removed = 0;
+    std::string safety_snapshot_id;
+};
+
+class SnapshotManager {
+public:
+    static std::filesystem::path SnapshotsRoot(const std::filesystem::path& game_dir);
+
+    static std::vector<SnapshotMeta> ListSnapshots(const std::filesystem::path& game_dir);
+    static uint64_t GetTotalStorageBytes(const std::filesystem::path& game_dir);
+
+    static bool CreateSnapshot(const std::filesystem::path& game_dir,
+                               const std::string& mc_version,
+                               const std::string& loader,
+                               const std::string& label,
+                               const std::string& trigger,
+                               bool is_auto,
+                               bool backup_jars,
+                               int max_auto_snapshots,
+                               SnapshotMeta& out_meta,
+                               std::string& out_error);
+
+    static bool RenameSnapshot(const std::filesystem::path& game_dir,
+                               const std::string& snapshot_id,
+                               const std::string& new_label,
+                               std::string& out_error);
+
+    static bool DeleteSnapshot(const std::filesystem::path& game_dir,
+                               const std::string& snapshot_id,
+                               std::string& out_error);
+
+    static bool ComputeDiff(const std::filesystem::path& game_dir,
+                            const std::string& base_snapshot_id,
+                            const std::string& target_snapshot_id, // empty = Current Live State
+                            SnapshotDiffResult& out_diff,
+                            std::string& out_error);
+
+    static bool ComputeFileSideBySideDiff(const std::filesystem::path& game_dir,
+                                          const std::string& base_snapshot_id,
+                                          const std::string& target_snapshot_id, // empty = Current Live State
+                                          const std::string& rel_path,
+                                          SideBySideFileDiff& out_diff,
+                                          std::string& out_error);
+
+    static bool RestoreSingleFile(const std::filesystem::path& game_dir,
+                                  const std::string& snapshot_id,
+                                  const std::string& rel_path,
+                                  std::string& out_error);
+
+    static bool RollbackSnapshot(const std::filesystem::path& game_dir,
+                                 const std::string& mc_version,
+                                 const std::string& loader,
+                                 const std::string& snapshot_id,
+                                 bool restore_mods,
+                                 bool restore_configs,
+                                 bool create_safety_snapshot,
+                                 bool backup_jars,
+                                 int max_auto_snapshots,
+                                 SnapshotRollbackResult& out_result,
+                                 std::string& out_error);
+
+    static void GarbageCollect(const std::filesystem::path& game_dir);
+};
+
+} // namespace blaze::instances

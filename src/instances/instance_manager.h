@@ -39,6 +39,9 @@ struct LauncherConfig {
     bool discord_rpc_enabled = true;
     bool discord_rpc_show_idle = true;
     bool discord_rpc_show_instance_name = true;
+    bool auto_snapshot_before_updates = true;
+    int max_auto_snapshots = 15;
+    bool snapshot_backup_jars = true;
 
     std::string EffectiveMsClientId() const {
         if constexpr (blaze::build_config::kIsOfficialRelease) {
@@ -85,6 +88,9 @@ struct Instance {
     int64_t play_time_seconds = 0;
     std::string last_played;
     std::string badge = "MC";
+    std::string snapshot_auto_mode = "inherit";        // "inherit", "always", "never"
+    int snapshot_max_auto_override = 0;                // 0 = inherit global
+    std::string snapshot_backup_jars_mode = "inherit"; // "inherit", "always", "never"
 };
 
 struct LaunchCommand {

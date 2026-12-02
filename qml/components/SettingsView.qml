@@ -1352,6 +1352,94 @@ Rectangle {
                             }
                         }
 
+                        // Instance Snapshots & Rollbacks Card
+                        Rectangle {
+                            Layout.fillWidth: true
+                            implicitHeight: snapCfgCol.implicitHeight + 36
+                            color: blaze.themeBgFrame
+                            radius: blaze.themeRadiusCard
+                            Rectangle {
+                                anchors.fill: parent; anchors.margins: blaze.themeFrameWidth
+                                radius: blaze.themeRadiusCard
+                                color: blaze.themeBgCard; border.color: blaze.themeBorder; border.width: 1
+                            }
+
+                            ColumnLayout {
+                                id: snapCfgCol
+                                anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                                anchors.margins: 18
+                                spacing: 14
+
+                                Text {
+                                    text: "Instance Snapshots & Rollbacks"
+                                    color: blaze.themeTextPrimary
+                                    font.family: blaze.pixelFontFamily
+                                    font.pixelSize: 13
+                                }
+
+                                SettingsToggleRow {
+                                    title: "Auto-snapshot before bulk updates & modpack upgrades"
+                                    subtitle: "Automatically capture config/, kubejs/, options.txt, and the mod list before Update All, Modpack Upgrades, Bulk Remove, or Mod Transfers."
+                                    checked: blaze.autoSnapshotBeforeUpdates
+                                    onToggled: function(v) {
+                                        blaze.setGlobalSnapshotSettings(v, blaze.maxAutoSnapshots, blaze.snapshotBackupJars)
+                                    }
+                                }
+
+                                Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: blaze.themeDivider }
+
+                                SettingsToggleRow {
+                                    title: "Back up mod JARs for full version rollbacks"
+                                    subtitle: "Store deduplicated SHA-1 copies of mod JARs so rolling back restores exact older mod versions offline. Unchanged JARs across snapshots use zero extra disk space."
+                                    checked: blaze.snapshotBackupJars
+                                    onToggled: function(v) {
+                                        blaze.setGlobalSnapshotSettings(blaze.autoSnapshotBeforeUpdates, blaze.maxAutoSnapshots, v)
+                                    }
+                                }
+
+                                Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: blaze.themeDivider }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 12
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 2
+                                        Text {
+                                            text: "Auto-snapshot retention limit (per instance)"
+                                            color: blaze.themeTextPrimary
+                                            font.family: blaze.uiFontFamily
+                                            font.pixelSize: 12
+                                            font.weight: Font.DemiBold
+                                        }
+                                        Text {
+                                            text: "Oldest automatic snapshots above this limit are pruned automatically. Manual snapshots are never deleted."
+                                            color: blaze.themeTextMuted
+                                            font.family: blaze.uiFontFamily
+                                            font.pixelSize: 11
+                                            wrapMode: Text.WordWrap
+                                            Layout.fillWidth: true
+                                        }
+                                    }
+
+                                    Row {
+                                        spacing: 6
+                                        Repeater {
+                                            model: [5, 10, 15, 25, 50]
+                                            delegate: TactileButton {
+                                                text: String(modelData)
+                                                variant: blaze.maxAutoSnapshots === modelData ? "primary" : "ghost"
+                                                fontSize: 10
+                                                implicitWidth: 42
+                                                implicitHeight: 30
+                                                onClicked: blaze.setGlobalSnapshotSettings(blaze.autoSnapshotBeforeUpdates, modelData, blaze.snapshotBackupJars)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         // Storage & Data Directory Relocation Card
                         Rectangle {
                             Layout.fillWidth: true

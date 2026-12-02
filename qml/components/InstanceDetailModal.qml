@@ -37,6 +37,9 @@ Popup {
     onOpened: secScroll.contentY = 0
     property string editLoader: "Vanilla"
     property string editGroup: "Vanilla"
+    property string editSnapAutoMode: "inherit"
+    property int editSnapMaxAutoOverride: 0
+    property string editSnapBackupJarsMode: "inherit"
     property bool creatingGroupInline: false
     property bool includeSavesInExport: false
     property bool confirmingDelete: false
@@ -112,6 +115,11 @@ Popup {
         jdwpPortField.text = String(c.jdwpPort || 5005)
         verboseCheck.checked = Boolean(c.verboseLogging)
 
+        editSnapAutoMode = c.snapshotAutoMode || "inherit"
+        editSnapMaxAutoOverride = c.snapshotMaxAutoOverride || 0
+        editSnapBackupJarsMode = c.snapshotBackupJarsMode || "inherit"
+        blaze.refreshInstanceSnapshots()
+
         if (c.isModpack && blaze.modpackVersions.length === 0 && !blaze.modpackVersionsBusy) {
             blaze.fetchSelectedModpackVersions()
         }
@@ -138,6 +146,9 @@ Popup {
         cur.enableJdwpDebug = jdwpCheck.checked
         cur.jdwpPort = parseInt(jdwpPortField.text) || 5005
         cur.verboseLogging = verboseCheck.checked
+        cur.snapshotAutoMode = modal.editSnapAutoMode
+        cur.snapshotMaxAutoOverride = modal.editSnapMaxAutoOverride
+        cur.snapshotBackupJarsMode = modal.editSnapBackupJarsMode
         blaze.saveInstanceSettings(cur)
     }
 
@@ -785,6 +796,7 @@ Popup {
                 ModalSidebarBtn { secId: "window";       label: "Window" }
                 ModalSidebarBtn { secId: "hooks";        label: "Launch Hooks" }
                 ModalSidebarBtn { secId: "profiles";     label: "Profiles" }
+                ModalSidebarBtn { secId: "snapshots";    label: "Snapshots" }
 
                 Item { Layout.fillHeight: true }
             }
@@ -2219,6 +2231,185 @@ Popup {
                                                     modScopeServers.checked,
                                                     modScopeLauncher.checked)) {
                                                 modNewProfileName.text = ""
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // TAB 7: PER-INSTANCE SNAPSHOT SETTINGS
+                    ColumnLayout {
+                        visible: modal.currentSection === "snapshots"
+                        Layout.fillWidth: true
+                        spacing: 14
+
+                        Text {
+                            text: "Instance Snapshot Settings"
+                            color: blaze.themeTextPrimary
+                            font.family: blaze.pixelFontFamily
+                            font.pixelSize: 13
+                        }
+
+                        Text {
+                            text: "Override global snapshot rules for this instance. Currently storing " +
+                                  blaze.instanceSnapshotsCount + " snapshot" + (blaze.instanceSnapshotsCount === 1 ? "" : "s") +
+                                  (blaze.instanceSnapshotsStorageLabel.length > 0 ? (" (" + blaze.instanceSnapshotsStorageLabel + ")") : "") + "."
+                            color: blaze.themeTextMuted
+                            font.family: blaze.uiFontFamily
+                            font.pixelSize: 12
+                            wrapMode: Text.WordWrap
+                            Layout.fillWidth: true
+                        }
+
+                        Rectangle {
+                            Layout.fillWidth: true
+                            implicitHeight: instSnapCardCol.implicitHeight + 28
+                            color: blaze.themeBgFrame
+                            radius: blaze.themeRadiusCard
+                            Rectangle {
+                                anchors.fill: parent
+                                anchors.margins: blaze.themeFrameWidth
+                                radius: blaze.themeRadiusCard
+                                color: blaze.themeBgCardAlt
+                                border.color: blaze.themeBorder
+                                border.width: 1
+                            }
+
+                            ColumnLayout {
+                                id: instSnapCardCol
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.top: parent.top
+                                anchors.margins: 14
+                                spacing: 14
+
+                                // Auto-snapshot override
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 6
+                                    Text {
+                                        text: "AUTO-SNAPSHOT BEFORE UPDATES"
+                                        color: blaze.themeTextMuted
+                                        font.family: blaze.pixelFontFamily
+                                        font.pixelSize: 10
+                                    }
+                                    Text {
+                                        text: "Global default is " + (blaze.autoSnapshotBeforeUpdates ? "Enabled" : "Disabled") + "."
+                                        color: blaze.themeTextDim
+                                        font.family: blaze.uiFontFamily
+                                        font.pixelSize: 11
+                                    }
+                                    RowLayout {
+                                        spacing: 8
+                                        TactileButton {
+                                            text: "Inherit Global"
+                                            variant: modal.editSnapAutoMode === "inherit" ? "primary" : "ghost"
+                                            fontSize: 10
+                                            implicitHeight: 32
+                                            onClicked: modal.editSnapAutoMode = "inherit"
+                                        }
+                                        TactileButton {
+                                            text: "Always Enable"
+                                            variant: modal.editSnapAutoMode === "always" ? "emerald" : "ghost"
+                                            fontSize: 10
+                                            implicitHeight: 32
+                                            onClicked: modal.editSnapAutoMode = "always"
+                                        }
+                                        TactileButton {
+                                            text: "Disable for Instance"
+                                            variant: modal.editSnapAutoMode === "never" ? "danger" : "ghost"
+                                            fontSize: 10
+                                            implicitHeight: 32
+                                            onClicked: modal.editSnapAutoMode = "never"
+                                        }
+                                    }
+                                }
+
+                                Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: blaze.themeDivider }
+
+                                // JAR Backup override
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 6
+                                    Text {
+                                        text: "BACKUP MOD JARS FOR FULL ROLLBACK"
+                                        color: blaze.themeTextMuted
+                                        font.family: blaze.pixelFontFamily
+                                        font.pixelSize: 10
+                                    }
+                                    Text {
+                                        text: "Global default is " + (blaze.snapshotBackupJars ? "Enabled" : "Disabled") + ". Disabling saves disk space while still snapshotting all configs & scripts."
+                                        color: blaze.themeTextDim
+                                        font.family: blaze.uiFontFamily
+                                        font.pixelSize: 11
+                                        wrapMode: Text.WordWrap
+                                        Layout.fillWidth: true
+                                    }
+                                    RowLayout {
+                                        spacing: 8
+                                        TactileButton {
+                                            text: "Inherit Global"
+                                            variant: modal.editSnapBackupJarsMode === "inherit" ? "primary" : "ghost"
+                                            fontSize: 10
+                                            implicitHeight: 32
+                                            onClicked: modal.editSnapBackupJarsMode = "inherit"
+                                        }
+                                        TactileButton {
+                                            text: "Always Back Up JARs"
+                                            variant: modal.editSnapBackupJarsMode === "always" ? "emerald" : "ghost"
+                                            fontSize: 10
+                                            implicitHeight: 32
+                                            onClicked: modal.editSnapBackupJarsMode = "always"
+                                        }
+                                        TactileButton {
+                                            text: "Configs Only"
+                                            variant: modal.editSnapBackupJarsMode === "never" ? "amber" : "ghost"
+                                            fontSize: 10
+                                            implicitHeight: 32
+                                            onClicked: modal.editSnapBackupJarsMode = "never"
+                                        }
+                                    }
+                                }
+
+                                Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: blaze.themeDivider }
+
+                                // Auto-snapshot retention override
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 6
+                                    Text {
+                                        text: "MAX AUTO-SNAPSHOTS KEPT"
+                                        color: blaze.themeTextMuted
+                                        font.family: blaze.pixelFontFamily
+                                        font.pixelSize: 10
+                                    }
+                                    Text {
+                                        text: "Global default is " + blaze.maxAutoSnapshots + ". Manual snapshots are never auto-deleted."
+                                        color: blaze.themeTextDim
+                                        font.family: blaze.uiFontFamily
+                                        font.pixelSize: 11
+                                    }
+                                    Flow {
+                                        Layout.fillWidth: true
+                                        spacing: 6
+                                        TactileButton {
+                                            text: "Inherit (" + blaze.maxAutoSnapshots + ")"
+                                            variant: modal.editSnapMaxAutoOverride === 0 ? "primary" : "ghost"
+                                            fontSize: 10
+                                            implicitHeight: 30
+                                            onClicked: modal.editSnapMaxAutoOverride = 0
+                                        }
+                                        Repeater {
+                                            model: [5, 10, 15, 25, 50]
+                                            delegate: TactileButton {
+                                                text: String(modelData)
+                                                variant: modal.editSnapMaxAutoOverride === modelData ? "primary" : "ghost"
+                                                fontSize: 10
+                                                implicitWidth: 42
+                                                implicitHeight: 30
+                                                onClicked: modal.editSnapMaxAutoOverride = modelData
                                             }
                                         }
                                     }

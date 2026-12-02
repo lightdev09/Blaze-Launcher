@@ -3,6 +3,7 @@
 #include "core/paths.h"
 #include "core/shortcut.h"
 #include "debug/crash_analyzer.h"
+#include "instances/snapshot_manager.h"
 #include "mojang/downloader.h"
 #include "mojang/loader_installer.h"
 #include "ui/hero_scene_3d.h"
@@ -78,6 +79,7 @@ BlazeBackend::~BlazeBackend() {
     if (auth_thread_.joinable()) auth_thread_.join();
     if (mods_thread_.joinable()) mods_thread_.join();
     if (search_thread_.joinable()) search_thread_.join();
+    if (snapshot_thread_.joinable()) snapshot_thread_.join();
     if (modpack_versions_thread_.joinable()) modpack_versions_thread_.join();
     if (modpack_update_check_thread_.joinable()) modpack_update_check_thread_.join();
     if (loader_versions_thread_.joinable()) loader_versions_thread_.join();
@@ -318,6 +320,9 @@ QVariantMap BlazeBackend::selectedInstanceConfig() const {
         m["jdwpPort"] = s->jdwp_port;
         m["verboseLogging"] = s->verbose_logging;
         m["playTime"] = FormatPlayTimeLabel(s->play_time_seconds);
+        m["snapshotAutoMode"] = QString::fromStdString(s->snapshot_auto_mode.empty() ? "inherit" : s->snapshot_auto_mode);
+        m["snapshotMaxAutoOverride"] = s->snapshot_max_auto_override;
+        m["snapshotBackupJarsMode"] = QString::fromStdString(s->snapshot_backup_jars_mode.empty() ? "inherit" : s->snapshot_backup_jars_mode);
     }
     return m;
 }
@@ -1924,6 +1929,9 @@ void BlazeBackend::selectInstance(const QString& id) {
     ++crash_analysis_gen_;
     crash_analysis_busy_ = false;
     emit crashAnalysisChanged();
+    instance_snapshots_.clear();
+    instance_snapshots_storage_label_.clear();
+    emit snapshotsChanged();
     cached_screenshots_list_.clear();
     modpack_versions_.clear();
     emit modpackVersionsChanged();
@@ -2504,6 +2512,11 @@ void BlazeBackend::bulkDeleteContent(const QString& category, const QStringList&
     int deleted = 0;
     int skipped_locked = 0;
     std::string last_err;
+
+    if (ToLowerAscii(cat_s) == "mods") {
+        TryAutoSnapshot(*inst, "Before bulk remove (" + std::to_string(targets.size()) + " mod(s))", "auto_bulk");
+    }
+
     for (const auto& item : disk_items) {
         if (targets.count(ToLowerAscii(item.file_name)) == 0 &&
             targets.count(ToLowerAscii(item.display_name)) == 0) {
@@ -2605,8 +2618,24 @@ void BlazeBackend::StartBatchContentUpdate(const std::string& category_filter,
     const std::string ldr = inst->loader;
     const std::filesystem::path game_dir = instances_.InstanceGameDir(*inst);
     const std::string cf_key = instances_.Config().EffectiveCfApiKey();
+    bool snap_auto = false;
+    int snap_max_auto = 15;
+    bool snap_jars = true;
+    EffectiveSnapshotSettingsFor(*inst, snap_auto, snap_max_auto, snap_jars);
 
-    mods_thread_ = std::thread([this, inst_id, inst_name, mc_ver, ldr, game_dir, cf_key, queue = std::move(queue)]() {
+    mods_thread_ = std::thread([this, inst_id, inst_name, mc_ver, ldr, game_dir, cf_key,
+                                snap_auto, snap_max_auto, snap_jars,
+                                queue = std::move(queue)]() {
+        if (snap_auto) {
+            instances::SnapshotMeta sm;
+            std::string serr;
+            std::string slabel = "Before Update (" + std::to_string(queue.size()) + " item" + (queue.size() == 1 ? "" : "s") + ")";
+            if (instances::SnapshotManager::CreateSnapshot(
+                    game_dir, mc_ver, ldr, slabel, "auto_update", true, snap_jars, snap_max_auto, sm, serr)) {
+                AppendLog("[SNAPSHOT] Auto-created '" + sm.label + "' (" + std::to_string(sm.mod_count) +
+                          " mods, " + std::to_string(sm.config_file_count) + " configs)", inst_id);
+            }
+        }
         std::vector<std::pair<std::string, mods::InstalledContentMeta>> updated_entries;
         int succeeded = 0;
         int failed = 0;
@@ -2833,6 +2862,17 @@ void BlazeBackend::saveInstanceSettings(const QVariantMap& cfg) {
     if (cfg.contains("windowWidth")) inst->window_width = std::clamp(cfg.value("windowWidth", inst->window_width).toInt(), 320, 7680);
     if (cfg.contains("windowHeight")) inst->window_height = std::clamp(cfg.value("windowHeight", inst->window_height).toInt(), 240, 4320);
     if (cfg.contains("fullscreen")) inst->fullscreen = cfg.value("fullscreen").toBool();
+    if (cfg.contains("snapshotAutoMode")) {
+        std::string sm = ToLowerAscii(cfg.value("snapshotAutoMode").toString().trimmed().toStdString());
+        inst->snapshot_auto_mode = (sm == "always" || sm == "never") ? sm : "inherit";
+    }
+    if (cfg.contains("snapshotMaxAutoOverride")) {
+        inst->snapshot_max_auto_override = std::clamp(cfg.value("snapshotMaxAutoOverride", 0).toInt(), 0, 100);
+    }
+    if (cfg.contains("snapshotBackupJarsMode")) {
+        std::string jm = ToLowerAscii(cfg.value("snapshotBackupJarsMode").toString().trimmed().toStdString());
+        inst->snapshot_backup_jars_mode = (jm == "always" || jm == "never") ? jm : "inherit";
+    }
     inst->pre_launch_cmd = cfg.value("preLaunchCmd").toString().trimmed().toStdString();
     inst->wrapper_cmd = cfg.value("wrapperCmd").toString().trimmed().toStdString();
     inst->post_exit_cmd = cfg.value("postExitCmd").toString().trimmed().toStdString();
@@ -5985,8 +6025,25 @@ void BlazeBackend::reinstallOrSwitchModpack(const QString& targetVersionId) {
     std::string req_ver = targetVersionId.trimmed().isEmpty() ? sel->modpack_version_id : targetVersionId.trimmed().toStdString();
     std::string cf_key = instances_.Config().EffectiveCfApiKey();
     std::filesystem::path game_dir = instances_.InstanceGameDir(*sel);
+    std::string cur_mc = sel->mc_version;
+    std::string cur_ldr = sel->loader;
+    std::string cur_mp_ver = sel->modpack_version_name;
+    bool snap_auto = false;
+    int snap_max_auto = 15;
+    bool snap_jars = true;
+    EffectiveSnapshotSettingsFor(*sel, snap_auto, snap_max_auto, snap_jars);
 
-    mods_thread_ = std::thread([this, inst_id, plat, pid, req_ver, cf_key, game_dir]() {
+    mods_thread_ = std::thread([this, inst_id, plat, pid, req_ver, cf_key, game_dir,
+                                cur_mc, cur_ldr, cur_mp_ver, snap_auto, snap_max_auto, snap_jars]() {
+        if (snap_auto) {
+            instances::SnapshotMeta sm;
+            std::string serr;
+            std::string slabel = "Before Modpack Update" + (cur_mp_ver.empty() ? "" : (" (from " + cur_mp_ver + ")"));
+            if (instances::SnapshotManager::CreateSnapshot(
+                    game_dir, cur_mc, cur_ldr, slabel, "auto_modpack", true, snap_jars, snap_max_auto, sm, serr)) {
+                AppendLog("[SNAPSHOT] Auto-created '" + sm.label + "'", inst_id);
+            }
+        }
         mods::InstalledModpackSpec spec;
         std::string err;
         bool ok = mods::ModPlatform::DownloadAndExtractModpack(
@@ -6872,6 +6929,13 @@ bool BlazeBackend::transferModsToInstance(const QString& targetInstanceId,
     }
 
     const bool src_mp_locked = !src_inst->modpack_project_id.empty() && !src_inst->modpack_unlocked;
+
+    if (replaceExisting) {
+        TryAutoSnapshot(*dst_inst, "Before mod transfer from '" + src_inst->name + "'", "auto_bulk");
+    }
+    if (moveInsteadOfCopy) {
+        TryAutoSnapshot(*src_inst, "Before moving mod(s) to '" + dst_inst->name + "'", "auto_bulk");
+    }
 
     int transferred = 0;
     int replaced = 0;
@@ -9093,6 +9157,403 @@ bool BlazeBackend::syncSettingsFromInstanceToAll(const QString& sourceInstanceId
     emit settingsChanged();
     emit stateChanged();
     return true;
+}
+
+// =============================================================================
+// Git-Style Instance Snapshots & Config Diffing
+// =============================================================================
+void BlazeBackend::EffectiveSnapshotSettingsFor(const instances::Instance& inst,
+                                                bool& out_auto,
+                                                int& out_max_auto,
+                                                bool& out_backup_jars) const {
+    const auto& cfg = instances_.Config();
+    if (inst.snapshot_auto_mode == "always") out_auto = true;
+    else if (inst.snapshot_auto_mode == "never") out_auto = false;
+    else out_auto = cfg.auto_snapshot_before_updates;
+
+    out_max_auto = (inst.snapshot_max_auto_override > 0) ? inst.snapshot_max_auto_override : cfg.max_auto_snapshots;
+
+    if (inst.snapshot_backup_jars_mode == "always") out_backup_jars = true;
+    else if (inst.snapshot_backup_jars_mode == "never") out_backup_jars = false;
+    else out_backup_jars = cfg.snapshot_backup_jars;
+}
+
+void BlazeBackend::TryAutoSnapshot(const instances::Instance& inst,
+                                   const std::string& label,
+                                   const std::string& trigger) {
+    bool do_auto = false;
+    int max_auto = 15;
+    bool backup_jars = true;
+    EffectiveSnapshotSettingsFor(inst, do_auto, max_auto, backup_jars);
+    if (!do_auto) return;
+
+    instances::SnapshotMeta meta;
+    std::string err;
+    if (instances::SnapshotManager::CreateSnapshot(
+            instances_.InstanceGameDir(inst), inst.mc_version, inst.loader,
+            label, trigger, true, backup_jars, max_auto, meta, err)) {
+        AppendLog("[SNAPSHOT] Auto-created '" + meta.label + "' (" +
+                      std::to_string(meta.mod_count) + " mods, " +
+                      std::to_string(meta.config_file_count) + " configs)",
+                  inst.id);
+    }
+}
+
+void BlazeBackend::setGlobalSnapshotSettings(bool autoBeforeUpdates,
+                                             int maxAutoSnapshots,
+                                             bool backupJars) {
+    auto& cfg = instances_.Config();
+    cfg.auto_snapshot_before_updates = autoBeforeUpdates;
+    cfg.max_auto_snapshots = std::clamp(maxAutoSnapshots, 1, 100);
+    cfg.snapshot_backup_jars = backupJars;
+    instances_.SaveConfig();
+    settings_notice_ = QStringLiteral("Saved global snapshot settings.");
+    emit settingsChanged();
+}
+
+namespace {
+
+QVariantList SnapshotsToVariantList(const std::vector<instances::SnapshotMeta>& list) {
+    QVariantList out;
+    out.reserve(static_cast<qsizetype>(list.size()));
+    for (const auto& s : list) {
+        QVariantMap m;
+        m["id"] = QString::fromStdString(s.id);
+        m["label"] = QString::fromStdString(s.label);
+        m["trigger"] = QString::fromStdString(s.trigger);
+        m["isAuto"] = s.is_auto;
+        m["createdAt"] = QString::fromStdString(s.created_at);
+        m["mcVersion"] = QString::fromStdString(s.mc_version);
+        m["loader"] = QString::fromStdString(s.loader);
+        m["modCount"] = s.mod_count;
+        m["configFileCount"] = s.config_file_count;
+        m["jarBackupCount"] = s.jar_backup_count;
+        m["hasJarBackups"] = s.has_jar_backups;
+        out.append(std::move(m));
+    }
+    return out;
+}
+
+} // namespace
+
+void BlazeBackend::refreshInstanceSnapshots() {
+    const auto* inst = instances_.SelectedInstance();
+    if (!inst) {
+        instance_snapshots_.clear();
+        instance_snapshots_storage_label_.clear();
+        emit snapshotsChanged();
+        return;
+    }
+    const auto game_dir = instances_.InstanceGameDir(*inst);
+    auto list = instances::SnapshotManager::ListSnapshots(game_dir);
+    uint64_t bytes = instances::SnapshotManager::GetTotalStorageBytes(game_dir);
+    instance_snapshots_ = SnapshotsToVariantList(list);
+    instance_snapshots_storage_label_ = FormatBytesCompact(bytes);
+    emit snapshotsChanged();
+}
+
+void BlazeBackend::createInstanceSnapshot(const QString& label) {
+    if (snapshots_busy_) return;
+    const auto* inst = instances_.SelectedInstance();
+    if (!inst) return;
+
+    const std::string inst_id = inst->id;
+    const std::string mc_ver = inst->mc_version;
+    const std::string ldr = inst->loader;
+    const auto game_dir = instances_.InstanceGameDir(*inst);
+    const std::string lbl = label.trimmed().toStdString();
+
+    bool do_auto = false;
+    int max_auto = 15;
+    bool backup_jars = true;
+    EffectiveSnapshotSettingsFor(*inst, do_auto, max_auto, backup_jars);
+
+    if (snapshot_thread_.joinable()) snapshot_thread_.join();
+    snapshots_busy_ = true;
+    emit snapshotsChanged();
+
+    snapshot_thread_ = std::thread([this, inst_id, mc_ver, ldr, game_dir, lbl, backup_jars, max_auto]() {
+        instances::SnapshotMeta meta;
+        std::string err;
+        bool ok = instances::SnapshotManager::CreateSnapshot(
+            game_dir, mc_ver, ldr, lbl, "manual", false, backup_jars, max_auto, meta, err);
+
+        auto list = instances::SnapshotManager::ListSnapshots(game_dir);
+        uint64_t bytes = instances::SnapshotManager::GetTotalStorageBytes(game_dir);
+        QVariantList qlist = SnapshotsToVariantList(list);
+        QString qbytes = FormatBytesCompact(bytes);
+
+        QMetaObject::invokeMethod(this, [this, inst_id, ok, meta, err, qlist, qbytes]() {
+            snapshots_busy_ = false;
+            if (selectedId().toStdString() == inst_id) {
+                instance_snapshots_ = qlist;
+                instance_snapshots_storage_label_ = qbytes;
+            }
+            if (ok) {
+                notice_banner_ = QString("Created snapshot '%1' (%2 mods, %3 configs).")
+                                     .arg(QString::fromStdString(meta.label))
+                                     .arg(meta.mod_count)
+                                     .arg(meta.config_file_count);
+                error_banner_.clear();
+                AppendLog("[SNAPSHOT] Created '" + meta.label + "'", inst_id);
+            } else {
+                error_banner_ = QString::fromStdString(err);
+            }
+            emit snapshotsChanged();
+            emit stateChanged();
+        }, Qt::QueuedConnection);
+    });
+}
+
+bool BlazeBackend::renameInstanceSnapshot(const QString& snapshotId, const QString& newLabel) {
+    const auto* inst = instances_.SelectedInstance();
+    if (!inst) return false;
+    std::string err;
+    if (!instances::SnapshotManager::RenameSnapshot(
+            instances_.InstanceGameDir(*inst),
+            snapshotId.trimmed().toStdString(),
+            newLabel.trimmed().toStdString(),
+            err)) {
+        error_banner_ = QString::fromStdString(err);
+        emit stateChanged();
+        return false;
+    }
+    refreshInstanceSnapshots();
+    notice_banner_ = QString("Renamed snapshot to '%1'.").arg(newLabel.trimmed());
+    error_banner_.clear();
+    emit stateChanged();
+    return true;
+}
+
+bool BlazeBackend::deleteInstanceSnapshot(const QString& snapshotId) {
+    const auto* inst = instances_.SelectedInstance();
+    if (!inst) return false;
+    std::string err;
+    if (!instances::SnapshotManager::DeleteSnapshot(
+            instances_.InstanceGameDir(*inst),
+            snapshotId.trimmed().toStdString(),
+            err)) {
+        error_banner_ = QString::fromStdString(err);
+        emit stateChanged();
+        return false;
+    }
+    refreshInstanceSnapshots();
+    notice_banner_ = QStringLiteral("Deleted snapshot and reclaimed unused blobs.");
+    error_banner_.clear();
+    emit stateChanged();
+    return true;
+}
+
+QVariantMap BlazeBackend::computeSnapshotDiff(const QString& baseSnapshotId,
+                                              const QString& targetSnapshotId) {
+    QVariantMap out;
+    const auto* inst = instances_.SelectedInstance();
+    if (!inst || baseSnapshotId.trimmed().isEmpty()) {
+        out["valid"] = false;
+        return out;
+    }
+
+    instances::SnapshotDiffResult diff;
+    std::string err;
+    if (!instances::SnapshotManager::ComputeDiff(
+            instances_.InstanceGameDir(*inst),
+            baseSnapshotId.trimmed().toStdString(),
+            targetSnapshotId.trimmed().toStdString(),
+            diff, err)) {
+        out["valid"] = false;
+        out["error"] = QString::fromStdString(err);
+        return out;
+    }
+
+    QVariantList mod_diffs;
+    for (const auto& md : diff.mod_diffs) {
+        QVariantMap row;
+        row["status"] = QString::fromStdString(md.status);
+        row["modId"] = QString::fromStdString(md.mod_id);
+        row["displayName"] = QString::fromStdString(md.display_name);
+        row["oldVersion"] = QString::fromStdString(md.old_version);
+        row["newVersion"] = QString::fromStdString(md.new_version);
+        row["oldFile"] = QString::fromStdString(md.old_file);
+        row["newFile"] = QString::fromStdString(md.new_file);
+        row["oldEnabled"] = md.old_enabled;
+        row["newEnabled"] = md.new_enabled;
+        mod_diffs.append(std::move(row));
+    }
+
+    QVariantList file_diffs;
+    for (const auto& fd : diff.file_diffs) {
+        QVariantMap row;
+        row["relPath"] = QString::fromStdString(fd.rel_path);
+        row["status"] = QString::fromStdString(fd.status);
+        row["oldSize"] = static_cast<qint64>(fd.old_size);
+        row["newSize"] = static_cast<qint64>(fd.new_size);
+        row["isBinary"] = fd.is_binary;
+        file_diffs.append(std::move(row));
+    }
+
+    out["valid"] = true;
+    out["baseSnapshotId"] = QString::fromStdString(diff.base_snapshot_id);
+    out["baseLabel"] = QString::fromStdString(diff.base_label);
+    out["targetSnapshotId"] = QString::fromStdString(diff.target_snapshot_id);
+    out["targetLabel"] = QString::fromStdString(diff.target_label);
+    out["modsAdded"] = diff.mods_added;
+    out["modsRemoved"] = diff.mods_removed;
+    out["modsUpdated"] = diff.mods_updated;
+    out["modsToggled"] = diff.mods_toggled;
+    out["filesAdded"] = diff.files_added;
+    out["filesRemoved"] = diff.files_removed;
+    out["filesModified"] = diff.files_modified;
+    out["modDiffs"] = mod_diffs;
+    out["fileDiffs"] = file_diffs;
+    return out;
+}
+
+QVariantMap BlazeBackend::computeSnapshotFileDiff(const QString& baseSnapshotId,
+                                                  const QString& targetSnapshotId,
+                                                  const QString& relPath) {
+    QVariantMap out;
+    const auto* inst = instances_.SelectedInstance();
+    if (!inst || baseSnapshotId.trimmed().isEmpty() || relPath.trimmed().isEmpty()) {
+        out["valid"] = false;
+        return out;
+    }
+
+    instances::SideBySideFileDiff fdiff;
+    std::string err;
+    if (!instances::SnapshotManager::ComputeFileSideBySideDiff(
+            instances_.InstanceGameDir(*inst),
+            baseSnapshotId.trimmed().toStdString(),
+            targetSnapshotId.trimmed().toStdString(),
+            relPath.trimmed().toStdString(),
+            fdiff, err)) {
+        out["valid"] = false;
+        out["error"] = QString::fromStdString(err);
+        return out;
+    }
+
+    QVariantList rows;
+    rows.reserve(static_cast<qsizetype>(fdiff.rows.size()));
+    for (const auto& r : fdiff.rows) {
+        QVariantMap rm;
+        rm["leftLine"] = r.left_line;
+        rm["leftText"] = QString::fromStdString(r.left_text);
+        rm["leftKind"] = QString::fromStdString(r.left_kind);
+        rm["rightLine"] = r.right_line;
+        rm["rightText"] = QString::fromStdString(r.right_text);
+        rm["rightKind"] = QString::fromStdString(r.right_kind);
+        rows.append(std::move(rm));
+    }
+
+    out["valid"] = true;
+    out["relPath"] = QString::fromStdString(fdiff.rel_path);
+    out["status"] = QString::fromStdString(fdiff.status);
+    out["isBinary"] = fdiff.is_binary;
+    out["truncated"] = fdiff.truncated;
+    out["linesAdded"] = fdiff.lines_added;
+    out["linesRemoved"] = fdiff.lines_removed;
+    out["rows"] = rows;
+    return out;
+}
+
+bool BlazeBackend::restoreSnapshotFile(const QString& snapshotId, const QString& relPath) {
+    const auto* inst = instances_.SelectedInstance();
+    if (!inst) return false;
+    if (IsInstanceRunning(inst->id)) {
+        error_banner_ = QStringLiteral("Stop this instance before restoring config files.");
+        emit stateChanged();
+        return false;
+    }
+    std::string err;
+    if (!instances::SnapshotManager::RestoreSingleFile(
+            instances_.InstanceGameDir(*inst),
+            snapshotId.trimmed().toStdString(),
+            relPath.trimmed().toStdString(),
+            err)) {
+        error_banner_ = QString::fromStdString(err);
+        emit stateChanged();
+        return false;
+    }
+    notice_banner_ = QString("Restored '%1' from snapshot.").arg(relPath.trimmed());
+    error_banner_.clear();
+    emit filesChanged();
+    emit stateChanged();
+    return true;
+}
+
+void BlazeBackend::rollbackInstanceSnapshot(const QString& snapshotId,
+                                            bool restoreMods,
+                                            bool restoreConfigs) {
+    if (snapshots_busy_) return;
+    const auto* inst = instances_.SelectedInstance();
+    if (!inst) return;
+    if (IsInstanceRunning(inst->id)) {
+        error_banner_ = QStringLiteral("Stop this instance before rolling back a snapshot.");
+        emit stateChanged();
+        return;
+    }
+    if (!restoreMods && !restoreConfigs) return;
+
+    const std::string inst_id = inst->id;
+    const std::string mc_ver = inst->mc_version;
+    const std::string ldr = inst->loader;
+    const auto game_dir = instances_.InstanceGameDir(*inst);
+    const std::string sid = snapshotId.trimmed().toStdString();
+
+    bool do_auto = false;
+    int max_auto = 15;
+    bool backup_jars = true;
+    EffectiveSnapshotSettingsFor(*inst, do_auto, max_auto, backup_jars);
+
+    if (snapshot_thread_.joinable()) snapshot_thread_.join();
+    snapshots_busy_ = true;
+    emit snapshotsChanged();
+
+    snapshot_thread_ = std::thread([this, inst_id, mc_ver, ldr, game_dir, sid,
+                                    restoreMods, restoreConfigs, backup_jars, max_auto]() {
+        instances::SnapshotRollbackResult res;
+        std::string err;
+        bool ok = instances::SnapshotManager::RollbackSnapshot(
+            game_dir, mc_ver, ldr, sid, restoreMods, restoreConfigs,
+            true, backup_jars, max_auto, res, err);
+
+        auto list = instances::SnapshotManager::ListSnapshots(game_dir);
+        uint64_t bytes = instances::SnapshotManager::GetTotalStorageBytes(game_dir);
+        QVariantList qlist = SnapshotsToVariantList(list);
+        QString qbytes = FormatBytesCompact(bytes);
+
+        QMetaObject::invokeMethod(this, [this, inst_id, ok, res, err, qlist, qbytes, restoreMods, restoreConfigs]() {
+            snapshots_busy_ = false;
+            if (selectedId().toStdString() == inst_id) {
+                instance_snapshots_ = qlist;
+                instance_snapshots_storage_label_ = qbytes;
+                if (ok) {
+                    LoadTrackedContentFast();
+                    emit contentChanged();
+                    emit modsChanged();
+                    emit filesChanged();
+                }
+            }
+            if (ok) {
+                QStringList parts;
+                if (restoreMods) {
+                    parts << QString("%1 mod(s) restored").arg(res.mods_restored);
+                    if (res.mods_missing_jar > 0) {
+                        parts << QString("%1 mod JAR(s) not backed up").arg(res.mods_missing_jar);
+                    }
+                }
+                if (restoreConfigs) {
+                    parts << QString("%1 config file(s) restored").arg(res.files_restored);
+                }
+                notice_banner_ = QString("Rollback complete: %1. Safety backup created.").arg(parts.join(", "));
+                error_banner_.clear();
+                AppendLog("[SNAPSHOT] " + notice_banner_.toStdString(), inst_id);
+            } else {
+                error_banner_ = QString::fromStdString(err);
+            }
+            emit snapshotsChanged();
+            emit stateChanged();
+        }, Qt::QueuedConnection);
+    });
 }
 
 } // namespace blaze::ui

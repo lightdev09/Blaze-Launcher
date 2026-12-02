@@ -267,13 +267,14 @@ Rectangle {
         if (visible) {
             if (homeRoot.activeSubTab === "files") blaze.refreshInstanceFiles()
             else if (homeRoot.activeSubTab === "logs") blaze.refreshInstanceLogs()
+            else if (homeRoot.activeSubTab === "snapshots") blaze.refreshInstanceSnapshots()
             else if (homeRoot.activeSubTab === "screenshots") blaze.refreshInstanceScreenshots()
             else if (homeRoot.activeSubTab === "datapacks") homeRoot.refreshInstanceDatapacks()
         }
     }
 
     property int lastSubTabIdx: 0
-    readonly property var subTabOrder: ["mods", "resourcepacks", "shaderpacks", "datapacks", "screenshots", "files", "logs"]
+    readonly property var subTabOrder: ["mods", "resourcepacks", "shaderpacks", "datapacks", "screenshots", "files", "logs", "snapshots"]
 
     onActiveSubTabChanged: {
         if (visible) blaze.setDiscordUiContext("instance", activeSubTab)
@@ -300,6 +301,7 @@ Rectangle {
                 homeRoot.refreshInstanceDatapacks()
                 if (homeRoot.activeSubTab === "files") blaze.refreshInstanceFiles()
                 else if (homeRoot.activeSubTab === "logs") blaze.refreshInstanceLogs()
+                else if (homeRoot.activeSubTab === "snapshots") blaze.refreshInstanceSnapshots()
                 else if (homeRoot.activeSubTab === "screenshots") blaze.refreshInstanceScreenshots()
             }
         }
@@ -449,6 +451,7 @@ Rectangle {
                 homeRoot.editingFileRelPath = ""
                 if (stp.tabId === "files") blaze.refreshInstanceFiles()
                 else if (stp.tabId === "logs") blaze.refreshInstanceLogs()
+                else if (stp.tabId === "snapshots") blaze.refreshInstanceSnapshots()
                 else if (stp.tabId === "screenshots") blaze.refreshInstanceScreenshots()
                 else if (stp.tabId === "datapacks") homeRoot.refreshInstanceDatapacks()
                 homeRoot.activeSubTab = stp.tabId
@@ -2175,6 +2178,7 @@ Rectangle {
                         if (homeRoot.activeSubTab === "screenshots") return pillShots
                         if (homeRoot.activeSubTab === "files") return pillFiles
                         if (homeRoot.activeSubTab === "logs") return pillLogs
+                        if (homeRoot.activeSubTab === "snapshots") return pillSnapshots
                         return pillMods
                     }
 
@@ -2190,6 +2194,7 @@ Rectangle {
                         SubTabPill { id: pillShots;     tabId: "screenshots";   label: "Screenshots";    badgeCount: blaze.instanceScreenshots.length }
                         SubTabPill { id: pillFiles;     tabId: "files";         label: "Files";          badgeCount: -1 }
                         SubTabPill { id: pillLogs;      tabId: "logs";          label: "Logs";           badgeCount: -1 }
+                        SubTabPill { id: pillSnapshots; tabId: "snapshots";     label: "Snapshots";      badgeCount: blaze.instanceSnapshotsCount > 0 ? blaze.instanceSnapshotsCount : -1 }
                     }
 
                     // Single gliding molten underline indicator (Volcanic & Classic only; Modern uses pill highlight)
@@ -3563,6 +3568,13 @@ Rectangle {
                         }
                     }
                 }
+            }
+
+            // SUB-TAB: GIT-STYLE INSTANCE SNAPSHOTS & CONFIG DIFFING
+            InstanceSnapshotsTab {
+                visible: homeRoot.activeSubTab === "snapshots"
+                anchors.fill: parent
+                onRequestOpenSnapshotSettings: homeRoot.requestInstanceSettings("snapshots")
             }
             } // end subTabStage
     }
