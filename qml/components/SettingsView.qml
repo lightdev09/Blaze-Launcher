@@ -2766,53 +2766,36 @@ Rectangle {
                                     }
                                 }
 
-                                ColumnLayout {
+                                OreComboBox {
+                                    id: globalSnapStorageCombo
                                     Layout.fillWidth: true
-                                    spacing: 6
+                                    implicitHeight: 46
+                                    enabled: blaze.snapshotBackupJars
                                     opacity: blaze.snapshotBackupJars ? 1.0 : 0.45
-
-                                    OreComboBox {
-                                        id: globalSnapStorageCombo
-                                        Layout.fillWidth: true
-                                        implicitHeight: 46
-                                        enabled: blaze.snapshotBackupJars
-                                        label: "MOD & PACK SNAPSHOT STORAGE MODE"
-                                        readonly property var keys: ["hardlink", "redownload", "copy"]
-                                        readonly property var labels: [
-                                            "Hard Links — 0 extra space, instant offline rollback (Recommended)",
-                                            "On-Demand Re-download — Minimal space, re-downloads Modrinth/CurseForge on rollback",
-                                            "Full Independent Copy — Uses extra disk space, 100% separate files"
-                                        ]
-                                        model: labels
-                                        currentIndex: Math.max(0, keys.indexOf(blaze.snapshotStorageMode || "hardlink"))
-                                        displayValue: labels[Math.max(0, keys.indexOf(blaze.snapshotStorageMode || "hardlink"))]
-                                        onActivated: function(idx) {
-                                            if (idx >= 0 && idx < keys.length) {
-                                                blaze.setGlobalSnapshotSettings(
-                                                    blaze.autoSnapshotBeforeUpdates,
-                                                    blaze.maxAutoSnapshots,
-                                                    blaze.snapshotBackupJars,
-                                                    keys[idx]
-                                                )
-                                            }
+                                    label: "MOD & PACK SNAPSHOT STORAGE MODE"
+                                    readonly property var keys: ["hardlink", "redownload", "copy"]
+                                    readonly property var labels: [
+                                        "Hard Link",
+                                        "On-Demand Re-download",
+                                        "Full Copy"
+                                    ]
+                                    model: labels
+                                    itemTooltips: [
+                                        "Saves almost zero extra disk space by linking directly to your existing mod and pack files. If you later delete or update a mod, the snapshot still keeps the old copy safe for instant offline rollbacks.",
+                                        "Does not store copies of Modrinth or CurseForge mods/packs, keeping snapshots tiny. When you roll back, Blaze Launcher automatically re-downloads any missing older versions from the internet (custom local mods are still kept offline).",
+                                        "Makes a completely separate copy of every mod and pack file inside your snapshots folder. Uses more disk space, but keeps every snapshot 100% independent and available offline."
+                                    ]
+                                    currentIndex: Math.max(0, keys.indexOf(blaze.snapshotStorageMode || "hardlink"))
+                                    displayValue: labels[Math.max(0, keys.indexOf(blaze.snapshotStorageMode || "hardlink"))]
+                                    onActivated: function(idx) {
+                                        if (idx >= 0 && idx < keys.length) {
+                                            blaze.setGlobalSnapshotSettings(
+                                                blaze.autoSnapshotBeforeUpdates,
+                                                blaze.maxAutoSnapshots,
+                                                blaze.snapshotBackupJars,
+                                                keys[idx]
+                                            )
                                         }
-                                    }
-
-                                    Text {
-                                        text: {
-                                            if (blaze.snapshotStorageMode === "redownload") {
-                                                return "Skips storing Modrinth & CurseForge JARs/packs and re-downloads exact older versions on rollback. Local/untracked mods are still backed up via hard links."
-                                            }
-                                            if (blaze.snapshotStorageMode === "copy") {
-                                                return "Stores full independent SHA-1 copies of every mod JAR and pack inside snapshots/. Uses extra disk space on the first snapshot."
-                                            }
-                                            return "Uses NTFS hard links so backed-up JARs/packs share the exact same disk blocks as your live instance (0 extra MB until replaced/deleted), with instant offline rollback."
-                                        }
-                                        color: blaze.themeTextMuted
-                                        font.family: blaze.uiFontFamily
-                                        font.pixelSize: 11
-                                        wrapMode: Text.WordWrap
-                                        Layout.fillWidth: true
                                     }
                                 }
 

@@ -11,6 +11,39 @@ ComboBox {
     property string displayValue: ""
     // Optional minimum popup width for wide labels (e.g. modpack versions)
     property int popupMinWidth: 200
+    // Optional plain-language tooltips per option index
+    property var itemTooltips: []
+
+    readonly property string activeTooltipText: (itemTooltips && currentIndex >= 0 && currentIndex < itemTooltips.length)
+                                                ? String(itemTooltips[currentIndex] || "") : ""
+
+    ToolTip {
+        id: ctrlTip
+        visible: control.hovered && !control.isOpen && control.activeTooltipText.length > 0
+        delay: 250
+        text: control.activeTooltipText
+        padding: 10
+        width: Math.min(360, ctrlTipMetrics.width + 24)
+        TextMetrics {
+            id: ctrlTipMetrics
+            font.family: blaze.uiFontFamily
+            font.pixelSize: 11
+            text: ctrlTip.text
+        }
+        contentItem: Text {
+            text: ctrlTip.text
+            color: blaze.themeTextPrimary
+            font.family: blaze.uiFontFamily
+            font.pixelSize: 11
+            wrapMode: Text.WordWrap
+        }
+        background: Rectangle {
+            radius: blaze.themeRadiusControl
+            color: blaze.themeBgPopup
+            border.color: blaze.themeBorderStrong
+            border.width: 1
+        }
+    }
 
     implicitWidth: 210
     implicitHeight: label.length > 0 ? 48 : 38
@@ -141,6 +174,36 @@ ComboBox {
             return String(modelData)
         }
         readonly property bool isCurrentRow: control.currentIndex === index
+        readonly property string rowTooltip: (control.itemTooltips && index >= 0 && index < control.itemTooltips.length)
+                                             ? String(control.itemTooltips[index] || "") : ""
+
+        ToolTip {
+            id: rowTip
+            visible: itemDel.hovered && itemDel.rowTooltip.length > 0
+            delay: 200
+            text: itemDel.rowTooltip
+            padding: 10
+            width: Math.min(360, rowTipMetrics.width + 24)
+            TextMetrics {
+                id: rowTipMetrics
+                font.family: blaze.uiFontFamily
+                font.pixelSize: 11
+                text: rowTip.text
+            }
+            contentItem: Text {
+                text: rowTip.text
+                color: blaze.themeTextPrimary
+                font.family: blaze.uiFontFamily
+                font.pixelSize: 11
+                wrapMode: Text.WordWrap
+            }
+            background: Rectangle {
+                radius: blaze.themeRadiusControl
+                color: blaze.themeBgPopup
+                border.color: blaze.themeBorderStrong
+                border.width: 1
+            }
+        }
 
         contentItem: RowLayout {
             spacing: 8
