@@ -18,6 +18,55 @@ Item {
     // Selective per-option config revert state (changeId -> true)
     property var selectedChangeMap: ({})
     property int selectedChangeCount: 0
+    property bool changesOnlyDiff: true
+
+    readonly property var displayDiffRows: {
+        var all = (fileDiffData && fileDiffData.rows) ? fileDiffData.rows : []
+        if (!changesOnlyDiff || all.length === 0) return all
+
+        var ctx = 1
+        var keep = new Array(all.length)
+        var anyChanged = false
+        for (var i = 0; i < all.length; ++i) {
+            if ((all[i].changeId !== undefined ? all[i].changeId : -1) >= 0) {
+                anyChanged = true
+                var from = Math.max(0, i - ctx)
+                var to = Math.min(all.length - 1, i + ctx)
+                for (var k = from; k <= to; ++k) keep[k] = true
+            }
+        }
+        if (!anyChanged) return all
+
+        var out = []
+        var skipped = 0
+        for (var j = 0; j < all.length; ++j) {
+            if (keep[j]) {
+                if (skipped > 0) {
+                    out.push({ isSeparator: true, skippedCount: skipped, changeId: -1 })
+                    skipped = 0
+                }
+                out.push(all[j])
+            } else {
+                ++skipped
+            }
+        }
+        if (skipped > 0) {
+            out.push({ isSeparator: true, skippedCount: skipped, changeId: -1 })
+        }
+        return out
+    }
+
+    function fileBaseName(rel) {
+        if (!rel) return ""
+        var idx = rel.lastIndexOf("/")
+        return idx >= 0 ? rel.slice(idx + 1) : rel
+    }
+
+    function fileDirLabel(rel) {
+        if (!rel) return ""
+        var idx = rel.lastIndexOf("/")
+        return idx >= 0 ? rel.slice(0, idx + 1) : "instance root"
+    }
 
     // Snapshot 3-dot menu & rollback modal state
     property string menuSnapId: ""
@@ -876,11 +925,11 @@ Item {
                         Layout.fillHeight: true
                         spacing: 10
 
-                        // Changed Files List (Left)
+                        // Changed Files List (Left — clean 2-line items with filename + folder)
                         Rectangle {
                             visible: (snapRoot.diffData.fileDiffs || []).length > 0
-                            Layout.preferredWidth: 210
-                            Layout.minimumWidth: 170
+                            Layout.preferredWidth: 232
+                            Layout.minimumWidth: 190
                             Layout.fillHeight: true
                             radius: blaze.themeRadiusControl
                             clip: true
@@ -891,9 +940,9 @@ Item {
                             ListView {
                                 id: fileDiffList
                                 anchors.fill: parent
-                                anchors.margins: 6
+                                anchors.margins: 8
                                 clip: true
-                                spacing: 4
+                                spacing: 5
                                 boundsBehavior: Flickable.StopAtBounds
                                 model: snapRoot.diffData.fileDiffs || []
                                 ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
@@ -901,12 +950,12 @@ Item {
                                 delegate: Rectangle {
                                     readonly property bool isCur: modelData.relPath === snapRoot.selectedDiffFile
                                     readonly property string fst: modelData.status || "modified"
-                                    width: Math.max(100, fileDiffList.width - (fileDiffList.ScrollBar.vertical.visible ? 8 : 0))
-                                    height: 32
+                                    width: Math.max(120, fileDiffList.width - (fileDiffList.ScrollBar.vertical.visible ? 10 : 0))
+                                    height: 44
                                     radius: blaze.themeRadiusSmall
                                     clip: true
-                                    color: isCur ? blaze.accentTint : (fMa.containsMouse ? blaze.themeBgCardHover : "transparent")
-                                    border.color: isCur ? blaze.accentBright : "transparent"
+                                    color: isCur ? blaze.accentTint : (fMa.containsMouse ? blaze.themeBgCardHover : blaze.themeBgCard)
+                                    border.color: isCur ? blaze.accentBright : blaze.themeBorderSubtle
                                     border.width: 1
 
                                     MouseArea {
@@ -920,26 +969,57 @@ Item {
                                         }
                                     }
 
-                                    RowLayout {
-                                        anchors.fill: parent
-                                        anchors.leftMargin: 6
-                                        anchors.rightMargin: 6
-                                        spacing: 6
+                                    ToolTip.visible: fMa.containsMouse
+                                    ToolTip.delay: 350
+                                    ToolTip.text: modelData.relPath || ""
 
-                                        Text {
-                                            text: fst === "added" ? "ADD" : (fst === "removed" ? "DEL" : "MOD")
-                                            color: fst === "added" ? "#7CE8A5" : (fst === "removed" ? "#FF8B96" : "#FFD080")
-                                            font.family: blaze.monoFontFamily
-                                            font.pixelSize: 9
-                                            font.weight: Font.Bold
+                                    ColumnLayout {
+                                        anchors.fill: parent
+                                        anchors.leftMargin: 8
+                                        anchors.rightMargin: 8
+                                        anchors.topMargin: 5
+                                        anchors.bottomMargin: 5
+                                        spacing: 2
+
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 6
+
+                                            Rectangle {
+                                                radius: 3
+                                                color: fst === "added" ? blaze.themeSuccessBg : (fst === "removed" ? blaze.themeDangerBg : "#2E2514")
+                                                border.color: fst === "added" ? blaze.themeSuccessBorder : (fst === "removed" ? blaze.themeDangerBorder : "#9E6D24")
+                                                border.width: 1
+                                                implicitWidth: fStTxt.implicitWidth + 8
+                                                implicitHeight: 15
+                                                Text {
+                                                    id: fStTxt
+                                                    anchors.centerIn: parent
+                                                    text: fst === "added" ? "ADD" : (fst === "removed" ? "DEL" : "MOD")
+                                                    color: fst === "added" ? "#7CE8A5" : (fst === "removed" ? "#FF8B96" : "#FFD080")
+                                                    font.family: blaze.monoFontFamily
+                                                    font.pixelSize: 8
+                                                    font.weight: Font.Bold
+                                                }
+                                            }
+
+                                            Text {
+                                                text: snapRoot.fileBaseName(modelData.relPath)
+                                                color: blaze.themeTextPrimary
+                                                font.family: blaze.monoFontFamily
+                                                font.pixelSize: 10
+                                                font.weight: Font.DemiBold
+                                                elide: Text.ElideRight
+                                                Layout.fillWidth: true
+                                            }
                                         }
 
                                         Text {
-                                            text: modelData.relPath || ""
-                                            color: blaze.themeTextPrimary
+                                            text: snapRoot.fileDirLabel(modelData.relPath)
+                                            color: blaze.themeTextDim
                                             font.family: blaze.monoFontFamily
-                                            font.pixelSize: 10
-                                            elide: Text.ElideMiddle
+                                            font.pixelSize: 9
+                                            elide: Text.ElideRight
                                             Layout.fillWidth: true
                                         }
                                     }
@@ -1000,6 +1080,32 @@ Item {
                                             font.family: blaze.monoFontFamily
                                             font.pixelSize: 10
                                             font.weight: Font.Bold
+                                        }
+
+                                        TactileButton {
+                                            visible: !Boolean(snapRoot.fileDiffData.isBinary)
+                                            text: snapRoot.changesOnlyDiff ? "Changes Only" : "Full File"
+                                            variant: "ghost"
+                                            fontSize: 9
+                                            implicitHeight: 26
+                                            ToolTip.visible: isHovered
+                                            ToolTip.delay: 200
+                                            ToolTip.text: snapRoot.changesOnlyDiff
+                                                          ? "Showing only changed blocks (+1 line context). Click to view full file."
+                                                          : "Showing entire file. Click to show only changed blocks."
+                                            onClicked: snapRoot.changesOnlyDiff = !snapRoot.changesOnlyDiff
+                                        }
+
+                                        TactileButton {
+                                            visible: snapRoot.selectedDiffFile.length > 0
+                                            text: "Expand"
+                                            variant: "ghost"
+                                            fontSize: 9
+                                            implicitHeight: 26
+                                            ToolTip.visible: isHovered
+                                            ToolTip.delay: 200
+                                            ToolTip.text: "Open side-by-side diff in a large full-screen viewer"
+                                            onClicked: bigDiffPopup.open()
                                         }
 
                                         // Granular Per-Option Revert Button
@@ -1140,22 +1246,47 @@ Item {
                                         anchors.fill: parent
                                         clip: true
                                         boundsBehavior: Flickable.StopAtBounds
-                                        model: snapRoot.fileDiffData.rows || []
+                                        model: snapRoot.displayDiffRows
                                         ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
                                         delegate: Rectangle {
                                             id: diffRowItem
+                                            readonly property bool isSep: Boolean(modelData.isSeparator)
                                             readonly property int cid: modelData.changeId !== undefined ? modelData.changeId : -1
-                                            readonly property bool isChanged: cid >= 0
+                                            readonly property bool isChanged: !isSep && cid >= 0
                                             readonly property bool isChecked: isChanged && Boolean(snapRoot.selectedChangeMap[cid])
                                             readonly property real chkW: snapRoot.canRevertIndividualOptions ? 28 : 0
                                             readonly property real availW: Math.max(160, sbsListView.width - (sbsListView.ScrollBar.vertical.visible ? 10 : 0) - chkW - 1)
                                             readonly property real halfW: Math.floor(availW / 2)
                                             width: chkW + halfW * 2 + 1
-                                            height: 22
-                                            color: isChecked ? "#1B2E24" : "transparent"
+                                            height: isSep ? 22 : 24
+                                            color: isSep ? "#121722" : (isChecked ? "#1B2E24" : "transparent")
+
+                                            // Collapsed unchanged-lines separator bar
+                                            RowLayout {
+                                                visible: diffRowItem.isSep
+                                                anchors.fill: parent
+                                                anchors.leftMargin: 12
+                                                anchors.rightMargin: 12
+                                                Text {
+                                                    text: "... " + (modelData.skippedCount || 0) + " unchanged line" +
+                                                          ((modelData.skippedCount || 0) === 1 ? "" : "s") + " hidden (click to show full file) ..."
+                                                    color: "#6B7894"
+                                                    font.family: blaze.monoFontFamily
+                                                    font.pixelSize: 9
+                                                    horizontalAlignment: Text.AlignHCenter
+                                                    Layout.fillWidth: true
+                                                }
+                                            }
+                                            MouseArea {
+                                                visible: diffRowItem.isSep
+                                                anchors.fill: parent
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: snapRoot.changesOnlyDiff = false
+                                            }
 
                                             Row {
+                                                visible: !diffRowItem.isSep
                                                 anchors.fill: parent
 
                                                 // PER-OPTION SELECTION GUTTER
@@ -1854,6 +1985,512 @@ Item {
                                 snapRoot.rollbackRestoreMods,
                                 snapRoot.rollbackRestoreConfigs
                             )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // =========================================================================
+    // FULL-WINDOW EXPANDED SIDE-BY-SIDE CONFIG DIFF MODAL
+    // =========================================================================
+    Popup {
+        id: bigDiffPopup
+        parent: Overlay.overlay
+        anchors.centerIn: Overlay.overlay
+        width: Math.max(820, Overlay.overlay ? Overlay.overlay.width - 48 : 1120)
+        height: Math.max(540, Overlay.overlay ? Overlay.overlay.height - 48 : 680)
+        padding: 18
+        modal: true
+        focus: true
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+
+        enter: Transition {
+            ParallelAnimation {
+                NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 120; easing.type: Easing.OutCubic }
+                NumberAnimation { property: "scale"; from: 0.97; to: 1.0; duration: 140; easing.type: Easing.OutCubic }
+            }
+        }
+        exit: Transition {
+            NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 85; easing.type: Easing.InQuad }
+        }
+
+        Overlay.modal: Rectangle { color: blaze.themeOverlayScrim }
+        background: Rectangle {
+            color: blaze.themeBgFrame
+            radius: blaze.themeRadiusModal
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: blaze.themeFrameWidth
+                radius: blaze.themeRadiusModal
+                color: blaze.themeBgCard
+                border.color: blaze.themeBorderStrong
+                border.width: 1
+            }
+        }
+
+        contentItem: Item {
+            ColumnLayout {
+                anchors.fill: parent
+                spacing: 10
+
+                // Header
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 10
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 2
+                        Text {
+                            text: snapRoot.selectedDiffFile || "Config Diff Viewer"
+                            color: blaze.themeTextPrimary
+                            font.family: blaze.monoFontFamily
+                            font.pixelSize: 14
+                            font.weight: Font.Bold
+                            elide: Text.ElideMiddle
+                            Layout.fillWidth: true
+                        }
+                        Text {
+                            text: (snapRoot.diffData.baseLabel || "Snapshot") + "  ->  " + (snapRoot.diffData.targetLabel || "Current Instance") +
+                                  (!Boolean(snapRoot.fileDiffData.isBinary)
+                                   ? ("   |   +" + (snapRoot.fileDiffData.linesAdded || 0) + "  -" + (snapRoot.fileDiffData.linesRemoved || 0))
+                                   : "")
+                            color: blaze.themeTextMuted
+                            font.family: blaze.monoFontFamily
+                            font.pixelSize: 11
+                            elide: Text.ElideMiddle
+                            Layout.fillWidth: true
+                        }
+                    }
+
+                    TactileButton {
+                        visible: !Boolean(snapRoot.fileDiffData.isBinary)
+                        text: snapRoot.changesOnlyDiff ? "Changes Only" : "Full File"
+                        variant: "ghost"
+                        fontSize: 10
+                        implicitHeight: 32
+                        onClicked: snapRoot.changesOnlyDiff = !snapRoot.changesOnlyDiff
+                    }
+
+                    TactileButton {
+                        visible: snapRoot.canRevertIndividualOptions && snapRoot.selectedChangeCount > 0
+                        text: "Revert Selected (" + snapRoot.selectedChangeCount + ")"
+                        variant: "emerald"
+                        fontSize: 10
+                        implicitHeight: 32
+                        enabledButton: !blaze.selectedRunning
+                        onClicked: {
+                            var snapId = snapRoot.viewingWorkingTree ? blaze.headSnapshotId : snapRoot.selectedItemId
+                            if (blaze.restoreSnapshotFileChanges(snapId, snapRoot.selectedDiffFile, snapRoot.selectedChangeIdsList())) {
+                                snapRoot.refreshWorkingTreeStatus()
+                                snapRoot.recomputeDiff()
+                            }
+                        }
+                    }
+
+                    TactileButton {
+                        visible: snapRoot.selectedDiffFile.length > 0 &&
+                                 (snapRoot.viewingWorkingTree ? blaze.headSnapshotId.length > 0 : snapRoot.selectedItemId.length > 0)
+                        text: "Restore Full File"
+                        variant: (snapRoot.canRevertIndividualOptions && snapRoot.selectedChangeCount > 0) ? "ghost" : "primary"
+                        fontSize: 10
+                        implicitHeight: 32
+                        enabledButton: !blaze.selectedRunning
+                        onClicked: {
+                            var snapId = snapRoot.viewingWorkingTree ? blaze.headSnapshotId : snapRoot.selectedItemId
+                            if (blaze.restoreSnapshotFile(snapId, snapRoot.selectedDiffFile)) {
+                                snapRoot.refreshWorkingTreeStatus()
+                                snapRoot.recomputeDiff()
+                            }
+                        }
+                    }
+
+                    TactileButton {
+                        text: ""
+                        iconKind: "close"
+                        variant: "ghost"
+                        implicitWidth: 32
+                        implicitHeight: 32
+                        onClicked: bigDiffPopup.close()
+                    }
+                }
+
+                Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: blaze.themeDivider }
+
+                // Split Body: File List (Left) + Large Side-by-Side Diff (Right)
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    spacing: 12
+
+                    Rectangle {
+                        Layout.preferredWidth: 248
+                        Layout.minimumWidth: 200
+                        Layout.fillHeight: true
+                        radius: blaze.themeRadiusControl
+                        clip: true
+                        color: blaze.themeBgCardAlt
+                        border.color: blaze.themeBorderSubtle
+                        border.width: 1
+
+                        ListView {
+                            id: bigFileList
+                            anchors.fill: parent
+                            anchors.margins: 8
+                            clip: true
+                            spacing: 5
+                            boundsBehavior: Flickable.StopAtBounds
+                            model: snapRoot.diffData.fileDiffs || []
+                            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                            delegate: Rectangle {
+                                readonly property bool isCur: modelData.relPath === snapRoot.selectedDiffFile
+                                readonly property string fst: modelData.status || "modified"
+                                width: Math.max(120, bigFileList.width - (bigFileList.ScrollBar.vertical.visible ? 10 : 0))
+                                height: 46
+                                radius: blaze.themeRadiusSmall
+                                clip: true
+                                color: isCur ? blaze.accentTint : (bfMa.containsMouse ? blaze.themeBgCardHover : blaze.themeBgCard)
+                                border.color: isCur ? blaze.accentBright : blaze.themeBorderSubtle
+                                border.width: 1
+
+                                MouseArea {
+                                    id: bfMa
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        snapRoot.selectedDiffFile = modelData.relPath
+                                        snapRoot.recomputeFileDiff()
+                                    }
+                                }
+
+                                ColumnLayout {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 8
+                                    anchors.rightMargin: 8
+                                    anchors.topMargin: 5
+                                    anchors.bottomMargin: 5
+                                    spacing: 2
+
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 6
+                                        Rectangle {
+                                            radius: 3
+                                            color: fst === "added" ? blaze.themeSuccessBg : (fst === "removed" ? blaze.themeDangerBg : "#2E2514")
+                                            border.color: fst === "added" ? blaze.themeSuccessBorder : (fst === "removed" ? blaze.themeDangerBorder : "#9E6D24")
+                                            border.width: 1
+                                            implicitWidth: bfStTxt.implicitWidth + 8
+                                            implicitHeight: 16
+                                            Text {
+                                                id: bfStTxt
+                                                anchors.centerIn: parent
+                                                text: fst === "added" ? "ADD" : (fst === "removed" ? "DEL" : "MOD")
+                                                color: fst === "added" ? "#7CE8A5" : (fst === "removed" ? "#FF8B96" : "#FFD080")
+                                                font.family: blaze.monoFontFamily
+                                                font.pixelSize: 8
+                                                font.weight: Font.Bold
+                                            }
+                                        }
+                                        Text {
+                                            text: snapRoot.fileBaseName(modelData.relPath)
+                                            color: blaze.themeTextPrimary
+                                            font.family: blaze.monoFontFamily
+                                            font.pixelSize: 11
+                                            font.weight: Font.DemiBold
+                                            elide: Text.ElideRight
+                                            Layout.fillWidth: true
+                                        }
+                                    }
+
+                                    Text {
+                                        text: snapRoot.fileDirLabel(modelData.relPath)
+                                        color: blaze.themeTextDim
+                                        font.family: blaze.monoFontFamily
+                                        font.pixelSize: 9
+                                        elide: Text.ElideRight
+                                        Layout.fillWidth: true
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Large Side-by-Side Diff Panel
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        radius: blaze.themeRadiusControl
+                        clip: true
+                        color: "#090B0F"
+                        border.color: blaze.themeBorderSubtle
+                        border.width: 1
+
+                        ColumnLayout {
+                            anchors.fill: parent
+                            spacing: 0
+
+                            Rectangle {
+                                visible: snapRoot.canRevertIndividualOptions && (snapRoot.fileDiffData.changeCount || 0) > 0
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 28
+                                color: "#141A26"
+                                Text {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.leftMargin: 12
+                                    anchors.rightMargin: 12
+                                    text: "Check individual changed options below to roll back only those lines while keeping your other edits."
+                                    color: "#9DB2DF"
+                                    font.family: blaze.uiFontFamily
+                                    font.pixelSize: 11
+                                    elide: Text.ElideRight
+                                }
+                            }
+
+                            Rectangle {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: 28
+                                color: "#11151E"
+                                RowLayout {
+                                    anchors.fill: parent
+                                    spacing: 0
+                                    Item {
+                                        visible: snapRoot.canRevertIndividualOptions
+                                        Layout.preferredWidth: 32
+                                        Layout.fillHeight: true
+                                    }
+                                    Item {
+                                        Layout.fillWidth: true
+                                        Layout.preferredWidth: 1
+                                        Layout.fillHeight: true
+                                        Text {
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            anchors.left: parent.left
+                                            anchors.leftMargin: 12
+                                            text: snapRoot.viewingWorkingTree
+                                                  ? "HEAD (SNAPSHOT)"
+                                                  : (snapRoot.compareVsCurrentMode
+                                                     ? "SNAPSHOT (RESTORE FROM)"
+                                                     : (snapRoot.activeBaseId === "__EMPTY__" ? "INITIAL (EMPTY)" : "PARENT (BEFORE)"))
+                                            color: "#FF9CA6"
+                                            font.family: blaze.monoFontFamily
+                                            font.pixelSize: 10
+                                            font.weight: Font.Bold
+                                        }
+                                    }
+                                    Rectangle { Layout.preferredWidth: 1; Layout.fillHeight: true; color: "#252C3D" }
+                                    Item {
+                                        Layout.fillWidth: true
+                                        Layout.preferredWidth: 1
+                                        Layout.fillHeight: true
+                                        Text {
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            anchors.left: parent.left
+                                            anchors.leftMargin: 12
+                                            text: (snapRoot.viewingWorkingTree || snapRoot.compareVsCurrentMode)
+                                                  ? "CURRENT LIVE FILE"
+                                                  : "SNAPSHOT (COMMIT)"
+                                            color: "#84EDA9"
+                                            font.family: blaze.monoFontFamily
+                                            font.pixelSize: 10
+                                            font.weight: Font.Bold
+                                        }
+                                    }
+                                }
+                            }
+
+                            Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: "#252C3D" }
+
+                            Item {
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                clip: true
+
+                                Text {
+                                    visible: Boolean(snapRoot.fileDiffData.isBinary)
+                                    anchors.centerIn: parent
+                                    text: "Binary file changed — line diff unavailable. Use Restore Full File above to revert it."
+                                    color: blaze.themeTextMuted
+                                    font.family: blaze.uiFontFamily
+                                    font.pixelSize: 13
+                                }
+
+                                ListView {
+                                    id: bigSbsListView
+                                    visible: !Boolean(snapRoot.fileDiffData.isBinary)
+                                    anchors.fill: parent
+                                    clip: true
+                                    boundsBehavior: Flickable.StopAtBounds
+                                    model: snapRoot.displayDiffRows
+                                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                                    delegate: Rectangle {
+                                        id: bigRowItem
+                                        readonly property bool isSep: Boolean(modelData.isSeparator)
+                                        readonly property int cid: modelData.changeId !== undefined ? modelData.changeId : -1
+                                        readonly property bool isChanged: !isSep && cid >= 0
+                                        readonly property bool isChecked: isChanged && Boolean(snapRoot.selectedChangeMap[cid])
+                                        readonly property real chkW: snapRoot.canRevertIndividualOptions ? 32 : 0
+                                        readonly property real availW: Math.max(200, bigSbsListView.width - (bigSbsListView.ScrollBar.vertical.visible ? 12 : 0) - chkW - 1)
+                                        readonly property real halfW: Math.floor(availW / 2)
+                                        width: chkW + halfW * 2 + 1
+                                        height: isSep ? 26 : Math.max(26, Math.max(bigLeftTxt.implicitHeight, bigRightTxt.implicitHeight) + 8)
+                                        color: isSep ? "#121722" : (isChecked ? "#1B2E24" : "transparent")
+
+                                        // Collapsed unchanged-lines separator bar
+                                        Text {
+                                            visible: bigRowItem.isSep
+                                            anchors.centerIn: parent
+                                            text: "... " + (modelData.skippedCount || 0) + " unchanged line" +
+                                                  ((modelData.skippedCount || 0) === 1 ? "" : "s") + " hidden (click to show full file) ..."
+                                            color: "#6B7894"
+                                            font.family: blaze.monoFontFamily
+                                            font.pixelSize: 10
+                                        }
+                                        MouseArea {
+                                            visible: bigRowItem.isSep
+                                            anchors.fill: parent
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: snapRoot.changesOnlyDiff = false
+                                        }
+
+                                        Row {
+                                            visible: !bigRowItem.isSep
+                                            anchors.fill: parent
+
+                                            Item {
+                                                visible: snapRoot.canRevertIndividualOptions
+                                                width: bigRowItem.chkW
+                                                height: bigRowItem.height
+                                                Rectangle {
+                                                    visible: bigRowItem.isChanged && Boolean(modelData.isChangeHead)
+                                                    anchors.centerIn: parent
+                                                    width: 16
+                                                    height: 16
+                                                    radius: 3
+                                                    color: bigRowItem.isChecked ? "#2EA05E" : "#161B26"
+                                                    border.color: bigRowItem.isChecked ? "#7CE8A5" : "#4F5D78"
+                                                    border.width: 1
+                                                    Text {
+                                                        visible: bigRowItem.isChecked
+                                                        anchors.centerIn: parent
+                                                        text: "x"
+                                                        color: "#FFFFFF"
+                                                        font.family: blaze.monoFontFamily
+                                                        font.pixelSize: 10
+                                                        font.weight: Font.Bold
+                                                    }
+                                                }
+                                                MouseArea {
+                                                    anchors.fill: parent
+                                                    enabled: bigRowItem.isChanged
+                                                    cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                                    onClicked: snapRoot.toggleChangeId(bigRowItem.cid)
+                                                }
+                                            }
+
+                                            // LEFT HALF (wraps long lines so nothing is hidden!)
+                                            Rectangle {
+                                                width: bigRowItem.halfW
+                                                height: bigRowItem.height
+                                                color: bigRowItem.isChecked ? "#243D2E"
+                                                     : (modelData.leftKind === "removed" ? "#2D1318"
+                                                     : (modelData.leftKind === "empty" ? "#0D1017" : "transparent"))
+                                                Row {
+                                                    anchors.fill: parent
+                                                    anchors.topMargin: 4
+                                                    anchors.bottomMargin: 4
+                                                    spacing: 8
+                                                    Text {
+                                                        width: 38
+                                                        horizontalAlignment: Text.AlignRight
+                                                        text: modelData.leftLine > 0 ? String(modelData.leftLine) : ""
+                                                        color: modelData.leftKind === "removed" ? "#E07D89" : "#4E576B"
+                                                        font.family: blaze.monoFontFamily
+                                                        font.pixelSize: 11
+                                                    }
+                                                    Text {
+                                                        width: 12
+                                                        text: modelData.leftKind === "removed" ? "-" : " "
+                                                        color: "#FF7B89"
+                                                        font.family: blaze.monoFontFamily
+                                                        font.pixelSize: 12
+                                                        font.weight: Font.Bold
+                                                    }
+                                                    Text {
+                                                        id: bigLeftTxt
+                                                        width: Math.max(20, parent.width - 68)
+                                                        text: modelData.leftText || ""
+                                                        color: modelData.leftKind === "removed" ? "#FFC2C9" : "#BCC4D6"
+                                                        font.family: blaze.monoFontFamily
+                                                        font.pixelSize: 12
+                                                        wrapMode: Text.WrapAnywhere
+                                                    }
+                                                }
+                                                MouseArea {
+                                                    anchors.fill: parent
+                                                    enabled: snapRoot.canRevertIndividualOptions && bigRowItem.isChanged
+                                                    cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                                    onClicked: snapRoot.toggleChangeId(bigRowItem.cid)
+                                                }
+                                            }
+
+                                            Rectangle { width: 1; height: bigRowItem.height; color: "#252C3D" }
+
+                                            // RIGHT HALF (wraps long lines so nothing is hidden!)
+                                            Rectangle {
+                                                width: bigRowItem.halfW
+                                                height: bigRowItem.height
+                                                color: bigRowItem.isChecked ? "#243D2E"
+                                                     : (modelData.rightKind === "added" ? "#112B1C"
+                                                     : (modelData.rightKind === "empty" ? "#0D1017" : "transparent"))
+                                                Row {
+                                                    anchors.fill: parent
+                                                    anchors.topMargin: 4
+                                                    anchors.bottomMargin: 4
+                                                    spacing: 8
+                                                    Text {
+                                                        width: 38
+                                                        horizontalAlignment: Text.AlignRight
+                                                        text: modelData.rightLine > 0 ? String(modelData.rightLine) : ""
+                                                        color: modelData.rightKind === "added" ? "#67D890" : "#4E576B"
+                                                        font.family: blaze.monoFontFamily
+                                                        font.pixelSize: 11
+                                                    }
+                                                    Text {
+                                                        width: 12
+                                                        text: modelData.rightKind === "added" ? "+" : " "
+                                                        color: "#67D890"
+                                                        font.family: blaze.monoFontFamily
+                                                        font.pixelSize: 12
+                                                        font.weight: Font.Bold
+                                                    }
+                                                    Text {
+                                                        id: bigRightTxt
+                                                        width: Math.max(20, parent.width - 68)
+                                                        text: modelData.rightText || ""
+                                                        color: modelData.rightKind === "added" ? "#B8F7CE" : "#BCC4D6"
+                                                        font.family: blaze.monoFontFamily
+                                                        font.pixelSize: 12
+                                                        wrapMode: Text.WrapAnywhere
+                                                    }
+                                                }
+                                                MouseArea {
+                                                    anchors.fill: parent
+                                                    enabled: snapRoot.canRevertIndividualOptions && bigRowItem.isChanged
+                                                    cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                                    onClicked: snapRoot.toggleChangeId(bigRowItem.cid)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
