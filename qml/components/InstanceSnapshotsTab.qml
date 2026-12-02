@@ -89,6 +89,8 @@ Item {
         return null
     }
 
+    readonly property bool selectedIsHead: selectedSnapObj !== null && (Boolean(selectedSnapObj.isHead) || selectedSnapObj.id === blaze.headSnapshotId)
+
     readonly property int workingChangeCount: {
         var wd = workingDiffData || ({})
         if (!wd.valid) return 0
@@ -190,10 +192,11 @@ Item {
         if (selectedItemId === "__WORKING__") {
             refreshWorkingTreeStatus()
             diffData = workingDiffData || ({})
-        } else if (compareVsCurrentMode) {
+        } else if (compareVsCurrentMode && !selectedIsHead) {
             // Compare selected past snapshot directly against live Working Tree (for cherry-picking options!)
             diffData = blaze.computeSnapshotDiff(selectedItemId, "") || ({})
         } else {
+            if (selectedIsHead && compareVsCurrentMode) compareVsCurrentMode = false
             // Strict Git commit diff: Parent Snapshot -> This Snapshot (immutable!)
             diffData = blaze.computeSnapshotCommitDiff(selectedItemId) || ({})
         }
@@ -303,6 +306,7 @@ Item {
             }
 
             TactileButton {
+                visible: blaze.instanceSnapshotsCount === 0
                 text: blaze.snapshotsBusy ? "Snapshotting..." : "+ Create Snapshot"
                 variant: "emerald"
                 fontSize: 10
@@ -676,30 +680,46 @@ Item {
                             }
                         }
 
-                        // Working Tree Discard Button
-                        TactileButton {
+                        // Working Tree Actions (only shown when uncommitted changes exist!)
+                        Row {
                             visible: snapRoot.viewingWorkingTree && snapRoot.workingChangeCount > 0 && blaze.headSnapshotId.length > 0
-                            text: "Discard Changes"
-                            variant: "danger"
-                            fontSize: 10
-                            implicitHeight: 30
-                            enabledButton: !blaze.snapshotsBusy && !blaze.selectedRunning
-                            onClicked: {
-                                snapRoot.rollbackIsDiscard = true
-                                snapRoot.rollbackTargetId = blaze.headSnapshotId
-                                snapRoot.rollbackTargetLabel = "HEAD"
-                                snapRoot.rollbackRestoreMods = true
-                                snapRoot.rollbackRestoreConfigs = true
-                                rollbackConfirmPopup.open()
+                            spacing: 6
+
+                            TactileButton {
+                                text: "Discard Changes"
+                                variant: "danger"
+                                fontSize: 10
+                                implicitHeight: 30
+                                enabledButton: !blaze.snapshotsBusy && !blaze.selectedRunning
+                                onClicked: {
+                                    snapRoot.rollbackIsDiscard = true
+                                    snapRoot.rollbackTargetId = blaze.headSnapshotId
+                                    snapRoot.rollbackTargetLabel = "HEAD"
+                                    snapRoot.rollbackRestoreMods = true
+                                    snapRoot.rollbackRestoreConfigs = true
+                                    rollbackConfirmPopup.open()
+                                }
+                            }
+
+                            TactileButton {
+                                text: blaze.snapshotsBusy ? "Committing..." : "Commit Changes"
+                                variant: "emerald"
+                                fontSize: 10
+                                implicitHeight: 30
+                                enabledButton: !blaze.snapshotsBusy
+                                onClicked: {
+                                    newSnapLabelField.text = ""
+                                    createSnapPopup.open()
+                                }
                             }
                         }
 
-                        // Diff mode toggle on committed snapshots (Commit Changes vs Compare vs Current for cherry-pick revert)
+                        // Diff mode toggle on older (non-HEAD) snapshots only
                         Row {
-                            visible: !snapRoot.viewingWorkingTree && snapRoot.selectedSnapObj !== null
+                            visible: !snapRoot.viewingWorkingTree && snapRoot.selectedSnapObj !== null && !snapRoot.selectedIsHead
                             spacing: 6
                             TactileButton {
-                                text: "Commit Changes"
+                                text: "Snapshot Diff"
                                 variant: !snapRoot.compareVsCurrentMode ? "primary" : "ghost"
                                 fontSize: 10
                                 implicitHeight: 30
@@ -1668,7 +1688,7 @@ Item {
                 spacing: 12
 
                 Text {
-                    text: "Create Instance Snapshot"
+                    text: blaze.instanceSnapshotsCount === 0 ? "Create Initial Snapshot" : "Commit Changes"
                     color: blaze.themeTextPrimary
                     font.family: blaze.pixelFontFamily
                     font.pixelSize: 14
@@ -1719,7 +1739,7 @@ Item {
                         onClicked: createSnapPopup.close()
                     }
                     TactileButton {
-                        text: "Create Snapshot"
+                        text: blaze.instanceSnapshotsCount === 0 ? "Create Snapshot" : "Commit Changes"
                         variant: "emerald"
                         fontSize: 10
                         implicitHeight: 34

@@ -2295,12 +2295,6 @@ Popup {
                                         font.family: blaze.pixelFontFamily
                                         font.pixelSize: 10
                                     }
-                                    Text {
-                                        text: "Global default is " + (blaze.autoSnapshotBeforeUpdates ? "Enabled" : "Disabled") + "."
-                                        color: blaze.themeTextDim
-                                        font.family: blaze.uiFontFamily
-                                        font.pixelSize: 11
-                                    }
                                     RowLayout {
                                         spacing: 8
                                         TactileButton {
@@ -2340,7 +2334,7 @@ Popup {
                                         font.pixelSize: 10
                                     }
                                     Text {
-                                        text: "Global default is " + (blaze.snapshotBackupJars ? "Enabled" : "Disabled") + ". Disabling saves disk space while still snapshotting all configs & scripts."
+                                        text: "Disabling saves disk space while still snapshotting all configs & scripts."
                                         color: blaze.themeTextDim
                                         font.family: blaze.uiFontFamily
                                         font.pixelSize: 11
@@ -2386,7 +2380,7 @@ Popup {
                                         font.pixelSize: 10
                                     }
                                     Text {
-                                        text: "Global default is " + blaze.maxAutoSnapshots + ". Manual snapshots are never auto-deleted."
+                                        text: "Manual snapshots are never auto-deleted."
                                         color: blaze.themeTextDim
                                         font.family: blaze.uiFontFamily
                                         font.pixelSize: 11
@@ -2395,7 +2389,7 @@ Popup {
                                         Layout.fillWidth: true
                                         spacing: 6
                                         TactileButton {
-                                            text: "Inherit (" + blaze.maxAutoSnapshots + ")"
+                                            text: "Inherit Global"
                                             variant: modal.editSnapMaxAutoOverride === 0 ? "primary" : "ghost"
                                             fontSize: 10
                                             implicitHeight: 30
