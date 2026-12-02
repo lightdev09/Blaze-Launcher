@@ -1078,24 +1078,6 @@ Item {
                                             font.weight: Font.Bold
                                         }
 
-                                        TactileButton {
-                                            visible: !Boolean(snapRoot.fileDiffData.isBinary)
-                                            text: snapRoot.changesOnlyDiff ? "Changes Only" : "Full File"
-                                            variant: "ghost"
-                                            fontSize: 9
-                                            implicitHeight: 26
-                                            onClicked: snapRoot.changesOnlyDiff = !snapRoot.changesOnlyDiff
-                                        }
-
-                                        TactileButton {
-                                            visible: snapRoot.selectedDiffFile.length > 0
-                                            text: "Expand"
-                                            variant: "ghost"
-                                            fontSize: 9
-                                            implicitHeight: 26
-                                            onClicked: bigDiffPopup.open()
-                                        }
-
                                         // Granular Per-Option Revert Button
                                         TactileButton {
                                             visible: snapRoot.canRevertIndividualOptions && snapRoot.selectedChangeCount > 0
@@ -1127,6 +1109,59 @@ Item {
                                                     snapRoot.refreshWorkingTreeStatus()
                                                     snapRoot.recomputeDiff()
                                                 }
+                                            }
+                                        }
+
+                                        // Expand Diff Viewer Icon (opens near-fullscreen side-by-side modal)
+                                        Rectangle {
+                                            visible: snapRoot.selectedDiffFile.length > 0
+                                            implicitWidth: 26
+                                            implicitHeight: 26
+                                            radius: blaze.themeRadiusSmall
+                                            color: expandIconMa.containsMouse ? blaze.themeBgCardHover : "transparent"
+
+                                            Canvas {
+                                                anchors.centerIn: parent
+                                                width: 16
+                                                height: 16
+                                                property color fg: expandIconMa.containsMouse ? blaze.themeTextPrimary : blaze.themeTextSecondary
+                                                property bool volcanic: blaze.isVolcanicTheme
+                                                onFgChanged: requestPaint()
+                                                onVolcanicChanged: requestPaint()
+                                                onPaint: {
+                                                    var ctx = getContext("2d")
+                                                    ctx.clearRect(0, 0, width, height)
+                                                    ctx.fillStyle = fg
+                                                    ctx.strokeStyle = fg
+                                                    if (volcanic) {
+                                                        // Top-right expand arrow
+                                                        ctx.fillRect(9, 2, 5, 2)
+                                                        ctx.fillRect(12, 2, 2, 5)
+                                                        ctx.fillRect(10, 4, 2, 2)
+                                                        // Bottom-left expand arrow
+                                                        ctx.fillRect(2, 12, 5, 2)
+                                                        ctx.fillRect(2, 9, 2, 5)
+                                                        ctx.fillRect(4, 10, 2, 2)
+                                                    } else {
+                                                        ctx.lineWidth = 1.6
+                                                        ctx.lineCap = "round"
+                                                        ctx.lineJoin = "round"
+                                                        ctx.beginPath()
+                                                        ctx.moveTo(9.5, 2.5); ctx.lineTo(13.5, 2.5); ctx.lineTo(13.5, 6.5)
+                                                        ctx.moveTo(13.5, 2.5); ctx.lineTo(9.2, 6.8)
+                                                        ctx.moveTo(6.5, 13.5); ctx.lineTo(2.5, 13.5); ctx.lineTo(2.5, 9.5)
+                                                        ctx.moveTo(2.5, 13.5); ctx.lineTo(6.8, 9.2)
+                                                        ctx.stroke()
+                                                    }
+                                                }
+                                            }
+
+                                            MouseArea {
+                                                id: expandIconMa
+                                                anchors.fill: parent
+                                                hoverEnabled: true
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: bigDiffPopup.open()
                                             }
                                         }
                                     }
@@ -1270,7 +1305,10 @@ Item {
                                                 visible: diffRowItem.isSep
                                                 anchors.fill: parent
                                                 cursorShape: Qt.PointingHandCursor
-                                                onClicked: snapRoot.changesOnlyDiff = false
+                                                onClicked: {
+                                                    snapRoot.changesOnlyDiff = false
+                                                    bigDiffPopup.open()
+                                                }
                                             }
 
                                             Row {
@@ -1993,6 +2031,7 @@ Item {
         modal: true
         focus: true
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        onClosed: snapRoot.changesOnlyDiff = true
 
         enter: Transition {
             ParallelAnimation {
