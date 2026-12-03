@@ -497,8 +497,9 @@ std::vector<std::filesystem::path> EnumerateTrackedConfigRelPaths(const std::fil
     // 1. options.txt (keybinds, video & audio settings) and optional dedicated-server root configs
     add_if_regular(game_dir / "options.txt", "options.txt");
     static const char* kServerRootConfigs[] = {
-        "server.properties", "bukkit.yml", "spigot.yml", "purpur.yml",
-        "ops.json", "whitelist.json", "banned-players.json"
+        "server.properties", "bukkit.yml", "spigot.yml", "purpur.yml", "paper.yml",
+        "commands.yml", "permissions.yml", "help.yml", "eula.txt",
+        "ops.json", "whitelist.json", "banned-players.json", "banned-ips.json"
     };
     for (const char* sfile : kServerRootConfigs) {
         add_if_regular(game_dir / sfile, sfile);
@@ -518,6 +519,42 @@ std::vector<std::filesystem::path> EnumerateTrackedConfigRelPaths(const std::fil
             if (ec) continue;
             std::string rel_s = rel.generic_string();
             add_if_regular(it->path(), rel_s);
+        }
+    }
+
+    // 2b. Dedicated server plugin config subfolders: plugins/<PluginName>/*.yml|json|toml|properties|conf|cfg|ini|txt|lang|sk|js|lua|xml|csv
+    auto plugins_dir = game_dir / "plugins";
+    if (std::filesystem::exists(plugins_dir, ec) && std::filesystem::is_directory(plugins_dir, ec)) {
+        constexpr uint64_t kMaxPluginCfgBytes = 4ULL * 1024ULL * 1024ULL;
+        auto is_plugin_cfg_ext = [](const std::string& low_ext) {
+            return low_ext == ".yml" || low_ext == ".yaml" || low_ext == ".json" ||
+                   low_ext == ".toml" || low_ext == ".properties" || low_ext == ".conf" ||
+                   low_ext == ".cfg" || low_ext == ".ini" || low_ext == ".txt" ||
+                   low_ext == ".lang" || low_ext == ".xml" || low_ext == ".sk" ||
+                   low_ext == ".js" || low_ext == ".lua" || low_ext == ".csv";
+        };
+        for (const auto& sub : std::filesystem::directory_iterator(plugins_dir, ec)) {
+            if (!sub.is_directory(ec)) continue;
+            std::string sub_name = ToLower(sub.path().filename().string());
+            if (sub_name.empty() || sub_name[0] == '.' || sub_name == ".paper-remapped" || sub_name == "update") continue;
+            for (auto it = std::filesystem::recursive_directory_iterator(
+                     sub.path(), std::filesystem::directory_options::skip_permission_denied, ec);
+                 !ec && it != std::filesystem::recursive_directory_iterator();
+                 it.increment(ec)) {
+                if (!it->is_regular_file(ec)) continue;
+                std::string ext = ToLower(it->path().extension().string());
+                if (!is_plugin_cfg_ext(ext)) continue;
+                uint64_t sz = it->file_size(ec);
+                if (ec || sz > kMaxPluginCfgBytes) continue;
+                auto rel = std::filesystem::relative(it->path(), game_dir, ec);
+                if (ec) continue;
+                std::string rel_s = rel.generic_string();
+                std::string rel_low = ToLower(rel_s);
+                if (rel_low.find("/logs/") != std::string::npos ||
+                    rel_low.find("/cache/") != std::string::npos ||
+                    rel_low.find("/backups/") != std::string::npos) continue;
+                add_if_regular(it->path(), rel_s);
+            }
         }
     }
 
@@ -695,9 +732,14 @@ SnapshotManifestData CaptureLiveState(const std::filesystem::path& game_dir,
             std::string fn_low = ToLower(fn);
             if (fn_low.size() > 4 && fn_low.substr(fn_low.size() - 4) == ".txt") continue;
             if (fn_low.size() > 5 && fn_low.substr(fn_low.size() - 5) == ".part") continue;
-            std::string rel_pack = world_name.empty()
-                                       ? (category + "/" + fn)
-                                       : ("saves/" + world_name + "/datapacks/" + fn);
+            std::string rel_pack;
+            if (world_name.empty()) {
+                rel_pack = category + "/" + fn;
+            } else if (world_name.rfind("server:", 0) == 0) {
+                rel_pack = world_name.substr(7) + "/datapacks/" + fn;
+            } else {
+                rel_pack = "saves/" + world_name + "/datapacks/" + fn;
+            }
             if (MatchesIgnoreRules(rel_pack, ignore_rules)) continue;
 
             bool is_dir = entry.is_directory(ec);
@@ -743,7 +785,7 @@ SnapshotManifestData CaptureLiveState(const std::filesystem::path& game_dir,
     scan_pack_dir(game_dir / "shaderpacks", "shaderpacks", "");
     scan_pack_dir(game_dir / "datapacks", "datapacks", "");
 
-    // 3. Per-world Data Packs (saves/<world>/datapacks/)
+    // 3. Per-world Data Packs (client saves/<world>/datapacks/ and server <level-name>/datapacks/)
     auto saves_dir = game_dir / "saves";
     if (std::filesystem::exists(saves_dir, ec) && std::filesystem::is_directory(saves_dir, ec)) {
         for (const auto& w_entry : std::filesystem::directory_iterator(saves_dir, ec)) {
@@ -751,6 +793,23 @@ SnapshotManifestData CaptureLiveState(const std::filesystem::path& game_dir,
             std::string wname = w_entry.path().filename().string();
             if (wname.empty() || wname[0] == '.') continue;
             scan_pack_dir(w_entry.path() / "datapacks", "datapacks", wname);
+        }
+    }
+    if (std::filesystem::exists(game_dir / "server.properties", ec)) {
+        std::string level_name = "world";
+        std::ifstream sp_ifs(game_dir / "server.properties");
+        std::string line;
+        while (std::getline(sp_ifs, line)) {
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            if (line.rfind("level-name=", 0) == 0) {
+                std::string lv = Trim(line.substr(11));
+                if (!lv.empty() && lv.find("..") == std::string::npos) level_name = lv;
+                break;
+            }
+        }
+        auto srv_dp_dir = game_dir / level_name / "datapacks";
+        if (std::filesystem::exists(srv_dp_dir, ec) && std::filesystem::is_directory(srv_dp_dir, ec)) {
+            scan_pack_dir(srv_dp_dir, "datapacks", "server:" + level_name);
         }
     }
 
@@ -1992,7 +2051,8 @@ bool SnapshotManager::RollbackSnapshot(const std::filesystem::path& game_dir,
 
             // Missing locally: if it has remote coordinates, download & SHA-1 verify right now
             if (!sm.platform.empty() && !sm.project_id.empty() && !sm.version_id.empty() &&
-                (sm.category == "mods" || sm.category == "resourcepacks" || sm.category == "shaderpacks")) {
+                (sm.category == "mods" || sm.category == "plugins" ||
+                 sm.category == "resourcepacks" || sm.category == "shaderpacks")) {
                 auto item_dl_root = preflight_dir / ("item_" + std::to_string(i));
                 std::filesystem::create_directories(item_dl_root, ec);
                 std::string installed_fn;
@@ -2128,9 +2188,14 @@ bool SnapshotManager::RollbackSnapshot(const std::filesystem::path& game_dir,
                     if (fn.empty() || fn[0] == '.') continue;
                     if (fn_low.size() > 4 && fn_low.substr(fn_low.size() - 4) == ".txt") continue;
                 }
-                std::string rel_item = world_name.empty()
-                                           ? (category + "/" + fn)
-                                           : ("saves/" + world_name + "/datapacks/" + fn);
+                std::string rel_item;
+                if (world_name.empty()) {
+                    rel_item = category + "/" + fn;
+                } else if (world_name.rfind("server:", 0) == 0) {
+                    rel_item = world_name.substr(7) + "/datapacks/" + fn;
+                } else {
+                    rel_item = "saves/" + world_name + "/datapacks/" + fn;
+                }
                 if (MatchesIgnoreRules(rel_item, rules)) continue;
                 cur_files.push_back(entry.path());
                 if (auto h = crypto::Sha1FileHex(entry.path())) {
@@ -2138,7 +2203,11 @@ bool SnapshotManager::RollbackSnapshot(const std::filesystem::path& game_dir,
                 }
             }
 
-            const auto stage_dir = root / ("_stage_" + snapshot_id + "_" + category + (world_name.empty() ? "" : ("_" + world_name)));
+            std::string safe_wn = world_name;
+            for (char& ch : safe_wn) {
+                if (ch == ':' || ch == '/' || ch == '\\') ch = '_';
+            }
+            const auto stage_dir = root / ("_stage_" + snapshot_id + "_" + category + (safe_wn.empty() ? "" : ("_" + safe_wn)));
             std::filesystem::remove_all(stage_dir, ec);
             std::filesystem::create_directories(stage_dir, ec);
 
@@ -2223,7 +2292,7 @@ bool SnapshotManager::RollbackSnapshot(const std::filesystem::path& game_dir,
         restore_category_dir(game_dir / "shaderpacks", "shaderpacks", "", false);
         restore_category_dir(game_dir / "datapacks", "datapacks", "", false);
 
-        // Restore per-world datapacks for any worlds present in snapshot or saves/
+        // Restore per-world datapacks for any worlds present in snapshot, saves/, or server <level-name>/datapacks/
         std::set<std::string> worlds;
         for (const auto& sm : snap.mods) {
             if (sm.category == "datapacks" && !sm.world_name.empty()) worlds.insert(sm.world_name);
@@ -2234,8 +2303,28 @@ bool SnapshotManager::RollbackSnapshot(const std::filesystem::path& game_dir,
                 if (we.is_directory(ec)) worlds.insert(we.path().filename().string());
             }
         }
+        if (std::filesystem::exists(game_dir / "server.properties", ec)) {
+            std::string level_name = "world";
+            std::ifstream sp_ifs(game_dir / "server.properties");
+            std::string line;
+            while (std::getline(sp_ifs, line)) {
+                if (!line.empty() && line.back() == '\r') line.pop_back();
+                if (line.rfind("level-name=", 0) == 0) {
+                    std::string lv = Trim(line.substr(11));
+                    if (!lv.empty() && lv.find("..") == std::string::npos) level_name = lv;
+                    break;
+                }
+            }
+            if (std::filesystem::exists(game_dir / level_name / "datapacks", ec)) {
+                worlds.insert("server:" + level_name);
+            }
+        }
         for (const auto& w : worlds) {
-            restore_category_dir(saves_dir / w / "datapacks", "datapacks", w, false);
+            if (w.rfind("server:", 0) == 0) {
+                restore_category_dir(game_dir / w.substr(7) / "datapacks", "datapacks", w, false);
+            } else {
+                restore_category_dir(saves_dir / w / "datapacks", "datapacks", w, false);
+            }
         }
 
         // Update blaze-content.json for restored categories

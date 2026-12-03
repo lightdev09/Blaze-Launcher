@@ -490,6 +490,12 @@ void ServerManager::Load() {
                 s.enforce_secure_profile = it.value("enforce_secure_profile", true);
                 s.resource_pack = it.value("resource_pack", "");
 
+                s.snapshot_auto_mode = it.value("snapshot_auto_mode", "inherit");
+                s.snapshot_max_auto = std::clamp(it.value("snapshot_max_auto", 0), 0, 100);
+                s.snapshot_backup_jars_mode = it.value("snapshot_backup_jars_mode", "inherit");
+                s.snapshot_ignore_mode = it.value("snapshot_ignore_mode", "inherit");
+                s.snapshot_ignore_patterns = it.value("snapshot_ignore_patterns", "");
+
                 if (!s.id.empty()) {
                     servers_.push_back(std::move(s));
                 }
@@ -534,7 +540,12 @@ void ServerManager::Save() const {
             {"level_seed", s.level_seed},
             {"level_type", s.level_type},
             {"enforce_secure_profile", s.enforce_secure_profile},
-            {"resource_pack", s.resource_pack}
+            {"resource_pack", s.resource_pack},
+            {"snapshot_auto_mode", s.snapshot_auto_mode},
+            {"snapshot_max_auto", s.snapshot_max_auto},
+            {"snapshot_backup_jars_mode", s.snapshot_backup_jars_mode},
+            {"snapshot_ignore_mode", s.snapshot_ignore_mode},
+            {"snapshot_ignore_patterns", s.snapshot_ignore_patterns}
         });
     }
     json root = {

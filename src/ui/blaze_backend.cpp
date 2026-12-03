@@ -1457,6 +1457,11 @@ QVariantMap BlazeBackend::selectedServerConfig() const {
         m["levelType"] = QString::fromStdString(s->level_type);
         m["enforceSecureProfile"] = s->enforce_secure_profile;
         m["resourcePack"] = QString::fromStdString(s->resource_pack);
+        m["snapshotAutoMode"] = QString::fromStdString(s->snapshot_auto_mode.empty() ? "inherit" : s->snapshot_auto_mode);
+        m["snapshotMaxAuto"] = s->snapshot_max_auto;
+        m["snapshotBackupJarsMode"] = QString::fromStdString(s->snapshot_backup_jars_mode.empty() ? "inherit" : s->snapshot_backup_jars_mode);
+        m["snapshotIgnoreMode"] = QString::fromStdString(s->snapshot_ignore_mode.empty() ? "inherit" : s->snapshot_ignore_mode);
+        m["snapshotIgnorePatterns"] = QString::fromStdString(s->snapshot_ignore_patterns);
     }
     return m;
 }
@@ -6118,6 +6123,7 @@ QVariantList BlazeBackend::listServerFiles(const QString& relDir) const {
         return la < lb;
     });
 
+    const std::string ignore_pat = EffectiveSnapshotIgnorePatternsForServer(*srv);
     for (const auto& r : rows) {
         QVariantMap m;
         m["name"] = QString::fromStdString(r.name);
@@ -6126,6 +6132,8 @@ QVariantList BlazeBackend::listServerFiles(const QString& relDir) const {
         m["sizeBytes"] = static_cast<qint64>(r.size);
         m["isText"] = r.is_text;
         m["modifiedAt"] = QString::fromStdString(r.modified_at);
+        const std::string probe = r.is_dir ? (r.rel + "/__probe__") : r.rel;
+        m["snapshotIgnored"] = instances::SnapshotManager::IsPathIgnored(probe, ignore_pat);
         out.append(m);
     }
     return out;
@@ -6649,28 +6657,8 @@ void BlazeBackend::syncSelectedServerFromSourceInstance(bool copyConfigs,
     auto srv_dir = servers_.ServerDir(*srv);
     auto inst_dir = instances_.InstanceGameDir(*inst);
 
-    // Pre-update safety snapshot using our existing Git snapshot engine
-    {
-        instances::SnapshotRuntimeState rt{srv->mc_version, srv->platform, srv->loader_version, srv->custom_jvm_args};
-        instances::SnapshotMeta smeta;
-        std::string serr;
-        const auto& cfg = instances_.Config();
-        const std::string ignore_pat = cfg.snapshot_ignore_customized
-                                           ? cfg.snapshot_ignore_patterns
-                                           : instances::SnapshotManager::DefaultIgnorePatterns();
-        instances::SnapshotManager::CreateSnapshot(
-            srv_dir,
-            rt,
-            "Auto-Snapshot before Instance Sync",
-            "auto_update",
-            true,
-            cfg.snapshot_backup_jars,
-            cfg.snapshot_storage_mode,
-            cfg.max_auto_snapshots,
-            ignore_pat,
-            smeta,
-            serr);
-    }
+    // Pre-update safety snapshot honoring this server's snapshot settings
+    TryAutoSnapshotServer(*srv, "Auto-Snapshot before Instance Sync", "auto_update");
 
     std::set<std::string> mod_set;
     for (const auto& f : includedModFiles) {
@@ -7012,6 +7000,7 @@ void BlazeBackend::deleteServerContentItem(const QString& fileName) {
     const auto* srv = servers_.SelectedServer();
     if (!srv) return;
     std::string cat = servers::ServerManager::IsPluginPlatform(srv->platform) ? "plugins" : "mods";
+    TryAutoSnapshotServer(*srv, "Before removing " + fileName.toStdString(), "auto_delete");
     std::string err;
     if (!instances::InstanceContent::DeleteItem(servers_.ServerDir(*srv), cat, fileName.toStdString(), err)) {
         error_banner_ = QString::fromStdString(err);
@@ -7429,10 +7418,20 @@ void BlazeBackend::installServerHubProject(const QString& projectId,
     std::string icon_s = iconUrl.toStdString();
     std::string author_s = author.toStdString();
 
+    bool snap_auto = false;
+    int snap_max_auto = 15;
+    bool snap_backup_jars = true;
+    EffectiveSnapshotSettingsForServer(*srv, snap_auto, snap_max_auto, snap_backup_jars);
+    const std::string snap_ignore = EffectiveSnapshotIgnorePatternsForServer(*srv);
+    const std::string snap_storage = instances_.Config().snapshot_storage_mode;
+    const instances::SnapshotRuntimeState snap_rt{
+        srv->mc_version, srv->platform, srv->loader_version, srv->custom_jvm_args};
+
     server_hub_installing_id_ = projectId;
     emit serverHubChanged();
 
-    server_hub_install_thread_ = std::thread([this, srv_dir, plat_low, mc_ver, is_plugin, is_modded, pid, title_s, slug_s, icon_s, author_s]() {
+    server_hub_install_thread_ = std::thread([this, srv_dir, plat_low, mc_ver, is_plugin, is_modded, pid, title_s, slug_s, icon_s, author_s,
+                                              snap_auto, snap_max_auto, snap_backup_jars, snap_ignore, snap_storage, snap_rt]() {
         nlohmann::json loaders = nlohmann::json::array();
         if (is_plugin) {
             if (plat_low == "purpur") loaders = {"purpur", "paper", "spigot", "bukkit"};
@@ -7497,6 +7496,14 @@ void BlazeBackend::installServerHubProject(const QString& projectId,
         if (!found) {
             err = "No compatible Modrinth release found for " + title_s + " (" + plat_low + " " + mc_ver + ").";
         } else {
+            if (snap_auto) {
+                instances::SnapshotMeta sm;
+                std::string serr;
+                instances::SnapshotManager::CreateSnapshot(
+                    srv_dir, snap_rt,
+                    "Before installing " + title_s, "auto_install", true,
+                    snap_backup_jars, snap_storage, snap_max_auto, snap_ignore, sm, serr);
+            }
             std::string cat = is_plugin ? "plugins" : (is_modded ? "mods" : "datapacks");
             std::filesystem::path target_dir = is_plugin ? (srv_dir / "plugins")
                                                          : (is_modded ? (srv_dir / "mods") : (srv_dir / "world" / "datapacks"));
@@ -7541,6 +7548,10 @@ void BlazeBackend::installServerHubProject(const QString& projectId,
                 notice_banner_ = QString::fromStdString("Installed '" + title_s + "' (" + file_name + ").");
                 AppendServerLog("[SERVER] Installed from Modrinth: " + title_s + " (" + file_name + ")");
                 refreshSelectedServerContent();
+                refreshServerSnapshots();
+                if (snapshot_target_is_server_) {
+                    refreshInstanceSnapshots();
+                }
             } else {
                 error_banner_ = QString::fromStdString(err);
             }
@@ -10960,6 +10971,95 @@ void BlazeBackend::TryAutoSnapshot(const instances::Instance& inst,
     }
 }
 
+void BlazeBackend::EffectiveSnapshotSettingsForServer(const servers::ServerInstance& srv,
+                                                      bool& out_auto,
+                                                      int& out_max_auto,
+                                                      bool& out_backup_jars) const {
+    const auto& cfg = instances_.Config();
+    if (srv.snapshot_auto_mode == "always") out_auto = true;
+    else if (srv.snapshot_auto_mode == "never") out_auto = false;
+    else out_auto = cfg.auto_snapshot_before_updates;
+
+    out_max_auto = (srv.snapshot_max_auto > 0) ? srv.snapshot_max_auto : cfg.max_auto_snapshots;
+    out_max_auto = std::clamp(out_max_auto, 1, 100);
+
+    if (srv.snapshot_backup_jars_mode == "always") out_backup_jars = true;
+    else if (srv.snapshot_backup_jars_mode == "never") out_backup_jars = false;
+    else out_backup_jars = cfg.snapshot_backup_jars;
+}
+
+std::string BlazeBackend::EffectiveSnapshotIgnorePatternsForServer(const servers::ServerInstance& srv) const {
+    const auto& cfg = instances_.Config();
+    const std::string global_pat = cfg.snapshot_ignore_customized
+                                       ? cfg.snapshot_ignore_patterns
+                                       : instances::SnapshotManager::DefaultIgnorePatterns();
+    if (srv.snapshot_ignore_mode == "custom") {
+        return srv.snapshot_ignore_patterns;
+    }
+    if (srv.snapshot_ignore_mode == "extend" && !srv.snapshot_ignore_patterns.empty()) {
+        return global_pat + "\n# Server-specific ignore rules\n" + srv.snapshot_ignore_patterns;
+    }
+    return global_pat;
+}
+
+void BlazeBackend::TryAutoSnapshotServer(const servers::ServerInstance& srv,
+                                         const std::string& label,
+                                         const std::string& trigger) {
+    bool do_auto = false;
+    int max_auto = 15;
+    bool backup_jars = true;
+    EffectiveSnapshotSettingsForServer(srv, do_auto, max_auto, backup_jars);
+    if (!do_auto) return;
+
+    const instances::SnapshotRuntimeState rt{
+        srv.mc_version, srv.platform, srv.loader_version, srv.custom_jvm_args};
+    const std::string ignore_pat = EffectiveSnapshotIgnorePatternsForServer(srv);
+    const std::string storage_mode = instances_.Config().snapshot_storage_mode;
+    instances::SnapshotMeta meta;
+    std::string err;
+    if (instances::SnapshotManager::CreateSnapshot(
+            servers_.ServerDir(srv), rt,
+            label, trigger, true, backup_jars, storage_mode, max_auto, ignore_pat, meta, err)) {
+        AppendServerLog("[SNAPSHOT] Auto-created '" + meta.label + "' (" +
+                        std::to_string(meta.mod_count) + " mods/plugins, " +
+                        std::to_string(meta.config_file_count) + " configs)");
+        refreshServerSnapshots();
+        if (snapshot_target_is_server_) {
+            refreshInstanceSnapshots();
+        }
+    }
+}
+
+void BlazeBackend::saveSelectedServerSnapshotSettings(const QVariantMap& cfg) {
+    auto* srv = servers_.SelectedServer();
+    if (!srv) return;
+
+    if (cfg.contains("snapshotAutoMode")) {
+        std::string v = ToLowerAscii(cfg.value("snapshotAutoMode").toString().trimmed().toStdString());
+        srv->snapshot_auto_mode = (v == "always" || v == "never") ? v : "inherit";
+    }
+    if (cfg.contains("snapshotMaxAuto")) {
+        srv->snapshot_max_auto = std::clamp(cfg.value("snapshotMaxAuto").toInt(), 0, 100);
+    }
+    if (cfg.contains("snapshotBackupJarsMode")) {
+        std::string v = ToLowerAscii(cfg.value("snapshotBackupJarsMode").toString().trimmed().toStdString());
+        srv->snapshot_backup_jars_mode = (v == "always" || v == "never") ? v : "inherit";
+    }
+    if (cfg.contains("snapshotIgnoreMode")) {
+        std::string v = ToLowerAscii(cfg.value("snapshotIgnoreMode").toString().trimmed().toStdString());
+        srv->snapshot_ignore_mode = (v == "extend" || v == "custom") ? v : "inherit";
+    }
+    if (cfg.contains("snapshotIgnorePatterns")) {
+        srv->snapshot_ignore_patterns = cfg.value("snapshotIgnorePatterns").toString().toStdString();
+    }
+    servers_.Save();
+    notice_banner_ = QStringLiteral("Saved server snapshot settings.");
+    error_banner_.clear();
+    emit serversChanged();
+    emit snapshotsChanged();
+    emit stateChanged();
+}
+
 void BlazeBackend::setGlobalSnapshotSettings(bool autoBeforeUpdates,
                                              int maxAutoSnapshots,
                                              bool backupJars,
@@ -11100,9 +11200,9 @@ BlazeBackend::SnapshotTargetInfo BlazeBackend::ResolveSnapshotTarget() const {
         t.runtime = instances::SnapshotRuntimeState{
             srv->mc_version, srv->platform, srv->loader_version, srv->custom_jvm_args};
         t.is_running = (server_running_ && running_server_id_ == srv->id) || server_busy_;
-        t.ignore_patterns = instances_.Config().snapshot_ignore_patterns;
-        t.backup_jars = instances_.Config().snapshot_backup_jars;
-        t.max_auto = std::clamp(instances_.Config().max_auto_snapshots, 1, 100);
+        t.ignore_patterns = EffectiveSnapshotIgnorePatternsForServer(*srv);
+        bool do_auto = false;
+        EffectiveSnapshotSettingsForServer(*srv, do_auto, t.max_auto, t.backup_jars);
         return t;
     }
     const auto* inst = instances_.SelectedInstance();
@@ -11196,8 +11296,28 @@ void BlazeBackend::createInstanceSnapshotWithOptions(const QString& label,
                 effective_ignore += "\n# Snapshot one-off ignore rules\n" + extra_rules;
             }
         }
-    } else if (!extra_rules.empty()) {
-        effective_ignore += "\n# Snapshot one-off ignore rules\n" + extra_rules;
+    } else if (auto* srv = servers_.SelectedServer()) {
+        if (saveIgnoreToInstance) {
+            std::string trimmed_extra = extra_rules;
+            while (!trimmed_extra.empty() && (trimmed_extra.back() == '\r' || trimmed_extra.back() == '\n' || trimmed_extra.back() == ' ')) {
+                trimmed_extra.pop_back();
+            }
+            if (srv->snapshot_ignore_mode == "custom") {
+                srv->snapshot_ignore_patterns = extra_rules;
+            } else if (!trimmed_extra.empty()) {
+                srv->snapshot_ignore_mode = "extend";
+                srv->snapshot_ignore_patterns = extra_rules;
+            } else {
+                srv->snapshot_ignore_mode = "inherit";
+                srv->snapshot_ignore_patterns.clear();
+            }
+            servers_.Save();
+            effective_ignore = EffectiveSnapshotIgnorePatternsForServer(*srv);
+            emit serversChanged();
+            emit stateChanged();
+        } else if (!extra_rules.empty()) {
+            effective_ignore += "\n# Snapshot one-off ignore rules\n" + extra_rules;
+        }
     }
 
     const bool is_server = target.is_server;
@@ -11272,7 +11392,100 @@ bool BlazeBackend::isSnapshotPathIgnored(const QString& relPath, bool isDir) con
     return instances::SnapshotManager::IsPathIgnored(probe, target.ignore_patterns);
 }
 
+bool BlazeBackend::toggleServerSnapshotIgnorePath(const QString& relPath, bool isDir) {
+    auto* srv = servers_.SelectedServer();
+    if (!srv) return false;
+    std::string rel = relPath.trimmed().toStdString();
+    for (char& c : rel) if (c == '\\') c = '/';
+    while (!rel.empty() && rel.front() == '/') rel.erase(rel.begin());
+    while (!rel.empty() && rel.back() == '/') rel.pop_back();
+    if (rel.empty()) return false;
+
+    const std::string pat = isDir ? (rel + "/**") : rel;
+    const std::string alt_dir_pat = isDir ? (rel + "/") : rel;
+    const std::string neg_pat = "!" + pat;
+    const std::string alt_neg_pat = "!" + alt_dir_pat;
+    const std::string probe = isDir ? (rel + "/__probe__") : rel;
+    const bool currently_ignored =
+        instances::SnapshotManager::IsPathIgnored(probe, EffectiveSnapshotIgnorePatternsForServer(*srv));
+
+    auto split_lines = [](const std::string& text) {
+        std::vector<std::string> out;
+        std::istringstream iss(text);
+        std::string line;
+        while (std::getline(iss, line)) {
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            out.push_back(line);
+        }
+        return out;
+    };
+    auto join_lines = [](const std::vector<std::string>& lines) {
+        std::ostringstream oss;
+        for (size_t i = 0; i < lines.size(); ++i) {
+            if (i > 0) oss << "\n";
+            oss << lines[i];
+        }
+        return oss.str();
+    };
+    auto trim_low = [](std::string s) {
+        size_t b = 0;
+        while (b < s.size() && std::isspace(static_cast<unsigned char>(s[b]))) ++b;
+        size_t e = s.size();
+        while (e > b && std::isspace(static_cast<unsigned char>(s[e - 1]))) --e;
+        s = s.substr(b, e - b);
+        for (char& c : s) {
+            if (c == '\\') c = '/';
+            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        }
+        return s;
+    };
+
+    const std::string pat_low = trim_low(pat);
+    const std::string alt_low = trim_low(alt_dir_pat);
+    const std::string neg_low = trim_low(neg_pat);
+    const std::string alt_neg_low = trim_low(alt_neg_pat);
+
+    auto lines = split_lines(srv->snapshot_ignore_patterns);
+    if (!currently_ignored) {
+        lines.erase(std::remove_if(lines.begin(), lines.end(), [&](const std::string& l) {
+            std::string tl = trim_low(l);
+            return tl == neg_low || tl == alt_neg_low || tl == pat_low || tl == alt_low;
+        }), lines.end());
+        lines.push_back(pat);
+        if (srv->snapshot_ignore_mode == "inherit") srv->snapshot_ignore_mode = "extend";
+        srv->snapshot_ignore_patterns = join_lines(lines);
+        servers_.Save();
+        notice_banner_ = QString("Added '%1' to server snapshot ignore list.").arg(QString::fromStdString(pat));
+    } else {
+        lines.erase(std::remove_if(lines.begin(), lines.end(), [&](const std::string& l) {
+            std::string tl = trim_low(l);
+            return tl == pat_low || tl == alt_low || tl == neg_low || tl == alt_neg_low;
+        }), lines.end());
+        srv->snapshot_ignore_patterns = join_lines(lines);
+
+        if (instances::SnapshotManager::IsPathIgnored(probe, EffectiveSnapshotIgnorePatternsForServer(*srv))) {
+            lines.push_back(neg_pat);
+            if (srv->snapshot_ignore_mode == "inherit") srv->snapshot_ignore_mode = "extend";
+            srv->snapshot_ignore_patterns = join_lines(lines);
+        } else if (srv->snapshot_ignore_mode == "extend" && trim_low(srv->snapshot_ignore_patterns).empty()) {
+            srv->snapshot_ignore_mode = "inherit";
+            srv->snapshot_ignore_patterns.clear();
+        }
+        servers_.Save();
+        notice_banner_ = QString("Removed '%1' from server snapshot ignore list.").arg(QString::fromStdString(pat));
+    }
+
+    error_banner_.clear();
+    emit serversChanged();
+    emit snapshotsChanged();
+    emit stateChanged();
+    return true;
+}
+
 bool BlazeBackend::toggleSnapshotIgnorePath(const QString& relPath, bool isDir) {
+    if (snapshot_target_is_server_) {
+        return toggleServerSnapshotIgnorePath(relPath, isDir);
+    }
     auto* inst = instances_.SelectedInstance();
     if (!inst) return false;
     std::string rel = relPath.trimmed().toStdString();
@@ -11451,23 +11664,51 @@ QVariantList BlazeBackend::listSnapshotIgnorableItems() const {
             bool is_dir = entry.is_directory(ec);
             bool is_file = entry.is_regular_file(ec);
             if (!is_dir && !is_file) continue;
-            std::string rel = world_name.empty() ? (cat + "/" + fn) : ("saves/" + world_name + "/datapacks/" + fn);
+            std::string rel;
+            if (world_name.empty()) {
+                rel = cat + "/" + fn;
+            } else if (world_name.rfind("server:", 0) == 0) {
+                rel = world_name.substr(7) + "/datapacks/" + fn;
+            } else {
+                rel = "saves/" + world_name + "/datapacks/" + fn;
+            }
             push_entry(cat, rel, fn, world_name, is_dir, "");
         }
     };
-    scan_dir(game_dir / "resourcepacks", "resourcepacks", "");
-    scan_dir(game_dir / "shaderpacks", "shaderpacks", "");
+    if (!target.is_server) {
+        scan_dir(game_dir / "resourcepacks", "resourcepacks", "");
+        scan_dir(game_dir / "shaderpacks", "shaderpacks", "");
+    }
     scan_dir(game_dir / "datapacks", "datapacks", "");
 
     // 3. Per-world Data Packs
-    auto saves_dir = game_dir / "saves";
-    if (std::filesystem::exists(saves_dir, ec) && std::filesystem::is_directory(saves_dir, ec)) {
-        for (const auto& we : std::filesystem::directory_iterator(saves_dir, ec)) {
-            if (!we.is_directory(ec)) continue;
-            std::string wn = we.path().filename().string();
-            if (wn.empty() || wn[0] == '.') continue;
-            scan_dir(we.path() / "datapacks", "datapacks", wn);
+    if (!target.is_server) {
+        auto saves_dir = game_dir / "saves";
+        if (std::filesystem::exists(saves_dir, ec) && std::filesystem::is_directory(saves_dir, ec)) {
+            for (const auto& we : std::filesystem::directory_iterator(saves_dir, ec)) {
+                if (!we.is_directory(ec)) continue;
+                std::string wn = we.path().filename().string();
+                if (wn.empty() || wn[0] == '.') continue;
+                scan_dir(we.path() / "datapacks", "datapacks", wn);
+            }
         }
+    } else {
+        std::string level_name = "world";
+        if (std::filesystem::exists(game_dir / "server.properties", ec)) {
+            std::ifstream sp_ifs(game_dir / "server.properties");
+            std::string line;
+            while (std::getline(sp_ifs, line)) {
+                if (!line.empty() && line.back() == '\r') line.pop_back();
+                if (line.rfind("level-name=", 0) == 0) {
+                    std::string lv = line.substr(11);
+                    while (!lv.empty() && std::isspace(static_cast<unsigned char>(lv.front()))) lv.erase(lv.begin());
+                    while (!lv.empty() && std::isspace(static_cast<unsigned char>(lv.back()))) lv.pop_back();
+                    if (!lv.empty() && lv.find("..") == std::string::npos) level_name = lv;
+                    break;
+                }
+            }
+        }
+        scan_dir(game_dir / level_name / "datapacks", "datapacks", "server:" + level_name);
     }
 
     return out;
