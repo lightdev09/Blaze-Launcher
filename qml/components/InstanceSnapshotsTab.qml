@@ -171,16 +171,20 @@ Item {
         createExcludedMap = excl
         createExcludedCount = exclCnt
 
-        // Preserve any custom file/folder lines from instance ignore config (excluding GUI-managed patterns)
-        var raw = (!snapRoot.serverMode && blaze.selectedInstanceConfig && blaze.selectedInstanceConfig.snapshotIgnorePatterns)
-                  ? String(blaze.selectedInstanceConfig.snapshotIgnorePatterns) : ""
+        // Preserve any custom file/folder lines from instance/server ignore config (excluding GUI-managed patterns)
+        var raw = snapRoot.serverMode
+                  ? ((blaze.selectedServerConfig && blaze.selectedServerConfig.snapshotIgnorePatterns)
+                     ? String(blaze.selectedServerConfig.snapshotIgnorePatterns) : "")
+                  : ((blaze.selectedInstanceConfig && blaze.selectedInstanceConfig.snapshotIgnorePatterns)
+                     ? String(blaze.selectedInstanceConfig.snapshotIgnorePatterns) : "")
         var catManaged = {
             "mods/**": true, "mods/": true,
             "plugins/**": true, "plugins/": true,
             "resourcepacks/**": true, "resourcepacks/": true,
             "shaderpacks/**": true, "shaderpacks/": true,
             "datapacks/**": true, "datapacks/": true,
-            "saves/*/datapacks/**": true, "saves/*/datapacks/": true
+            "saves/*/datapacks/**": true, "saves/*/datapacks/": true,
+            "world/datapacks/**": true, "world/datapacks/": true
         }
         var keptLines = []
         if (raw.length > 0) {
@@ -215,11 +219,12 @@ Item {
             pushUnique("mods/**")
             if (snapRoot.serverMode) pushUnique("plugins/**")
         }
-        if (!createIncludePacks) pushUnique("resourcepacks/**")
-        if (!createIncludeShaders) pushUnique("shaderpacks/**")
+        if (!snapRoot.serverMode && !createIncludePacks) pushUnique("resourcepacks/**")
+        if (!snapRoot.serverMode && !createIncludeShaders) pushUnique("shaderpacks/**")
         if (!createIncludeDatapacks) {
             pushUnique("datapacks/**")
-            pushUnique("saves/*/datapacks/**")
+            if (snapRoot.serverMode) pushUnique("world/datapacks/**")
+            else pushUnique("saves/*/datapacks/**")
         }
 
         var items = createIgnorableItems || []
@@ -2148,12 +2153,17 @@ Item {
                         spacing: 8
 
                         Repeater {
-                            model: [
-                                { key: "mods",          label: "Mods" },
-                                { key: "resourcepacks", label: "Resource Packs" },
-                                { key: "shaderpacks",   label: "Shaders" },
-                                { key: "datapacks",     label: "Data Packs" }
-                            ]
+                            model: snapRoot.serverMode
+                                   ? [
+                                       { key: "mods",          label: "Plugins / Mods" },
+                                       { key: "datapacks",     label: "Data Packs" }
+                                     ]
+                                   : [
+                                       { key: "mods",          label: "Mods" },
+                                       { key: "resourcepacks", label: "Resource Packs" },
+                                       { key: "shaderpacks",   label: "Shaders" },
+                                       { key: "datapacks",     label: "Data Packs" }
+                                     ]
                             delegate: Rectangle {
                                 id: catChip
                                 readonly property bool checked: snapRoot.isCategoryIncluded(modelData.key)
@@ -2248,13 +2258,19 @@ Item {
                         spacing: 6
 
                         Repeater {
-                            model: [
-                                { id: "all",           label: "All" },
-                                { id: "mods",          label: "Mods" },
-                                { id: "shaderpacks",   label: "Shaders" },
-                                { id: "resourcepacks", label: "Packs" },
-                                { id: "datapacks",     label: "Data" }
-                            ]
+                            model: snapRoot.serverMode
+                                   ? [
+                                       { id: "all",       label: "All" },
+                                       { id: "mods",      label: "Plugins / Mods" },
+                                       { id: "datapacks", label: "Data" }
+                                     ]
+                                   : [
+                                       { id: "all",           label: "All" },
+                                       { id: "mods",          label: "Mods" },
+                                       { id: "shaderpacks",   label: "Shaders" },
+                                       { id: "resourcepacks", label: "Packs" },
+                                       { id: "datapacks",     label: "Data" }
+                                     ]
                             delegate: TactileButton {
                                 text: modelData.label
                                 variant: snapRoot.createItemFilterCat === modelData.id ? "primary" : "ghost"
@@ -2462,7 +2478,7 @@ Item {
                     spacing: 8
 
                     Row {
-                        visible: createSnapPopup.isFirstSnap && !snapRoot.serverMode
+                        visible: createSnapPopup.isFirstSnap
                         spacing: 7
                         Rectangle {
                             width: 15
@@ -2489,7 +2505,7 @@ Item {
                         }
                         Text {
                             anchors.verticalCenter: parent.verticalCenter
-                            text: "Save ignore list to this instance"
+                            text: snapRoot.serverMode ? "Save ignore list to this server" : "Save ignore list to this instance"
                             color: blaze.themeTextSecondary
                             font.family: blaze.uiFontFamily
                             font.pixelSize: 11

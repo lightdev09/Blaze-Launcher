@@ -101,6 +101,7 @@ int CurseForgeLoaderType(const std::string& loader) {
 
 std::filesystem::path SubfolderForProjectType(const std::filesystem::path& game_dir, const std::string& project_type) {
     std::string t = Lower(project_type);
+    if (t == "plugin" || t == "plugins") return game_dir / "plugins";
     if (t == "resourcepack") return game_dir / "resourcepacks";
     if (t == "shader") return game_dir / "shaderpacks";
     return game_dir / "mods";
@@ -823,6 +824,7 @@ bool ModPlatform::SearchProjects(const std::string& platform,
 
 std::string ModPlatform::CategoryForProjectType(const std::string& project_type) {
     std::string t = Lower(project_type);
+    if (t == "plugin" || t == "plugins") return "plugins";
     if (t == "resourcepack" || t == "resourcepacks") return "resourcepacks";
     if (t == "shader" || t == "shaders" || t == "shaderpacks") return "shaderpacks";
     return "mods";
@@ -830,6 +832,7 @@ std::string ModPlatform::CategoryForProjectType(const std::string& project_type)
 
 std::string ModPlatform::ProjectTypeForCategory(const std::string& category) {
     std::string c = Lower(category);
+    if (c == "plugins" || c == "plugin") return "plugin";
     if (c == "resourcepacks" || c == "resourcepack") return "resourcepack";
     if (c == "shaderpacks" || c == "shaders" || c == "shader") return "shader";
     return "mod";
@@ -838,8 +841,14 @@ std::string ModPlatform::ProjectTypeForCategory(const std::string& category) {
 namespace {
 
 std::filesystem::path ContentManifestPath(const std::filesystem::path& instance_game_dir) {
-    auto parent = instance_game_dir.parent_path();
-    return (parent.empty() ? instance_game_dir : parent) / "blaze-content.json";
+    // Client instances pass "<instance_root>/.minecraft"; their manifest lives at "<instance_root>/blaze-content.json".
+    // Dedicated servers pass "<server_root>" directly, so keep each server's manifest strictly isolated inside "<server_root>/blaze-content.json".
+    std::string leaf_low = Lower(instance_game_dir.filename().string());
+    if (leaf_low == ".minecraft" || leaf_low == "minecraft") {
+        auto parent = instance_game_dir.parent_path();
+        if (!parent.empty()) return parent / "blaze-content.json";
+    }
+    return instance_game_dir / "blaze-content.json";
 }
 
 std::filesystem::path ModpackFilesManifestPath(const std::filesystem::path& instance_game_dir) {

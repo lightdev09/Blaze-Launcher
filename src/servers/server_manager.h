@@ -46,6 +46,13 @@ struct ServerInstance {
     std::string level_type = "minecraft:normal";
     bool enforce_secure_profile = true;
     std::string resource_pack;
+
+    // Independent per-server snapshot overrides (mirroring Instance)
+    std::string snapshot_auto_mode = "inherit";        // "inherit", "on", "off"
+    int snapshot_max_auto = 0;                         // 0 = inherit global
+    std::string snapshot_backup_jars_mode = "inherit"; // "inherit", "on", "off"
+    std::string snapshot_ignore_mode = "inherit";      // "inherit", "extend", "custom"
+    std::string snapshot_ignore_patterns;
 };
 
 struct ModServerAnalysis {

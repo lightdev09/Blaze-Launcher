@@ -895,6 +895,8 @@ public:
     Q_INVOKABLE void toggleServerContentPin(const QString& fileName);
     Q_INVOKABLE void deleteServerContentItem(const QString& fileName);
     Q_INVOKABLE void importServerContentFile(const QString& fileUrlOrPath);
+    Q_INVOKABLE void saveSelectedServerSnapshotSettings(const QVariantMap& cfg);
+    Q_INVOKABLE bool toggleServerSnapshotIgnorePath(const QString& relPath, bool isDir);
     Q_INVOKABLE void refreshServerSnapshots();
     Q_INVOKABLE void createServerSnapshot(const QString& label);
     Q_INVOKABLE void rollbackServerSnapshot(const QString& snapshotId);
@@ -1258,6 +1260,14 @@ private:
     void TryAutoSnapshot(const instances::Instance& inst,
                          const std::string& label,
                          const std::string& trigger);
+    void EffectiveSnapshotSettingsForServer(const servers::ServerInstance& srv,
+                                            bool& out_auto,
+                                            int& out_max_auto,
+                                            bool& out_backup_jars) const;
+    std::string EffectiveSnapshotIgnorePatternsForServer(const servers::ServerInstance& srv) const;
+    void TryAutoSnapshotServer(const servers::ServerInstance& srv,
+                               const std::string& label,
+                               const std::string& trigger);
 
     struct SnapshotTargetInfo {
         bool valid = false;

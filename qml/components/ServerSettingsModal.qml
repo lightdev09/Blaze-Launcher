@@ -12,12 +12,18 @@ Popup {
     focus: true
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
-    property string activeSection: "general" // "general", "gameplay", "world", "performance", "network", "security", "jvm", "players", "whitelists"
+    property string activeSection: "general" // "general", "gameplay", "world", "performance", "network", "security", "jvm", "players", "whitelists", "snapshots"
     property var propDraft: ({})
     property string srvJvmPreset: "aikar"
     property bool eulaAcceptedDraft: true
     property int propRev: 0
     property string playerFilterText: ""
+
+    // Independent per-server snapshot override draft state
+    property string editSnapAutoMode: "inherit"
+    property int editSnapMaxAuto: 0
+    property string editSnapBackupJarsMode: "inherit"
+    property string editSnapIgnoreMode: "inherit"
 
     function filteredKnownPlayers() {
         var list = (blaze.serverPlayersState && blaze.serverPlayersState.knownPlayers) ? blaze.serverPlayersState.knownPlayers : []
@@ -195,12 +201,21 @@ Popup {
         simDistSlider.value = pInt("simulation-distance", 10, 3, 32)
         spawnProtSlider.value = pInt("spawn-protection", 16, 0, 64)
         entityRangeSlider.value = pInt("entity-broadcast-range-percentage", 100, 10, 1000)
+
+        editSnapAutoMode = c.snapshotAutoMode || "inherit"
+        editSnapMaxAuto = Number(c.snapshotMaxAuto || 0)
+        editSnapBackupJarsMode = c.snapshotBackupJarsMode || "inherit"
+        editSnapIgnoreMode = c.snapshotIgnoreMode || "inherit"
+        var savedPat = c.snapshotIgnorePatterns || ""
+        srvSnapIgnoreEdit.text = (editSnapIgnoreMode === "extend" || (editSnapIgnoreMode === "custom" && savedPat.length > 0))
+                                 ? savedPat : (blaze.snapshotIgnorePatterns || "")
     }
 
     function openSection(sec) {
         activeSection = sec || "general"
         loadFromBackend()
-        if (activeSection === "players") blaze.refreshSelectedServerPlayers()
+        if (activeSection === "players" || activeSection === "whitelists") blaze.refreshSelectedServerPlayers()
+        if (activeSection === "snapshots") blaze.refreshServerSnapshots()
         open()
     }
 
@@ -224,6 +239,13 @@ Popup {
             jvmPreset: srvJvmPreset,
             customJvmArgs: srvCustomJvmField.text,
             eulaAccepted: eulaAcceptedDraft
+        })
+        blaze.saveSelectedServerSnapshotSettings({
+            snapshotAutoMode: editSnapAutoMode,
+            snapshotMaxAuto: editSnapMaxAuto,
+            snapshotBackupJarsMode: editSnapBackupJarsMode,
+            snapshotIgnoreMode: editSnapIgnoreMode,
+            snapshotIgnorePatterns: (editSnapIgnoreMode === "inherit") ? "" : srvSnapIgnoreEdit.text
         })
         modal.close()
     }
@@ -462,7 +484,8 @@ Popup {
                             { id: "security",    label: "Security & Packs" },
                             { id: "jvm",         label: "JVM & Memory" },
                             { id: "players",     label: "Players" },
-                            { id: "whitelists",  label: "Whitelists" }
+                            { id: "whitelists",  label: "Whitelists" },
+                            { id: "snapshots",   label: "Snapshots" }
                         ]
                         delegate: Rectangle {
                             Layout.fillWidth: true
@@ -494,6 +517,7 @@ Popup {
                                 onClicked: {
                                     modal.activeSection = modelData.id
                                     if (modelData.id === "players" || modelData.id === "whitelists") blaze.refreshSelectedServerPlayers()
+                                    if (modelData.id === "snapshots") blaze.refreshServerSnapshots()
                                 }
                             }
                         }
@@ -1355,6 +1379,152 @@ Popup {
                                         anchors.fill: parent; anchors.leftMargin: 12; anchors.rightMargin: 8; spacing: 8
                                         Text { text: modelData.name || ""; color: blaze.themeTextPrimary; font.family: blaze.monoFontFamily; font.pixelSize: 12; Layout.fillWidth: true; elide: Text.ElideRight }
                                         TactileButton { text: "Remove"; variant: "ghost"; fontSize: 9; implicitHeight: 26; onClicked: blaze.serverPlayerAction("whitelist_remove", modelData.name) }
+                                    }
+                                }
+                            }
+                        }
+
+                        // =====================================================
+                        // 10. SNAPSHOTS (Per-Server Independent Overrides)
+                        // =====================================================
+                        ColumnLayout {
+                            visible: modal.activeSection === "snapshots"
+                            Layout.fillWidth: true
+                            spacing: 12
+
+                            Text { text: "Server Snapshot Settings"; color: blaze.themeTextPrimary; font.family: blaze.pixelFontFamily; font.pixelSize: 14 }
+                            Text {
+                                text: "Configure independent snapshot overrides for this server without affecting client instances or other servers. Currently storing " +
+                                      ((blaze.serverSnapshots || []).length) + " snapshot" + (((blaze.serverSnapshots || []).length === 1) ? "" : "s") +
+                                      ((blaze.serverSnapshotsStorageLabel || "").length > 0 ? (" (" + blaze.serverSnapshotsStorageLabel + ")") : "") + "."
+                                color: blaze.themeTextMuted; font.family: blaze.uiFontFamily; font.pixelSize: 12; wrapMode: Text.WordWrap; Layout.fillWidth: true
+                            }
+
+                            // Auto-Snapshot Before Changes
+                            ColumnLayout {
+                                Layout.fillWidth: true; spacing: 6
+                                Text { text: "AUTO-SNAPSHOT BEFORE SERVER CHANGES"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 9 }
+                                RowLayout {
+                                    Layout.fillWidth: true; spacing: 8
+                                    Repeater {
+                                        model: [
+                                            { id: "inherit", label: "Inherit Global (" + (blaze.autoSnapshotBeforeUpdates ? "On" : "Off") + ")" },
+                                            { id: "always",  label: "Always On" },
+                                            { id: "never",   label: "Never" }
+                                        ]
+                                        delegate: TactileButton {
+                                            Layout.fillWidth: true
+                                            text: modelData.label
+                                            variant: modal.editSnapAutoMode === modelData.id ? "primary" : "ghost"
+                                            fontSize: 10; implicitHeight: 34
+                                            onClicked: modal.editSnapAutoMode = modelData.id
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Max Auto-Snapshots Kept
+                            ColumnLayout {
+                                Layout.fillWidth: true; spacing: 4
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    Text { text: "MAX AUTO-SNAPSHOTS KEPT"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 9; Layout.fillWidth: true }
+                                    Text {
+                                        text: modal.editSnapMaxAuto === 0
+                                              ? ("Inherit Global (" + blaze.maxAutoSnapshots + ")")
+                                              : (modal.editSnapMaxAuto + " auto-snapshots")
+                                        color: blaze.accentSoft; font.family: blaze.monoFontFamily; font.pixelSize: 11
+                                    }
+                                }
+                                Slider {
+                                    Layout.fillWidth: true
+                                    from: 0; to: 50; stepSize: 1
+                                    value: modal.editSnapMaxAuto
+                                    onMoved: modal.editSnapMaxAuto = Math.round(value)
+                                }
+                                Text { text: "Set to 0 to inherit global setting. Manual snapshots are never auto-deleted."; color: blaze.themeTextDim; font.family: blaze.uiFontFamily; font.pixelSize: 11 }
+                            }
+
+                            // Backup Plugin / Mod JARs Locally
+                            ColumnLayout {
+                                Layout.fillWidth: true; spacing: 6
+                                Text { text: "BACKUP PLUGIN & MOD JARS LOCALLY"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 9 }
+                                RowLayout {
+                                    Layout.fillWidth: true; spacing: 8
+                                    Repeater {
+                                        model: [
+                                            { id: "inherit", label: "Inherit Global (" + (blaze.snapshotBackupJars ? "On" : "Off") + ")" },
+                                            { id: "always",  label: "Always Backup" },
+                                            { id: "never",   label: "Never (Re-download)" }
+                                        ]
+                                        delegate: TactileButton {
+                                            Layout.fillWidth: true
+                                            text: modelData.label
+                                            variant: modal.editSnapBackupJarsMode === modelData.id ? "primary" : "ghost"
+                                            fontSize: 10; implicitHeight: 34
+                                            onClicked: modal.editSnapBackupJarsMode = modelData.id
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Per-Server Ignore Rules
+                            ColumnLayout {
+                                Layout.fillWidth: true; spacing: 6
+                                Text { text: "SERVER SNAPSHOT IGNORE LIST"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 9 }
+                                Text {
+                                    text: "Exclude extra files or folders from this server's snapshots, or override the global ignore list completely."
+                                    color: blaze.themeTextMuted; font.family: blaze.uiFontFamily; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true
+                                }
+                                RowLayout {
+                                    Layout.fillWidth: true; spacing: 8
+                                    Repeater {
+                                        model: [
+                                            { id: "inherit", label: "Inherit Global" },
+                                            { id: "extend",  label: "Extend Global" },
+                                            { id: "custom",  label: "Custom Override" }
+                                        ]
+                                        delegate: TactileButton {
+                                            Layout.fillWidth: true
+                                            text: modelData.label
+                                            variant: modal.editSnapIgnoreMode === modelData.id ? "primary" : "ghost"
+                                            fontSize: 10; implicitHeight: 34
+                                            onClicked: {
+                                                var prev = modal.editSnapIgnoreMode
+                                                modal.editSnapIgnoreMode = modelData.id
+                                                if (modelData.id === "custom" && prev !== "custom" && srvSnapIgnoreEdit.text.trim().length === 0) {
+                                                    srvSnapIgnoreEdit.text = blaze.snapshotIgnorePatterns || ""
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Rectangle {
+                                    visible: modal.editSnapIgnoreMode !== "inherit"
+                                    Layout.fillWidth: true
+                                    implicitHeight: 140
+                                    color: blaze.themeBgFrame
+                                    Rectangle {
+                                        anchors.fill: parent; anchors.margins: blaze.themeFrameWidth; radius: blaze.themeRadiusControl
+                                        color: blaze.themeBgInput
+                                        border.color: srvSnapIgnoreEdit.activeFocus ? blaze.accentBright : blaze.themeBorder
+                                        border.width: 1
+                                    }
+                                    ScrollView {
+                                        anchors.fill: parent; anchors.margins: 8; clip: true
+                                        TextArea {
+                                            id: srvSnapIgnoreEdit
+                                            color: blaze.themeTextPrimary
+                                            font.family: blaze.monoFontFamily
+                                            font.pixelSize: 11
+                                            placeholderText: modal.editSnapIgnoreMode === "extend"
+                                                             ? "# Extra rules added on top of global ignore list\n# Example:\nplugins/dynmap/**\nworld/datapacks/**"
+                                                             : "# Full custom ignore list for this server"
+                                            placeholderTextColor: blaze.themeTextDim
+                                            wrapMode: TextArea.NoWrap
+                                            background: null
+                                        }
                                     }
                                 }
                             }

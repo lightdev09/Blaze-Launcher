@@ -1883,9 +1883,30 @@ Rectangle {
 
                             Text {
                                 text: modelData.name
-                                color: modelData.isDir ? "#F0C36D" : blaze.themeTextPrimary
+                                color: Boolean(modelData.snapshotIgnored)
+                                       ? blaze.themeTextDim
+                                       : (modelData.isDir ? "#F0C36D" : blaze.themeTextPrimary)
                                 font.family: blaze.monoFontFamily; font.pixelSize: 12
                                 elide: Text.ElideRight; Layout.fillWidth: true
+                            }
+
+                            Rectangle {
+                                visible: Boolean(modelData.snapshotIgnored)
+                                implicitWidth: srvIgnBadgeTxt.implicitWidth + 10
+                                implicitHeight: 18
+                                radius: blaze.themeRadiusSmall
+                                color: "#212735"
+                                border.color: "#3F4B66"
+                                border.width: 1
+                                Text {
+                                    id: srvIgnBadgeTxt
+                                    anchors.centerIn: parent
+                                    text: "IGNORED"
+                                    color: "#9AA7C4"
+                                    font.family: blaze.monoFontFamily
+                                    font.pixelSize: 9
+                                    font.weight: Font.Bold
+                                }
                             }
 
                             Text {
@@ -1902,7 +1923,7 @@ Rectangle {
                                 font.family: blaze.monoFontFamily; font.pixelSize: 10
                             }
 
-                            // Row 3-dot Menu (Edit / Open / Delete) matching HomeView.qml
+                            // Row 3-dot Menu (Edit / Open / Ignore in Snapshots / Delete) matching HomeView.qml
                             Item {
                                 implicitWidth: 32; implicitHeight: 28
                                 TactileButton {
@@ -1913,7 +1934,7 @@ Rectangle {
                                 Popup {
                                     id: sfRowPopup
                                     x: sfRowDots.width - width; y: sfRowDots.height + 4
-                                    width: 196; padding: 6
+                                    width: 236; padding: 6
                                     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
                                     background: Rectangle {
                                         color: blaze.themeBgFrame
@@ -1923,7 +1944,7 @@ Rectangle {
                                         }
                                     }
                                     contentItem: Item {
-                                        implicitWidth: 184
+                                        implicitWidth: 224
                                         implicitHeight: sfRowMenuCol.implicitHeight
                                         ColumnLayout {
                                             id: sfRowMenuCol
@@ -1932,6 +1953,15 @@ Rectangle {
                                                 visible: Boolean(modelData.isDir) || Boolean(modelData.isText)
                                                 label: modelData.isDir ? "Open Folder" : "Edit File"
                                                 onTriggered: { sfRowPopup.close(); root.openServerFile(modelData) }
+                                            }
+                                            MenuRowItem {
+                                                label: Boolean(modelData.snapshotIgnored) ? "Remove from Snapshot Ignore" : "Add to Snapshot Ignore"
+                                                onTriggered: {
+                                                    sfRowPopup.close()
+                                                    if (blaze.toggleServerSnapshotIgnorePath(modelData.relPath, Boolean(modelData.isDir))) {
+                                                        root.refreshFilesTab()
+                                                    }
+                                                }
                                             }
                                             MenuRowItem {
                                                 label: "Reveal in Explorer"
@@ -2085,6 +2115,7 @@ Rectangle {
             serverMode: true
             Layout.fillWidth: true
             Layout.fillHeight: true
+            onRequestOpenSnapshotSettings: serverSettingsModal.openSection("snapshots")
         }
     }
 
