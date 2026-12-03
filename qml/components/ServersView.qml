@@ -863,53 +863,109 @@ Rectangle {
                         onClicked: root.viewingServerDetail = false
                     }
 
-                    // 64x64 Server Icon with Status Border & Top-Right Status Dot (Black=Off, Yellow=Starting, Green=Running)
+                    // 64x64 Server Icon with Theme-Adaptive Status Frame & Top-Right Status Indicator
+                    // (Black=Offline, Yellow=Starting, Green=Running — voxel-beveled in Volcanic, flat in Classic, rounded in Modern)
                     Item {
                         id: heroIconBox
                         Layout.alignment: Qt.AlignVCenter
-                        width: 70; height: 70
+                        width: 72; height: 72
 
                         readonly property bool isOnline: blaze.serverRunning && Boolean(blaze.serverTelemetry.ready)
                         readonly property bool isStarting: blaze.serverBusy || (blaze.serverRunning && !Boolean(blaze.serverTelemetry.ready))
-                        readonly property color statusBorderColor: isOnline ? "#2EE87A" : (isStarting ? "#F2C94C" : (icoMa.containsMouse ? blaze.accentSoft : "#1A1F2B"))
-                        readonly property color statusDotColor: isOnline ? "#2EE87A" : (isStarting ? "#F2C94C" : "#0A0C10")
+                        readonly property color statusBorderColor: isOnline
+                                                                   ? (blaze.isModernTheme ? "#1BD96A" : "#27B85A")
+                                                                   : (isStarting
+                                                                      ? (blaze.isModernTheme ? "#F5B73B" : "#C8942A")
+                                                                      : (icoMa.containsMouse ? blaze.accentSoft : blaze.themeBorderStrong))
+                        readonly property color statusHighlightColor: isOnline
+                                                                      ? "#5CE083"
+                                                                      : (isStarting ? "#FFCA63" : blaze.themeBorder)
+                        readonly property color statusDotColor: isOnline
+                                                                ? (blaze.isModernTheme ? "#1BD96A" : "#28D46A")
+                                                                : (isStarting ? "#F2B840" : "#090B10")
                         readonly property string statusTip: isOnline ? "Status: Running" : (isStarting ? "Status: Starting..." : "Status: Offline")
 
+                        // Outer OreUI / theme frame
                         Rectangle {
                             anchors.fill: parent
                             radius: blaze.themeRadiusCard
-                            color: "#090B10"
-                            border.color: heroIconBox.statusBorderColor
-                            border.width: 2
-                            Behavior on border.color { ColorAnimation { duration: 180 } }
+                            color: blaze.themeBgFrame
 
-                            Image {
+                            // Status-tinted bevel shell
+                            Rectangle {
                                 anchors.fill: parent
-                                anchors.margins: 3
-                                source: blaze.selectedServerConfig.iconUrl || ""
-                                smooth: false
-                                fillMode: Image.PreserveAspectCrop
+                                anchors.margins: blaze.themeFrameWidth
+                                radius: blaze.themeRadiusCard
+                                color: blaze.themeBgPopup
+                                border.color: heroIconBox.statusBorderColor
+                                border.width: (heroIconBox.isOnline || heroIconBox.isStarting) ? 2 : 1
+                                clip: true
+                                Behavior on border.color { ColorAnimation { duration: 180 } }
+
+                                // Volcanic OreUI top-edge specular bevel strip when active
+                                Rectangle {
+                                    visible: blaze.isVolcanicTheme && (heroIconBox.isOnline || heroIconBox.isStarting)
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.top: parent.top
+                                    height: 2
+                                    color: heroIconBox.statusHighlightColor
+                                    opacity: 0.7
+                                    z: 2
+                                }
+
+                                // Inner crisp dark gutter + 64x64 server icon
+                                Rectangle {
+                                    anchors.fill: parent
+                                    anchors.margins: 3
+                                    radius: blaze.isModernTheme ? Math.max(2, blaze.themeRadiusCard - 3) : 0
+                                    color: blaze.themeBgInput
+                                    clip: true
+
+                                    Image {
+                                        anchors.fill: parent
+                                        source: blaze.selectedServerConfig.iconUrl || ""
+                                        smooth: false
+                                        fillMode: Image.PreserveAspectCrop
+                                    }
+                                }
                             }
                         }
 
-                        // Top-right status dot
+                        // Top-right theme-matched status indicator (voxel square in Volcanic, crisp square in Classic, circle in Modern)
                         Rectangle {
-                            id: statusDotRing
-                            z: 5
-                            width: 16; height: 16; radius: 8
+                            id: statusDotFrame
+                            z: 6
+                            width: blaze.isModernTheme ? 16 : 15
+                            height: blaze.isModernTheme ? 16 : 15
+                            radius: blaze.isModernTheme ? 8 : (blaze.isClassicTheme ? 3 : 0)
                             anchors.top: parent.top
                             anchors.right: parent.right
                             anchors.topMargin: -4
                             anchors.rightMargin: -4
-                            color: "#0B0E15"
-                            border.color: (heroIconBox.isOnline || heroIconBox.isStarting) ? "#0B0E15" : "#3A4256"
-                            border.width: 1
+                            color: blaze.themeBgCard
 
                             Rectangle {
-                                anchors.centerIn: parent
-                                width: 10; height: 10; radius: 5
+                                anchors.fill: parent
+                                anchors.margins: 2
+                                radius: blaze.isModernTheme ? 6 : (blaze.isClassicTheme ? 2 : 0)
                                 color: heroIconBox.statusDotColor
+                                border.width: 1
+                                border.color: (heroIconBox.isOnline || heroIconBox.isStarting)
+                                              ? (blaze.isVolcanicTheme ? heroIconBox.statusBorderColor : "transparent")
+                                              : blaze.themeBorderStrong
                                 Behavior on color { ColorAnimation { duration: 180 } }
+
+                                // Subtle Volcanic top highlight pixel on active indicator
+                                Rectangle {
+                                    visible: blaze.isVolcanicTheme && (heroIconBox.isOnline || heroIconBox.isStarting)
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.top: parent.top
+                                    anchors.margins: 1
+                                    height: 2
+                                    color: heroIconBox.statusHighlightColor
+                                }
                             }
                         }
 
@@ -1166,7 +1222,7 @@ Rectangle {
                         Layout.fillWidth: true
                         implicitHeight: 46
                         color: blaze.themeBgFrame
-                        radius: blaze.themeRadiusControl
+                        radius: blaze.themeRadiusCard
                         readonly property int curRam: Number(blaze.serverTelemetry.ramMb || 0)
                         readonly property int maxRam: Math.max(1, Number(blaze.serverTelemetry.maxRamMb || blaze.selectedServerConfig.ramMb || 2048))
                         readonly property real ramRatio: Math.min(1.0, curRam / maxRam)
@@ -1174,8 +1230,8 @@ Rectangle {
                         Rectangle {
                             anchors.fill: parent
                             anchors.margins: blaze.themeFrameWidth
-                            radius: blaze.themeRadiusControl
-                            color: "#0C1018"
+                            radius: blaze.themeRadiusCard
+                            color: blaze.themeBgInput
                             border.color: blaze.themeBorder
                             border.width: 1
                             clip: true
@@ -1193,7 +1249,7 @@ Rectangle {
                                 }
                                 Text {
                                     text: ramStatBox.curRam + " / " + ramStatBox.maxRam + " MB"
-                                    color: "#E4E9F4"
+                                    color: blaze.themeTextPrimary
                                     font.family: blaze.monoFontFamily
                                     font.pixelSize: 12
                                     font.weight: Font.DemiBold
@@ -1207,7 +1263,7 @@ Rectangle {
                                 anchors.bottom: parent.bottom
                                 height: 2
                                 width: Math.round(parent.width * ramStatBox.ramRatio)
-                                color: ramStatBox.ramRatio > 0.85 ? "#FF9E4A" : "#3BE382"
+                                color: ramStatBox.ramRatio > 0.85 ? "#FF9E4A" : (blaze.isModernTheme ? "#1BD96A" : "#27B85A")
                                 Behavior on width { NumberAnimation { duration: 240; easing.type: Easing.OutCubic } }
                             }
                         }
@@ -1218,13 +1274,13 @@ Rectangle {
                         Layout.fillWidth: true
                         implicitHeight: 46
                         color: blaze.themeBgFrame
-                        radius: blaze.themeRadiusControl
+                        radius: blaze.themeRadiusCard
 
                         Rectangle {
                             anchors.fill: parent
                             anchors.margins: blaze.themeFrameWidth
-                            radius: blaze.themeRadiusControl
-                            color: "#0C1018"
+                            radius: blaze.themeRadiusCard
+                            color: blaze.themeBgInput
                             border.color: blaze.themeBorder
                             border.width: 1
 
@@ -1241,7 +1297,7 @@ Rectangle {
                                 }
                                 Text {
                                     text: Number(blaze.serverTelemetry.cpuPercent || 0).toFixed(1) + "%"
-                                    color: "#E4E9F4"
+                                    color: blaze.themeTextPrimary
                                     font.family: blaze.monoFontFamily
                                     font.pixelSize: 12
                                     font.weight: Font.DemiBold
@@ -1257,13 +1313,13 @@ Rectangle {
                         Layout.fillWidth: true
                         implicitHeight: 46
                         color: blaze.themeBgFrame
-                        radius: blaze.themeRadiusControl
+                        radius: blaze.themeRadiusCard
 
                         Rectangle {
                             anchors.fill: parent
                             anchors.margins: blaze.themeFrameWidth
-                            radius: blaze.themeRadiusControl
-                            color: "#0C1018"
+                            radius: blaze.themeRadiusCard
+                            color: blaze.themeBgInput
                             border.color: blaze.themeBorder
                             border.width: 1
 
@@ -1280,7 +1336,7 @@ Rectangle {
                                 }
                                 Text {
                                     text: (blaze.serverTelemetry.onlineCount || 0) + " / " + (blaze.serverTelemetry.maxPlayers || 20)
-                                    color: "#8BE9FD"
+                                    color: blaze.accentSoft
                                     font.family: blaze.monoFontFamily
                                     font.pixelSize: 12
                                     font.weight: Font.DemiBold
@@ -1296,13 +1352,13 @@ Rectangle {
                         Layout.fillWidth: true
                         implicitHeight: 46
                         color: blaze.themeBgFrame
-                        radius: blaze.themeRadiusControl
+                        radius: blaze.themeRadiusCard
 
                         Rectangle {
                             anchors.fill: parent
                             anchors.margins: blaze.themeFrameWidth
-                            radius: blaze.themeRadiusControl
-                            color: "#0C1018"
+                            radius: blaze.themeRadiusCard
+                            color: blaze.themeBgInput
                             border.color: blaze.themeBorder
                             border.width: 1
 
@@ -1319,7 +1375,7 @@ Rectangle {
                                 }
                                 Text {
                                     text: blaze.serverTelemetry.uptimeText || "0m 00s"
-                                    color: "#E4E9F4"
+                                    color: blaze.themeTextPrimary
                                     font.family: blaze.monoFontFamily
                                     font.pixelSize: 12
                                     font.weight: Font.DemiBold

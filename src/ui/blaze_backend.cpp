@@ -1439,6 +1439,7 @@ QVariantMap BlazeBackend::selectedServerConfig() const {
                            : DefaultMcIconQmlUrl();
         m["ramMb"] = s->ram_mb;
         m["port"] = s->port;
+        m["ramAllocationMode"] = QString::fromStdString(s->ram_allocation_mode.empty() ? "progressive" : s->ram_allocation_mode);
         m["jvmPreset"] = QString::fromStdString(s->jvm_preset);
         m["customJvmArgs"] = QString::fromStdString(s->custom_jvm_args);
         m["motd"] = QString::fromStdString(s->motd);
@@ -5967,6 +5968,10 @@ void BlazeBackend::saveSelectedServerConfig(const QVariantMap& cfg) {
     srv->gamemode = cfg.value("gamemode", QString::fromStdString(srv->gamemode)).toString().toStdString();
     srv->difficulty = cfg.value("difficulty", QString::fromStdString(srv->difficulty)).toString().toStdString();
     srv->ram_mb = std::clamp(cfg.value("ramMb", srv->ram_mb).toInt(), 1024, 32768);
+    if (cfg.contains("ramAllocationMode")) {
+        std::string mode = ToLowerAscii(cfg.value("ramAllocationMode").toString().trimmed().toStdString());
+        if (mode == "all_in" || mode == "progressive") srv->ram_allocation_mode = mode;
+    }
     srv->online_mode = cfg.value("onlineMode", srv->online_mode).toBool();
     srv->eula_accepted = cfg.value("eulaAccepted", srv->eula_accepted).toBool();
 
@@ -6001,6 +6006,10 @@ void BlazeBackend::saveSelectedServerAllProperties(const QVariantMap& props, con
         if (!nm.isEmpty()) srv->name = nm.toStdString();
     }
     if (meta.contains("ramMb")) srv->ram_mb = std::clamp(meta.value("ramMb").toInt(), 1024, 32768);
+    if (meta.contains("ramAllocationMode")) {
+        std::string mode = ToLowerAscii(meta.value("ramAllocationMode").toString().trimmed().toStdString());
+        if (mode == "all_in" || mode == "progressive") srv->ram_allocation_mode = mode;
+    }
     if (meta.contains("jvmPreset")) srv->jvm_preset = meta.value("jvmPreset").toString().toStdString();
     if (meta.contains("customJvmArgs")) srv->custom_jvm_args = meta.value("customJvmArgs").toString().toStdString();
     if (meta.contains("eulaAccepted")) srv->eula_accepted = meta.value("eulaAccepted").toBool();
@@ -6494,8 +6503,24 @@ void BlazeBackend::startSelectedServer() {
             return;
         }
 
+        // Clean up any stale orphaned server PID recorded from an earlier abrupt crash before launching
+        const auto pid_file = srv_dir / ".blaze-server.pid";
+        {
+            std::error_code pid_ec;
+            if (std::filesystem::exists(pid_file, pid_ec)) {
+                uint32_t stale_pid = 0;
+                if (std::ifstream pifs(pid_file); pifs >> stale_pid && stale_pid > 0) {
+                    if (proc::TerminateStaleJavaProcess(stale_pid)) {
+                        AppendServerLog("[SERVER] Cleaned up orphaned server process (PID " + std::to_string(stale_pid) + ") from a previous session.");
+                    }
+                }
+                std::filesystem::remove(pid_file, pid_ec);
+            }
+        }
+
+        const std::string alloc_label = (srv_copy.ram_allocation_mode == "all_in") ? "all-in" : "progressive";
         AppendServerLog("[SERVER] Launching with Java " + std::to_string(matched_java->major_version) +
-                        " (" + srv_copy.jvm_preset + " preset, " + std::to_string(srv_copy.ram_mb) + " MB): " + java_exe.string());
+                        " (" + srv_copy.jvm_preset + " preset, " + std::to_string(srv_copy.ram_mb) + " MB " + alloc_label + "): " + java_exe.string());
         bool started = server_process_.Start(
             java_exe,
             launch_args,
@@ -6503,7 +6528,9 @@ void BlazeBackend::startSelectedServer() {
             [this](const std::string& line) {
                 AppendServerLog(line);
             },
-            [this, sname = srv_copy.name, sdir = srv_dir, is_modded = servers::ServerManager::IsModdedPlatform(srv_copy.platform)](int exit_code) {
+            [this, sname = srv_copy.name, sdir = srv_dir, pid_file, is_modded = servers::ServerManager::IsModdedPlatform(srv_copy.platform)](int exit_code) {
+                std::error_code rm_ec;
+                std::filesystem::remove(pid_file, rm_ec);
                 AppendServerLog("[SERVER] '" + sname + "' stopped (exit code " + std::to_string(exit_code) + ").");
 
                 // Inspect recent logs for client-only mod crashes on dedicated servers
@@ -6546,7 +6573,13 @@ void BlazeBackend::startSelectedServer() {
                     refreshSelectedServerPlayers();
                 }, Qt::QueuedConnection);
             },
-            err);
+            err,
+            /*kill_on_parent_exit=*/true);
+
+        if (started && server_process_.Pid() > 0) {
+            std::ofstream pofs(pid_file, std::ios::trunc);
+            if (pofs) pofs << server_process_.Pid();
+        }
 
         if (!started) {
             fail_srv(err);

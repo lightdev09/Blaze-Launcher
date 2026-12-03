@@ -32,7 +32,8 @@ public:
                const std::filesystem::path& working_dir,
                LogCallback on_log,
                ExitCallback on_exit,
-               std::string& out_error);
+               std::string& out_error,
+               bool kill_on_parent_exit = false);
 
     // Send a line/command to child process stdin (e.g. Minecraft server console commands)
     bool WriteStdin(const std::string& line);
@@ -40,18 +41,24 @@ public:
     // Query live RAM (working set bytes) and CPU usage % for the running child process
     bool GetStats(ProcessStats& out_stats);
 
+    uint32_t Pid() const { return pid_.load(); }
     void Stop();
     bool IsRunning() const { return running_.load(); }
 
 private:
     std::atomic<bool> running_{false};
+    std::atomic<uint32_t> pid_{0};
     std::mutex handle_mutex_;
     void* process_handle_ = nullptr;
     void* stdin_write_handle_ = nullptr;
+    void* job_handle_ = nullptr;
     uint64_t prev_proc_time_100ns_ = 0;
     int64_t prev_sample_steady_ms_ = 0;
     std::thread reader_thread_;
 };
+
+// Safely terminates a stale orphaned java.exe / javaw.exe process by PID (verifies image name before terminating)
+bool TerminateStaleJavaProcess(uint32_t pid);
 
 // Run a quick command synchronously and capture combined stdout+stderr (used for `java -version`)
 bool RunCaptureOutput(const std::filesystem::path& executable,

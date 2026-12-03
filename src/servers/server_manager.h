@@ -22,6 +22,7 @@ struct ServerInstance {
     std::string source_instance_id; // Linked client instance ID if created from an instance
     int ram_mb = 4096;
     int port = 25565;
+    std::string ram_allocation_mode = "progressive"; // "progressive" (on-demand) or "all_in" (pre-allocate full -Xms = -Xmx)
     std::string jvm_preset = "aikar"; // "aikar", "zgc", "g1gc", "custom"
     std::string custom_jvm_args;
 
