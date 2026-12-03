@@ -6598,18 +6598,20 @@ void BlazeBackend::createServerFromInstance(const QString& instanceId,
         instances::SnapshotMeta smeta;
         std::string serr;
         const auto& cfg = instances_.Config();
-        const std::string ignore_pat = cfg.snapshot_ignore_customized
-                                           ? cfg.snapshot_ignore_patterns
-                                           : instances::SnapshotManager::DefaultIgnorePatterns();
+        bool do_auto = false;
+        int max_auto = 15;
+        bool backup_jars = true;
+        EffectiveSnapshotSettingsForServer(srv, do_auto, max_auto, backup_jars);
+        const std::string ignore_pat = EffectiveSnapshotIgnorePatternsForServer(srv);
         instances::SnapshotManager::CreateSnapshot(
             srv_dir,
             rt,
             "Initial Server Snapshot",
             "manual",
             false,
-            cfg.snapshot_backup_jars,
-            cfg.snapshot_storage_mode,
-            cfg.max_auto_snapshots,
+            backup_jars,
+            cfg.server_snapshot_storage_mode,
+            max_auto,
             ignore_pat,
             smeta,
             serr);
@@ -7108,18 +7110,18 @@ void BlazeBackend::createServerSnapshot(const QString& label) {
     server_snap_thread_ = std::thread([this, srv_dir, rt, lbl, cfg]() {
         instances::SnapshotMeta meta;
         std::string err;
-        const std::string ignore_pat = cfg.snapshot_ignore_customized
-                                           ? cfg.snapshot_ignore_patterns
-                                           : instances::SnapshotManager::DefaultIgnorePatterns();
+        const std::string ignore_pat = cfg.server_snapshot_ignore_customized
+                                           ? cfg.server_snapshot_ignore_patterns
+                                           : instances::SnapshotManager::DefaultServerIgnorePatterns();
         bool ok = instances::SnapshotManager::CreateSnapshot(
             srv_dir,
             rt,
             lbl,
             "manual",
             false,
-            cfg.snapshot_backup_jars,
-            cfg.snapshot_storage_mode,
-            cfg.max_auto_snapshots,
+            cfg.server_snapshot_backup_jars,
+            cfg.server_snapshot_storage_mode,
+            cfg.server_max_auto_snapshots,
             ignore_pat,
             meta,
             err);
@@ -7160,9 +7162,9 @@ void BlazeBackend::rollbackServerSnapshot(const QString& snapshotId) {
     server_snap_thread_ = std::thread([this, srv_dir, rt, sid, cfg, cf_key]() {
         instances::SnapshotRollbackResult res;
         std::string err;
-        const std::string ignore_pat = cfg.snapshot_ignore_customized
-                                           ? cfg.snapshot_ignore_patterns
-                                           : instances::SnapshotManager::DefaultIgnorePatterns();
+        const std::string ignore_pat = cfg.server_snapshot_ignore_customized
+                                           ? cfg.server_snapshot_ignore_patterns
+                                           : instances::SnapshotManager::DefaultServerIgnorePatterns();
         bool ok = instances::SnapshotManager::RollbackSnapshot(
             srv_dir,
             rt,
@@ -7170,10 +7172,10 @@ void BlazeBackend::rollbackServerSnapshot(const QString& snapshotId) {
             true,
             true,
             true,
-            cfg.snapshot_backup_jars,
-            cfg.snapshot_storage_mode,
+            cfg.server_snapshot_backup_jars,
+            cfg.server_snapshot_storage_mode,
             cf_key,
-            cfg.max_auto_snapshots,
+            cfg.server_max_auto_snapshots,
             ignore_pat,
             res,
             err,
@@ -7423,7 +7425,7 @@ void BlazeBackend::installServerHubProject(const QString& projectId,
     bool snap_backup_jars = true;
     EffectiveSnapshotSettingsForServer(*srv, snap_auto, snap_max_auto, snap_backup_jars);
     const std::string snap_ignore = EffectiveSnapshotIgnorePatternsForServer(*srv);
-    const std::string snap_storage = instances_.Config().snapshot_storage_mode;
+    const std::string snap_storage = instances_.Config().server_snapshot_storage_mode;
     const instances::SnapshotRuntimeState snap_rt{
         srv->mc_version, srv->platform, srv->loader_version, srv->custom_jvm_args};
 
@@ -10978,21 +10980,21 @@ void BlazeBackend::EffectiveSnapshotSettingsForServer(const servers::ServerInsta
     const auto& cfg = instances_.Config();
     if (srv.snapshot_auto_mode == "always") out_auto = true;
     else if (srv.snapshot_auto_mode == "never") out_auto = false;
-    else out_auto = cfg.auto_snapshot_before_updates;
+    else out_auto = cfg.server_auto_snapshot_before_updates;
 
-    out_max_auto = (srv.snapshot_max_auto > 0) ? srv.snapshot_max_auto : cfg.max_auto_snapshots;
+    out_max_auto = (srv.snapshot_max_auto > 0) ? srv.snapshot_max_auto : cfg.server_max_auto_snapshots;
     out_max_auto = std::clamp(out_max_auto, 1, 100);
 
     if (srv.snapshot_backup_jars_mode == "always") out_backup_jars = true;
     else if (srv.snapshot_backup_jars_mode == "never") out_backup_jars = false;
-    else out_backup_jars = cfg.snapshot_backup_jars;
+    else out_backup_jars = cfg.server_snapshot_backup_jars;
 }
 
 std::string BlazeBackend::EffectiveSnapshotIgnorePatternsForServer(const servers::ServerInstance& srv) const {
     const auto& cfg = instances_.Config();
-    const std::string global_pat = cfg.snapshot_ignore_customized
-                                       ? cfg.snapshot_ignore_patterns
-                                       : instances::SnapshotManager::DefaultIgnorePatterns();
+    const std::string global_pat = cfg.server_snapshot_ignore_customized
+                                       ? cfg.server_snapshot_ignore_patterns
+                                       : instances::SnapshotManager::DefaultServerIgnorePatterns();
     if (srv.snapshot_ignore_mode == "custom") {
         return srv.snapshot_ignore_patterns;
     }
@@ -11000,6 +11002,57 @@ std::string BlazeBackend::EffectiveSnapshotIgnorePatternsForServer(const servers
         return global_pat + "\n# Server-specific ignore rules\n" + srv.snapshot_ignore_patterns;
     }
     return global_pat;
+}
+
+QString BlazeBackend::serverSnapshotIgnorePatterns() const {
+    const auto& cfg = instances_.Config();
+    if (cfg.server_snapshot_ignore_customized) {
+        return QString::fromStdString(cfg.server_snapshot_ignore_patterns);
+    }
+    return QString::fromStdString(instances::SnapshotManager::DefaultServerIgnorePatterns());
+}
+
+QString BlazeBackend::defaultServerSnapshotIgnorePatterns() const {
+    return QString::fromStdString(instances::SnapshotManager::DefaultServerIgnorePatterns());
+}
+
+void BlazeBackend::setGlobalServerSnapshotSettings(bool autoBeforeUpdates,
+                                                   int maxAutoSnapshots,
+                                                   bool backupJars,
+                                                   const QString& storageMode) {
+    auto& cfg = instances_.Config();
+    cfg.server_auto_snapshot_before_updates = autoBeforeUpdates;
+    cfg.server_max_auto_snapshots = std::clamp(maxAutoSnapshots, 1, 100);
+    cfg.server_snapshot_backup_jars = backupJars;
+    if (!storageMode.trimmed().isEmpty()) {
+        std::string sm = ToLowerAscii(storageMode.trimmed().toStdString());
+        cfg.server_snapshot_storage_mode = (sm == "redownload" || sm == "copy") ? sm : "hardlink";
+    }
+    instances_.SaveConfig();
+    settings_notice_ = QStringLiteral("Saved global server snapshot settings.");
+    emit settingsChanged();
+}
+
+void BlazeBackend::setGlobalServerSnapshotIgnorePatterns(const QString& patterns) {
+    auto& cfg = instances_.Config();
+    cfg.server_snapshot_ignore_customized = true;
+    cfg.server_snapshot_ignore_patterns = patterns.toStdString();
+    instances_.SaveConfig();
+    settings_notice_ = QStringLiteral("Saved global server snapshot ignore list.");
+    emit settingsChanged();
+    emit serversChanged();
+    emit snapshotsChanged();
+}
+
+void BlazeBackend::resetGlobalServerSnapshotIgnorePatterns() {
+    auto& cfg = instances_.Config();
+    cfg.server_snapshot_ignore_customized = false;
+    cfg.server_snapshot_ignore_patterns = instances::SnapshotManager::DefaultServerIgnorePatterns();
+    instances_.SaveConfig();
+    settings_notice_ = QStringLiteral("Reset server snapshot ignore list to defaults.");
+    emit settingsChanged();
+    emit serversChanged();
+    emit snapshotsChanged();
 }
 
 void BlazeBackend::TryAutoSnapshotServer(const servers::ServerInstance& srv,
@@ -11014,7 +11067,7 @@ void BlazeBackend::TryAutoSnapshotServer(const servers::ServerInstance& srv,
     const instances::SnapshotRuntimeState rt{
         srv.mc_version, srv.platform, srv.loader_version, srv.custom_jvm_args};
     const std::string ignore_pat = EffectiveSnapshotIgnorePatternsForServer(srv);
-    const std::string storage_mode = instances_.Config().snapshot_storage_mode;
+    const std::string storage_mode = instances_.Config().server_snapshot_storage_mode;
     instances::SnapshotMeta meta;
     std::string err;
     if (instances::SnapshotManager::CreateSnapshot(
@@ -11324,7 +11377,9 @@ void BlazeBackend::createInstanceSnapshotWithOptions(const QString& label,
     const std::string target_id = target.id;
     const instances::SnapshotRuntimeState snap_rt = target.runtime;
     const std::string snap_ignore = effective_ignore;
-    const std::string snap_storage = instances_.Config().snapshot_storage_mode;
+    const std::string snap_storage = is_server
+                                         ? instances_.Config().server_snapshot_storage_mode
+                                         : instances_.Config().snapshot_storage_mode;
     const auto game_dir = target.game_dir;
     const std::string lbl = label.trimmed().toStdString();
     const bool backup_jars = target.backup_jars;
@@ -11943,7 +11998,9 @@ void BlazeBackend::rollbackInstanceSnapshot(const QString& snapshotId,
     const std::string target_id = target.id;
     const instances::SnapshotRuntimeState cur_rt = target.runtime;
     const std::string ignore_pat = target.ignore_patterns;
-    const std::string storage_mode = instances_.Config().snapshot_storage_mode;
+    const std::string storage_mode = is_server
+                                         ? instances_.Config().server_snapshot_storage_mode
+                                         : instances_.Config().snapshot_storage_mode;
     const std::string cf_key = instances_.Config().EffectiveCfApiKey();
     const auto game_dir = target.game_dir;
     const std::string sid = snapshotId.trimmed().toStdString();
@@ -12117,7 +12174,9 @@ void BlazeBackend::recoverPendingCheckout(bool resumeTarget) {
     const std::string target_id = target.id;
     const instances::SnapshotRuntimeState cur_rt = target.runtime;
     const std::string ignore_pat = target.ignore_patterns;
-    const std::string storage_mode = instances_.Config().snapshot_storage_mode;
+    const std::string storage_mode = is_server
+                                         ? instances_.Config().server_snapshot_storage_mode
+                                         : instances_.Config().snapshot_storage_mode;
     const std::string cf_key = instances_.Config().EffectiveCfApiKey();
     const bool backup_jars = target.backup_jars;
     const int max_auto = target.max_auto;

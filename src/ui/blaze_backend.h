@@ -135,6 +135,11 @@ class BlazeBackend : public QObject {
     Q_PROPERTY(bool snapshotBackupJars READ snapshotBackupJars NOTIFY settingsChanged)
     Q_PROPERTY(QString snapshotStorageMode READ snapshotStorageMode NOTIFY settingsChanged)
     Q_PROPERTY(QString snapshotIgnorePatterns READ snapshotIgnorePatterns NOTIFY settingsChanged)
+    Q_PROPERTY(bool serverAutoSnapshotBeforeUpdates READ serverAutoSnapshotBeforeUpdates NOTIFY settingsChanged)
+    Q_PROPERTY(int serverMaxAutoSnapshots READ serverMaxAutoSnapshots NOTIFY settingsChanged)
+    Q_PROPERTY(bool serverSnapshotBackupJars READ serverSnapshotBackupJars NOTIFY settingsChanged)
+    Q_PROPERTY(QString serverSnapshotStorageMode READ serverSnapshotStorageMode NOTIFY settingsChanged)
+    Q_PROPERTY(QString serverSnapshotIgnorePatterns READ serverSnapshotIgnorePatterns NOTIFY settingsChanged)
     Q_PROPERTY(QString dependencyInstallPolicy READ dependencyInstallPolicy NOTIFY settingsChanged)
     Q_PROPERTY(QString accentColor READ accentColor NOTIFY settingsChanged)
     Q_PROPERTY(QString accentHover READ accentHover NOTIFY settingsChanged)
@@ -387,6 +392,11 @@ public:
     bool snapshotBackupJars() const { return instances_.Config().snapshot_backup_jars; }
     QString snapshotStorageMode() const { return QString::fromStdString(instances_.Config().snapshot_storage_mode); }
     QString snapshotIgnorePatterns() const;
+    bool serverAutoSnapshotBeforeUpdates() const { return instances_.Config().server_auto_snapshot_before_updates; }
+    int serverMaxAutoSnapshots() const { return instances_.Config().server_max_auto_snapshots; }
+    bool serverSnapshotBackupJars() const { return instances_.Config().server_snapshot_backup_jars; }
+    QString serverSnapshotStorageMode() const { return QString::fromStdString(instances_.Config().server_snapshot_storage_mode); }
+    QString serverSnapshotIgnorePatterns() const;
     QString dependencyInstallPolicy() const { return QString::fromStdString(instances_.Config().dependency_install_policy); }
     QString accentColor() const;
     QString accentHover() const;
@@ -795,6 +805,13 @@ public:
     Q_INVOKABLE void setGlobalSnapshotIgnorePatterns(const QString& patterns);
     Q_INVOKABLE void resetGlobalSnapshotIgnorePatterns();
     Q_INVOKABLE QString defaultSnapshotIgnorePatterns() const;
+    Q_INVOKABLE void setGlobalServerSnapshotSettings(bool autoBeforeUpdates,
+                                                     int maxAutoSnapshots,
+                                                     bool backupJars,
+                                                     const QString& storageMode = QString());
+    Q_INVOKABLE void setGlobalServerSnapshotIgnorePatterns(const QString& patterns);
+    Q_INVOKABLE void resetGlobalServerSnapshotIgnorePatterns();
+    Q_INVOKABLE QString defaultServerSnapshotIgnorePatterns() const;
 
     // Git-Style Instance Snapshots & Config Diffing
     Q_INVOKABLE void setSnapshotTargetMode(bool isServer);
