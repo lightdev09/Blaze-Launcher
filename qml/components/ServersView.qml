@@ -103,6 +103,23 @@ Rectangle {
         return out.join("\n")
     }
 
+    function openModrinthForServer() {
+        var c = blaze.selectedServerConfig || {}
+        var plat = String(c.platform || "paper").toLowerCase()
+        var ver = encodeURIComponent(String(c.mcVersion || ""))
+        var url = "https://modrinth.com/plugins"
+        if (c.isPlugin) {
+            url = "https://modrinth.com/plugins?g=categories:" + encodeURIComponent(plat) + (ver.length ? ("&v=" + ver) : "")
+        } else if (c.isModded) {
+            url = "https://modrinth.com/mods?g=categories:" + encodeURIComponent(plat) +
+                  (ver.length ? ("&v=" + ver) : "") +
+                  "&e=server_side:required&e=server_side:optional"
+        } else {
+            url = "https://modrinth.com/datapacks" + (ver.length ? ("?v=" + ver) : "")
+        }
+        blaze.openUrl(url)
+    }
+
     function platformAccent(plat) {
         var p = String(plat || "").toLowerCase()
         if (p === "fabric" || p === "quilt") return "#8BE9FD"
@@ -988,7 +1005,19 @@ Rectangle {
                     onTextChanged: root.contentSearch = text
                     background: OreFieldBg { focused: contentFilterField.activeFocus }
                 }
-                TactileButton { text: "+ Add JAR"; variant: "primary"; fontSize: 10; implicitHeight: 38; onClicked: serverJarPicker.open() }
+                TactileButton {
+                    text: "+ Add"
+                    variant: "primary"
+                    fontSize: 10
+                    implicitHeight: 38
+                    ToolTip.visible: isHovered
+                    ToolTip.delay: 250
+                    ToolTip.text: blaze.selectedServerConfig.isPlugin
+                                  ? "Open Modrinth Plugins page filtered for this server"
+                                  : "Open Modrinth Mods page filtered for this server"
+                    onClicked: root.openModrinthForServer()
+                }
+                TactileButton { text: "+ Add JAR"; variant: "ghost"; fontSize: 10; implicitHeight: 38; onClicked: serverJarPicker.open() }
                 TactileButton {
                     visible: Boolean(blaze.selectedServerConfig.sourceInstanceId)
                     text: "Sync from Instance"; variant: "emerald"; fontSize: 10; implicitHeight: 38
@@ -1012,7 +1041,7 @@ Rectangle {
                 Text {
                     visible: root.filteredServerContent().length === 0
                     anchors.centerIn: parent
-                    text: "No server " + (blaze.selectedServerConfig.isPlugin ? "plugins" : "mods") + " found. Click '+ Add JAR' or open the folder."
+                    text: "No server " + (blaze.selectedServerConfig.isPlugin ? "plugins" : "mods") + " found. Click '+ Add' to browse Modrinth or '+ Add JAR' to import locally."
                     color: blaze.themeTextMuted; font.family: blaze.uiFontFamily; font.pixelSize: 13
                 }
                 ListView {
