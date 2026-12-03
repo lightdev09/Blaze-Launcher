@@ -9,13 +9,21 @@ RowLayout {
 
     property string activePane: "console" // "console", "properties", "players", "content", "snapshots"
     property bool confirmingDelete: false
-    property string srvGamemode: "survival"
-    property string srvDifficulty: "normal"
-    property string srvJvmPreset: "aikar"
-    property string srvLevelType: "minecraft:normal"
     property string contentSearch: ""
     property string playerInput: ""
     property string banReasonInput: ""
+
+    readonly property var gamemodeLabels: ["Survival", "Creative", "Adventure", "Spectator"]
+    readonly property var gamemodeValues: ["survival", "creative", "adventure", "spectator"]
+    readonly property var difficultyLabels: ["Peaceful", "Easy", "Normal", "Hard"]
+    readonly property var difficultyValues: ["peaceful", "easy", "normal", "hard"]
+    readonly property var levelTypeLabels: ["Default", "Flat", "Large Biomes", "Amplified"]
+    readonly property var levelTypeValues: ["minecraft:normal", "minecraft:flat", "minecraft:large_biomes", "minecraft:amplified"]
+    property string srvJvmPreset: "aikar"
+
+    function openCreateFromInstance(instanceId) {
+        createSrvModal.openFromInstance(instanceId || "")
+    }
 
     function platformAccent(plat) {
         var p = String(plat || "").toLowerCase()
@@ -34,8 +42,14 @@ RowLayout {
         srvRamSlider.value = c.ramMb || 4096
         srvOnlineCheck.checked = (c.onlineMode !== undefined) ? Boolean(c.onlineMode) : true
         srvEulaCheck.checked = (c.eulaAccepted !== undefined) ? Boolean(c.eulaAccepted) : true
-        srvGamemode = c.gamemode || "survival"
-        srvDifficulty = c.difficulty || "normal"
+
+        var gmIdx = gamemodeValues.indexOf(String(c.gamemode || "survival").toLowerCase())
+        srvGamemodeCombo.currentIndex = gmIdx >= 0 ? gmIdx : 0
+        var diffIdx = difficultyValues.indexOf(String(c.difficulty || "normal").toLowerCase())
+        srvDifficultyCombo.currentIndex = diffIdx >= 0 ? diffIdx : 2
+        var ltIdx = levelTypeValues.indexOf(String(c.levelType || "minecraft:normal").toLowerCase())
+        srvLevelTypeCombo.currentIndex = ltIdx >= 0 ? ltIdx : 0
+
         srvJvmPreset = c.jvmPreset || "aikar"
         srvCustomJvmField.text = c.customJvmArgs || ""
         srvPvpCheck.checked = (c.pvp !== undefined) ? Boolean(c.pvp) : true
@@ -44,11 +58,10 @@ RowLayout {
         srvHardcoreCheck.checked = Boolean(c.hardcore)
         srvCmdBlockCheck.checked = Boolean(c.enableCommandBlock)
         srvSecureProfileCheck.checked = (c.enforceSecureProfile !== undefined) ? Boolean(c.enforceSecureProfile) : true
-        srvViewDistField.text = String(c.viewDistance || 10)
-        srvSimDistField.text = String(c.simulationDistance || 10)
-        srvSpawnProtField.text = String(c.spawnProtection !== undefined ? c.spawnProtection : 16)
+        srvViewDistSlider.value = Math.max(3, Math.min(32, c.viewDistance || 10))
+        srvSimDistSlider.value = Math.max(3, Math.min(32, c.simulationDistance || 10))
+        srvSpawnProtSlider.value = Math.max(0, Math.min(64, c.spawnProtection !== undefined ? c.spawnProtection : 16))
         srvSeedField.text = c.levelSeed || ""
-        srvLevelType = c.levelType || "minecraft:normal"
         srvResPackField.text = c.resourcePack || ""
     }
 
@@ -132,11 +145,36 @@ RowLayout {
         }
     }
 
+    component OreSlider: Slider {
+        id: osl
+        background: Rectangle {
+            x: osl.leftPadding
+            y: osl.topPadding + osl.availableHeight / 2 - 5
+            width: osl.availableWidth; height: 10; color: blaze.themeBgFrame
+            Rectangle {
+                anchors.fill: parent; anchors.margins: blaze.themeFrameWidth; color: blaze.themeBgInput
+                radius: blaze.themeRadiusCard
+                Rectangle { width: osl.visualPosition * parent.width; height: parent.height; color: blaze.accentColor }
+            }
+        }
+        handle: Rectangle {
+            x: osl.leftPadding + osl.visualPosition * (osl.availableWidth - width)
+            y: osl.topPadding + osl.availableHeight / 2 - height / 2
+            implicitWidth: 14; implicitHeight: 22; color: blaze.themeBgFrame
+            Rectangle {
+                anchors.fill: parent; anchors.margins: blaze.themeFrameWidth
+                color: blaze.themeTextPrimary; border.color: blaze.accentBright; border.width: 1
+                radius: blaze.themeRadiusControl
+            }
+        }
+    }
+
     // =========================================================================
-    // Left Server List Sidebar
+    // Left Server List Sidebar (hidden when no servers exist)
     // =========================================================================
     Rectangle {
-        Layout.preferredWidth: 268
+        visible: (blaze.servers || []).length > 0
+        Layout.preferredWidth: 264
         Layout.fillHeight: true
         color: "#0D0F15"
 
@@ -163,18 +201,8 @@ RowLayout {
                     variant: "primary"
                     fontSize: 10
                     implicitHeight: 28
-                    onClicked: createSrvModal.open()
+                    onClicked: createSrvModal.openBlank()
                 }
-            }
-
-            TactileButton {
-                Layout.fillWidth: true
-                text: "Host Instance as Server"
-                variant: "emerald"
-                fontSize: 10
-                implicitHeight: 32
-                enabledButton: (blaze.instances || []).length > 0
-                onClicked: hostFromInstModal.openForCreate()
             }
 
             ListView {
@@ -351,19 +379,12 @@ RowLayout {
                 Layout.alignment: Qt.AlignHCenter
                 spacing: 10
                 TactileButton {
-                    text: "+ Create Blank Server"
+                    text: "+ Create Server"
                     variant: "primary"
                     fontSize: 11
                     implicitHeight: 40
-                    onClicked: createSrvModal.open()
-                }
-                TactileButton {
-                    text: "Host Instance as Server"
-                    variant: "emerald"
-                    fontSize: 11
-                    implicitHeight: 40
-                    enabledButton: (blaze.instances || []).length > 0
-                    onClicked: hostFromInstModal.openForCreate()
+                    implicitWidth: 184
+                    onClicked: createSrvModal.openBlank()
                 }
             }
         }
@@ -503,7 +524,7 @@ RowLayout {
                                 fontSize: 10
                                 implicitHeight: 38
                                 enabledButton: !blaze.serverRunning && !blaze.serverBusy
-                                onClicked: hostFromInstModal.openForSync()
+                                onClicked: createSrvModal.openForSync()
                             }
                             TactileButton {
                                 text: "Folder"
@@ -850,40 +871,20 @@ RowLayout {
 
                             RowLayout {
                                 Layout.fillWidth: true
-                                spacing: 18
-                                ColumnLayout {
-                                    spacing: 5
-                                    Text { text: "GAMEMODE"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
-                                    RowLayout {
-                                        spacing: 6
-                                        Repeater {
-                                            model: ["survival", "creative", "adventure", "spectator"]
-                                            delegate: TactileButton {
-                                                text: modelData
-                                                variant: root.srvGamemode === modelData ? "primary" : "ghost"
-                                                fontSize: 10
-                                                implicitHeight: 30
-                                                onClicked: root.srvGamemode = modelData
-                                            }
-                                        }
-                                    }
+                                spacing: 12
+                                OreComboBox {
+                                    id: srvGamemodeCombo
+                                    Layout.fillWidth: true
+                                    implicitHeight: 46
+                                    label: "GAMEMODE"
+                                    model: root.gamemodeLabels
                                 }
-                                ColumnLayout {
-                                    spacing: 5
-                                    Text { text: "DIFFICULTY"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
-                                    RowLayout {
-                                        spacing: 6
-                                        Repeater {
-                                            model: ["peaceful", "easy", "normal", "hard"]
-                                            delegate: TactileButton {
-                                                text: modelData
-                                                variant: root.srvDifficulty === modelData ? "primary" : "ghost"
-                                                fontSize: 10
-                                                implicitHeight: 30
-                                                onClicked: root.srvDifficulty = modelData
-                                            }
-                                        }
-                                    }
+                                OreComboBox {
+                                    id: srvDifficultyCombo
+                                    Layout.fillWidth: true
+                                    implicitHeight: 46
+                                    label: "DIFFICULTY"
+                                    model: root.difficultyLabels
                                 }
                             }
 
@@ -932,56 +933,67 @@ RowLayout {
                                     Layout.fillWidth: true; spacing: 5
                                     Text { text: "WORLD SEED (OPTIONAL)"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
                                     TextField {
-                                        id: srvSeedField; Layout.fillWidth: true; implicitHeight: 36; placeholderText: "Leave empty for random seed"
+                                        id: srvSeedField; Layout.fillWidth: true; implicitHeight: 38; placeholderText: "Leave empty for random seed"
                                         placeholderTextColor: "#5E6578"; color: blaze.themeTextPrimary; font.family: blaze.monoFontFamily; leftPadding: 10
                                         background: OreFieldBg { focused: srvSeedField.activeFocus }
                                     }
                                 }
-                                ColumnLayout {
-                                    Layout.preferredWidth: 130; spacing: 5
-                                    Text { text: "VIEW DIST"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
-                                    TextField {
-                                        id: srvViewDistField; Layout.fillWidth: true; implicitHeight: 36; color: blaze.themeTextPrimary; font.family: blaze.monoFontFamily; leftPadding: 10
-                                        background: OreFieldBg { focused: srvViewDistField.activeFocus }
-                                    }
-                                }
-                                ColumnLayout {
-                                    Layout.preferredWidth: 130; spacing: 5
-                                    Text { text: "SIM DIST"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
-                                    TextField {
-                                        id: srvSimDistField; Layout.fillWidth: true; implicitHeight: 36; color: blaze.themeTextPrimary; font.family: blaze.monoFontFamily; leftPadding: 10
-                                        background: OreFieldBg { focused: srvSimDistField.activeFocus }
-                                    }
-                                }
-                                ColumnLayout {
-                                    Layout.preferredWidth: 130; spacing: 5
-                                    Text { text: "SPAWN PROT"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
-                                    TextField {
-                                        id: srvSpawnProtField; Layout.fillWidth: true; implicitHeight: 36; color: blaze.themeTextPrimary; font.family: blaze.monoFontFamily; leftPadding: 10
-                                        background: OreFieldBg { focused: srvSpawnProtField.activeFocus }
-                                    }
+                                OreComboBox {
+                                    id: srvLevelTypeCombo
+                                    Layout.preferredWidth: 260
+                                    implicitHeight: 46
+                                    label: "LEVEL TYPE"
+                                    model: root.levelTypeLabels
                                 }
                             }
 
-                            ColumnLayout {
-                                Layout.fillWidth: true; spacing: 5
-                                Text { text: "LEVEL TYPE"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
-                                RowLayout {
-                                    spacing: 6
-                                    Repeater {
-                                        model: [
-                                            { label: "Default", val: "minecraft:normal" },
-                                            { label: "Flat", val: "minecraft:flat" },
-                                            { label: "Large Biomes", val: "minecraft:large_biomes" },
-                                            { label: "Amplified", val: "minecraft:amplified" }
-                                        ]
-                                        delegate: TactileButton {
-                                            text: modelData.label
-                                            variant: root.srvLevelType === modelData.val ? "primary" : "ghost"
-                                            fontSize: 10
-                                            implicitHeight: 30
-                                            onClicked: root.srvLevelType = modelData.val
+                            // Official Minecraft-capped Sliders: View Distance (3-32), Simulation Distance (3-32), Spawn Protection (0-64)
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 16
+
+                                ColumnLayout {
+                                    Layout.fillWidth: true; spacing: 4
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        Text { text: "VIEW DISTANCE"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 10; Layout.fillWidth: true }
+                                        Text { text: Math.round(srvViewDistSlider.value) + " chunks"; color: blaze.accentSoft; font.family: blaze.monoFontFamily; font.pixelSize: 11; font.weight: Font.Bold }
+                                    }
+                                    OreSlider {
+                                        id: srvViewDistSlider
+                                        Layout.fillWidth: true
+                                        from: 3; to: 32; stepSize: 1; value: 10
+                                    }
+                                }
+
+                                ColumnLayout {
+                                    Layout.fillWidth: true; spacing: 4
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        Text { text: "SIMULATION DISTANCE"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 10; Layout.fillWidth: true }
+                                        Text { text: Math.round(srvSimDistSlider.value) + " chunks"; color: blaze.accentSoft; font.family: blaze.monoFontFamily; font.pixelSize: 11; font.weight: Font.Bold }
+                                    }
+                                    OreSlider {
+                                        id: srvSimDistSlider
+                                        Layout.fillWidth: true
+                                        from: 3; to: 32; stepSize: 1; value: 10
+                                    }
+                                }
+
+                                ColumnLayout {
+                                    Layout.fillWidth: true; spacing: 4
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        Text { text: "SPAWN PROTECTION"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 10; Layout.fillWidth: true }
+                                        Text {
+                                            text: Math.round(srvSpawnProtSlider.value) === 0 ? "Off" : (Math.round(srvSpawnProtSlider.value) + " blocks")
+                                            color: blaze.accentSoft; font.family: blaze.monoFontFamily; font.pixelSize: 11; font.weight: Font.Bold
                                         }
+                                    }
+                                    OreSlider {
+                                        id: srvSpawnProtSlider
+                                        Layout.fillWidth: true
+                                        from: 0; to: 64; stepSize: 1; value: 16
                                     }
                                 }
                             }
@@ -1033,24 +1045,8 @@ RowLayout {
                                 Text { text: "SERVER MEMORY"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 10; Layout.fillWidth: true }
                                 Text { text: Math.round(srvRamSlider.value) + " MB"; color: blaze.accentSoft; font.family: blaze.monoFontFamily; font.weight: Font.Bold }
                             }
-                            Slider {
+                            OreSlider {
                                 id: srvRamSlider; Layout.fillWidth: true; from: 1024; to: 16384; stepSize: 512
-                                background: Rectangle {
-                                    x: srvRamSlider.leftPadding
-                                    y: srvRamSlider.topPadding + srvRamSlider.availableHeight / 2 - 5
-                                    width: srvRamSlider.availableWidth; height: 10; color: blaze.themeBgFrame
-                                    Rectangle {
-                                        anchors.fill: parent; anchors.margins: blaze.themeFrameWidth; color: blaze.themeBgInput
-                                        radius: blaze.themeRadiusCard
-                                        Rectangle { width: srvRamSlider.visualPosition * parent.width; height: parent.height; color: blaze.accentColor }
-                                    }
-                                }
-                                handle: Rectangle {
-                                    x: srvRamSlider.leftPadding + srvRamSlider.visualPosition * (srvRamSlider.availableWidth - width)
-                                    y: srvRamSlider.topPadding + srvRamSlider.availableHeight / 2 - height / 2
-                                    implicitWidth: 14; implicitHeight: 22; color: blaze.themeBgFrame
-                                    Rectangle { anchors.fill: parent; anchors.margins: blaze.themeFrameWidth; color: blaze.themeTextPrimary; border.color: blaze.accentBright; border.width: 1; radius: blaze.themeRadiusControl }
-                                }
                             }
 
                             ColumnLayout {
@@ -1100,8 +1096,8 @@ RowLayout {
                                         port: parseInt(srvPortField.text) || 25565,
                                         maxPlayers: parseInt(srvMaxPlayersField.text) || 20,
                                         motd: srvMotdField.text,
-                                        gamemode: root.srvGamemode,
-                                        difficulty: root.srvDifficulty,
+                                        gamemode: root.gamemodeValues[srvGamemodeCombo.currentIndex] || "survival",
+                                        difficulty: root.difficultyValues[srvDifficultyCombo.currentIndex] || "normal",
                                         ramMb: Math.round(srvRamSlider.value),
                                         onlineMode: srvOnlineCheck.checked,
                                         eulaAccepted: srvEulaCheck.checked,
@@ -1112,11 +1108,11 @@ RowLayout {
                                         allowFlight: srvAllowFlightCheck.checked,
                                         hardcore: srvHardcoreCheck.checked,
                                         enableCommandBlock: srvCmdBlockCheck.checked,
-                                        viewDistance: parseInt(srvViewDistField.text) || 10,
-                                        simulationDistance: parseInt(srvSimDistField.text) || 10,
-                                        spawnProtection: isNaN(parseInt(srvSpawnProtField.text)) ? 16 : parseInt(srvSpawnProtField.text),
+                                        viewDistance: Math.round(srvViewDistSlider.value),
+                                        simulationDistance: Math.round(srvSimDistSlider.value),
+                                        spawnProtection: Math.round(srvSpawnProtSlider.value),
                                         levelSeed: srvSeedField.text,
-                                        levelType: root.srvLevelType,
+                                        levelType: root.levelTypeValues[srvLevelTypeCombo.currentIndex] || "minecraft:normal",
                                         enforceSecureProfile: srvSecureProfileCheck.checked,
                                         resourcePack: srvResPackField.text
                                     })
@@ -1387,7 +1383,7 @@ RowLayout {
                         fontSize: 10
                         implicitHeight: 38
                         enabledButton: !blaze.serverRunning && !blaze.serverBusy
-                        onClicked: hostFromInstModal.openForSync()
+                        onClicked: createSrvModal.openForSync()
                     }
                     TactileButton {
                         text: "Open Folder"
@@ -1634,162 +1630,43 @@ RowLayout {
     }
 
     // =========================================================================
-    // MODAL 1: Create Blank Local Server (All 7 Platforms)
+    // UNIFIED CREATE / HOST FROM INSTANCE / SYNC MODAL
     // =========================================================================
     Popup {
         id: createSrvModal
         anchors.centerIn: Overlay.overlay
-        width: 540
-        height: createSrvBody.implicitHeight + 48
+        width: createMode === "blank" ? 540 : 720
+        height: createMode === "blank" ? (blankModeCol.implicitHeight + 144) : 650
         modal: true
         focus: true
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
-        property string chosenPlat: "Paper"
+        property string createMode: "blank" // "blank", "instance", "sync"
+        readonly property var platformList: ["Paper", "Purpur", "Vanilla", "Fabric", "Quilt", "Forge", "NeoForge"]
+        property string chosenInstId: ""
+        property string modFilterText: ""
+        property var checkedMap: ({})
+        property int includeCount: 0
+        property int skippedCount: 0
 
-        onOpened: {
+        function resetBlankFields() {
             newSrvName.text = "Survival Server"
             newSrvPort.text = "25565"
             newSrvRam.value = 4096
             newSrvEula.checked = true
-            chosenPlat = "Paper"
+            newSrvPlatCombo.currentIndex = 0
             var idx = blaze.versionOptions.indexOf("1.21.4")
             newSrvVer.currentIndex = idx >= 0 ? idx : 0
         }
 
-        Overlay.modal: Rectangle { color: "#C0050608" }
-        background: Rectangle {
-            color: blaze.themeBgFrame
-            Rectangle {
-                anchors.fill: parent; anchors.margins: blaze.themeFrameWidth
-                radius: blaze.themeRadiusCard
-                color: blaze.themeBgCard; border.color: blaze.themeBorderStrong; border.width: 1
+        function instanceLabels() {
+            var arr = blaze.instances || []
+            var out = []
+            for (var i = 0; i < arr.length; ++i) {
+                out.push((arr[i].name || "Instance") + "  (" + (arr[i].loader || "Vanilla") + " " + (arr[i].mcVersion || "") + ")")
             }
+            return out
         }
-
-        contentItem: Item {
-            ColumnLayout {
-                id: createSrvBody
-                anchors.fill: parent
-                anchors.margins: 22
-                spacing: 12
-
-                RowLayout {
-                    Layout.fillWidth: true
-                    Text { text: "Create Local Server"; color: blaze.themeTextPrimary; font.family: blaze.pixelFontFamily; font.pixelSize: 15; Layout.fillWidth: true }
-                    TactileButton {
-                        text: ""
-                        iconKind: "close"
-                        variant: "ghost"
-                        implicitWidth: 34; implicitHeight: 34
-                        onClicked: createSrvModal.close()
-                    }
-                }
-
-                Text { text: "SERVER NAME"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
-                TextField {
-                    id: newSrvName; Layout.fillWidth: true; implicitHeight: 38; color: blaze.themeTextPrimary; font.family: blaze.monoFontFamily; leftPadding: 12
-                    background: OreFieldBg { focused: newSrvName.activeFocus }
-                }
-
-                Text { text: "PLATFORM (PLUGINS / MODS / VANILLA)"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
-                GridLayout {
-                    Layout.fillWidth: true
-                    columns: 4
-                    columnSpacing: 6
-                    rowSpacing: 6
-                    Repeater {
-                        model: ["Paper", "Purpur", "Vanilla", "Fabric", "Quilt", "Forge", "NeoForge"]
-                        delegate: TactileButton {
-                            Layout.fillWidth: true
-                            text: modelData
-                            variant: createSrvModal.chosenPlat === modelData ? "primary" : "ghost"
-                            fontSize: 10
-                            implicitHeight: 34
-                            onClicked: createSrvModal.chosenPlat = modelData
-                        }
-                    }
-                }
-
-                RowLayout {
-                    Layout.fillWidth: true; spacing: 10
-                    OreComboBox {
-                        id: newSrvVer
-                        Layout.fillWidth: true
-                        implicitHeight: 46
-                        label: "MINECRAFT VERSION"
-                        model: blaze.versionOptions
-                    }
-                    ColumnLayout {
-                        Layout.preferredWidth: 128; spacing: 4
-                        Text { text: "PORT"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
-                        TextField {
-                            id: newSrvPort; Layout.fillWidth: true; implicitHeight: 34; text: "25565"; color: blaze.themeTextPrimary; font.family: blaze.monoFontFamily; leftPadding: 10
-                            background: OreFieldBg { focused: newSrvPort.activeFocus }
-                        }
-                    }
-                }
-
-                RowLayout {
-                    Layout.fillWidth: true
-                    Text { text: "SERVER RAM"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 10; Layout.fillWidth: true }
-                    Text { text: Math.round(newSrvRam.value) + " MB"; color: blaze.accentSoft; font.family: blaze.monoFontFamily; font.weight: Font.Bold }
-                }
-                Slider {
-                    id: newSrvRam; Layout.fillWidth: true; from: 1024; to: 16384; stepSize: 512; value: 4096
-                    background: Rectangle {
-                        x: newSrvRam.leftPadding
-                        y: newSrvRam.topPadding + newSrvRam.availableHeight / 2 - 5
-                        width: newSrvRam.availableWidth; height: 10; color: blaze.themeBgFrame
-                        Rectangle {
-                            anchors.fill: parent; anchors.margins: blaze.themeFrameWidth; color: blaze.themeBgInput
-                            radius: blaze.themeRadiusCard
-                            Rectangle { width: newSrvRam.visualPosition * parent.width; height: parent.height; color: blaze.accentColor }
-                        }
-                    }
-                    handle: Rectangle {
-                        x: newSrvRam.leftPadding + newSrvRam.visualPosition * (newSrvRam.availableWidth - width)
-                        y: newSrvRam.topPadding + newSrvRam.availableHeight / 2 - height / 2
-                        implicitWidth: 14; implicitHeight: 22; color: blaze.themeBgFrame
-                        Rectangle { anchors.fill: parent; anchors.margins: blaze.themeFrameWidth; color: blaze.themeTextPrimary; border.color: blaze.accentBright; border.width: 1; radius: blaze.themeRadiusControl }
-                    }
-                }
-
-                OreCheck { id: newSrvEula; checked: true; text: "I agree to the Minecraft EULA" }
-
-                RowLayout {
-                    Layout.fillWidth: true; Item { Layout.fillWidth: true }
-                    TactileButton { text: "Cancel"; variant: "ghost"; fontSize: 11; onClicked: createSrvModal.close() }
-                    TactileButton {
-                        text: "Create Server"; variant: "emerald"; fontSize: 11; enabledButton: newSrvEula.checked; implicitWidth: 164
-                        onClicked: {
-                            blaze.createServer(newSrvName.text, createSrvModal.chosenPlat, newSrvVer.currentText, Math.round(newSrvRam.value), parseInt(newSrvPort.text) || 25565, newSrvEula.checked)
-                            createSrvModal.close()
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    // =========================================================================
-    // MODAL 2: Host Instance as Dedicated Server / Sync with 3-Layer Mod Stripper
-    // =========================================================================
-    Popup {
-        id: hostFromInstModal
-        anchors.centerIn: Overlay.overlay
-        width: 720
-        height: 640
-        modal: true
-        focus: true
-        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-
-        property bool syncMode: false
-        property string chosenInstId: ""
-        property string modFilterText: ""
-        property var checkedMap: ({}) // fileName -> bool
-        property int includeCount: 0
-        property int skippedCount: 0
 
         function rebuildCheckedMap() {
             var list = blaze.serverInstanceAnalysis || []
@@ -1849,41 +1726,50 @@ RowLayout {
             return out
         }
 
-        function instanceLabels() {
-            var arr = blaze.instances || []
-            var out = []
-            for (var i = 0; i < arr.length; ++i) {
-                out.push((arr[i].name || "Instance") + "  (" + (arr[i].loader || "Vanilla") + " " + (arr[i].mcVersion || "") + ")")
-            }
-            return out
-        }
-
         function selectInstanceIndex(idx) {
             var arr = blaze.instances || []
             if (idx < 0 || idx >= arr.length) return
             var inst = arr[idx]
             chosenInstId = inst.id
-            if (!syncMode) {
+            if (createMode === "instance") {
                 instSrvNameField.text = (inst.name || "Modded") + " Server"
             }
             blaze.analyzeInstanceForServer(inst.id)
         }
 
-        function openForCreate() {
-            syncMode = false
+        function switchToInstanceMode(targetInstId) {
+            createMode = "instance"
             modFilterText = ""
             instModSearch.text = ""
             instSrvPortField.text = "25565"
             instSrvRamSlider.value = 4096
             instCopyConfigsCheck.checked = true
             instEulaCheck.checked = true
+            var arr = blaze.instances || []
+            var pickIdx = 0
+            if (targetInstId && targetInstId.length > 0) {
+                for (var i = 0; i < arr.length; ++i) {
+                    if (arr[i].id === targetInstId) { pickIdx = i; break }
+                }
+            }
+            instPickerCombo.currentIndex = pickIdx
+            selectInstanceIndex(pickIdx)
+        }
+
+        function openBlank() {
+            createMode = "blank"
+            resetBlankFields()
             open()
-            instPickerCombo.currentIndex = 0
-            selectInstanceIndex(0)
+        }
+
+        function openFromInstance(targetInstId) {
+            resetBlankFields()
+            open()
+            switchToInstanceMode(targetInstId || "")
         }
 
         function openForSync() {
-            syncMode = true
+            createMode = "sync"
             modFilterText = ""
             instModSearch.text = ""
             instCopyConfigsCheck.checked = true
@@ -1897,7 +1783,7 @@ RowLayout {
         Connections {
             target: blaze
             function onServerAnalysisChanged() {
-                if (!blaze.serverAnalysisBusy) hostFromInstModal.rebuildCheckedMap()
+                if (!blaze.serverAnalysisBusy) createSrvModal.rebuildCheckedMap()
             }
         }
 
@@ -1915,286 +1801,382 @@ RowLayout {
             ColumnLayout {
                 anchors.fill: parent
                 anchors.margins: 22
-                spacing: 10
+                spacing: 12
 
+                // Header + Close
                 RowLayout {
                     Layout.fillWidth: true
-                    ColumnLayout {
-                        Layout.fillWidth: true; spacing: 2
-                        Text {
-                            text: hostFromInstModal.syncMode ? "Sync Server from Linked Instance" : "Host Instance as Dedicated Server"
-                            color: blaze.themeTextPrimary; font.family: blaze.pixelFontFamily; font.pixelSize: 15
-                        }
-                        Text {
-                            text: "3-layer scanner automatically skips client-only mods (Modrinth tags, JAR manifests & known client list)."
-                            color: blaze.themeTextMuted; font.family: blaze.uiFontFamily; font.pixelSize: 11
-                        }
+                    Text {
+                        text: createSrvModal.createMode === "sync"
+                              ? "Sync Server from Linked Instance"
+                              : "Create Local Server"
+                        color: blaze.themeTextPrimary
+                        font.family: blaze.pixelFontFamily
+                        font.pixelSize: 15
+                        Layout.fillWidth: true
                     }
                     TactileButton {
                         text: ""; iconKind: "close"; variant: "ghost"; implicitWidth: 34; implicitHeight: 34
-                        onClicked: hostFromInstModal.close()
+                        onClicked: createSrvModal.close()
                     }
                 }
 
-                // Instance selector & name (create mode only)
+                // Mode Switcher: Blank Server vs From Instance (hidden in sync mode)
                 RowLayout {
-                    visible: !hostFromInstModal.syncMode
+                    visible: createSrvModal.createMode !== "sync"
                     Layout.fillWidth: true
-                    spacing: 10
+                    spacing: 8
 
-                    OreComboBox {
-                        id: instPickerCombo
+                    TactileButton {
                         Layout.fillWidth: true
-                        implicitHeight: 46
-                        label: "SOURCE CLIENT INSTANCE"
-                        model: hostFromInstModal.instanceLabels()
-                        onActivated: function(idx) { hostFromInstModal.selectInstanceIndex(idx) }
+                        text: "Blank Server"
+                        variant: createSrvModal.createMode === "blank" ? "primary" : "ghost"
+                        fontSize: 11
+                        implicitHeight: 34
+                        onClicked: createSrvModal.createMode = "blank"
                     }
-
-                    ColumnLayout {
-                        Layout.preferredWidth: 220; spacing: 4
-                        Text { text: "SERVER NAME"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
-                        TextField {
-                            id: instSrvNameField; Layout.fillWidth: true; implicitHeight: 34
-                            color: blaze.themeTextPrimary; font.family: blaze.monoFontFamily; leftPadding: 10
-                            background: OreFieldBg { focused: instSrvNameField.activeFocus }
-                        }
+                    TactileButton {
+                        Layout.fillWidth: true
+                        text: "From Instance"
+                        variant: createSrvModal.createMode === "instance" ? "primary" : "ghost"
+                        fontSize: 11
+                        implicitHeight: 34
+                        enabledButton: (blaze.instances || []).length > 0
+                        onClicked: createSrvModal.switchToInstanceMode("")
                     }
                 }
 
-                RowLayout {
-                    visible: !hostFromInstModal.syncMode
+                // -------------------------------------------------------------
+                // MODE A: Blank Server
+                // -------------------------------------------------------------
+                ColumnLayout {
+                    id: blankModeCol
+                    visible: createSrvModal.createMode === "blank"
                     Layout.fillWidth: true
                     spacing: 12
+
                     ColumnLayout {
-                        Layout.preferredWidth: 110; spacing: 4
-                        Text { text: "PORT"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
+                        Layout.fillWidth: true; spacing: 5
+                        Text { text: "SERVER NAME"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
                         TextField {
-                            id: instSrvPortField; Layout.fillWidth: true; implicitHeight: 34; text: "25565"
-                            color: blaze.themeTextPrimary; font.family: blaze.monoFontFamily; leftPadding: 10
-                            background: OreFieldBg { focused: instSrvPortField.activeFocus }
+                            id: newSrvName; Layout.fillWidth: true; implicitHeight: 38; color: blaze.themeTextPrimary; font.family: blaze.monoFontFamily; leftPadding: 12
+                            background: OreFieldBg { focused: newSrvName.activeFocus }
                         }
                     }
+
+                    OreComboBox {
+                        id: newSrvPlatCombo
+                        Layout.fillWidth: true
+                        implicitHeight: 46
+                        label: "PLATFORM"
+                        model: createSrvModal.platformList
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true; spacing: 10
+                        OreComboBox {
+                            id: newSrvVer
+                            Layout.fillWidth: true
+                            implicitHeight: 46
+                            label: "MINECRAFT VERSION"
+                            model: blaze.versionOptions
+                        }
+                        ColumnLayout {
+                            Layout.preferredWidth: 128; spacing: 4
+                            Text { text: "PORT"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
+                            TextField {
+                                id: newSrvPort; Layout.fillWidth: true; implicitHeight: 36; text: "25565"; color: blaze.themeTextPrimary; font.family: blaze.monoFontFamily; leftPadding: 10
+                                background: OreFieldBg { focused: newSrvPort.activeFocus }
+                            }
+                        }
+                    }
+
                     ColumnLayout {
                         Layout.fillWidth: true; spacing: 4
                         RowLayout {
                             Layout.fillWidth: true
                             Text { text: "SERVER RAM"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 10; Layout.fillWidth: true }
-                            Text { text: Math.round(instSrvRamSlider.value) + " MB"; color: blaze.accentSoft; font.family: blaze.monoFontFamily; font.pixelSize: 11; font.weight: Font.Bold }
+                            Text { text: Math.round(newSrvRam.value) + " MB"; color: blaze.accentSoft; font.family: blaze.monoFontFamily; font.weight: Font.Bold }
                         }
-                        Slider {
-                            id: instSrvRamSlider; Layout.fillWidth: true; from: 1024; to: 16384; stepSize: 512; value: 4096
-                            background: Rectangle {
-                                x: instSrvRamSlider.leftPadding
-                                y: instSrvRamSlider.topPadding + instSrvRamSlider.availableHeight / 2 - 4
-                                width: instSrvRamSlider.availableWidth; height: 8; color: blaze.themeBgFrame
-                                Rectangle {
-                                    anchors.fill: parent; anchors.margins: blaze.themeFrameWidth; color: blaze.themeBgInput
-                                    Rectangle { width: instSrvRamSlider.visualPosition * parent.width; height: parent.height; color: blaze.accentColor }
-                                }
-                            }
-                            handle: Rectangle {
-                                x: instSrvRamSlider.leftPadding + instSrvRamSlider.visualPosition * (instSrvRamSlider.availableWidth - width)
-                                y: instSrvRamSlider.topPadding + instSrvRamSlider.availableHeight / 2 - height / 2
-                                implicitWidth: 12; implicitHeight: 20; color: blaze.themeBgFrame
-                                Rectangle { anchors.fill: parent; anchors.margins: blaze.themeFrameWidth; color: blaze.themeTextPrimary; border.color: blaze.accentBright; border.width: 1 }
+                        OreSlider { id: newSrvRam; Layout.fillWidth: true; from: 1024; to: 16384; stepSize: 512; value: 4096 }
+                    }
+
+                    OreCheck { id: newSrvEula; checked: true; text: "I agree to the Minecraft EULA" }
+
+                    RowLayout {
+                        Layout.fillWidth: true; Item { Layout.fillWidth: true }
+                        TactileButton { text: "Cancel"; variant: "ghost"; fontSize: 11; onClicked: createSrvModal.close() }
+                        TactileButton {
+                            text: "Create Server"; variant: "emerald"; fontSize: 11; enabledButton: newSrvEula.checked; implicitWidth: 164
+                            onClicked: {
+                                blaze.createServer(
+                                    newSrvName.text,
+                                    createSrvModal.platformList[newSrvPlatCombo.currentIndex] || "Paper",
+                                    newSrvVer.currentText,
+                                    Math.round(newSrvRam.value),
+                                    parseInt(newSrvPort.text) || 25565,
+                                    newSrvEula.checked)
+                                createSrvModal.close()
                             }
                         }
                     }
                 }
 
-                // Mod Stripper Summary + Search
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 8
-
-                    Rectangle {
-                        implicitWidth: incBadgeTxt.implicitWidth + 14; implicitHeight: 26; radius: 4
-                        color: "#15281F"; border.color: "#2F8A59"; border.width: 1
-                        Text {
-                            id: incBadgeTxt; anchors.centerIn: parent
-                            text: "Server Mods: " + hostFromInstModal.includeCount
-                            color: "#6CF5A8"; font.family: blaze.monoFontFamily; font.pixelSize: 11; font.weight: Font.Bold
-                        }
-                    }
-                    Rectangle {
-                        implicitWidth: skpBadgeTxt.implicitWidth + 14; implicitHeight: 26; radius: 4
-                        color: "#2B2112"; border.color: "#B87A2A"; border.width: 1
-                        Text {
-                            id: skpBadgeTxt; anchors.centerIn: parent
-                            text: "Client-Only Skipped: " + hostFromInstModal.skippedCount
-                            color: "#FFCA63"; font.family: blaze.monoFontFamily; font.pixelSize: 11; font.weight: Font.Bold
-                        }
-                    }
-
-                    TextField {
-                        id: instModSearch
-                        Layout.fillWidth: true; implicitHeight: 32
-                        placeholderText: "Filter mods to review or override..."
-                        placeholderTextColor: "#5E6578"; color: blaze.themeTextPrimary; font.family: blaze.uiFontFamily; font.pixelSize: 11; leftPadding: 10
-                        onTextChanged: hostFromInstModal.modFilterText = text
-                        background: OreFieldBg { focused: instModSearch.activeFocus }
-                    }
-
-                    TactileButton {
-                        text: "Reset Auto"
-                        variant: "ghost"
-                        fontSize: 9
-                        implicitHeight: 32
-                        onClicked: hostFromInstModal.rebuildCheckedMap()
-                    }
-                }
-
-                // Review Checklist Box
-                Rectangle {
+                // -------------------------------------------------------------
+                // MODE B: From Instance / Sync Linked Instance
+                // -------------------------------------------------------------
+                ColumnLayout {
+                    visible: createSrvModal.createMode !== "blank"
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    color: blaze.themeBgFrame
-                    Rectangle {
-                        anchors.fill: parent; anchors.margins: blaze.themeFrameWidth; radius: blaze.themeRadiusCard
-                        color: "#0C0F16"; border.color: blaze.themeBorder; border.width: 1
+                    spacing: 10
+
+                    Text {
+                        text: "3-layer scanner automatically skips client-only mods (Modrinth tags, JAR manifests & known client list)."
+                        color: blaze.themeTextMuted; font.family: blaze.uiFontFamily; font.pixelSize: 11
                     }
 
                     RowLayout {
-                        visible: blaze.serverAnalysisBusy
-                        anchors.centerIn: parent
+                        visible: createSrvModal.createMode === "instance"
+                        Layout.fillWidth: true
                         spacing: 10
-                        BlazeSpinner { size: 22 }
-                        Text { text: "Inspecting mod JARs & Modrinth metadata..."; color: blaze.themeTextSecondary; font.family: blaze.uiFontFamily; font.pixelSize: 12 }
-                    }
 
-                    Text {
-                        visible: !blaze.serverAnalysisBusy && (blaze.serverInstanceAnalysis || []).length === 0
-                        anchors.centerIn: parent
-                        text: "No mods in this instance (will create a clean server for the instance's loader & version)."
-                        color: blaze.themeTextMuted; font.family: blaze.uiFontFamily; font.pixelSize: 12
-                    }
+                        OreComboBox {
+                            id: instPickerCombo
+                            Layout.fillWidth: true
+                            implicitHeight: 46
+                            label: "SOURCE CLIENT INSTANCE"
+                            model: createSrvModal.instanceLabels()
+                            onActivated: function(idx) { createSrvModal.selectInstanceIndex(idx) }
+                        }
 
-                    ListView {
-                        id: analysisList
-                        visible: !blaze.serverAnalysisBusy
-                        anchors.fill: parent
-                        anchors.margins: 10
-                        clip: true
-                        spacing: 5
-                        model: hostFromInstModal.filteredAnalysis()
-                        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
-
-                        delegate: Rectangle {
-                            id: analysisRow
-                            width: analysisList.width
-                            height: 44
-                            radius: 4
-                            readonly property bool isChecked: Boolean(hostFromInstModal.checkedMap[modelData.fileName])
-                            color: isChecked ? "#121A26" : "#161318"
-                            border.color: isChecked ? "#273A55" : "#38282C"
-                            border.width: 1
-
-                            RowLayout {
-                                anchors.fill: parent
-                                anchors.leftMargin: 10
-                                anchors.rightMargin: 10
-                                spacing: 10
-
-                                Rectangle {
-                                    width: 18; height: 18; radius: 3
-                                    color: analysisRow.isChecked ? blaze.accentColor : "#191E2A"
-                                    border.color: analysisRow.isChecked ? blaze.accentSoft : blaze.themeBorderStrong
-                                    border.width: 1
-                                    Text {
-                                        visible: analysisRow.isChecked
-                                        anchors.centerIn: parent
-                                        text: "x"
-                                        color: "#FFFFFF"
-                                        font.family: blaze.monoFontFamily
-                                        font.pixelSize: 11
-                                        font.weight: Font.Bold
-                                    }
-                                }
-
-                                ColumnLayout {
-                                    Layout.fillWidth: true
-                                    spacing: 1
-                                    Text {
-                                        text: modelData.displayName || modelData.fileName
-                                        color: analysisRow.isChecked ? blaze.themeTextPrimary : blaze.themeTextMuted
-                                        font.family: blaze.uiFontFamily
-                                        font.pixelSize: 12
-                                        font.weight: Font.Medium
-                                        elide: Text.ElideRight
-                                        Layout.fillWidth: true
-                                    }
-                                    Text {
-                                        text: (modelData.modId ? (modelData.modId + "  |  ") : "") + (modelData.reason || "")
-                                        color: modelData.clientOnly ? "#E6AE55" : "#7E89A3"
-                                        font.family: blaze.monoFontFamily
-                                        font.pixelSize: 10
-                                        elide: Text.ElideRight
-                                        Layout.fillWidth: true
-                                    }
-                                }
-
-                                Rectangle {
-                                    implicitWidth: tagTxt.implicitWidth + 10
-                                    implicitHeight: 18
-                                    radius: 3
-                                    color: modelData.clientOnly ? "#302312" : "#14291E"
-                                    border.color: modelData.clientOnly ? "#B87A2A" : "#2D8053"
-                                    border.width: 1
-                                    Text {
-                                        id: tagTxt
-                                        anchors.centerIn: parent
-                                        text: modelData.clientOnly ? "CLIENT-ONLY" : "SERVER"
-                                        color: modelData.clientOnly ? "#FFCA63" : "#6CF5A8"
-                                        font.family: blaze.pixelFontFamily
-                                        font.pixelSize: 8
-                                    }
-                                }
-                            }
-
-                            MouseArea {
-                                anchors.fill: parent
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: hostFromInstModal.toggleFileChecked(modelData.fileName)
+                        ColumnLayout {
+                            Layout.preferredWidth: 220; spacing: 4
+                            Text { text: "SERVER NAME"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
+                            TextField {
+                                id: instSrvNameField; Layout.fillWidth: true; implicitHeight: 36
+                                color: blaze.themeTextPrimary; font.family: blaze.monoFontFamily; leftPadding: 10
+                                background: OreFieldBg { focused: instSrvNameField.activeFocus }
                             }
                         }
                     }
-                }
 
-                // Bottom options & Confirm
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 14
-                    OreCheck { id: instCopyConfigsCheck; checked: true; text: "Copy config/, defaultconfigs/, kubejs/ & scripts/" }
-                    OreCheck { id: instEulaCheck; visible: !hostFromInstModal.syncMode; checked: true; text: "Accept Minecraft EULA" }
-                }
-
-                RowLayout {
-                    Layout.fillWidth: true
-                    Item { Layout.fillWidth: true }
-                    TactileButton { text: "Cancel"; variant: "ghost"; fontSize: 11; onClicked: hostFromInstModal.close() }
-                    TactileButton {
-                        text: hostFromInstModal.syncMode ? "Sync Server (Auto-Snapshot)" : "Create Dedicated Server"
-                        variant: "emerald"
-                        fontSize: 11
-                        implicitWidth: 230
-                        enabledButton: !blaze.serverAnalysisBusy && (hostFromInstModal.syncMode || instEulaCheck.checked) && hostFromInstModal.chosenInstId.length > 0
-                        onClicked: {
-                            var files = hostFromInstModal.selectedIncludedFiles()
-                            if (hostFromInstModal.syncMode) {
-                                blaze.syncSelectedServerFromSourceInstance(instCopyConfigsCheck.checked, files)
-                            } else {
-                                blaze.createServerFromInstance(
-                                    hostFromInstModal.chosenInstId,
-                                    instSrvNameField.text,
-                                    Math.round(instSrvRamSlider.value),
-                                    parseInt(instSrvPortField.text) || 25565,
-                                    instEulaCheck.checked,
-                                    instCopyConfigsCheck.checked,
-                                    files
-                                )
+                    RowLayout {
+                        visible: createSrvModal.createMode === "instance"
+                        Layout.fillWidth: true
+                        spacing: 12
+                        ColumnLayout {
+                            Layout.preferredWidth: 110; spacing: 4
+                            Text { text: "PORT"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
+                            TextField {
+                                id: instSrvPortField; Layout.fillWidth: true; implicitHeight: 34; text: "25565"
+                                color: blaze.themeTextPrimary; font.family: blaze.monoFontFamily; leftPadding: 10
+                                background: OreFieldBg { focused: instSrvPortField.activeFocus }
                             }
-                            hostFromInstModal.close()
+                        }
+                        ColumnLayout {
+                            Layout.fillWidth: true; spacing: 4
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Text { text: "SERVER RAM"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 10; Layout.fillWidth: true }
+                                Text { text: Math.round(instSrvRamSlider.value) + " MB"; color: blaze.accentSoft; font.family: blaze.monoFontFamily; font.pixelSize: 11; font.weight: Font.Bold }
+                            }
+                            OreSlider { id: instSrvRamSlider; Layout.fillWidth: true; from: 1024; to: 16384; stepSize: 512; value: 4096 }
+                        }
+                    }
+
+                    // Mod Stripper Summary + Search
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+
+                        Rectangle {
+                            implicitWidth: incBadgeTxt.implicitWidth + 14; implicitHeight: 26; radius: 4
+                            color: "#15281F"; border.color: "#2F8A59"; border.width: 1
+                            Text {
+                                id: incBadgeTxt; anchors.centerIn: parent
+                                text: "Server Mods: " + createSrvModal.includeCount
+                                color: "#6CF5A8"; font.family: blaze.monoFontFamily; font.pixelSize: 11; font.weight: Font.Bold
+                            }
+                        }
+                        Rectangle {
+                            implicitWidth: skpBadgeTxt.implicitWidth + 14; implicitHeight: 26; radius: 4
+                            color: "#2B2112"; border.color: "#B87A2A"; border.width: 1
+                            Text {
+                                id: skpBadgeTxt; anchors.centerIn: parent
+                                text: "Client-Only Skipped: " + createSrvModal.skippedCount
+                                color: "#FFCA63"; font.family: blaze.monoFontFamily; font.pixelSize: 11; font.weight: Font.Bold
+                            }
+                        }
+
+                        TextField {
+                            id: instModSearch
+                            Layout.fillWidth: true; implicitHeight: 32
+                            placeholderText: "Filter mods to review or override..."
+                            placeholderTextColor: "#5E6578"; color: blaze.themeTextPrimary; font.family: blaze.uiFontFamily; font.pixelSize: 11; leftPadding: 10
+                            onTextChanged: createSrvModal.modFilterText = text
+                            background: OreFieldBg { focused: instModSearch.activeFocus }
+                        }
+
+                        TactileButton {
+                            text: "Reset Auto"
+                            variant: "ghost"
+                            fontSize: 9
+                            implicitHeight: 32
+                            onClicked: createSrvModal.rebuildCheckedMap()
+                        }
+                    }
+
+                    // Review Checklist Box
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        color: blaze.themeBgFrame
+                        Rectangle {
+                            anchors.fill: parent; anchors.margins: blaze.themeFrameWidth; radius: blaze.themeRadiusCard
+                            color: "#0C0F16"; border.color: blaze.themeBorder; border.width: 1
+                        }
+
+                        RowLayout {
+                            visible: blaze.serverAnalysisBusy
+                            anchors.centerIn: parent
+                            spacing: 10
+                            BlazeSpinner { size: 22 }
+                            Text { text: "Inspecting mod JARs & Modrinth metadata..."; color: blaze.themeTextSecondary; font.family: blaze.uiFontFamily; font.pixelSize: 12 }
+                        }
+
+                        Text {
+                            visible: !blaze.serverAnalysisBusy && (blaze.serverInstanceAnalysis || []).length === 0
+                            anchors.centerIn: parent
+                            text: "No mods in this instance (will create a clean server for the instance's loader & version)."
+                            color: blaze.themeTextMuted; font.family: blaze.uiFontFamily; font.pixelSize: 12
+                        }
+
+                        ListView {
+                            id: analysisList
+                            visible: !blaze.serverAnalysisBusy
+                            anchors.fill: parent
+                            anchors.margins: 10
+                            clip: true
+                            spacing: 5
+                            model: createSrvModal.filteredAnalysis()
+                            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                            delegate: Rectangle {
+                                id: analysisRow
+                                width: analysisList.width
+                                height: 44
+                                radius: 4
+                                readonly property bool isChecked: Boolean(createSrvModal.checkedMap[modelData.fileName])
+                                color: isChecked ? "#121A26" : "#161318"
+                                border.color: isChecked ? "#273A55" : "#38282C"
+                                border.width: 1
+
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 10
+                                    anchors.rightMargin: 10
+                                    spacing: 10
+
+                                    Rectangle {
+                                        width: 18; height: 18; radius: 3
+                                        color: analysisRow.isChecked ? blaze.accentColor : "#191E2A"
+                                        border.color: analysisRow.isChecked ? blaze.accentSoft : blaze.themeBorderStrong
+                                        border.width: 1
+                                        Text {
+                                            visible: analysisRow.isChecked
+                                            anchors.centerIn: parent
+                                            text: "x"
+                                            color: "#FFFFFF"
+                                            font.family: blaze.monoFontFamily
+                                            font.pixelSize: 11
+                                            font.weight: Font.Bold
+                                        }
+                                    }
+
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 1
+                                        Text {
+                                            text: modelData.displayName || modelData.fileName
+                                            color: analysisRow.isChecked ? blaze.themeTextPrimary : blaze.themeTextMuted
+                                            font.family: blaze.uiFontFamily
+                                            font.pixelSize: 12
+                                            font.weight: Font.Medium
+                                            elide: Text.ElideRight
+                                            Layout.fillWidth: true
+                                        }
+                                        Text {
+                                            text: (modelData.modId ? (modelData.modId + "  |  ") : "") + (modelData.reason || "")
+                                            color: modelData.clientOnly ? "#E6AE55" : "#7E89A3"
+                                            font.family: blaze.monoFontFamily
+                                            font.pixelSize: 10
+                                            elide: Text.ElideRight
+                                            Layout.fillWidth: true
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        implicitWidth: tagTxt.implicitWidth + 10
+                                        implicitHeight: 18
+                                        radius: 3
+                                        color: modelData.clientOnly ? "#302312" : "#14291E"
+                                        border.color: modelData.clientOnly ? "#B87A2A" : "#2D8053"
+                                        border.width: 1
+                                        Text {
+                                            id: tagTxt
+                                            anchors.centerIn: parent
+                                            text: modelData.clientOnly ? "CLIENT-ONLY" : "SERVER"
+                                            color: modelData.clientOnly ? "#FFCA63" : "#6CF5A8"
+                                            font.family: blaze.pixelFontFamily
+                                            font.pixelSize: 8
+                                        }
+                                    }
+                                }
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: createSrvModal.toggleFileChecked(modelData.fileName)
+                                }
+                            }
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 14
+                        OreCheck { id: instCopyConfigsCheck; checked: true; text: "Copy config/, defaultconfigs/, kubejs/ & scripts/" }
+                        OreCheck { id: instEulaCheck; visible: createSrvModal.createMode === "instance"; checked: true; text: "Accept Minecraft EULA" }
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Item { Layout.fillWidth: true }
+                        TactileButton { text: "Cancel"; variant: "ghost"; fontSize: 11; onClicked: createSrvModal.close() }
+                        TactileButton {
+                            text: createSrvModal.createMode === "sync" ? "Sync Server (Auto-Snapshot)" : "Create Dedicated Server"
+                            variant: "emerald"
+                            fontSize: 11
+                            implicitWidth: 230
+                            enabledButton: !blaze.serverAnalysisBusy && (createSrvModal.createMode === "sync" || instEulaCheck.checked) && createSrvModal.chosenInstId.length > 0
+                            onClicked: {
+                                var files = createSrvModal.selectedIncludedFiles()
+                                if (createSrvModal.createMode === "sync") {
+                                    blaze.syncSelectedServerFromSourceInstance(instCopyConfigsCheck.checked, files)
+                                } else {
+                                    blaze.createServerFromInstance(
+                                        createSrvModal.chosenInstId,
+                                        instSrvNameField.text,
+                                        Math.round(instSrvRamSlider.value),
+                                        parseInt(instSrvPortField.text) || 25565,
+                                        instEulaCheck.checked,
+                                        instCopyConfigsCheck.checked,
+                                        files
+                                    )
+                                }
+                                createSrvModal.close()
+                            }
                         }
                     }
                 }

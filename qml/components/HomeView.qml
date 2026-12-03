@@ -16,6 +16,7 @@ Rectangle {
     signal requestOpenProject(string platform, string projectId, string title, string iconKey, string projectType)
     signal requestOpenVersionChangelog(string platform, string projectId, string versionId, string projectTitle, string versionNumber, string iconKey, string author, string projectType)
     signal requestOpenCrashDiagnosis()
+    signal requestHostInstanceAsServer(string instanceId)
 
     // Default directly to Mods workspace (All Instances duplicate grid & Java tab removed)
     property string activeSubTab: "mods"
@@ -1967,12 +1968,8 @@ Rectangle {
                                         spacing: 2
 
                                         MenuRowItem {
-                                            label: "+ Add Content (Hub)"
-                                            onTriggered: { moreActionsPopup.close(); homeRoot.requestBrowseHub("mod", "") }
-                                        }
-                                        MenuRowItem {
-                                            label: "Settings Profiles & Sync..."
-                                            onTriggered: { moreActionsPopup.close(); homeRoot.requestInstanceSettings("profiles") }
+                                            label: "Host as Dedicated Server..."
+                                            onTriggered: { moreActionsPopup.close(); homeRoot.requestHostInstanceAsServer(blaze.selectedId) }
                                         }
                                         MenuRowItem {
                                             label: "Open Instance Folder"

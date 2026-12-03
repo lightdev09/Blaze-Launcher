@@ -19,6 +19,7 @@ ApplicationWindow {
     property bool viewingInstancePage: false
     property bool browsingInstanceContent: false
     property bool projectDetailScopedToInstance: true
+    property string pendingHostServerInstanceId: ""
     property var projectNavStack: []
     readonly property bool viewingProjectDetail: projectNavStack.length > 0
     readonly property bool isMaximized: win.visibility === Window.Maximized
@@ -1441,6 +1442,17 @@ ApplicationWindow {
                                 function onRequestOpenCrashDiagnosis() {
                                     crashDiagnosisModal.open()
                                 }
+                                function onRequestHostInstanceAsServer(instanceId) {
+                                    win.pendingHostServerInstanceId = instanceId
+                                    win.viewingProjectDetail = false
+                                    win.browsingInstanceContent = false
+                                    win.activeTab = "servers"
+                                    if (serversViewLoader.item) {
+                                        var idToHost = win.pendingHostServerInstanceId
+                                        win.pendingHostServerInstanceId = ""
+                                        serversViewLoader.item.openCreateFromInstance(idToHost)
+                                    }
+                                }
                             }
                         }
 
@@ -1540,6 +1552,13 @@ ApplicationWindow {
                             active: !win.viewingProjectDetail && win.activeTab === "servers"
                             visible: active
                             source: active ? "components/ServersView.qml" : ""
+                            onLoaded: {
+                                if (item && win.pendingHostServerInstanceId.length > 0) {
+                                    var idToHost = win.pendingHostServerInstanceId
+                                    win.pendingHostServerInstanceId = ""
+                                    item.openCreateFromInstance(idToHost)
+                                }
+                            }
                             onActiveChanged: if (!active) gcTimer.restart()
                         }
 
