@@ -3593,6 +3593,7 @@ Rectangle {
             // SUB-TAB: GIT-STYLE INSTANCE SNAPSHOTS & CONFIG DIFFING
             InstanceSnapshotsTab {
                 visible: homeRoot.activeSubTab === "snapshots"
+                serverMode: false
                 anchors.fill: parent
                 onRequestOpenSnapshotSettings: homeRoot.requestInstanceSettings("snapshots")
             }

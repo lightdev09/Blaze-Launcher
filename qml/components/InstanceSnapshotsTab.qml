@@ -6,6 +6,12 @@ Item {
     id: snapRoot
     signal requestOpenSnapshotSettings()
 
+    // When true, operates on the selected local server instead of the selected client instance
+    property bool serverMode: false
+    readonly property bool targetRunning: serverMode ? (blaze.serverRunning || blaze.serverBusy) : blaze.selectedRunning
+    readonly property string targetName: serverMode ? ((blaze.selectedServerConfig && blaze.selectedServerConfig.name) ? blaze.selectedServerConfig.name : "Server") : blaze.selectedName
+    readonly property string targetLabel: serverMode ? "Current Server" : "Current Instance"
+
     // "__WORKING__" = Working Tree (uncommitted changes since HEAD); otherwise a committed snapshot ID
     property string selectedItemId: ""
     property bool compareVsCurrentMode: false // When viewing a past snapshot: false = git show (Parent->Snap), true = Snap->Current (enables selective option revert!)
@@ -65,7 +71,7 @@ Item {
     function fileDirLabel(rel) {
         if (!rel) return ""
         var idx = rel.lastIndexOf("/")
-        return idx >= 0 ? rel.slice(0, idx + 1) : "instance root"
+        return idx >= 0 ? rel.slice(0, idx + 1) : (snapRoot.serverMode ? "server root" : "instance root")
     }
 
     // Create / Commit Snapshot modal ignore builder state
@@ -143,7 +149,9 @@ Item {
         var items = blaze.listSnapshotIgnorableItems() || []
         createIgnorableItems = items
 
-        createIncludeMods = !blaze.isSnapshotPathIgnored("mods", true)
+        createIncludeMods = snapRoot.serverMode
+                            ? (!blaze.isSnapshotPathIgnored("mods", true) && !blaze.isSnapshotPathIgnored("plugins", true))
+                            : !blaze.isSnapshotPathIgnored("mods", true)
         createIncludePacks = !blaze.isSnapshotPathIgnored("resourcepacks", true)
         createIncludeShaders = !blaze.isSnapshotPathIgnored("shaderpacks", true)
         createIncludeDatapacks = !blaze.isSnapshotPathIgnored("datapacks", true)
@@ -164,10 +172,11 @@ Item {
         createExcludedCount = exclCnt
 
         // Preserve any custom file/folder lines from instance ignore config (excluding GUI-managed patterns)
-        var raw = (blaze.selectedInstanceConfig && blaze.selectedInstanceConfig.snapshotIgnorePatterns)
+        var raw = (!snapRoot.serverMode && blaze.selectedInstanceConfig && blaze.selectedInstanceConfig.snapshotIgnorePatterns)
                   ? String(blaze.selectedInstanceConfig.snapshotIgnorePatterns) : ""
         var catManaged = {
             "mods/**": true, "mods/": true,
+            "plugins/**": true, "plugins/": true,
             "resourcepacks/**": true, "resourcepacks/": true,
             "shaderpacks/**": true, "shaderpacks/": true,
             "datapacks/**": true, "datapacks/": true,
@@ -202,7 +211,10 @@ Item {
             lines.push(t)
         }
 
-        if (!createIncludeMods) pushUnique("mods/**")
+        if (!createIncludeMods) {
+            pushUnique("mods/**")
+            if (snapRoot.serverMode) pushUnique("plugins/**")
+        }
         if (!createIncludePacks) pushUnique("resourcepacks/**")
         if (!createIncludeShaders) pushUnique("shaderpacks/**")
         if (!createIncludeDatapacks) {
@@ -432,7 +444,7 @@ Item {
 
     onVisibleChanged: {
         if (visible) {
-            blaze.refreshInstanceSnapshots()
+            blaze.setSnapshotTargetMode(snapRoot.serverMode)
             ensureSelectionAndDiff()
         }
     }
@@ -440,16 +452,35 @@ Item {
     Connections {
         target: blaze
         function onSnapshotsChanged() {
-            if (snapRoot.visible) snapRoot.ensureSelectionAndDiff()
+            if (snapRoot.visible && blaze.snapshotTargetIsServer === snapRoot.serverMode) {
+                snapRoot.ensureSelectionAndDiff()
+            }
         }
         function onContentChanged() {
-            if (snapRoot.visible && blaze.instanceSnapshotsCount > 0) {
+            if (snapRoot.visible && !snapRoot.serverMode && blaze.instanceSnapshotsCount > 0) {
                 snapRoot.refreshWorkingTreeStatus()
                 if (snapRoot.viewingWorkingTree || snapRoot.compareVsCurrentMode) snapRoot.recomputeDiff()
             }
         }
+        function onServerContentChanged() {
+            if (snapRoot.visible && snapRoot.serverMode && blaze.instanceSnapshotsCount > 0) {
+                snapRoot.refreshWorkingTreeStatus()
+                if (snapRoot.viewingWorkingTree || snapRoot.compareVsCurrentMode) snapRoot.recomputeDiff()
+            }
+        }
+        function onServersChanged() {
+            if (snapRoot.visible && snapRoot.serverMode) {
+                if (blaze.snapshotTargetIsServer !== true) {
+                    blaze.setSnapshotTargetMode(true)
+                }
+                if (blaze.instanceSnapshotsCount > 0 && !blaze.snapshotsBusy) {
+                    snapRoot.refreshWorkingTreeStatus()
+                    if (snapRoot.viewingWorkingTree || snapRoot.compareVsCurrentMode) snapRoot.recomputeDiff()
+                }
+            }
+        }
         function onStateChanged() {
-            if (snapRoot.visible && blaze.instanceSnapshotsCount > 0 && !blaze.snapshotsBusy) {
+            if (snapRoot.visible && blaze.snapshotTargetIsServer === snapRoot.serverMode && blaze.instanceSnapshotsCount > 0 && !blaze.snapshotsBusy) {
                 snapRoot.refreshWorkingTreeStatus()
                 if (snapRoot.viewingWorkingTree || snapRoot.compareVsCurrentMode) snapRoot.recomputeDiff()
             }
@@ -509,9 +540,9 @@ Item {
             }
         }
 
-        // Running-instance checkout/restore block banner
+        // Running-instance/server checkout/restore block banner
         Rectangle {
-            visible: blaze.selectedRunning && blaze.instanceSnapshotsCount > 0
+            visible: snapRoot.targetRunning && blaze.instanceSnapshotsCount > 0
             Layout.fillWidth: true
             implicitHeight: runBlockLbl.implicitHeight + 14
             radius: blaze.themeRadiusControl
@@ -526,7 +557,9 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 anchors.leftMargin: 12
                 anchors.rightMargin: 12
-                text: "Minecraft is currently running for this instance — snapshot rollback, discard, and file restore are blocked until the game is stopped."
+                text: snapRoot.serverMode
+                      ? "This server is currently running — snapshot rollback, discard, and file restore are blocked until the server is stopped."
+                      : "Minecraft is currently running for this instance — snapshot rollback, discard, and file restore are blocked until the game is stopped."
                 color: blaze.themeDangerFg
                 font.family: blaze.uiFontFamily
                 font.pixelSize: 11
@@ -569,7 +602,7 @@ Item {
                     variant: "emerald"
                     fontSize: 9
                     implicitHeight: 28
-                    enabledButton: !blaze.selectedRunning && !blaze.snapshotsBusy
+                    enabledButton: !snapRoot.targetRunning && !blaze.snapshotsBusy
                     onClicked: blaze.recoverPendingCheckout(true)
                 }
 
@@ -579,7 +612,7 @@ Item {
                     variant: "ghost"
                     fontSize: 9
                     implicitHeight: 28
-                    enabledButton: !blaze.selectedRunning && !blaze.snapshotsBusy
+                    enabledButton: !snapRoot.targetRunning && !blaze.snapshotsBusy
                     onClicked: blaze.recoverPendingCheckout(false)
                 }
 
@@ -630,7 +663,9 @@ Item {
                     Layout.fillWidth: true
                     horizontalAlignment: Text.AlignHCenter
                     wrapMode: Text.WordWrap
-                    text: "Click '+ Create Snapshot' above to record a Git-style commit of your mods, resource packs, shaders, data packs, config/, kubejs/, options.txt, and shader settings. Each snapshot stays immutable and lets you roll back full snapshots or individual config options anytime."
+                    text: snapRoot.serverMode
+                          ? "Click '+ Create Snapshot' above to record a Git-style commit of your server plugins, mods, server.properties, bukkit/spigot/purpur configs, ops, whitelist, and config/ files. Each snapshot stays immutable and lets you roll back full snapshots or individual config lines anytime."
+                          : "Click '+ Create Snapshot' above to record a Git-style commit of your mods, resource packs, shaders, data packs, config/, kubejs/, options.txt, and shader settings. Each snapshot stays immutable and lets you roll back full snapshots or individual config options anytime."
                     color: blaze.themeTextMuted
                     font.family: blaze.uiFontFamily
                     font.pixelSize: 12
@@ -947,10 +982,10 @@ Item {
                                 text: {
                                     if (!snapRoot.diffData.valid) return "Select a snapshot on the left to inspect changes, or click '...' to roll back"
                                     if (snapRoot.viewingWorkingTree) {
-                                        return "Diff since HEAD: " + (snapRoot.diffData.baseLabel || "HEAD") + "  ->  Current Instance"
+                                        return "Diff since HEAD: " + (snapRoot.diffData.baseLabel || "HEAD") + "  ->  " + snapRoot.targetLabel
                                     }
                                     if (snapRoot.compareVsCurrentMode) {
-                                        return "Comparing snapshot vs live: " + (snapRoot.diffData.baseLabel || "Snapshot") + "  ->  Current Instance"
+                                        return "Comparing snapshot vs live: " + (snapRoot.diffData.baseLabel || "Snapshot") + "  ->  " + snapRoot.targetLabel
                                     }
                                     if (snapRoot.diffData.baseSnapshotId === "__EMPTY__") {
                                         return "Initial snapshot commit — " + snapRoot.formatSnapSummary(snapRoot.selectedSnapObj)
@@ -975,7 +1010,7 @@ Item {
                                 variant: "danger"
                                 fontSize: 10
                                 implicitHeight: 30
-                                enabledButton: !blaze.snapshotsBusy && !blaze.selectedRunning
+                                enabledButton: !blaze.snapshotsBusy && !snapRoot.targetRunning
                                 onClicked: {
                                     snapRoot.rollbackIsDiscard = true
                                     snapRoot.rollbackTargetId = blaze.headSnapshotId
@@ -1287,10 +1322,16 @@ Item {
                                 horizontalAlignment: Text.AlignHCenter
                                 wrapMode: Text.WordWrap
                                 text: snapRoot.viewingWorkingTree
-                                      ? "Working tree is clean — no uncommitted runtime, mod, pack, shader, or datapack changes since HEAD."
+                                      ? (snapRoot.serverMode
+                                         ? "Working tree is clean — no uncommitted runtime, plugin, mod, or datapack changes since HEAD."
+                                         : "Working tree is clean — no uncommitted runtime, mod, pack, shader, or datapack changes since HEAD.")
                                       : (snapRoot.compareVsCurrentMode
-                                         ? "Current instance has identical runtime settings, mods, resource packs, shaders, and datapacks as this snapshot."
-                                         : "No runtime, mod, resource pack, shader, or datapack changes in this snapshot commit.")
+                                         ? (snapRoot.serverMode
+                                            ? "Current server has identical runtime settings, plugins, mods, and datapacks as this snapshot."
+                                            : "Current instance has identical runtime settings, mods, resource packs, shaders, and datapacks as this snapshot.")
+                                         : (snapRoot.serverMode
+                                            ? "No runtime, plugin, mod, or datapack changes in this snapshot commit."
+                                            : "No runtime, mod, resource pack, shader, or datapack changes in this snapshot commit."))
                                 color: blaze.themeTextMuted
                                 font.family: blaze.uiFontFamily
                                 font.pixelSize: 12
@@ -1470,7 +1511,7 @@ Item {
                                             variant: "emerald"
                                             fontSize: 9
                                             implicitHeight: 26
-                                            enabledButton: !blaze.selectedRunning
+                                            enabledButton: !snapRoot.targetRunning
                                             onClicked: {
                                                 var snapId = snapRoot.viewingWorkingTree ? blaze.headSnapshotId : snapRoot.selectedItemId
                                                 if (blaze.restoreSnapshotFileChanges(snapId, snapRoot.selectedDiffFile, snapRoot.selectedChangeIdsList())) {
@@ -1487,7 +1528,7 @@ Item {
                                             variant: (snapRoot.canRevertIndividualOptions && snapRoot.selectedChangeCount > 0) ? "ghost" : "primary"
                                             fontSize: 9
                                             implicitHeight: 26
-                                            enabledButton: !blaze.selectedRunning
+                                            enabledButton: !snapRoot.targetRunning
                                             onClicked: {
                                                 var snapId = snapRoot.viewingWorkingTree ? blaze.headSnapshotId : snapRoot.selectedItemId
                                                 if (blaze.restoreSnapshotFile(snapId, snapRoot.selectedDiffFile)) {
@@ -1900,12 +1941,12 @@ Item {
                 implicitHeight: 34
                 radius: blaze.themeRadiusSmall
                 color: rbFullMa.containsMouse ? blaze.themeSuccessBg : "transparent"
-                opacity: (!blaze.snapshotsBusy && !blaze.selectedRunning) ? 1.0 : 0.45
+                opacity: (!blaze.snapshotsBusy && !snapRoot.targetRunning) ? 1.0 : 0.45
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
                     anchors.left: parent.left
                     anchors.leftMargin: 10
-                    text: blaze.selectedRunning ? "Full Rollback (Stop game)" : "Full Rollback"
+                    text: snapRoot.targetRunning ? (snapRoot.serverMode ? "Full Rollback (Stop server)" : "Full Rollback (Stop game)") : "Full Rollback"
                     color: blaze.themeSuccessFg
                     font.family: blaze.uiFontFamily
                     font.pixelSize: 12
@@ -1915,7 +1956,7 @@ Item {
                     id: rbFullMa
                     anchors.fill: parent
                     hoverEnabled: true
-                    enabled: !blaze.snapshotsBusy && !blaze.selectedRunning
+                    enabled: !blaze.snapshotsBusy && !snapRoot.targetRunning
                     cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
                     onClicked: {
                         snapRowMenu.close()
@@ -1934,12 +1975,12 @@ Item {
                 implicitHeight: 34
                 radius: blaze.themeRadiusSmall
                 color: rbCfgMa.containsMouse ? blaze.accentTint : "transparent"
-                opacity: (!blaze.snapshotsBusy && !blaze.selectedRunning) ? 1.0 : 0.45
+                opacity: (!blaze.snapshotsBusy && !snapRoot.targetRunning) ? 1.0 : 0.45
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
                     anchors.left: parent.left
                     anchors.leftMargin: 10
-                    text: blaze.selectedRunning ? "Rollback Configs (Stop game)" : "Rollback Configs Only"
+                    text: snapRoot.targetRunning ? (snapRoot.serverMode ? "Rollback Configs (Stop server)" : "Rollback Configs (Stop game)") : "Rollback Configs Only"
                     color: blaze.themeTextPrimary
                     font.family: blaze.uiFontFamily
                     font.pixelSize: 12
@@ -1948,7 +1989,7 @@ Item {
                     id: rbCfgMa
                     anchors.fill: parent
                     hoverEnabled: true
-                    enabled: !blaze.snapshotsBusy && !blaze.selectedRunning
+                    enabled: !blaze.snapshotsBusy && !snapRoot.targetRunning
                     cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
                     onClicked: {
                         snapRowMenu.close()
@@ -2421,7 +2462,7 @@ Item {
                     spacing: 8
 
                     Row {
-                        visible: createSnapPopup.isFirstSnap
+                        visible: createSnapPopup.isFirstSnap && !snapRoot.serverMode
                         spacing: 7
                         Rectangle {
                             width: 15
@@ -2696,13 +2737,19 @@ Item {
                 Text {
                     text: {
                         if (snapRoot.rollbackIsDiscard) {
-                            return "Reset all uncommitted runtime, mod, pack, shader, datapack, and config changes in '" + blaze.selectedName + "' back to the active HEAD snapshot?"
+                            return snapRoot.serverMode
+                                   ? ("Reset all uncommitted runtime, plugin, mod, and config changes in '" + snapRoot.targetName + "' back to the active HEAD snapshot?")
+                                   : ("Reset all uncommitted runtime, mod, pack, shader, datapack, and config changes in '" + snapRoot.targetName + "' back to the active HEAD snapshot?")
                         }
                         var lbl = snapRoot.rollbackTargetLabel || "this snapshot"
                         if (snapRoot.rollbackRestoreMods) {
-                            return "Restore Minecraft version, loader, JVM args, mods, packs, shaders, datapacks, and configs of '" + blaze.selectedName + "' from '" + lbl + "'?"
+                            return snapRoot.serverMode
+                                   ? ("Restore Minecraft version, platform, JVM args, plugins, mods, server.properties, and configs of '" + snapRoot.targetName + "' from '" + lbl + "'?")
+                                   : ("Restore Minecraft version, loader, JVM args, mods, packs, shaders, datapacks, and configs of '" + snapRoot.targetName + "' from '" + lbl + "'?")
                         }
-                        return "Restore config/, defaultconfigs/, kubejs/, scripts/, global_packs/, options.txt, and shader/pack settings of '" + blaze.selectedName + "' back to '" + lbl + "' (keeping current mods and packs)?"
+                        return snapRoot.serverMode
+                               ? ("Restore server.properties, bukkit/spigot/purpur configs, ops, whitelist, and config/ files of '" + snapRoot.targetName + "' back to '" + lbl + "' (keeping current plugins and mods)?")
+                               : ("Restore config/, defaultconfigs/, kubejs/, scripts/, global_packs/, options.txt, and shader/pack settings of '" + snapRoot.targetName + "' back to '" + lbl + "' (keeping current mods and packs)?")
                     }
                     color: blaze.themeTextSecondary
                     font.family: blaze.uiFontFamily
@@ -2800,7 +2847,7 @@ Item {
                         variant: snapRoot.rollbackIsDiscard ? "danger" : "emerald"
                         fontSize: 10
                         implicitHeight: 36
-                        enabledButton: !blaze.selectedRunning && !blaze.snapshotsBusy
+                        enabledButton: !snapRoot.targetRunning && !blaze.snapshotsBusy
                         onClicked: {
                             rollbackConfirmPopup.close()
                             blaze.rollbackInstanceSnapshot(
@@ -2878,7 +2925,7 @@ Item {
                             Layout.fillWidth: true
                         }
                         Text {
-                            text: (snapRoot.diffData.baseLabel || "Snapshot") + "  ->  " + (snapRoot.diffData.targetLabel || "Current Instance") +
+                            text: (snapRoot.diffData.baseLabel || "Snapshot") + "  ->  " + (snapRoot.diffData.targetLabel || snapRoot.targetLabel) +
                                   (!Boolean(snapRoot.fileDiffData.isBinary)
                                    ? ("   |   +" + (snapRoot.fileDiffData.linesAdded || 0) + "  -" + (snapRoot.fileDiffData.linesRemoved || 0))
                                    : "")
@@ -2905,7 +2952,7 @@ Item {
                         variant: "emerald"
                         fontSize: 10
                         implicitHeight: 32
-                        enabledButton: !blaze.selectedRunning
+                        enabledButton: !snapRoot.targetRunning
                         onClicked: {
                             var snapId = snapRoot.viewingWorkingTree ? blaze.headSnapshotId : snapRoot.selectedItemId
                             if (blaze.restoreSnapshotFileChanges(snapId, snapRoot.selectedDiffFile, snapRoot.selectedChangeIdsList())) {
@@ -2922,7 +2969,7 @@ Item {
                         variant: (snapRoot.canRevertIndividualOptions && snapRoot.selectedChangeCount > 0) ? "ghost" : "primary"
                         fontSize: 10
                         implicitHeight: 32
-                        enabledButton: !blaze.selectedRunning
+                        enabledButton: !snapRoot.targetRunning
                         onClicked: {
                             var snapId = snapRoot.viewingWorkingTree ? blaze.headSnapshotId : snapRoot.selectedItemId
                             if (blaze.restoreSnapshotFile(snapId, snapRoot.selectedDiffFile)) {
