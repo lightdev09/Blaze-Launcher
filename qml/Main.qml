@@ -19,6 +19,7 @@ ApplicationWindow {
     property bool viewingInstancePage: false
     property bool browsingInstanceContent: false
     property bool projectDetailScopedToInstance: true
+    property bool projectDetailScopedToServer: false
     property string pendingHostServerInstanceId: ""
     property var projectNavStack: []
     readonly property bool viewingProjectDetail: projectNavStack.length > 0
@@ -88,11 +89,12 @@ ApplicationWindow {
         }
     }
 
-    function openProjectDetail(platform, projectId, title, iconKey, projectType, scopedToInstance) {
+    function openProjectDetail(platform, projectId, title, iconKey, projectType, scopedToInstance, scopedToServer) {
         if (!projectId || projectId.length === 0) return
         if (scopedToInstance !== undefined) {
             projectDetailScopedToInstance = Boolean(scopedToInstance)
         }
+        projectDetailScopedToServer = Boolean(scopedToServer)
         var next = projectNavStack.slice()
         next.push({
             platform: platform || "modrinth",
@@ -1507,12 +1509,13 @@ ApplicationWindow {
                             onLoaded: if (item) {
                                 item.objectName = "projectDetailView"
                                 item.scopedToInstance = Qt.binding(function() { return win.projectDetailScopedToInstance })
+                                item.scopedToServer = Qt.binding(function() { return win.projectDetailScopedToServer })
                             }
                             Connections {
                                 target: projectDetailLoader.item
                                 function onRequestBack() { win.closeOrPopProjectDetail() }
                                 function onRequestOpenProject(platform, projectId, title, iconKey, projectType) {
-                                    win.openProjectDetail(platform, projectId, title, iconKey, projectType, win.projectDetailScopedToInstance)
+                                    win.openProjectDetail(platform, projectId, title, iconKey, projectType, win.projectDetailScopedToInstance, win.projectDetailScopedToServer)
                                 }
                                 function onRequestPickInstanceInstall(platform, projectId, projectType, versionId, title, slug, iconKey, iconUrl) {
                                     installTargetModal.openForProject(platform, projectId, projectType, versionId, title, slug, iconKey, iconUrl)
@@ -1549,8 +1552,8 @@ ApplicationWindow {
                         Loader {
                             id: serversViewLoader
                             anchors.fill: parent
-                            active: !win.viewingProjectDetail && win.activeTab === "servers"
-                            visible: active
+                            active: win.activeTab === "servers"
+                            visible: !win.viewingProjectDetail && active
                             source: active ? "components/ServersView.qml" : ""
                             onLoaded: {
                                 if (item && win.pendingHostServerInstanceId.length > 0) {
@@ -1560,6 +1563,12 @@ ApplicationWindow {
                                 }
                             }
                             onActiveChanged: if (!active) gcTimer.restart()
+                            Connections {
+                                target: serversViewLoader.item
+                                function onRequestOpenProject(platform, projectId, title, iconKey, projectType) {
+                                    win.openProjectDetail(platform, projectId, title, iconKey, projectType, false, true)
+                                }
+                            }
                         }
 
                         // Unloaded when not viewing Console so live JVM stdout never runs JS filtering while hidden

@@ -11,6 +11,63 @@ Rectangle {
     signal requestPickInstanceInstall(string platform, string projectId, string projectType, string versionId, string title, string slug, string iconKey, string iconUrl)
 
     property bool scopedToInstance: true
+    property bool scopedToServer: false
+    readonly property bool isScopedTarget: scopedToInstance || scopedToServer
+    readonly property string targetName: scopedToServer ? ((blaze.selectedServerConfig && blaze.selectedServerConfig.name) ? blaze.selectedServerConfig.name : "Server") : blaze.selectedName
+    readonly property string targetLoader: scopedToServer ? ((blaze.selectedServerConfig && blaze.selectedServerConfig.platform) ? blaze.selectedServerConfig.platform : "") : blaze.selectedLoader
+    readonly property string targetVersion: scopedToServer ? ((blaze.selectedServerConfig && blaze.selectedServerConfig.mcVersion) ? blaze.selectedServerConfig.mcVersion : "") : blaze.selectedVersion
+    readonly property var serverInstalledItem: {
+        if (!scopedToServer) return null
+        var list = blaze.serverContentItems || []
+        var pid = (d && d.projectId) ? String(d.projectId) : ""
+        var sl = (d && d.slug) ? String(d.slug) : ""
+        for (var i = 0; i < list.length; ++i) {
+            var it = list[i]
+            if ((pid.length > 0 && it.projectId === pid) || (sl.length > 0 && it.slug === sl)) {
+                return it
+            }
+        }
+        return null
+    }
+    readonly property string effectiveInstalledVersion: scopedToServer
+                                                        ? (serverInstalledItem ? (serverInstalledItem.installedVersion || "") : "")
+                                                        : (d.installedVersion || "")
+    readonly property string effectiveLatestVersion: scopedToServer
+                                                     ? (serverInstalledItem ? (serverInstalledItem.latestVersion || "") : "")
+                                                     : (d.latestVersion || "")
+    readonly property string primaryAuthorName: {
+        if (d && d.author && String(d.author).length > 0) return String(d.author)
+        var mem = membersList || []
+        for (var i = 0; i < mem.length; ++i) {
+            if (String(mem[i].role || "").toLowerCase() === "owner" && mem[i].username) return String(mem[i].username)
+        }
+        return mem.length > 0 ? String(mem[0].username || "") : ""
+    }
+    function versionMatchesTarget(v) {
+        if (!scopedToServer) return Boolean(v.matchesInstance)
+        var plat = targetLoader.toLowerCase()
+        var larr = v.loadersRaw || []
+        var ldrOk = false
+        if (plat === "paper") {
+            ldrOk = larr.indexOf("paper") >= 0 || larr.indexOf("spigot") >= 0 || larr.indexOf("bukkit") >= 0
+        } else if (plat === "purpur") {
+            ldrOk = larr.indexOf("purpur") >= 0 || larr.indexOf("paper") >= 0 || larr.indexOf("spigot") >= 0 || larr.indexOf("bukkit") >= 0
+        } else if (plat.length > 0) {
+            ldrOk = larr.indexOf(plat) >= 0
+        } else {
+            ldrOk = true
+        }
+        if (!ldrOk) return false
+        var gvs = v.gameVersionsLabel || ""
+        return targetVersion.length === 0 || gvs.indexOf(targetVersion) >= 0
+    }
+    function versionIsInstalledOnTarget(v) {
+        if (scopedToServer) {
+            return Boolean(serverInstalledItem && serverInstalledItem.versionId && v.versionId && serverInstalledItem.versionId === v.versionId)
+        }
+        return scopedToInstance && Boolean(v.isInstalled)
+    }
+
     property string activeTab: "description"
     property int lastDetailTabIdx: 0
     readonly property var detailTabOrder: ["description", "gallery", "changelog", "versions"]
@@ -35,8 +92,17 @@ Rectangle {
 
     readonly property var d: blaze.projectDetails || ({})
     readonly property bool isModpack: (d.projectType || "") === "modpack"
-    readonly property string installState: (isModpack || !scopedToInstance) ? "none" : (d.installState || "none")
-    readonly property bool isProjectBusy: blaze.modsBusy && blaze.busyProjectId === (d.projectId || "")
+    readonly property string installState: {
+        if (isModpack || !isScopedTarget) return "none"
+        if (scopedToServer) {
+            if (!serverInstalledItem) return "none"
+            return Boolean(serverInstalledItem.hasUpdate) ? "update" : "installed"
+        }
+        return d.installState || "none"
+    }
+    readonly property bool isProjectBusy: scopedToServer
+                                          ? ((blaze.serverHubInstallingId === (d.projectId || "") && (d.projectId || "").length > 0) || blaze.serverContentUpdating)
+                                          : (blaze.modsBusy && blaze.busyProjectId === (d.projectId || ""))
     readonly property var galleryList: d.gallery || []
     readonly property var versionsList: d.versions || []
     readonly property var changelogsList: d.changelogs || []
@@ -59,7 +125,7 @@ Rectangle {
         for (var i = 0; i < src.length; ++i) {
             var v = src[i]
             if (ch !== "all" && (v.versionType || "release") !== ch) continue
-            if (compat && !v.matchesInstance) continue
+            if (compat && !root.versionMatchesTarget(v)) continue
             if (ldr !== "all") {
                 var larr = v.loadersRaw || []
                 if (larr.indexOf(ldr) < 0) continue
@@ -97,6 +163,7 @@ Rectangle {
 
     function projectTypeLabel(pt) {
         if (pt === "modpack") return "MODPACK"
+        if (pt === "plugin") return "PLUGIN"
         if (pt === "resourcepack") return "RESOURCE PACK"
         if (pt === "shader") return "SHADER"
         if (pt === "datapack") return "DATA PACK"
@@ -461,9 +528,9 @@ Rectangle {
                                     }
                                 }
 
-                                // Installed Version Badge when present in selected instance
+                                // Installed Version Badge when present in selected instance or server
                                 Rectangle {
-                                    visible: root.scopedToInstance && (root.d.installedVersion || "").length > 0
+                                    visible: root.isScopedTarget && root.effectiveInstalledVersion.length > 0
                                     color: blaze.themeBgFrame
                                     implicitWidth: instVerTxt.implicitWidth + 16
                                     implicitHeight: 22
@@ -478,7 +545,7 @@ Rectangle {
                                     Text {
                                         id: instVerTxt
                                         anchors.centerIn: parent
-                                        text: "Installed: " + (root.d.installedVersion || "")
+                                        text: "Installed: " + root.effectiveInstalledVersion
                                         color: root.installState === "update" ? "#FFCC7A" : "#74F0A3"
                                         font.family: blaze.monoFontFamily
                                         font.pixelSize: 10
@@ -582,20 +649,31 @@ Rectangle {
                                     return "primary"
                                 }
                                 fontSize: 12
-                                enabledButton: !blaze.modsBusy && Boolean(root.d.projectId) && (root.isModpack || (root.installState !== "installed" && root.installState !== "modpack"))
+                                enabledButton: !(root.scopedToServer ? (blaze.serverHubInstallingId.length > 0 || blaze.serverContentUpdating || blaze.serverRunning || blaze.serverBusy) : blaze.modsBusy) &&
+                                               Boolean(root.d.projectId) &&
+                                               (root.isModpack || (root.installState !== "installed" && root.installState !== "modpack"))
                                 implicitWidth: 146
                                 implicitHeight: 40
                                 ToolTip.visible: isHovered && !root.isModpack
                                 ToolTip.delay: 250
                                 ToolTip.text: root.installState === "modpack"
-                                              ? ("Included in '" + blaze.selectedName + "' modpack. Enable 'Edit modpack as instance' in Settings -> Installation to modify.")
+                                              ? ("Included in '" + root.targetName + "' modpack. Enable 'Edit modpack as instance' in Settings -> Installation to modify.")
                                               : (root.installState === "update"
-                                                 ? ("Update in '" + blaze.selectedName + "' (" + (root.d.installedVersion || "") + " -> " + (root.d.latestVersion || "latest") + ")")
+                                                 ? ("Update in '" + root.targetName + "' (" + root.effectiveInstalledVersion + " -> " + (root.effectiveLatestVersion || "latest") + ")")
                                                  : (root.installState === "installed"
-                                                    ? ("Already installed in '" + blaze.selectedName + "'. Pick another version in the Versions tab.")
-                                                    : ("Install compatible version into '" + blaze.selectedName + "' (" + blaze.selectedLoader + " " + blaze.selectedVersion + ")")))
+                                                    ? ("Already installed in '" + root.targetName + "'. Pick another version in the Versions tab.")
+                                                    : ("Install compatible version into '" + root.targetName + "' (" + root.targetLoader + " " + root.targetVersion + ")")))
                                 onClicked: {
-                                    if (root.isModpack) {
+                                    if (root.scopedToServer) {
+                                        blaze.installServerHubProject(
+                                            root.d.projectId || "",
+                                            root.d.title || "",
+                                            root.d.slug || "",
+                                            root.d.iconUrl || "",
+                                            root.primaryAuthorName,
+                                            (root.installState === "update" && root.serverInstalledItem) ? (root.serverInstalledItem.latestVersionId || "") : ""
+                                        )
+                                    } else if (root.isModpack) {
                                         blaze.installModpackFromHub(root.d.platform || "modrinth", root.d.projectId || "", "", root.d.iconUrl || "", root.d.title || "")
                                     } else if (!root.scopedToInstance || (root.d.projectType || "") === "datapack") {
                                         root.requestPickInstanceInstall(
@@ -696,8 +774,8 @@ Rectangle {
 
                 Text {
                     visible: !root.isModpack
-                    text: root.scopedToInstance
-                          ? ("Target: " + blaze.selectedName + " (" + blaze.selectedLoader + " " + blaze.selectedVersion + ")")
+                    text: root.isScopedTarget
+                          ? ("Target: " + root.targetName + " (" + root.targetLoader + " " + root.targetVersion + ")")
                           : "Choose an instance when installing"
                     color: blaze.themeTextMuted
                     font.family: blaze.monoFontFamily
@@ -1267,7 +1345,7 @@ Rectangle {
                                         id: compatCheck
                                         visible: !root.isModpack
                                         checked: root.compatibleOnly
-                                        text: "Match " + blaze.selectedLoader + " " + blaze.selectedVersion
+                                        text: "Match " + root.targetLoader + " " + root.targetVersion
                                         onCheckedChanged: root.compatibleOnly = checked
                                         indicator: Rectangle {
                                             implicitWidth: 18; implicitHeight: 18
@@ -1440,7 +1518,7 @@ Rectangle {
                                                     Layout.maximumWidth: 160
                                                 }
                                                 Rectangle {
-                                                    visible: !root.isModpack && Boolean(v.matchesInstance)
+                                                    visible: !root.isModpack && root.versionMatchesTarget(v)
                                                     color: "#11291A"
                                                     border.color: "#28804A"
                                                     border.width: 1
@@ -1486,23 +1564,33 @@ Rectangle {
                                         }
 
                                         TactileButton {
+                                            readonly property bool isVerInstalled: root.versionIsInstalledOnTarget(v)
                                             text: {
                                                 if (verCard.isThisBusy) return "Installing"
-                                                if (root.scopedToInstance && v.isInstalled) return "Installed"
+                                                if (isVerInstalled) return "Installed"
                                                 return root.isModpack ? "Install Pack" : "Install"
                                             }
-                                            iconKind: (!verCard.isThisBusy && root.scopedToInstance && v.isInstalled) ? "check" : ""
+                                            iconKind: (!verCard.isThisBusy && isVerInstalled) ? "check" : ""
                                             variant: {
                                                 if (verCard.isThisBusy) return "ghost"
-                                                if (root.scopedToInstance && v.isInstalled) return "installed"
+                                                if (isVerInstalled) return "installed"
                                                 return root.isModpack ? "emerald" : "primary"
                                             }
                                             fontSize: 10
-                                            enabledButton: !blaze.modsBusy && !(root.scopedToInstance && v.isInstalled)
+                                            enabledButton: !(root.scopedToServer ? (blaze.serverHubInstallingId.length > 0 || blaze.serverContentUpdating || blaze.serverRunning || blaze.serverBusy) : blaze.modsBusy) && !isVerInstalled
                                             implicitWidth: root.isModpack ? 116 : 104
                                             implicitHeight: 32
                                             onClicked: {
-                                                if (!root.isModpack && !root.scopedToInstance) {
+                                                if (root.scopedToServer) {
+                                                    blaze.installServerHubProject(
+                                                        root.d.projectId || "",
+                                                        root.d.title || "",
+                                                        root.d.slug || "",
+                                                        root.d.iconUrl || "",
+                                                        root.primaryAuthorName,
+                                                        v.versionId || ""
+                                                    )
+                                                } else if (!root.isModpack && !root.scopedToInstance) {
                                                     root.requestPickInstanceInstall(
                                                         root.d.platform || "modrinth",
                                                         root.d.projectId || "",
@@ -1692,7 +1780,7 @@ Rectangle {
                             Repeater {
                                 model: root.loadersList
                                 delegate: Rectangle {
-                                    readonly property bool isSelLdr: modelData.toLowerCase() === blaze.selectedLoader.toLowerCase()
+                                    readonly property bool isSelLdr: modelData.toLowerCase() === root.targetLoader.toLowerCase()
                                     color: isSelLdr ? blaze.accentTint : "#1C212F"
                                     border.color: isSelLdr ? blaze.accentBright : "#30384E"
                                     border.width: 1

@@ -282,6 +282,8 @@ class BlazeBackend : public QObject {
     Q_PROPERTY(int serverHubTotalHits READ serverHubTotalHits NOTIFY serverHubChanged)
     Q_PROPERTY(QString serverHubInstallingId READ serverHubInstallingId NOTIFY serverHubChanged)
     Q_PROPERTY(QString serverHubError READ serverHubError NOTIFY serverHubChanged)
+    Q_PROPERTY(bool serverContentSyncing READ serverContentSyncing NOTIFY serverContentChanged)
+    Q_PROPERTY(bool serverContentUpdating READ serverContentUpdating NOTIFY serverHubChanged)
 
 public:
     explicit BlazeBackend(PlayerHeadProvider* head_provider, QObject* parent = nullptr);
@@ -529,6 +531,8 @@ public:
     int serverHubTotalHits() const { return server_hub_total_hits_; }
     QString serverHubInstallingId() const { return server_hub_installing_id_; }
     QString serverHubError() const { return server_hub_error_; }
+    bool serverContentSyncing() const { return server_content_syncing_; }
+    bool serverContentUpdating() const { return server_content_updating_; }
 
     QVariantMap crashDiagnosis() const { return crash_diagnosis_; }
     bool crashAnalysisBusy() const { return crash_analysis_busy_; }
@@ -911,6 +915,11 @@ public:
     Q_INVOKABLE void toggleServerContentItem(const QString& fileName);
     Q_INVOKABLE void toggleServerContentPin(const QString& fileName);
     Q_INVOKABLE void deleteServerContentItem(const QString& fileName);
+    Q_INVOKABLE void bulkSetServerContentEnabled(const QStringList& fileNames, bool enabled);
+    Q_INVOKABLE void bulkDeleteServerContent(const QStringList& fileNames);
+    Q_INVOKABLE void bulkUpdateServerContent(const QStringList& fileNames);
+    Q_INVOKABLE void updateAllServerContent();
+    Q_INVOKABLE void syncSelectedServerContent();
     Q_INVOKABLE void importServerContentFile(const QString& fileUrlOrPath);
     Q_INVOKABLE void saveSelectedServerSnapshotSettings(const QVariantMap& cfg);
     Q_INVOKABLE bool toggleServerSnapshotIgnorePath(const QString& relPath, bool isDir);
@@ -927,7 +936,8 @@ public:
                                              const QString& title,
                                              const QString& slug,
                                              const QString& iconUrl = QString(),
-                                             const QString& author = QString());
+                                             const QString& author = QString(),
+                                             const QString& specificVersionId = QString());
 
 signals:
     void stateChanged();
@@ -1106,6 +1116,14 @@ private:
     int server_hub_total_hits_ = 0;
     QString server_hub_installing_id_;
     QString server_hub_error_;
+    bool server_content_syncing_ = false;
+    bool server_content_updating_ = false;
+    struct ServerUpdateInfo {
+        bool has_update = false;
+        std::string latest_version_id;
+        std::string latest_version_number;
+    };
+    std::unordered_map<std::string, ServerUpdateInfo> server_updates_by_key_;
     int server_icon_rev_ = 1;
     bool server_ready_for_players_ = false;
     int64_t server_started_epoch_sec_ = 0;
@@ -1114,6 +1132,7 @@ private:
     std::thread server_snap_thread_;
     std::thread server_hub_thread_;
     std::thread server_hub_install_thread_;
+    std::thread server_content_sync_thread_;
     std::vector<std::string> server_session_logs_;
     std::mutex server_session_logs_mutex_;
     QString active_skin_path_;
