@@ -8,6 +8,7 @@
 #include "instances/instance_manager.h"
 #include "instances/launcher_importer.h"
 #include "instances/settings_profile_manager.h"
+#include "instances/snapshot_manager.h"
 #include "mods/mod_platform.h"
 #include "mojang/java_finder.h"
 #include "mojang/version_manifest.h"
@@ -249,6 +250,7 @@ class BlazeBackend : public QObject {
     Q_PROPERTY(QString instanceSnapshotsStorageLabel READ instanceSnapshotsStorageLabel NOTIFY snapshotsChanged)
     Q_PROPERTY(bool snapshotsBusy READ snapshotsBusy NOTIFY snapshotsChanged)
     Q_PROPERTY(QVariantMap pendingCheckoutJournal READ pendingCheckoutJournal NOTIFY snapshotsChanged)
+    Q_PROPERTY(bool snapshotTargetIsServer READ snapshotTargetIsServer NOTIFY snapshotsChanged)
     Q_PROPERTY(QStringList versionOptions READ versionOptions NOTIFY stateChanged)
     Q_PROPERTY(QVariantList javaRuntimes READ javaRuntimes NOTIFY stateChanged)
     Q_PROPERTY(QStringList logs READ logs NOTIFY logsChanged)
@@ -274,6 +276,7 @@ class BlazeBackend : public QObject {
     Q_PROPERTY(bool serverHubBusy READ serverHubBusy NOTIFY serverHubChanged)
     Q_PROPERTY(int serverHubTotalHits READ serverHubTotalHits NOTIFY serverHubChanged)
     Q_PROPERTY(QString serverHubInstallingId READ serverHubInstallingId NOTIFY serverHubChanged)
+    Q_PROPERTY(QString serverHubError READ serverHubError NOTIFY serverHubChanged)
 
 public:
     explicit BlazeBackend(PlayerHeadProvider* head_provider, QObject* parent = nullptr);
@@ -515,6 +518,7 @@ public:
     bool serverHubBusy() const { return server_hub_busy_; }
     int serverHubTotalHits() const { return server_hub_total_hits_; }
     QString serverHubInstallingId() const { return server_hub_installing_id_; }
+    QString serverHubError() const { return server_hub_error_; }
 
     QVariantMap crashDiagnosis() const { return crash_diagnosis_; }
     bool crashAnalysisBusy() const { return crash_analysis_busy_; }
@@ -523,6 +527,7 @@ public:
     QString headSnapshotId() const { return head_snapshot_id_; }
     QString instanceSnapshotsStorageLabel() const { return instance_snapshots_storage_label_; }
     bool snapshotsBusy() const { return snapshots_busy_; }
+    bool snapshotTargetIsServer() const { return snapshot_target_is_server_; }
     QVariantMap pendingCheckoutJournal() const { return pending_checkout_journal_; }
 
     Q_INVOKABLE void selectInstance(const QString& id);
@@ -792,6 +797,7 @@ public:
     Q_INVOKABLE QString defaultSnapshotIgnorePatterns() const;
 
     // Git-Style Instance Snapshots & Config Diffing
+    Q_INVOKABLE void setSnapshotTargetMode(bool isServer);
     Q_INVOKABLE void refreshInstanceSnapshots();
     Q_INVOKABLE void createInstanceSnapshot(const QString& label = QString());
     Q_INVOKABLE void createInstanceSnapshotWithOptions(const QString& label,
@@ -895,7 +901,8 @@ public:
     Q_INVOKABLE QVariantMap computeServerSnapshotDiff(const QString& snapshotId) const;
     Q_INVOKABLE void searchServerHub(const QString& query,
                                      const QString& sortBy = QStringLiteral("downloads"),
-                                     int page = 1);
+                                     int page = 1,
+                                     bool filterVersion = true);
     Q_INVOKABLE void installServerHubProject(const QString& projectId,
                                              const QString& title,
                                              const QString& slug,
@@ -1077,6 +1084,7 @@ private:
     bool server_hub_busy_ = false;
     int server_hub_total_hits_ = 0;
     QString server_hub_installing_id_;
+    QString server_hub_error_;
     int server_icon_rev_ = 1;
     bool server_ready_for_players_ = false;
     int64_t server_started_epoch_sec_ = 0;
@@ -1249,11 +1257,26 @@ private:
                          const std::string& label,
                          const std::string& trigger);
 
+    struct SnapshotTargetInfo {
+        bool valid = false;
+        bool is_server = false;
+        std::string id;
+        std::string name;
+        std::filesystem::path game_dir;
+        instances::SnapshotRuntimeState runtime;
+        bool is_running = false;
+        std::string ignore_patterns;
+        bool backup_jars = true;
+        int max_auto = 15;
+    };
+    SnapshotTargetInfo ResolveSnapshotTarget() const;
+
     QVariantList instance_snapshots_;
     QString head_snapshot_id_;
     QString instance_snapshots_storage_label_;
     QVariantMap pending_checkout_journal_;
     bool snapshots_busy_ = false;
+    bool snapshot_target_is_server_ = false;
     std::thread snapshot_thread_;
 
     QStringList logs_;

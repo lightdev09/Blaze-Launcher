@@ -2064,8 +2064,12 @@ void BlazeBackend::SyncInstalledContentAsync() {
 
 void BlazeBackend::selectInstance(const QString& id) {
     if (selectedId() == id) {
+        if (snapshot_target_is_server_) {
+            setSnapshotTargetMode(false);
+        }
         return;
     }
+    snapshot_target_is_server_ = false;
     instances_.SetSelectedInstanceId(id.toStdString());
     current_files_subpath_.clear();
     instance_log_files_.clear();
@@ -5793,6 +5797,9 @@ void BlazeBackend::selectServer(const QString& id) {
     refreshSelectedServerPlayers();
     refreshSelectedServerContent();
     refreshServerSnapshots();
+    if (snapshot_target_is_server_) {
+        refreshInstanceSnapshots();
+    }
 }
 
 void BlazeBackend::createServer(const QString& name,
@@ -5817,6 +5824,9 @@ void BlazeBackend::createServer(const QString& name,
     refreshSelectedServerPlayers();
     refreshSelectedServerContent();
     refreshServerSnapshots();
+    if (snapshot_target_is_server_) {
+        refreshInstanceSnapshots();
+    }
 }
 
 void BlazeBackend::deleteSelectedServer() {
@@ -6611,6 +6621,9 @@ void BlazeBackend::createServerFromInstance(const QString& instanceId,
     refreshSelectedServerPlayers();
     refreshSelectedServerContent();
     refreshServerSnapshots();
+    if (snapshot_target_is_server_) {
+        refreshInstanceSnapshots();
+    }
 }
 
 void BlazeBackend::syncSelectedServerFromSourceInstance(bool copyConfigs,
@@ -7159,7 +7172,7 @@ QVariantMap BlazeBackend::computeServerSnapshotDiff(const QString& snapshotId) c
     return out;
 }
 
-void BlazeBackend::searchServerHub(const QString& query, const QString& sortBy, int page) {
+void BlazeBackend::searchServerHub(const QString& query, const QString& sortBy, int page, bool filterVersion) {
     const auto* srv = servers_.SelectedServer();
     if (!srv) return;
     if (server_hub_thread_.joinable()) server_hub_thread_.join();
@@ -7176,9 +7189,10 @@ void BlazeBackend::searchServerHub(const QString& query, const QString& sortBy, 
     int pg = std::max(1, page);
 
     server_hub_busy_ = true;
+    server_hub_error_.clear();
     emit serverHubChanged();
 
-    server_hub_thread_ = std::thread([this, srv_dir, plat_low, mc_ver, is_plugin, is_modded, q, sort_s, pg]() {
+    server_hub_thread_ = std::thread([this, srv_dir, plat_low, mc_ver, is_plugin, is_modded, q, sort_s, pg, filterVersion]() {
         // Index already-installed project IDs & slugs from blaze-content.json
         std::set<std::string> installed_ids;
         std::set<std::string> installed_slugs;
@@ -7190,7 +7204,8 @@ void BlazeBackend::searchServerHub(const QString& query, const QString& sortBy, 
         // Build Modrinth facets array
         nlohmann::json facets = nlohmann::json::array();
         if (is_plugin) {
-            facets.push_back(nlohmann::json::array({"project_type:plugin"}));
+            // Include both pure plugins and cross-platform projects (e.g. ViaVersion, Geyser) tagged for Paper/Spigot/Bukkit
+            facets.push_back(nlohmann::json::array({"project_type:plugin", "project_type:mod"}));
             if (plat_low == "purpur") {
                 facets.push_back(nlohmann::json::array({"categories:purpur", "categories:paper", "categories:spigot", "categories:bukkit"}));
             } else {
@@ -7203,7 +7218,7 @@ void BlazeBackend::searchServerHub(const QString& query, const QString& sortBy, 
         } else {
             facets.push_back(nlohmann::json::array({"project_type:datapack"}));
         }
-        if (!mc_ver.empty()) {
+        if (filterVersion && !mc_ver.empty()) {
             facets.push_back(nlohmann::json::array({"versions:" + mc_ver}));
         }
 
@@ -7212,40 +7227,63 @@ void BlazeBackend::searchServerHub(const QString& query, const QString& sortBy, 
         std::string url = "https://api.modrinth.com/v2/search?limit=" + std::to_string(page_size) +
                           "&offset=" + std::to_string(offset) +
                           "&index=" + http::Client::UrlEncode(sort_s) +
+                          "&query=" + http::Client::UrlEncode(q) +
                           "&facets=" + http::Client::UrlEncode(facets.dump());
-        if (!q.empty()) {
-            url += "&query=" + http::Client::UrlEncode(q);
-        }
 
-        auto resp = http::Client::Get(url);
+        auto jstr = [](const nlohmann::json& obj, const char* key, const std::string& fallback = "") -> std::string {
+            auto it = obj.find(key);
+            if (it != obj.end() && it->is_string()) return it->get<std::string>();
+            return fallback;
+        };
+
+        auto resp = http::Client::Get(url, {{"Accept", "application/json"}});
         QVariantList out;
         int total_hits = 0;
-        if (resp.Ok()) {
+        QString err_str;
+        if (!resp.Ok()) {
+            err_str = QString::fromStdString(
+                !resp.error.empty()
+                    ? resp.error
+                    : ("Modrinth API returned HTTP " + std::to_string(resp.status_code)));
+        } else {
             try {
                 auto j = nlohmann::json::parse(resp.body);
-                total_hits = j.value("total_hits", 0);
+                if (j.contains("total_hits") && j["total_hits"].is_number_integer()) {
+                    total_hits = std::max(0, j["total_hits"].get<int>());
+                }
                 if (j.contains("hits") && j["hits"].is_array()) {
                     for (const auto& h : j["hits"]) {
-                        std::string pid = h.value("project_id", "");
-                        std::string slug = h.value("slug", "");
+                        if (!h.is_object()) continue;
+                        std::string pid = jstr(h, "project_id");
+                        if (pid.empty()) continue;
+                        std::string slug = jstr(h, "slug");
                         QVariantMap row;
                         row["projectId"] = QString::fromStdString(pid);
                         row["slug"] = QString::fromStdString(slug);
-                        row["title"] = QString::fromStdString(h.value("title", slug));
-                        row["author"] = QString::fromStdString(h.value("author", ""));
-                        row["summary"] = QString::fromStdString(h.value("description", ""));
-                        row["iconUrl"] = QString::fromStdString(h.value("icon_url", ""));
-                        row["downloads"] = static_cast<qint64>(h.value("downloads", static_cast<uint64_t>(0)));
-                        row["installed"] = (installed_ids.count(pid) > 0 || installed_slugs.count(slug) > 0);
-                        out.append(row);
+                        row["title"] = QString::fromStdString(jstr(h, "title", slug.empty() ? "Untitled" : slug));
+                        row["author"] = QString::fromStdString(jstr(h, "author"));
+                        row["summary"] = QString::fromStdString(jstr(h, "description"));
+                        row["iconUrl"] = QString::fromStdString(jstr(h, "icon_url"));
+                        uint64_t dl = 0;
+                        if (h.contains("downloads") && h["downloads"].is_number_unsigned()) {
+                            dl = h["downloads"].get<uint64_t>();
+                        } else if (h.contains("downloads") && h["downloads"].is_number_integer()) {
+                            dl = static_cast<uint64_t>(std::max<int64_t>(0, h["downloads"].get<int64_t>()));
+                        }
+                        row["downloads"] = static_cast<qint64>(dl);
+                        row["installed"] = (installed_ids.count(pid) > 0 || (!slug.empty() && installed_slugs.count(slug) > 0));
+                        out.append(std::move(row));
                     }
                 }
-            } catch (...) {}
+            } catch (const std::exception& e) {
+                err_str = QString("Failed to parse Modrinth response: %1").arg(QString::fromUtf8(e.what()));
+            }
         }
 
-        QMetaObject::invokeMethod(this, [this, out, total_hits]() {
+        QMetaObject::invokeMethod(this, [this, out, total_hits, err_str]() {
             server_hub_results_ = out;
             server_hub_total_hits_ = total_hits;
+            server_hub_error_ = err_str;
             server_hub_busy_ = false;
             emit serverHubChanged();
         }, Qt::QueuedConnection);
@@ -7296,20 +7334,30 @@ void BlazeBackend::installServerHubProject(const QString& projectId,
 
         auto pick_version = [&](const std::string& body) -> bool {
             try {
+                auto jstr = [](const nlohmann::json& obj, const char* key) -> std::string {
+                    auto it = obj.find(key);
+                    if (it != obj.end() && it->is_string()) return it->get<std::string>();
+                    return {};
+                };
                 auto arr = nlohmann::json::parse(body);
                 if (!arr.is_array() || arr.empty()) return false;
                 const auto& v = arr[0];
-                ver_id = v.value("id", "");
-                ver_num = v.value("version_number", "");
+                if (!v.is_object()) return false;
+                ver_id = jstr(v, "id");
+                ver_num = jstr(v, "version_number");
                 if (!v.contains("files") || !v["files"].is_array() || v["files"].empty()) return false;
                 const nlohmann::json* chosen = &v["files"][0];
                 for (const auto& f : v["files"]) {
-                    if (f.value("primary", false)) { chosen = &f; break; }
+                    if (f.is_object() && f.contains("primary") && f["primary"].is_boolean() && f["primary"].get<bool>()) {
+                        chosen = &f;
+                        break;
+                    }
                 }
-                dl_url = chosen->value("url", "");
-                file_name = chosen->value("filename", "");
+                if (!chosen->is_object()) return false;
+                dl_url = jstr(*chosen, "url");
+                file_name = jstr(*chosen, "filename");
                 if (chosen->contains("hashes") && (*chosen)["hashes"].is_object()) {
-                    sha1 = (*chosen)["hashes"].value("sha1", "");
+                    sha1 = jstr((*chosen)["hashes"], "sha1");
                 }
                 return !dl_url.empty() && !file_name.empty();
             } catch (...) {
@@ -10919,25 +10967,75 @@ QVariantMap SnapshotDiffToVariantMap(const instances::SnapshotDiffResult& diff) 
 
 } // namespace
 
-void BlazeBackend::refreshInstanceSnapshots() {
+BlazeBackend::SnapshotTargetInfo BlazeBackend::ResolveSnapshotTarget() const {
+    SnapshotTargetInfo t;
+    if (snapshot_target_is_server_) {
+        const auto* srv = servers_.SelectedServer();
+        if (!srv) return t;
+        t.valid = true;
+        t.is_server = true;
+        t.id = srv->id;
+        t.name = srv->name;
+        t.game_dir = servers_.ServerDir(*srv);
+        t.runtime = instances::SnapshotRuntimeState{
+            srv->mc_version, srv->platform, srv->loader_version, srv->custom_jvm_args};
+        t.is_running = (server_running_ && running_server_id_ == srv->id) || server_busy_;
+        t.ignore_patterns = instances_.Config().snapshot_ignore_patterns;
+        t.backup_jars = instances_.Config().snapshot_backup_jars;
+        t.max_auto = std::clamp(instances_.Config().max_auto_snapshots, 1, 100);
+        return t;
+    }
     const auto* inst = instances_.SelectedInstance();
-    if (!inst) {
+    if (!inst) return t;
+    t.valid = true;
+    t.is_server = false;
+    t.id = inst->id;
+    t.name = inst->name;
+    t.game_dir = instances_.InstanceGameDir(*inst);
+    t.runtime = instances::SnapshotRuntimeState{
+        inst->mc_version, inst->loader, inst->loader_version, inst->extra_jvm_args};
+    t.is_running = IsInstanceRunning(inst->id);
+    t.ignore_patterns = EffectiveSnapshotIgnorePatternsFor(*inst);
+    bool do_auto = false;
+    EffectiveSnapshotSettingsFor(*inst, do_auto, t.max_auto, t.backup_jars);
+    return t;
+}
+
+void BlazeBackend::setSnapshotTargetMode(bool isServer) {
+    if (snapshot_target_is_server_ != isServer) {
+        snapshot_target_is_server_ = isServer;
+    }
+    refreshInstanceSnapshots();
+}
+
+void BlazeBackend::refreshInstanceSnapshots() {
+    const auto target = ResolveSnapshotTarget();
+    if (!target.valid) {
         instance_snapshots_.clear();
         head_snapshot_id_.clear();
         instance_snapshots_storage_label_.clear();
         pending_checkout_journal_.clear();
+        if (snapshot_target_is_server_) {
+            server_snapshots_.clear();
+            server_snapshots_storage_label_.clear();
+            emit serverSnapshotsChanged();
+        }
         emit snapshotsChanged();
         return;
     }
-    const auto game_dir = instances_.InstanceGameDir(*inst);
-    auto list = instances::SnapshotManager::ListSnapshots(game_dir);
-    std::string head_id = instances::SnapshotManager::GetHeadSnapshotId(game_dir);
-    uint64_t bytes = instances::SnapshotManager::GetTotalStorageBytes(game_dir);
-    auto journal = instances::SnapshotManager::GetPendingCheckoutJournal(game_dir);
+    auto list = instances::SnapshotManager::ListSnapshots(target.game_dir);
+    std::string head_id = instances::SnapshotManager::GetHeadSnapshotId(target.game_dir);
+    uint64_t bytes = instances::SnapshotManager::GetTotalStorageBytes(target.game_dir);
+    auto journal = instances::SnapshotManager::GetPendingCheckoutJournal(target.game_dir);
     instance_snapshots_ = SnapshotsToVariantList(list);
     head_snapshot_id_ = QString::fromStdString(head_id);
     instance_snapshots_storage_label_ = bytes > 0 ? FormatBytesCompact(bytes) : QString();
     pending_checkout_journal_ = CheckoutJournalToVariantMap(journal);
+    if (target.is_server) {
+        server_snapshots_ = instance_snapshots_;
+        server_snapshots_storage_label_ = instance_snapshots_storage_label_;
+        emit serverSnapshotsChanged();
+    }
     emit snapshotsChanged();
 }
 
@@ -10949,54 +11047,54 @@ void BlazeBackend::createInstanceSnapshotWithOptions(const QString& label,
                                                      const QString& instanceIgnoreRules,
                                                      bool saveIgnoreToInstance) {
     if (snapshots_busy_) return;
-    auto* inst = instances_.SelectedInstance();
-    if (!inst) return;
+    const auto target = ResolveSnapshotTarget();
+    if (!target.valid) return;
 
     const std::string extra_rules = instanceIgnoreRules.toStdString();
-    std::string effective_ignore;
-    if (saveIgnoreToInstance) {
-        std::string trimmed_extra = extra_rules;
-        while (!trimmed_extra.empty() && (trimmed_extra.back() == '\r' || trimmed_extra.back() == '\n' || trimmed_extra.back() == ' ')) {
-            trimmed_extra.pop_back();
+    std::string effective_ignore = target.ignore_patterns;
+    if (!target.is_server) {
+        if (auto* inst = instances_.SelectedInstance()) {
+            if (saveIgnoreToInstance) {
+                std::string trimmed_extra = extra_rules;
+                while (!trimmed_extra.empty() && (trimmed_extra.back() == '\r' || trimmed_extra.back() == '\n' || trimmed_extra.back() == ' ')) {
+                    trimmed_extra.pop_back();
+                }
+                if (inst->snapshot_ignore_mode == "custom") {
+                    inst->snapshot_ignore_patterns = extra_rules;
+                } else if (!trimmed_extra.empty()) {
+                    inst->snapshot_ignore_mode = "extend";
+                    inst->snapshot_ignore_patterns = extra_rules;
+                } else {
+                    inst->snapshot_ignore_mode = "inherit";
+                    inst->snapshot_ignore_patterns.clear();
+                }
+                instances_.Save();
+                effective_ignore = EffectiveSnapshotIgnorePatternsFor(*inst);
+                emit filesChanged();
+                emit stateChanged();
+            } else if (!extra_rules.empty()) {
+                effective_ignore += "\n# Snapshot one-off ignore rules\n" + extra_rules;
+            }
         }
-        if (inst->snapshot_ignore_mode == "custom") {
-            inst->snapshot_ignore_patterns = extra_rules;
-        } else if (!trimmed_extra.empty()) {
-            inst->snapshot_ignore_mode = "extend";
-            inst->snapshot_ignore_patterns = extra_rules;
-        } else {
-            inst->snapshot_ignore_mode = "inherit";
-            inst->snapshot_ignore_patterns.clear();
-        }
-        instances_.Save();
-        effective_ignore = EffectiveSnapshotIgnorePatternsFor(*inst);
-        emit filesChanged();
-        emit stateChanged();
-    } else {
-        effective_ignore = EffectiveSnapshotIgnorePatternsFor(*inst);
-        if (!extra_rules.empty()) {
-            effective_ignore += "\n# Snapshot one-off ignore rules\n" + extra_rules;
-        }
+    } else if (!extra_rules.empty()) {
+        effective_ignore += "\n# Snapshot one-off ignore rules\n" + extra_rules;
     }
 
-    const std::string inst_id = inst->id;
-    const instances::SnapshotRuntimeState snap_rt{
-        inst->mc_version, inst->loader, inst->loader_version, inst->extra_jvm_args};
+    const bool is_server = target.is_server;
+    const std::string target_id = target.id;
+    const instances::SnapshotRuntimeState snap_rt = target.runtime;
     const std::string snap_ignore = effective_ignore;
     const std::string snap_storage = instances_.Config().snapshot_storage_mode;
-    const auto game_dir = instances_.InstanceGameDir(*inst);
+    const auto game_dir = target.game_dir;
     const std::string lbl = label.trimmed().toStdString();
-
-    bool do_auto = false;
-    int max_auto = 15;
-    bool backup_jars = true;
-    EffectiveSnapshotSettingsFor(*inst, do_auto, max_auto, backup_jars);
+    const bool backup_jars = target.backup_jars;
+    const int max_auto = target.max_auto;
 
     if (snapshot_thread_.joinable()) snapshot_thread_.join();
     snapshots_busy_ = true;
     emit snapshotsChanged();
 
-    snapshot_thread_ = std::thread([this, inst_id, snap_rt, snap_ignore, snap_storage, game_dir, lbl, backup_jars, max_auto]() {
+    snapshot_thread_ = std::thread([this, is_server, target_id, snap_rt, snap_ignore, snap_storage, game_dir, lbl, backup_jars, max_auto]() {
         instances::SnapshotMeta meta;
         std::string err;
         bool ok = instances::SnapshotManager::CreateSnapshot(
@@ -11009,20 +11107,30 @@ void BlazeBackend::createInstanceSnapshotWithOptions(const QString& label,
         QString qhead = QString::fromStdString(head_id);
         QString qbytes = bytes > 0 ? FormatBytesCompact(bytes) : QString();
 
-        QMetaObject::invokeMethod(this, [this, inst_id, ok, meta, err, qlist, qhead, qbytes]() {
+        QMetaObject::invokeMethod(this, [this, is_server, target_id, ok, meta, err, qlist, qhead, qbytes]() {
             snapshots_busy_ = false;
-            if (selectedId().toStdString() == inst_id) {
+            const auto cur = ResolveSnapshotTarget();
+            if (cur.valid && cur.is_server == is_server && cur.id == target_id) {
                 instance_snapshots_ = qlist;
                 head_snapshot_id_ = qhead;
                 instance_snapshots_storage_label_ = qbytes;
             }
+            if (is_server) {
+                if (const auto* srv = servers_.SelectedServer(); srv && srv->id == target_id) {
+                    server_snapshots_ = qlist;
+                    server_snapshots_storage_label_ = qbytes;
+                }
+                emit serverSnapshotsChanged();
+            }
             if (ok) {
-                notice_banner_ = QString("Created snapshot '%1' (%2 mods, %3 configs).")
+                notice_banner_ = QString("Created snapshot '%1' (%2 %3, %4 configs).")
                                      .arg(QString::fromStdString(meta.label))
                                      .arg(meta.mod_count)
+                                     .arg(is_server ? "mods/plugins" : "mods")
                                      .arg(meta.config_file_count);
                 error_banner_.clear();
-                AppendLog("[SNAPSHOT] Created '" + meta.label + "'", inst_id);
+                if (is_server) AppendServerLog("[SNAPSHOT] Created '" + meta.label + "'");
+                else AppendLog("[SNAPSHOT] Created '" + meta.label + "'", target_id);
             } else {
                 error_banner_ = QString::fromStdString(err);
             }
@@ -11033,15 +11141,15 @@ void BlazeBackend::createInstanceSnapshotWithOptions(const QString& label,
 }
 
 bool BlazeBackend::isSnapshotPathIgnored(const QString& relPath, bool isDir) const {
-    const auto* inst = instances_.SelectedInstance();
-    if (!inst) return false;
+    const auto target = ResolveSnapshotTarget();
+    if (!target.valid) return false;
     std::string rel = relPath.trimmed().toStdString();
     for (char& c : rel) if (c == '\\') c = '/';
     while (!rel.empty() && rel.front() == '/') rel.erase(rel.begin());
     while (!rel.empty() && rel.back() == '/') rel.pop_back();
     if (rel.empty()) return false;
     std::string probe = isDir ? (rel + "/__probe__") : rel;
-    return instances::SnapshotManager::IsPathIgnored(probe, EffectiveSnapshotIgnorePatternsFor(*inst));
+    return instances::SnapshotManager::IsPathIgnored(probe, target.ignore_patterns);
 }
 
 bool BlazeBackend::toggleSnapshotIgnorePath(const QString& relPath, bool isDir) {
@@ -11140,11 +11248,11 @@ bool BlazeBackend::toggleSnapshotIgnorePath(const QString& relPath, bool isDir) 
 
 QVariantList BlazeBackend::listSnapshotIgnorableItems() const {
     QVariantList out;
-    const auto* inst = instances_.SelectedInstance();
-    if (!inst) return out;
+    const auto target = ResolveSnapshotTarget();
+    if (!target.valid) return out;
 
-    const auto game_dir = instances_.InstanceGameDir(*inst);
-    const std::string ignore_pat = EffectiveSnapshotIgnorePatternsFor(*inst);
+    const auto game_dir = target.game_dir;
+    const std::string ignore_pat = target.ignore_patterns;
     const auto tracked = mods::ModPlatform::LoadContentManifest(game_dir);
     std::unordered_map<std::string, std::string> title_by_cat_base;
     for (const auto& tm : tracked) {
@@ -11164,6 +11272,10 @@ QVariantList BlazeBackend::listSnapshotIgnorableItems() const {
         if (label.empty()) {
             auto it = title_by_cat_base.find(ToLowerAscii(cat) + "|" + ToLowerAscii(base));
             if (it != title_by_cat_base.end()) label = it->second;
+            if (label.empty() && target.is_server && cat == "mods") {
+                auto it2 = title_by_cat_base.find("plugins|" + ToLowerAscii(base));
+                if (it2 != title_by_cat_base.end()) label = it2->second;
+            }
         }
         if (label.empty()) {
             label = base;
@@ -11186,10 +11298,25 @@ QVariantList BlazeBackend::listSnapshotIgnorableItems() const {
         out.append(std::move(m));
     };
 
-    // 1. Mods
+    // 1. Mods (and Plugins for servers)
     const auto indexed = debug::CrashAnalyzer::IndexInstanceMods(game_dir);
     for (const auto& im : indexed) {
         push_entry("mods", "mods/" + im.file_name, im.file_name, "", false, im.display_name);
+    }
+    if (target.is_server) {
+        auto plugins_dir = game_dir / "plugins";
+        if (std::filesystem::exists(plugins_dir, ec) && std::filesystem::is_directory(plugins_dir, ec)) {
+            for (const auto& entry : std::filesystem::directory_iterator(plugins_dir, ec)) {
+                if (!entry.is_regular_file(ec)) continue;
+                std::string fn = entry.path().filename().string();
+                std::string low = ToLowerAscii(fn);
+                if (low.size() < 4) continue;
+                if (low.substr(low.size() - 4) == ".jar" ||
+                    (low.size() > 13 && low.substr(low.size() - 13) == ".jar.disabled")) {
+                    push_entry("mods", "plugins/" + fn, fn, "", false, "");
+                }
+            }
+        }
     }
 
     // 2. Resource Packs, Shaders, Global Data Packs
@@ -11227,11 +11354,11 @@ QVariantList BlazeBackend::listSnapshotIgnorableItems() const {
 }
 
 bool BlazeBackend::renameInstanceSnapshot(const QString& snapshotId, const QString& newLabel) {
-    const auto* inst = instances_.SelectedInstance();
-    if (!inst) return false;
+    const auto target = ResolveSnapshotTarget();
+    if (!target.valid) return false;
     std::string err;
     if (!instances::SnapshotManager::RenameSnapshot(
-            instances_.InstanceGameDir(*inst),
+            target.game_dir,
             snapshotId.trimmed().toStdString(),
             newLabel.trimmed().toStdString(),
             err)) {
@@ -11247,11 +11374,11 @@ bool BlazeBackend::renameInstanceSnapshot(const QString& snapshotId, const QStri
 }
 
 bool BlazeBackend::deleteInstanceSnapshot(const QString& snapshotId) {
-    const auto* inst = instances_.SelectedInstance();
-    if (!inst) return false;
+    const auto target = ResolveSnapshotTarget();
+    if (!target.valid) return false;
     std::string err;
     if (!instances::SnapshotManager::DeleteSnapshot(
-            instances_.InstanceGameDir(*inst),
+            target.game_dir,
             snapshotId.trimmed().toStdString(),
             err)) {
         error_banner_ = QString::fromStdString(err);
@@ -11268,22 +11395,19 @@ bool BlazeBackend::deleteInstanceSnapshot(const QString& snapshotId) {
 QVariantMap BlazeBackend::computeSnapshotDiff(const QString& baseSnapshotId,
                                               const QString& targetSnapshotId) {
     QVariantMap out;
-    const auto* inst = instances_.SelectedInstance();
-    if (!inst || baseSnapshotId.trimmed().isEmpty()) {
+    const auto target = ResolveSnapshotTarget();
+    if (!target.valid || baseSnapshotId.trimmed().isEmpty()) {
         out["valid"] = false;
         return out;
     }
 
     instances::SnapshotDiffResult diff;
     std::string err;
-    const instances::SnapshotRuntimeState cur_rt{
-        inst->mc_version, inst->loader, inst->loader_version, inst->extra_jvm_args};
-    const std::string ignore_pat = EffectiveSnapshotIgnorePatternsFor(*inst);
     if (!instances::SnapshotManager::ComputeDiff(
-            instances_.InstanceGameDir(*inst),
+            target.game_dir,
             baseSnapshotId.trimmed().toStdString(),
             targetSnapshotId.trimmed().toStdString(),
-            cur_rt, ignore_pat,
+            target.runtime, target.ignore_patterns,
             diff, err)) {
         out["valid"] = false;
         out["error"] = QString::fromStdString(err);
@@ -11294,8 +11418,8 @@ QVariantMap BlazeBackend::computeSnapshotDiff(const QString& baseSnapshotId,
 
 QVariantMap BlazeBackend::computeSnapshotCommitDiff(const QString& snapshotId) {
     QVariantMap out;
-    const auto* inst = instances_.SelectedInstance();
-    if (!inst || snapshotId.trimmed().isEmpty()) {
+    const auto target = ResolveSnapshotTarget();
+    if (!target.valid || snapshotId.trimmed().isEmpty()) {
         out["valid"] = false;
         return out;
     }
@@ -11303,7 +11427,7 @@ QVariantMap BlazeBackend::computeSnapshotCommitDiff(const QString& snapshotId) {
     instances::SnapshotDiffResult diff;
     std::string err;
     if (!instances::SnapshotManager::ComputeCommitDiff(
-            instances_.InstanceGameDir(*inst),
+            target.game_dir,
             snapshotId.trimmed().toStdString(),
             diff, err)) {
         out["valid"] = false;
@@ -11317,8 +11441,8 @@ QVariantMap BlazeBackend::computeSnapshotFileDiff(const QString& baseSnapshotId,
                                                   const QString& targetSnapshotId,
                                                   const QString& relPath) {
     QVariantMap out;
-    const auto* inst = instances_.SelectedInstance();
-    if (!inst || baseSnapshotId.trimmed().isEmpty() || relPath.trimmed().isEmpty()) {
+    const auto target = ResolveSnapshotTarget();
+    if (!target.valid || baseSnapshotId.trimmed().isEmpty() || relPath.trimmed().isEmpty()) {
         out["valid"] = false;
         return out;
     }
@@ -11326,7 +11450,7 @@ QVariantMap BlazeBackend::computeSnapshotFileDiff(const QString& baseSnapshotId,
     instances::SideBySideFileDiff fdiff;
     std::string err;
     if (!instances::SnapshotManager::ComputeFileSideBySideDiff(
-            instances_.InstanceGameDir(*inst),
+            target.game_dir,
             baseSnapshotId.trimmed().toStdString(),
             targetSnapshotId.trimmed().toStdString(),
             relPath.trimmed().toStdString(),
@@ -11364,16 +11488,18 @@ QVariantMap BlazeBackend::computeSnapshotFileDiff(const QString& baseSnapshotId,
 }
 
 bool BlazeBackend::restoreSnapshotFile(const QString& snapshotId, const QString& relPath) {
-    const auto* inst = instances_.SelectedInstance();
-    if (!inst) return false;
-    if (IsInstanceRunning(inst->id)) {
-        error_banner_ = QStringLiteral("Stop this instance before restoring config files.");
+    const auto target = ResolveSnapshotTarget();
+    if (!target.valid) return false;
+    if (target.is_running) {
+        error_banner_ = target.is_server
+                            ? QStringLiteral("Stop this server before restoring config files.")
+                            : QStringLiteral("Stop this instance before restoring config files.");
         emit stateChanged();
         return false;
     }
     std::string err;
     if (!instances::SnapshotManager::RestoreSingleFile(
-            instances_.InstanceGameDir(*inst),
+            target.game_dir,
             snapshotId.trimmed().toStdString(),
             relPath.trimmed().toStdString(),
             err)) {
@@ -11383,6 +11509,10 @@ bool BlazeBackend::restoreSnapshotFile(const QString& snapshotId, const QString&
     }
     notice_banner_ = QString("Restored '%1' from snapshot.").arg(relPath.trimmed());
     error_banner_.clear();
+    if (target.is_server) {
+        refreshSelectedServerPlayers();
+        emit serversChanged();
+    }
     emit filesChanged();
     emit stateChanged();
     return true;
@@ -11391,10 +11521,12 @@ bool BlazeBackend::restoreSnapshotFile(const QString& snapshotId, const QString&
 bool BlazeBackend::restoreSnapshotFileChanges(const QString& snapshotId,
                                               const QString& relPath,
                                               const QVariantList& changeIds) {
-    const auto* inst = instances_.SelectedInstance();
-    if (!inst) return false;
-    if (IsInstanceRunning(inst->id)) {
-        error_banner_ = QStringLiteral("Stop this instance before restoring config options.");
+    const auto target = ResolveSnapshotTarget();
+    if (!target.valid) return false;
+    if (target.is_running) {
+        error_banner_ = target.is_server
+                            ? QStringLiteral("Stop this server before restoring config options.")
+                            : QStringLiteral("Stop this instance before restoring config options.");
         emit stateChanged();
         return false;
     }
@@ -11408,7 +11540,7 @@ bool BlazeBackend::restoreSnapshotFileChanges(const QString& snapshotId,
     int applied = 0;
     std::string err;
     if (!instances::SnapshotManager::RestoreFileSelectedChanges(
-            instances_.InstanceGameDir(*inst),
+            target.game_dir,
             snapshotId.trimmed().toStdString(),
             relPath.trimmed().toStdString(),
             ids, applied, err)) {
@@ -11421,6 +11553,10 @@ bool BlazeBackend::restoreSnapshotFileChanges(const QString& snapshotId,
                          .arg(applied == 1 ? "" : "s")
                          .arg(relPath.trimmed());
     error_banner_.clear();
+    if (target.is_server) {
+        refreshSelectedServerPlayers();
+        emit serversChanged();
+    }
     emit filesChanged();
     emit stateChanged();
     return true;
@@ -11431,34 +11567,33 @@ void BlazeBackend::rollbackInstanceSnapshot(const QString& snapshotId,
                                             bool restoreConfigs,
                                             bool createRevertCommit) {
     if (snapshots_busy_) return;
-    const auto* inst = instances_.SelectedInstance();
-    if (!inst) return;
-    if (IsInstanceRunning(inst->id)) {
-        error_banner_ = QStringLiteral("Stop this instance before rolling back a snapshot.");
+    const auto target = ResolveSnapshotTarget();
+    if (!target.valid) return;
+    if (target.is_running) {
+        error_banner_ = target.is_server
+                            ? QStringLiteral("Stop this server before rolling back a snapshot.")
+                            : QStringLiteral("Stop this instance before rolling back a snapshot.");
         emit stateChanged();
         return;
     }
     if (!restoreMods && !restoreConfigs) return;
 
-    const std::string inst_id = inst->id;
-    const instances::SnapshotRuntimeState cur_rt{
-        inst->mc_version, inst->loader, inst->loader_version, inst->extra_jvm_args};
-    const std::string ignore_pat = EffectiveSnapshotIgnorePatternsFor(*inst);
+    const bool is_server = target.is_server;
+    const std::string target_id = target.id;
+    const instances::SnapshotRuntimeState cur_rt = target.runtime;
+    const std::string ignore_pat = target.ignore_patterns;
     const std::string storage_mode = instances_.Config().snapshot_storage_mode;
     const std::string cf_key = instances_.Config().EffectiveCfApiKey();
-    const auto game_dir = instances_.InstanceGameDir(*inst);
+    const auto game_dir = target.game_dir;
     const std::string sid = snapshotId.trimmed().toStdString();
-
-    bool do_auto = false;
-    int max_auto = 15;
-    bool backup_jars = true;
-    EffectiveSnapshotSettingsFor(*inst, do_auto, max_auto, backup_jars);
+    const bool backup_jars = target.backup_jars;
+    const int max_auto = target.max_auto;
 
     if (snapshot_thread_.joinable()) snapshot_thread_.join();
     snapshots_busy_ = true;
     emit snapshotsChanged();
 
-    snapshot_thread_ = std::thread([this, inst_id, cur_rt, ignore_pat, storage_mode, cf_key, game_dir, sid,
+    snapshot_thread_ = std::thread([this, is_server, target_id, cur_rt, ignore_pat, storage_mode, cf_key, game_dir, sid,
                                     restoreMods, restoreConfigs, createRevertCommit, backup_jars, max_auto]() {
         instances::SnapshotRollbackResult res;
         std::string err;
@@ -11475,43 +11610,80 @@ void BlazeBackend::rollbackInstanceSnapshot(const QString& snapshotId,
         QString qbytes = bytes > 0 ? FormatBytesCompact(bytes) : QString();
         QVariantMap qjournal = CheckoutJournalToVariantMap(journal);
 
-        QMetaObject::invokeMethod(this, [this, inst_id, ok, res, err, qlist, qhead, qbytes, qjournal, restoreMods, restoreConfigs]() {
+        QMetaObject::invokeMethod(this, [this, is_server, target_id, ok, res, err, qlist, qhead, qbytes, qjournal, restoreMods, restoreConfigs]() {
             snapshots_busy_ = false;
             bool runtime_updated = false;
             if (ok && restoreMods && res.has_restored_runtime) {
-                if (auto* target_inst = instances_.FindById(inst_id)) {
-                    if (!res.restored_runtime.mc_version.empty() && target_inst->mc_version != res.restored_runtime.mc_version) {
-                        target_inst->mc_version = res.restored_runtime.mc_version;
-                        runtime_updated = true;
+                if (!is_server) {
+                    if (auto* target_inst = instances_.FindById(target_id)) {
+                        if (!res.restored_runtime.mc_version.empty() && target_inst->mc_version != res.restored_runtime.mc_version) {
+                            target_inst->mc_version = res.restored_runtime.mc_version;
+                            runtime_updated = true;
+                        }
+                        if (!res.restored_runtime.loader.empty() && target_inst->loader != res.restored_runtime.loader) {
+                            target_inst->loader = res.restored_runtime.loader;
+                            runtime_updated = true;
+                        }
+                        if (target_inst->loader_version != res.restored_runtime.loader_version) {
+                            target_inst->loader_version = res.restored_runtime.loader_version;
+                            runtime_updated = true;
+                        }
+                        if (target_inst->extra_jvm_args != res.restored_runtime.extra_jvm_args) {
+                            target_inst->extra_jvm_args = res.restored_runtime.extra_jvm_args;
+                            runtime_updated = true;
+                        }
+                        if (runtime_updated) {
+                            instances_.Save();
+                        }
                     }
-                    if (!res.restored_runtime.loader.empty() && target_inst->loader != res.restored_runtime.loader) {
-                        target_inst->loader = res.restored_runtime.loader;
-                        runtime_updated = true;
-                    }
-                    if (target_inst->loader_version != res.restored_runtime.loader_version) {
-                        target_inst->loader_version = res.restored_runtime.loader_version;
-                        runtime_updated = true;
-                    }
-                    if (target_inst->extra_jvm_args != res.restored_runtime.extra_jvm_args) {
-                        target_inst->extra_jvm_args = res.restored_runtime.extra_jvm_args;
-                        runtime_updated = true;
-                    }
-                    if (runtime_updated) {
-                        instances_.Save();
+                } else {
+                    if (auto* target_srv = servers_.FindById(target_id)) {
+                        if (!res.restored_runtime.mc_version.empty() && target_srv->mc_version != res.restored_runtime.mc_version) {
+                            target_srv->mc_version = res.restored_runtime.mc_version;
+                            runtime_updated = true;
+                        }
+                        if (!res.restored_runtime.loader.empty() && target_srv->platform != res.restored_runtime.loader) {
+                            target_srv->platform = res.restored_runtime.loader;
+                            runtime_updated = true;
+                        }
+                        if (target_srv->loader_version != res.restored_runtime.loader_version) {
+                            target_srv->loader_version = res.restored_runtime.loader_version;
+                            runtime_updated = true;
+                        }
+                        if (target_srv->custom_jvm_args != res.restored_runtime.extra_jvm_args) {
+                            target_srv->custom_jvm_args = res.restored_runtime.extra_jvm_args;
+                            runtime_updated = true;
+                        }
+                        if (runtime_updated) {
+                            servers_.Save();
+                        }
                     }
                 }
             }
-            if (selectedId().toStdString() == inst_id) {
+            const auto cur = ResolveSnapshotTarget();
+            if (cur.valid && cur.is_server == is_server && cur.id == target_id) {
                 instance_snapshots_ = qlist;
                 head_snapshot_id_ = qhead;
                 instance_snapshots_storage_label_ = qbytes;
                 pending_checkout_journal_ = qjournal;
-                if (ok) {
+                if (ok && !is_server) {
                     LoadTrackedContentFast();
                     emit contentChanged();
                     emit modsChanged();
                     emit filesChanged();
                 }
+            }
+            if (is_server) {
+                if (const auto* srv = servers_.SelectedServer(); srv && srv->id == target_id) {
+                    server_snapshots_ = qlist;
+                    server_snapshots_storage_label_ = qbytes;
+                    if (ok) {
+                        refreshSelectedServerContent();
+                        refreshSelectedServerPlayers();
+                    }
+                }
+                emit serverSnapshotsChanged();
+                emit serversChanged();
             }
             if (ok) {
                 QStringList parts;
@@ -11521,7 +11693,9 @@ void BlazeBackend::rollbackInstanceSnapshot(const QString& snapshotId,
                                  .arg(QString::fromStdString(res.restored_runtime.mc_version));
                 }
                 if (restoreMods) {
-                    parts << QString("%1 mod(s)/pack(s) restored").arg(res.mods_restored);
+                    parts << QString("%1 %2 restored")
+                                 .arg(res.mods_restored)
+                                 .arg(is_server ? "mod(s)/plugin(s)" : "mod(s)/pack(s)");
                     if (res.mods_redownloaded > 0) {
                         parts << QString("%1 re-downloaded").arg(res.mods_redownloaded);
                     }
@@ -11539,7 +11713,8 @@ void BlazeBackend::rollbackInstanceSnapshot(const QString& snapshotId,
                                      .arg(parts.join(", "))
                                      .arg(res.safety_snapshot_id.empty() ? "" : " Uncommitted changes saved to a safety backup.");
                 error_banner_.clear();
-                AppendLog("[SNAPSHOT] " + notice_banner_.toStdString(), inst_id);
+                if (is_server) AppendServerLog("[SNAPSHOT] " + notice_banner_.toStdString());
+                else AppendLog("[SNAPSHOT] " + notice_banner_.toStdString(), target_id);
             } else {
                 error_banner_ = QString::fromStdString(err);
             }
@@ -11551,22 +11726,24 @@ void BlazeBackend::rollbackInstanceSnapshot(const QString& snapshotId,
 
 void BlazeBackend::recoverPendingCheckout(bool resumeTarget) {
     if (snapshots_busy_) return;
-    const auto* inst = instances_.SelectedInstance();
-    if (!inst) return;
-    if (IsInstanceRunning(inst->id)) {
-        error_banner_ = QStringLiteral("Stop this instance before recovering an interrupted rollback.");
+    const auto target = ResolveSnapshotTarget();
+    if (!target.valid) return;
+    if (target.is_running) {
+        error_banner_ = target.is_server
+                            ? QStringLiteral("Stop this server before recovering an interrupted rollback.")
+                            : QStringLiteral("Stop this instance before recovering an interrupted rollback.");
         emit stateChanged();
         return;
     }
-    const auto game_dir = instances_.InstanceGameDir(*inst);
+    const auto game_dir = target.game_dir;
     const auto journal = instances::SnapshotManager::GetPendingCheckoutJournal(game_dir);
     if (!journal.active) {
         refreshInstanceSnapshots();
         return;
     }
 
-    const std::string target_id = resumeTarget ? journal.target_snapshot_id : journal.safety_snapshot_id;
-    if (target_id.empty()) {
+    const std::string target_snap_id = resumeTarget ? journal.target_snapshot_id : journal.safety_snapshot_id;
+    if (target_snap_id.empty()) {
         instances::SnapshotManager::ClearCheckoutJournal(game_dir);
         refreshInstanceSnapshots();
         return;
@@ -11575,29 +11752,26 @@ void BlazeBackend::recoverPendingCheckout(bool resumeTarget) {
     const bool restore_mods = resumeTarget ? journal.restore_mods : true;
     const bool restore_configs = resumeTarget ? journal.restore_configs : true;
 
-    const std::string inst_id = inst->id;
-    const instances::SnapshotRuntimeState cur_rt{
-        inst->mc_version, inst->loader, inst->loader_version, inst->extra_jvm_args};
-    const std::string ignore_pat = EffectiveSnapshotIgnorePatternsFor(*inst);
+    const bool is_server = target.is_server;
+    const std::string target_id = target.id;
+    const instances::SnapshotRuntimeState cur_rt = target.runtime;
+    const std::string ignore_pat = target.ignore_patterns;
     const std::string storage_mode = instances_.Config().snapshot_storage_mode;
     const std::string cf_key = instances_.Config().EffectiveCfApiKey();
-
-    bool do_auto = false;
-    int max_auto = 15;
-    bool backup_jars = true;
-    EffectiveSnapshotSettingsFor(*inst, do_auto, max_auto, backup_jars);
+    const bool backup_jars = target.backup_jars;
+    const int max_auto = target.max_auto;
 
     if (snapshot_thread_.joinable()) snapshot_thread_.join();
     snapshots_busy_ = true;
     emit snapshotsChanged();
 
-    snapshot_thread_ = std::thread([this, inst_id, cur_rt, ignore_pat, storage_mode, cf_key, game_dir, target_id,
+    snapshot_thread_ = std::thread([this, is_server, target_id, cur_rt, ignore_pat, storage_mode, cf_key, game_dir, target_snap_id,
                                     restore_mods, restore_configs, backup_jars, max_auto, resumeTarget]() {
         instances::SnapshotRollbackResult res;
         std::string err;
         // Never take another safety backup during crash recovery
         bool ok = instances::SnapshotManager::RollbackSnapshot(
-            game_dir, cur_rt, target_id, restore_mods, restore_configs,
+            game_dir, cur_rt, target_snap_id, restore_mods, restore_configs,
             false, backup_jars, storage_mode, cf_key, max_auto, ignore_pat, res, err, false);
 
         auto list = instances::SnapshotManager::ListSnapshots(game_dir);
@@ -11609,28 +11783,51 @@ void BlazeBackend::recoverPendingCheckout(bool resumeTarget) {
         QString qbytes = bytes > 0 ? FormatBytesCompact(bytes) : QString();
         QVariantMap qjournal = CheckoutJournalToVariantMap(j);
 
-        QMetaObject::invokeMethod(this, [this, inst_id, ok, res, err, qlist, qhead, qbytes, qjournal, restore_mods, resumeTarget]() {
+        QMetaObject::invokeMethod(this, [this, is_server, target_id, ok, res, err, qlist, qhead, qbytes, qjournal, restore_mods, resumeTarget]() {
             snapshots_busy_ = false;
             if (ok && restore_mods && res.has_restored_runtime) {
-                if (auto* target_inst = instances_.FindById(inst_id)) {
-                    if (!res.restored_runtime.mc_version.empty()) target_inst->mc_version = res.restored_runtime.mc_version;
-                    if (!res.restored_runtime.loader.empty()) target_inst->loader = res.restored_runtime.loader;
-                    target_inst->loader_version = res.restored_runtime.loader_version;
-                    target_inst->extra_jvm_args = res.restored_runtime.extra_jvm_args;
-                    instances_.Save();
+                if (!is_server) {
+                    if (auto* target_inst = instances_.FindById(target_id)) {
+                        if (!res.restored_runtime.mc_version.empty()) target_inst->mc_version = res.restored_runtime.mc_version;
+                        if (!res.restored_runtime.loader.empty()) target_inst->loader = res.restored_runtime.loader;
+                        target_inst->loader_version = res.restored_runtime.loader_version;
+                        target_inst->extra_jvm_args = res.restored_runtime.extra_jvm_args;
+                        instances_.Save();
+                    }
+                } else {
+                    if (auto* target_srv = servers_.FindById(target_id)) {
+                        if (!res.restored_runtime.mc_version.empty()) target_srv->mc_version = res.restored_runtime.mc_version;
+                        if (!res.restored_runtime.loader.empty()) target_srv->platform = res.restored_runtime.loader;
+                        target_srv->loader_version = res.restored_runtime.loader_version;
+                        target_srv->custom_jvm_args = res.restored_runtime.extra_jvm_args;
+                        servers_.Save();
+                    }
                 }
             }
-            if (selectedId().toStdString() == inst_id) {
+            const auto cur = ResolveSnapshotTarget();
+            if (cur.valid && cur.is_server == is_server && cur.id == target_id) {
                 instance_snapshots_ = qlist;
                 head_snapshot_id_ = qhead;
                 instance_snapshots_storage_label_ = qbytes;
                 pending_checkout_journal_ = qjournal;
-                if (ok) {
+                if (ok && !is_server) {
                     LoadTrackedContentFast();
                     emit contentChanged();
                     emit modsChanged();
                     emit filesChanged();
                 }
+            }
+            if (is_server) {
+                if (const auto* srv = servers_.SelectedServer(); srv && srv->id == target_id) {
+                    server_snapshots_ = qlist;
+                    server_snapshots_storage_label_ = qbytes;
+                    if (ok) {
+                        refreshSelectedServerContent();
+                        refreshSelectedServerPlayers();
+                    }
+                }
+                emit serverSnapshotsChanged();
+                emit serversChanged();
             }
             if (ok) {
                 notice_banner_ = resumeTarget
@@ -11647,9 +11844,9 @@ void BlazeBackend::recoverPendingCheckout(bool resumeTarget) {
 }
 
 void BlazeBackend::dismissPendingCheckoutJournal() {
-    const auto* inst = instances_.SelectedInstance();
-    if (!inst) return;
-    instances::SnapshotManager::ClearCheckoutJournal(instances_.InstanceGameDir(*inst));
+    const auto target = ResolveSnapshotTarget();
+    if (!target.valid) return;
+    instances::SnapshotManager::ClearCheckoutJournal(target.game_dir);
     refreshInstanceSnapshots();
 }
 

@@ -18,6 +18,7 @@ Rectangle {
     property string hubQuery: ""
     property string hubSort: "downloads"
     property int hubPage: 1
+    property bool hubFilterVersion: true
 
     // Server Files tab state (matching HomeView.qml Files tab)
     property string filesCurrentDir: ""
@@ -32,12 +33,6 @@ Rectangle {
     property string selectedLogFile: ""
     property var selectedLogLines: []
     property string logSearchText: ""
-
-    // Server Snapshots Git-style tab state (matching InstanceSnapshotsTab.qml)
-    property string selectedSnapId: "__WORKING__"
-    property string snapDiffSubTab: "content" // "content", "configs"
-    property var snapWorkingDiff: ({})
-    property var snapSelectedDiff: ({})
 
     function openCreateFromInstance(instanceId) {
         createSrvModal.openFromInstance(instanceId || "")
@@ -54,15 +49,18 @@ Rectangle {
         filesSearchQuery = ""
         refreshFilesTab()
         refreshLogsTab()
-        refreshSnapshotsTab()
+        blaze.refreshServerSnapshots()
     }
 
     function openServerHubBrowser() {
         hubQuery = ""
         hubSort = "downloads"
         hubPage = 1
+        hubFilterVersion = true
+        hubSearchInput.text = ""
+        hubSortCombo.currentIndex = 0
         browsingServerHub = true
-        blaze.searchServerHub("", hubSort, 1)
+        blaze.searchServerHub("", hubSort, 1, hubFilterVersion)
     }
 
     function refreshFilesTab() {
@@ -150,34 +148,6 @@ Rectangle {
         return out
     }
 
-    function refreshSnapshotsTab() {
-        blaze.refreshServerSnapshots()
-        snapWorkingDiff = blaze.computeServerSnapshotDiff("__WORKING__")
-        var snaps = blaze.serverSnapshots || []
-        if (snaps.length === 0) {
-            selectedSnapId = "__WORKING__"
-            snapSelectedDiff = snapWorkingDiff
-        } else {
-            if (selectedSnapId !== "__WORKING__") {
-                var found = false
-                for (var i = 0; i < snaps.length; ++i) {
-                    if (snaps[i].id === selectedSnapId) { found = true; break }
-                }
-                if (!found) selectedSnapId = snaps[0].id
-            }
-            snapSelectedDiff = (selectedSnapId === "__WORKING__")
-                               ? snapWorkingDiff
-                               : blaze.computeServerSnapshotDiff(selectedSnapId)
-        }
-    }
-
-    function selectSnapshotItem(sid) {
-        selectedSnapId = sid
-        snapSelectedDiff = (sid === "__WORKING__")
-                           ? snapWorkingDiff
-                           : blaze.computeServerSnapshotDiff(sid)
-    }
-
     function formatDownloads(n) {
         var v = Number(n || 0)
         if (v >= 1000000) return (v / 1000000).toFixed(1) + "M"
@@ -221,16 +191,6 @@ Rectangle {
             if (!blaze.selectedServerConfig || !blaze.selectedServerConfig.id) {
                 root.viewingServerDetail = false
                 root.browsingServerHub = false
-            }
-        }
-        function onServerSnapshotsChanged() {
-            if (root.activePane === "snapshots" && !blaze.serverSnapshotsBusy) {
-                root.snapWorkingDiff = blaze.computeServerSnapshotDiff("__WORKING__")
-                if (root.selectedSnapId === "__WORKING__") {
-                    root.snapSelectedDiff = root.snapWorkingDiff
-                } else {
-                    root.snapSelectedDiff = blaze.computeServerSnapshotDiff(root.selectedSnapId)
-                }
             }
         }
     }
@@ -391,7 +351,7 @@ Rectangle {
                 if (stp.tabId === "content") blaze.refreshSelectedServerContent()
                 else if (stp.tabId === "files") root.refreshFilesTab()
                 else if (stp.tabId === "logs") root.refreshLogsTab()
-                else if (stp.tabId === "snapshots") root.refreshSnapshotsTab()
+                else if (stp.tabId === "snapshots") blaze.setSnapshotTargetMode(true)
                 root.activePane = stp.tabId
             }
         }
@@ -1657,356 +1617,14 @@ Rectangle {
         }
 
         // =====================================================================
-        // TAB 5: Server Snapshots (Strictly inherits InstanceSnapshotsTab.qml 2-Column Git Layout!)
+        // TAB 5: Server Snapshots (Reuses InstanceSnapshotsTab.qml 1:1!)
         // =====================================================================
-        ColumnLayout {
+        InstanceSnapshotsTab {
+            id: serverSnapshotsTab
             visible: root.activePane === "snapshots"
+            serverMode: true
             Layout.fillWidth: true
             Layout.fillHeight: true
-            spacing: 10
-
-            // Top summary bar matching InstanceSnapshotsTab.qml
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 10
-                Text {
-                    text: (blaze.serverSnapshots ? blaze.serverSnapshots.length : 0) +
-                          ((blaze.serverSnapshots && blaze.serverSnapshots.length === 1) ? " snapshot" : " snapshots") +
-                          "  |  " + (blaze.serverSnapshotsStorageLabel || "0 B")
-                    color: blaze.themeTextMuted
-                    font.family: blaze.monoFontFamily
-                    font.pixelSize: 11
-                    Layout.fillWidth: true
-                }
-                TactileButton {
-                    visible: !blaze.serverSnapshots || blaze.serverSnapshots.length === 0
-                    text: "+ Create Snapshot"
-                    variant: "primary"; fontSize: 10; implicitHeight: 34
-                    enabledButton: !blaze.serverSnapshotsBusy
-                    onClicked: { srvCommitMsgField.text = ""; srvCommitSnapPopup.open() }
-                }
-                TactileButton {
-                    text: "Refresh"; variant: "ghost"; fontSize: 10; implicitHeight: 34
-                    onClicked: root.refreshSnapshotsTab()
-                }
-            }
-
-            // 2-Column Git Snapshots Workspace (Left: Working Tree + Commits, Right: Diff Viewer)
-            RowLayout {
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                spacing: 12
-
-                // Left Sidebar (268px, exact InstanceSnapshotsTab.qml look)
-                Rectangle {
-                    Layout.preferredWidth: 268
-                    Layout.fillHeight: true
-                    color: blaze.themeBgFrame
-                    Rectangle {
-                        anchors.fill: parent; anchors.margins: blaze.themeFrameWidth; radius: blaze.themeRadiusCard
-                        color: blaze.themeBgCard; border.color: blaze.themeBorder; border.width: 1
-                    }
-
-                    ColumnLayout {
-                        anchors.fill: parent; anchors.margins: 12; spacing: 10
-
-                        Text { text: "WORKING TREE"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 9 }
-
-                        // Current Changes Card
-                        Rectangle {
-                            id: wtCard
-                            Layout.fillWidth: true
-                            implicitHeight: 54
-                            color: blaze.themeBgFrame
-                            readonly property bool isSel: root.selectedSnapId === "__WORKING__"
-                            readonly property bool isDirty: Boolean(root.snapWorkingDiff && root.snapWorkingDiff.hasChanges)
-                            Rectangle {
-                                anchors.fill: parent; anchors.margins: blaze.themeFrameWidth; radius: blaze.themeRadiusControl
-                                color: wtCard.isSel ? blaze.accentTint : (wtMa.containsMouse ? blaze.themeBgCardHover : blaze.themeBgInput)
-                                border.color: wtCard.isSel ? blaze.accentColor : blaze.themeBorder; border.width: 1
-                            }
-                            ColumnLayout {
-                                anchors.fill: parent; anchors.margins: 10; spacing: 3
-                                RowLayout {
-                                    Layout.fillWidth: true
-                                    Text { text: "Current Changes"; color: blaze.themeTextPrimary; font.family: blaze.uiFontFamily; font.pixelSize: 12; font.weight: Font.DemiBold; Layout.fillWidth: true }
-                                    Rectangle {
-                                        implicitWidth: wtStTxt.implicitWidth + 10; implicitHeight: 16; radius: blaze.themeRadiusSmall
-                                        color: wtCard.isDirty ? "#302312" : "#12291C"
-                                        border.color: wtCard.isDirty ? "#D99B2B" : "#29D66B"; border.width: 1
-                                        Text {
-                                            id: wtStTxt; anchors.centerIn: parent
-                                            text: wtCard.isDirty ? "MODIFIED" : "CLEAN"
-                                            color: wtCard.isDirty ? "#FFCA63" : "#5AF094"
-                                            font.family: blaze.pixelFontFamily; font.pixelSize: 7
-                                        }
-                                    }
-                                }
-                                Text {
-                                    text: (!blaze.serverSnapshots || blaze.serverSnapshots.length === 0)
-                                          ? "No initial snapshot yet"
-                                          : (wtCard.isDirty ? "Uncommitted server edits" : "Matches latest HEAD snapshot")
-                                    color: blaze.themeTextMuted; font.family: blaze.uiFontFamily; font.pixelSize: 10; elide: Text.ElideRight; Layout.fillWidth: true
-                                }
-                            }
-                            MouseArea {
-                                id: wtMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                                onClicked: root.selectSnapshotItem("__WORKING__")
-                            }
-                        }
-
-                        Text { text: "SNAPSHOT COMMITS"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 9 }
-
-                        ListView {
-                            id: srvSnapCommitList
-                            Layout.fillWidth: true; Layout.fillHeight: true; clip: true; spacing: 6
-                            model: blaze.serverSnapshots
-                            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
-
-                            delegate: Rectangle {
-                                id: scCard
-                                width: srvSnapCommitList.width
-                                height: 72
-                                color: blaze.themeBgFrame
-                                readonly property bool isSel: root.selectedSnapId === modelData.id
-
-                                Rectangle {
-                                    anchors.fill: parent; anchors.margins: blaze.themeFrameWidth; radius: blaze.themeRadiusControl
-                                    color: scCard.isSel ? blaze.accentTint : (scMa.containsMouse ? blaze.themeBgCardHover : blaze.themeBgInput)
-                                    border.color: scCard.isSel ? blaze.accentColor : blaze.themeBorder; border.width: 1
-                                }
-
-                                ColumnLayout {
-                                    anchors.fill: parent; anchors.margins: 10; spacing: 4
-                                    RowLayout {
-                                        Layout.fillWidth: true; spacing: 6
-                                        Text {
-                                            text: modelData.label || "Snapshot"
-                                            color: blaze.themeTextPrimary; font.family: blaze.uiFontFamily; font.pixelSize: 12; font.weight: Font.DemiBold
-                                            elide: Text.ElideRight; Layout.fillWidth: true
-                                        }
-                                        Item {
-                                            implicitWidth: 26; implicitHeight: 24
-                                            TactileButton {
-                                                id: scDots; anchors.fill: parent; text: ""; iconKind: "dots"; variant: "ghost"; implicitHeight: 24
-                                                onClicked: scPop.open()
-                                            }
-                                            Popup {
-                                                id: scPop
-                                                x: scDots.width - width; y: scDots.height + 4
-                                                width: 180; padding: 6
-                                                closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-                                                background: Rectangle {
-                                                    color: blaze.themeBgFrame
-                                                    Rectangle { anchors.fill: parent; anchors.margins: blaze.themeFrameWidth; radius: blaze.themeRadiusCard; color: blaze.themeBgPopup; border.color: blaze.themeBorderStrong; border.width: 1 }
-                                                }
-                                                contentItem: Item {
-                                                    implicitWidth: 168; implicitHeight: scPopCol.implicitHeight
-                                                    ColumnLayout {
-                                                        id: scPopCol; anchors.fill: parent; spacing: 2
-                                                        MenuRowItem {
-                                                            label: "Restore Snapshot"
-                                                            onTriggered: { scPop.close(); blaze.rollbackServerSnapshot(modelData.id) }
-                                                        }
-                                                        MenuRowItem {
-                                                            label: "Delete Snapshot"
-                                                            danger: true
-                                                            onTriggered: { scPop.close(); blaze.deleteServerSnapshot(modelData.id) }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                    RowLayout {
-                                        spacing: 5
-                                        Rectangle {
-                                            visible: Boolean(modelData.isHead)
-                                            implicitWidth: 36; implicitHeight: 15; radius: blaze.themeRadiusSmall; color: blaze.accentColor
-                                            Text { anchors.centerIn: parent; text: "HEAD"; color: "#FFFFFF"; font.family: blaze.pixelFontFamily; font.pixelSize: 7 }
-                                        }
-                                        Rectangle {
-                                            visible: Boolean(modelData.isAuto)
-                                            implicitWidth: 36; implicitHeight: 15; radius: blaze.themeRadiusSmall; color: "#28334A"
-                                            Text { anchors.centerIn: parent; text: "AUTO"; color: "#9CB4E0"; font.family: blaze.pixelFontFamily; font.pixelSize: 7 }
-                                        }
-                                        Text {
-                                            text: modelData.createdAt || ""
-                                            color: blaze.themeTextMuted; font.family: blaze.monoFontFamily; font.pixelSize: 9; elide: Text.ElideRight; Layout.fillWidth: true
-                                        }
-                                    }
-                                    Text {
-                                        text: (modelData.modCount || 0) + " mods/plugins  |  " + (modelData.configCount || 0) + " configs"
-                                        color: blaze.themeTextMuted; font.family: blaze.monoFontFamily; font.pixelSize: 9
-                                    }
-                                }
-
-                                MouseArea {
-                                    id: scMa; anchors.fill: parent; anchors.rightMargin: 38; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                                    onClicked: root.selectSnapshotItem(modelData.id)
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Right Diff Panel (matching InstanceSnapshotsTab.qml!)
-                Rectangle {
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    color: blaze.themeBgFrame
-                    Rectangle {
-                        anchors.fill: parent; anchors.margins: blaze.themeFrameWidth; radius: blaze.themeRadiusCard
-                        color: blaze.themeBgCard; border.color: blaze.themeBorder; border.width: 1
-                    }
-
-                    ColumnLayout {
-                        anchors.fill: parent; anchors.margins: 16; spacing: 12
-
-                        // Commit / Working Tree Header
-                        RowLayout {
-                            Layout.fillWidth: true; spacing: 10
-                            ColumnLayout {
-                                Layout.fillWidth: true; spacing: 2
-                                Text {
-                                    text: root.selectedSnapId === "__WORKING__"
-                                          ? "Current Working Tree Changes"
-                                          : (root.snapSelectedDiff.targetLabel || "Snapshot Details")
-                                    color: blaze.themeTextPrimary; font.family: blaze.pixelFontFamily; font.pixelSize: 13
-                                }
-                                Text {
-                                    text: root.selectedSnapId === "__WORKING__"
-                                          ? "Comparing live server files against latest HEAD snapshot"
-                                          : ("Diff from " + (root.snapSelectedDiff.baseLabel || "initial state"))
-                                    color: blaze.themeTextMuted; font.family: blaze.monoFontFamily; font.pixelSize: 10
-                                }
-                            }
-                            TactileButton {
-                                visible: root.selectedSnapId === "__WORKING__" &&
-                                         ((!blaze.serverSnapshots || blaze.serverSnapshots.length === 0) || Boolean(root.snapWorkingDiff && root.snapWorkingDiff.hasChanges))
-                                text: (!blaze.serverSnapshots || blaze.serverSnapshots.length === 0) ? "+ Create Initial Snapshot" : "Commit Changes"
-                                variant: "primary"; fontSize: 10; implicitHeight: 34
-                                enabledButton: !blaze.serverSnapshotsBusy
-                                onClicked: { srvCommitMsgField.text = ""; srvCommitSnapPopup.open() }
-                            }
-                            TactileButton {
-                                visible: root.selectedSnapId !== "__WORKING__"
-                                text: "Restore This Snapshot"
-                                variant: "emerald"; fontSize: 10; implicitHeight: 34
-                                enabledButton: !blaze.serverRunning && !blaze.serverBusy && !blaze.serverSnapshotsBusy
-                                onClicked: blaze.rollbackServerSnapshot(root.selectedSnapId)
-                            }
-                        }
-
-                        // Sub-tabs: Mods & Runtime vs Configs & Scripts
-                        RowLayout {
-                            Layout.fillWidth: true; spacing: 8
-                            TactileButton {
-                                text: "Mods / Plugins & Runtime (" + (((root.snapSelectedDiff.modDiffs || []).length) + ((root.snapSelectedDiff.runtimeDiffs || []).length)) + ")"
-                                variant: root.snapDiffSubTab === "content" ? "primary" : "ghost"
-                                fontSize: 10; implicitHeight: 32
-                                onClicked: root.snapDiffSubTab = "content"
-                            }
-                            TactileButton {
-                                text: "Configs & Files (" + ((root.snapSelectedDiff.fileDiffs || []).length) + ")"
-                                variant: root.snapDiffSubTab === "configs" ? "primary" : "ghost"
-                                fontSize: 10; implicitHeight: 32
-                                onClicked: root.snapDiffSubTab = "configs"
-                            }
-                            Item { Layout.fillWidth: true }
-                        }
-
-                        // Diff rows list
-                        ScrollView {
-                            Layout.fillWidth: true; Layout.fillHeight: true; clip: true
-                            contentWidth: availableWidth
-
-                            ColumnLayout {
-                                width: parent.width - 8
-                                spacing: 6
-
-                                // Empty diff notice
-                                Text {
-                                    visible: (root.snapDiffSubTab === "content" &&
-                                              ((root.snapSelectedDiff.modDiffs || []).length === 0) &&
-                                              ((root.snapSelectedDiff.runtimeDiffs || []).length === 0)) ||
-                                             (root.snapDiffSubTab === "configs" &&
-                                              ((root.snapSelectedDiff.fileDiffs || []).length === 0))
-                                    text: root.selectedSnapId === "__WORKING__"
-                                          ? ((!blaze.serverSnapshots || blaze.serverSnapshots.length === 0)
-                                             ? "Create your first server snapshot to track changes to mods/plugins, server.properties, ops.json, whitelist.json, and configs."
-                                             : "Working tree is clean — no changes in this category since HEAD.")
-                                          : "No changes recorded in this category for this snapshot."
-                                    color: blaze.themeTextMuted; font.family: blaze.uiFontFamily; font.pixelSize: 12
-                                    wrapMode: Text.WordWrap; Layout.fillWidth: true
-                                }
-
-                                // Runtime diffs
-                                Repeater {
-                                    model: root.snapDiffSubTab === "content" ? (root.snapSelectedDiff.runtimeDiffs || []) : []
-                                    delegate: Rectangle {
-                                        Layout.fillWidth: true; implicitHeight: 36; radius: blaze.themeRadiusControl
-                                        color: "#111622"; border.color: "#22304A"; border.width: 1
-                                        RowLayout {
-                                            anchors.fill: parent; anchors.leftMargin: 10; anchors.rightMargin: 10; spacing: 8
-                                            Rectangle { implicitWidth: 56; implicitHeight: 18; radius: 3; color: "#1B2E4B"; Text { anchors.centerIn: parent; text: "RUNTIME"; color: "#8BE9FD"; font.family: blaze.pixelFontFamily; font.pixelSize: 8 } }
-                                            Text { text: modelData.label; color: blaze.themeTextPrimary; font.family: blaze.uiFontFamily; font.pixelSize: 12 }
-                                            Text { text: (modelData.oldValue ? (modelData.oldValue + " -> ") : "") + (modelData.newValue || ""); color: blaze.accentSoft; font.family: blaze.monoFontFamily; font.pixelSize: 11; Layout.fillWidth: true; elide: Text.ElideRight }
-                                        }
-                                    }
-                                }
-
-                                // Mod / Plugin diffs
-                                Repeater {
-                                    model: root.snapDiffSubTab === "content" ? (root.snapSelectedDiff.modDiffs || []) : []
-                                    delegate: Rectangle {
-                                        Layout.fillWidth: true; implicitHeight: 38; radius: blaze.themeRadiusControl
-                                        color: "#111622"; border.color: "#1E2638"; border.width: 1
-                                        readonly property string st: String(modelData.status || "").toUpperCase()
-                                        RowLayout {
-                                            anchors.fill: parent; anchors.leftMargin: 10; anchors.rightMargin: 10; spacing: 8
-                                            Rectangle {
-                                                implicitWidth: 62; implicitHeight: 18; radius: 3
-                                                color: st === "ADDED" ? "#132B1D" : (st === "REMOVED" ? "#331419" : "#2E2312")
-                                                Text {
-                                                    anchors.centerIn: parent; text: st
-                                                    color: st === "ADDED" ? "#5AF094" : (st === "REMOVED" ? "#FF7C88" : "#FFCA63")
-                                                    font.family: blaze.pixelFontFamily; font.pixelSize: 8
-                                                }
-                                            }
-                                            Text { text: modelData.displayName || modelData.newFile || modelData.oldFile; color: blaze.themeTextPrimary; font.family: blaze.uiFontFamily; font.pixelSize: 12; Layout.fillWidth: true; elide: Text.ElideRight }
-                                            Text { text: modelData.newVersion || modelData.oldVersion || ""; color: blaze.themeTextMuted; font.family: blaze.monoFontFamily; font.pixelSize: 10 }
-                                        }
-                                    }
-                                }
-
-                                // Config / server.properties file diffs
-                                Repeater {
-                                    model: root.snapDiffSubTab === "configs" ? (root.snapSelectedDiff.fileDiffs || []) : []
-                                    delegate: Rectangle {
-                                        Layout.fillWidth: true; implicitHeight: 36; radius: blaze.themeRadiusControl
-                                        color: "#111622"; border.color: "#1E2638"; border.width: 1
-                                        readonly property string st: String(modelData.status || "").toUpperCase()
-                                        RowLayout {
-                                            anchors.fill: parent; anchors.leftMargin: 10; anchors.rightMargin: 10; spacing: 8
-                                            Rectangle {
-                                                implicitWidth: 68; implicitHeight: 18; radius: 3
-                                                color: st === "ADDED" ? "#132B1D" : (st === "REMOVED" ? "#331419" : "#2E2312")
-                                                Text {
-                                                    anchors.centerIn: parent; text: st
-                                                    color: st === "ADDED" ? "#5AF094" : (st === "REMOVED" ? "#FF7C88" : "#FFCA63")
-                                                    font.family: blaze.pixelFontFamily; font.pixelSize: 8
-                                                }
-                                            }
-                                            Text { text: modelData.relPath; color: blaze.themeTextPrimary; font.family: blaze.monoFontFamily; font.pixelSize: 11; Layout.fillWidth: true; elide: Text.ElideRight }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
         }
     }
 
@@ -2049,7 +1667,9 @@ Rectangle {
                     font.pixelSize: 15
                 }
                 Text {
-                    text: "Filtered for " + (blaze.selectedServerConfig.platform || "") + " " + (blaze.selectedServerConfig.mcVersion || "") + "  |  " + blaze.serverHubTotalHits + " compatible projects"
+                    text: "Filtered for " + (blaze.selectedServerConfig.platform || "") +
+                          (root.hubFilterVersion ? (" " + (blaze.selectedServerConfig.mcVersion || "")) : " (All MC versions)") +
+                          "  |  " + blaze.serverHubTotalHits + " compatible projects"
                     color: blaze.themeTextMuted
                     font.family: blaze.monoFontFamily
                     font.pixelSize: 11
@@ -2057,7 +1677,7 @@ Rectangle {
             }
         }
 
-        // Search + Sort Bar
+        // Search + Version Filter + Sort Bar
         RowLayout {
             Layout.fillWidth: true
             spacing: 10
@@ -2075,9 +1695,29 @@ Rectangle {
                 onAccepted: {
                     root.hubQuery = text
                     root.hubPage = 1
-                    blaze.searchServerHub(root.hubQuery, root.hubSort, 1)
+                    blaze.searchServerHub(root.hubQuery, root.hubSort, 1, root.hubFilterVersion)
                 }
                 background: OreFieldBg { focused: hubSearchInput.activeFocus }
+            }
+
+            TactileButton {
+                text: root.hubFilterVersion
+                      ? ("MC " + (blaze.selectedServerConfig.mcVersion || ""))
+                      : "All Versions"
+                variant: root.hubFilterVersion ? "primary" : "ghost"
+                fontSize: 10
+                implicitHeight: 42
+                ToolTip.visible: isHovered
+                ToolTip.delay: 250
+                ToolTip.text: root.hubFilterVersion
+                              ? "Filtering to exact Minecraft version. Click to show plugins/mods across all versions."
+                              : "Showing all Minecraft versions. Click to filter strictly to this server's Minecraft version."
+                onClicked: {
+                    root.hubFilterVersion = !root.hubFilterVersion
+                    root.hubQuery = hubSearchInput.text
+                    root.hubPage = 1
+                    blaze.searchServerHub(root.hubQuery, root.hubSort, 1, root.hubFilterVersion)
+                }
             }
 
             OreComboBox {
@@ -2089,8 +1729,9 @@ Rectangle {
                 onActivated: function(idx) {
                     var vals = ["downloads", "relevance", "newest"]
                     root.hubSort = vals[idx] || "downloads"
+                    root.hubQuery = hubSearchInput.text
                     root.hubPage = 1
-                    blaze.searchServerHub(hubSearchInput.text, root.hubSort, 1)
+                    blaze.searchServerHub(root.hubQuery, root.hubSort, 1, root.hubFilterVersion)
                 }
             }
 
@@ -2103,7 +1744,7 @@ Rectangle {
                 onClicked: {
                     root.hubQuery = hubSearchInput.text
                     root.hubPage = 1
-                    blaze.searchServerHub(root.hubQuery, root.hubSort, 1)
+                    blaze.searchServerHub(root.hubQuery, root.hubSort, 1, root.hubFilterVersion)
                 }
             }
         }
@@ -2125,23 +1766,77 @@ Rectangle {
                 Text { text: "Searching Modrinth..."; color: blaze.themeTextSecondary; font.family: blaze.pixelFontFamily; font.pixelSize: 12 }
             }
 
-            Text {
-                visible: !blaze.serverHubBusy && (blaze.serverHubResults || []).length === 0
+            // Network / API Error State with Retry
+            ColumnLayout {
+                visible: !blaze.serverHubBusy && blaze.serverHubError.length > 0
                 anchors.centerIn: parent
-                text: "No compatible Modrinth projects found for your search."
-                color: blaze.themeTextMuted; font.family: blaze.uiFontFamily; font.pixelSize: 13
+                width: Math.min(520, parent.width - 48)
+                spacing: 10
+                Text {
+                    Layout.fillWidth: true
+                    horizontalAlignment: Text.AlignHCenter
+                    text: "Could not reach Modrinth"
+                    color: blaze.themeDangerFg
+                    font.family: blaze.pixelFontFamily
+                    font.pixelSize: 13
+                }
+                Text {
+                    Layout.fillWidth: true
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.WordWrap
+                    text: blaze.serverHubError
+                    color: blaze.themeTextMuted
+                    font.family: blaze.monoFontFamily
+                    font.pixelSize: 11
+                }
+                TactileButton {
+                    Layout.alignment: Qt.AlignHCenter
+                    text: "Retry Search"
+                    variant: "primary"
+                    fontSize: 10
+                    implicitWidth: 136
+                    implicitHeight: 36
+                    onClicked: blaze.searchServerHub(root.hubQuery, root.hubSort, root.hubPage, root.hubFilterVersion)
+                }
+            }
+
+            // Genuine Empty Result State
+            ColumnLayout {
+                visible: !blaze.serverHubBusy && blaze.serverHubError.length === 0 && (blaze.serverHubResults || []).length === 0
+                anchors.centerIn: parent
+                width: Math.min(480, parent.width - 48)
+                spacing: 10
+                Text {
+                    Layout.fillWidth: true
+                    horizontalAlignment: Text.AlignHCenter
+                    text: "No compatible Modrinth projects found for your search."
+                    color: blaze.themeTextMuted; font.family: blaze.uiFontFamily; font.pixelSize: 13
+                }
+                TactileButton {
+                    visible: root.hubFilterVersion
+                    Layout.alignment: Qt.AlignHCenter
+                    text: "Show All Minecraft Versions"
+                    variant: "ghost"
+                    fontSize: 10
+                    implicitHeight: 34
+                    onClicked: {
+                        root.hubFilterVersion = false
+                        root.hubPage = 1
+                        blaze.searchServerHub(root.hubQuery, root.hubSort, 1, false)
+                    }
+                }
             }
 
             ListView {
                 id: srvHubListView
-                visible: !blaze.serverHubBusy
+                visible: !blaze.serverHubBusy && blaze.serverHubError.length === 0
                 anchors.fill: parent; anchors.margins: 12; clip: true; spacing: 8
                 model: blaze.serverHubResults
                 ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
                 delegate: Rectangle {
-                    width: srvHubListView.width
-                    height: 78
+                    width: Math.max(200, srvHubListView.width - 14)
+                    height: 82
                     color: blaze.themeBgFrame
                     radius: blaze.themeRadiusCard
 
@@ -2156,9 +1851,18 @@ Rectangle {
                         anchors.fill: parent; anchors.margins: 12; spacing: 14
 
                         Rectangle {
-                            width: 52; height: 52; radius: blaze.themeRadiusControl
+                            width: 54; height: 54; radius: blaze.themeRadiusControl
                             color: "#0C1018"; border.color: blaze.themeBorder; border.width: 1
+                            Text {
+                                visible: hubIconImg.status !== Image.Ready
+                                anchors.centerIn: parent
+                                text: String(modelData.title || modelData.slug || "?").slice(0, 2).toUpperCase()
+                                color: blaze.themeTextMuted
+                                font.family: blaze.pixelFontFamily
+                                font.pixelSize: 13
+                            }
                             Image {
+                                id: hubIconImg
                                 anchors.fill: parent; anchors.margins: 2
                                 source: modelData.iconUrl || ""
                                 asynchronous: true
@@ -2212,7 +1916,7 @@ Rectangle {
             TactileButton {
                 text: "Previous"; variant: "ghost"; fontSize: 10; implicitHeight: 32
                 enabledButton: !blaze.serverHubBusy && root.hubPage > 1
-                onClicked: { root.hubPage--; blaze.searchServerHub(root.hubQuery, root.hubSort, root.hubPage) }
+                onClicked: { root.hubPage--; blaze.searchServerHub(root.hubQuery, root.hubSort, root.hubPage, root.hubFilterVersion) }
             }
             Text {
                 text: "Page " + root.hubPage + " of " + Math.max(1, Math.ceil((blaze.serverHubTotalHits || 1) / 20))
@@ -2221,52 +1925,9 @@ Rectangle {
             TactileButton {
                 text: "Next"; variant: "ghost"; fontSize: 10; implicitHeight: 32
                 enabledButton: !blaze.serverHubBusy && (root.hubPage * 20) < (blaze.serverHubTotalHits || 0)
-                onClicked: { root.hubPage++; blaze.searchServerHub(root.hubQuery, root.hubSort, root.hubPage) }
+                onClicked: { root.hubPage++; blaze.searchServerHub(root.hubQuery, root.hubSort, root.hubPage, root.hubFilterVersion) }
             }
             Item { Layout.fillWidth: true }
-        }
-    }
-
-    // Commit / Create Server Snapshot Modal
-    Popup {
-        id: srvCommitSnapPopup
-        anchors.centerIn: Overlay.overlay
-        width: 460
-        height: 210
-        modal: true
-        focus: true
-        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-        Overlay.modal: Rectangle { color: "#C0050608" }
-        background: Rectangle {
-            color: blaze.themeBgFrame
-            Rectangle { anchors.fill: parent; anchors.margins: blaze.themeFrameWidth; radius: blaze.themeRadiusCard; color: blaze.themeBgCard; border.color: blaze.themeBorderStrong; border.width: 1 }
-        }
-        contentItem: Item {
-            ColumnLayout {
-                anchors.fill: parent; anchors.margins: 20; spacing: 12
-                Text {
-                    text: (!blaze.serverSnapshots || blaze.serverSnapshots.length === 0) ? "Create Initial Server Snapshot" : "Commit Server Changes"
-                    color: blaze.themeTextPrimary; font.family: blaze.pixelFontFamily; font.pixelSize: 14
-                }
-                Text { text: "COMMIT MESSAGE"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 9 }
-                TextField {
-                    id: srvCommitMsgField; Layout.fillWidth: true; implicitHeight: 38
-                    placeholderText: "e.g. Installed LuckPerms & configured spawn protection..."
-                    placeholderTextColor: blaze.themeTextDim; color: blaze.themeTextPrimary; font.family: blaze.uiFontFamily; leftPadding: 12
-                    background: OreFieldBg { focused: srvCommitMsgField.activeFocus }
-                }
-                RowLayout {
-                    Layout.fillWidth: true; Item { Layout.fillWidth: true }
-                    TactileButton { text: "Cancel"; variant: "ghost"; fontSize: 10; onClicked: srvCommitSnapPopup.close() }
-                    TactileButton {
-                        text: "Commit Snapshot"; variant: "emerald"; fontSize: 10; implicitWidth: 156
-                        onClicked: {
-                            blaze.createServerSnapshot(srvCommitMsgField.text)
-                            srvCommitSnapPopup.close()
-                        }
-                    }
-                }
-            }
         }
     }
 
