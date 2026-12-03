@@ -12,10 +12,10 @@ Popup {
     focus: true
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
-    property string activeSection: "general" // "general", "gameplay", "world", "performance", "network", "security", "allprops", "jvm", "players"
+    property string activeSection: "general" // "general", "gameplay", "world", "performance", "network", "security", "jvm", "players"
     property var propDraft: ({})
-    property string allPropsFilter: ""
     property string srvJvmPreset: "aikar"
+    property bool eulaAcceptedDraft: true
     property int propRev: 0
 
     readonly property var gamemodeLabels: ["Survival", "Creative", "Adventure", "Spectator"]
@@ -50,9 +50,10 @@ Popup {
 
     // Pure Minecraft-font geometric & ASCII glyphs (no color emojis)
     readonly property var asciiSymbols: [
-        "\u2605", "\u2606", "\u00BB", "\u00AB", "\u2022", "\u25C6", "\u2726", "\u2500",
-        "\u2550", "\u2503", "\u27A4", "\u2714", "\u2718", "\u2666", "\u2660", "\u2665",
-        "\u2663", "|", "~", "/"
+        "\u2605", "\u2606", "\u00BB", "\u00AB", "\u2022",
+        "\u25C6", "\u2726", "\u2500", "\u2550", "\u2503",
+        "\u27A4", "\u2714", "\u2718", "\u2666", "\u2660",
+        "\u2665", "\u2663", "|", "~", "/"
     ]
 
     function mcMotdToHtml(raw) {
@@ -149,21 +150,6 @@ Popup {
         motdEditorArea.forceActiveFocus()
     }
 
-    function sortedFilteredPropKeys() {
-        var _r = propRev
-        var keys = Object.keys(propDraft || {}).sort()
-        var q = allPropsFilter.trim().toLowerCase()
-        if (!q.length) return keys
-        var out = []
-        for (var i = 0; i < keys.length; ++i) {
-            var k = keys[i]
-            if (k.toLowerCase().indexOf(q) >= 0 || String(propDraft[k] || "").toLowerCase().indexOf(q) >= 0) {
-                out.push(k)
-            }
-        }
-        return out
-    }
-
     function loadFromBackend() {
         var c = blaze.selectedServerConfig || {}
         var p = blaze.selectedServerProperties || {}
@@ -178,7 +164,7 @@ Popup {
         srvRamSlider.value = c.ramMb || 4096
         srvJvmPreset = c.jvmPreset || "aikar"
         srvCustomJvmField.text = c.customJvmArgs || ""
-        srvEulaToggle.checked = (c.eulaAccepted !== undefined) ? Boolean(c.eulaAccepted) : true
+        eulaAcceptedDraft = (c.eulaAccepted !== undefined) ? Boolean(c.eulaAccepted) : true
 
         var gmIdx = gamemodeValues.indexOf(String(copy["gamemode"] || "survival").toLowerCase())
         gmCombo.currentIndex = gmIdx >= 0 ? gmIdx : 0
@@ -201,7 +187,6 @@ Popup {
 
     function openSection(sec) {
         activeSection = sec || "general"
-        allPropsFilter = ""
         loadFromBackend()
         if (activeSection === "players") blaze.refreshSelectedServerPlayers()
         open()
@@ -226,7 +211,7 @@ Popup {
             ramMb: Math.round(srvRamSlider.value),
             jvmPreset: srvJvmPreset,
             customJvmArgs: srvCustomJvmField.text,
-            eulaAccepted: srvEulaToggle.checked
+            eulaAccepted: eulaAcceptedDraft
         })
         modal.close()
     }
@@ -250,40 +235,84 @@ Popup {
         }
     }
 
+    // Exact theme-aware switch matching SettingsView.qml (square beveled in Volcanic, subtle in Classic, pill in Modern)
+    component OreThemeToggle: Rectangle {
+        id: otog
+        property bool checked: false
+        signal toggled(bool newValue)
+        Layout.preferredWidth: 46
+        Layout.preferredHeight: 26
+        Layout.alignment: Qt.AlignVCenter
+        color: blaze.themeBgFrame
+        radius: blaze.isModernTheme ? 13 : blaze.themeRadiusControl
+
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: blaze.themeFrameWidth
+            radius: blaze.isModernTheme ? 13 : blaze.themeRadiusControl
+            color: otog.checked
+                   ? (otogMa.containsMouse ? blaze.accentHover : blaze.accentColor)
+                   : (otogMa.containsMouse ? blaze.themeBorderStrong : blaze.themeButtonGhostBg)
+            border.width: blaze.isModernTheme ? (otog.checked ? 0 : 1) : 1
+            border.color: otog.checked ? blaze.accentSoft : blaze.themeBorder
+            Behavior on color { ColorAnimation { duration: 140 } }
+            Behavior on border.color { ColorAnimation { duration: 140 } }
+        }
+
+        Rectangle {
+            y: blaze.isModernTheme ? 3 : 4
+            width: blaze.isModernTheme ? 20 : 18
+            height: blaze.isModernTheme ? 20 : 18
+            radius: blaze.isModernTheme ? 10 : (blaze.isClassicTheme ? 2 : 0)
+            x: otog.checked ? (parent.width - width - (blaze.isModernTheme ? 3 : 4)) : (blaze.isModernTheme ? 3 : 4)
+            color: "#FFFFFF"
+            border.color: blaze.isVolcanicTheme ? blaze.themeBgFrame : "transparent"
+            border.width: blaze.isVolcanicTheme ? 1 : 0
+            Behavior on x { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
+        }
+
+        MouseArea {
+            id: otogMa
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: otog.toggled(!otog.checked)
+        }
+    }
+
     component SCheckRow: RowLayout {
         id: crow
         property string propKey: ""
         property string label: ""
         property string hint: ""
         Layout.fillWidth: true
-        spacing: 10
+        spacing: 14
 
         ColumnLayout {
             Layout.fillWidth: true
-            spacing: 1
-            Text { text: crow.label; color: blaze.themeTextPrimary; font.family: blaze.uiFontFamily; font.pixelSize: 12; font.weight: Font.Medium }
-            Text { visible: crow.hint.length > 0; text: crow.hint; color: blaze.themeTextMuted; font.family: blaze.uiFontFamily; font.pixelSize: 10; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+            spacing: 2
+            Text {
+                text: crow.label
+                color: blaze.themeTextPrimary
+                font.family: blaze.pixelFontFamily
+                font.pixelSize: 12
+                Layout.fillWidth: true
+                wrapMode: Text.WordWrap
+            }
+            Text {
+                visible: crow.hint.length > 0
+                text: crow.hint
+                color: blaze.themeTextMuted
+                font.family: blaze.uiFontFamily
+                font.pixelSize: 11
+                wrapMode: Text.WordWrap
+                Layout.fillWidth: true
+            }
         }
 
-        Rectangle {
-            id: togPill
-            width: 44; height: 24; radius: 12
-            readonly property bool onVal: modal.pBool(crow.propKey, false)
-            color: onVal ? blaze.accentColor : "#1E2434"
-            border.color: onVal ? blaze.accentSoft : blaze.themeBorderStrong
-            border.width: 1
-            Rectangle {
-                width: 18; height: 18; radius: 9
-                y: 3
-                x: togPill.onVal ? 23 : 3
-                color: "#FFFFFF"
-                Behavior on x { NumberAnimation { duration: 110; easing.type: Easing.OutCubic } }
-            }
-            MouseArea {
-                anchors.fill: parent
-                cursorShape: Qt.PointingHandCursor
-                onClicked: modal.setProp(crow.propKey, togPill.onVal ? "false" : "true")
-            }
+        OreThemeToggle {
+            checked: modal.pBool(crow.propKey, false)
+            onToggled: function(v) { modal.setProp(crow.propKey, v ? "true" : "false") }
         }
     }
 
@@ -311,18 +340,32 @@ Popup {
     component SSlider: Slider {
         id: ssl
         background: Rectangle {
-            x: ssl.leftPadding; y: ssl.topPadding + ssl.availableHeight / 2 - 4
-            width: ssl.availableWidth; height: 8; color: blaze.themeBgFrame
+            x: ssl.leftPadding; y: ssl.topPadding + ssl.availableHeight / 2 - (blaze.isModernTheme ? 3 : 5)
+            width: ssl.availableWidth; height: blaze.isModernTheme ? 6 : 10
+            radius: blaze.isModernTheme ? 3 : blaze.themeRadiusSmall
+            color: blaze.themeBgFrame
             Rectangle {
                 anchors.fill: parent; anchors.margins: blaze.themeFrameWidth; color: blaze.themeBgInput
-                Rectangle { width: ssl.visualPosition * parent.width; height: parent.height; color: blaze.accentColor }
+                radius: blaze.isModernTheme ? 3 : blaze.themeRadiusSmall
+                Rectangle {
+                    width: ssl.visualPosition * parent.width; height: parent.height
+                    radius: blaze.isModernTheme ? 3 : blaze.themeRadiusSmall
+                    color: blaze.accentColor
+                }
             }
         }
         handle: Rectangle {
             x: ssl.leftPadding + ssl.visualPosition * (ssl.availableWidth - width)
             y: ssl.topPadding + ssl.availableHeight / 2 - height / 2
-            implicitWidth: 14; implicitHeight: 20; color: blaze.themeBgFrame
-            Rectangle { anchors.fill: parent; anchors.margins: blaze.themeFrameWidth; color: blaze.themeTextPrimary; border.color: blaze.accentBright; border.width: 1; radius: blaze.themeRadiusControl }
+            implicitWidth: blaze.isModernTheme ? 16 : 14
+            implicitHeight: blaze.isModernTheme ? 16 : 22
+            radius: blaze.isModernTheme ? 8 : blaze.themeRadiusControl
+            color: blaze.themeBgFrame
+            Rectangle {
+                anchors.fill: parent; anchors.margins: blaze.themeFrameWidth
+                radius: blaze.isModernTheme ? 8 : blaze.themeRadiusControl
+                color: blaze.themeTextPrimary; border.color: blaze.accentBright; border.width: 1
+            }
         }
     }
 
@@ -342,7 +385,7 @@ Popup {
             anchors.margins: 18
             spacing: 12
 
-            // Modal Top Header (matching InstanceDetailModal.qml)
+            // Modal Top Header
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 12
@@ -391,7 +434,7 @@ Popup {
                 Layout.fillHeight: true
                 spacing: 16
 
-                // Left Categories (like InstanceDetailModal.qml)
+                // Left Categories (using pixelFontFamily to honor Volcanic/Classic/Modern themes)
                 ColumnLayout {
                     Layout.preferredWidth: 196
                     Layout.fillHeight: true
@@ -405,7 +448,6 @@ Popup {
                             { id: "performance", label: "Performance & Chunks" },
                             { id: "network",     label: "Network & Ports" },
                             { id: "security",    label: "Security & Packs" },
-                            { id: "allprops",    label: "All server.properties" },
                             { id: "jvm",         label: "JVM & Memory" },
                             { id: "players",     label: "Players & Whitelist" }
                         ]
@@ -428,9 +470,8 @@ Popup {
                                 anchors.left: parent.left; anchors.leftMargin: 12
                                 text: modelData.label
                                 color: parent.isSel ? blaze.themeTextPrimary : blaze.themeTextSecondary
-                                font.family: blaze.uiFontFamily
-                                font.pixelSize: 12
-                                font.weight: parent.isSel ? Font.DemiBold : Font.Normal
+                                font.family: blaze.pixelFontFamily
+                                font.pixelSize: 11
                             }
                             MouseArea {
                                 id: catMouse
@@ -450,34 +491,35 @@ Popup {
 
                 Rectangle { Layout.fillHeight: true; width: 1; color: blaze.themeBorderSubtle }
 
-                // Right Content ScrollView
+                // Right Content ScrollView (strictly width-bound to availableWidth so nothing ever clips!)
                 ScrollView {
+                    id: rightScroll
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     clip: true
                     contentWidth: availableWidth
+                    ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
 
                     ColumnLayout {
-                        width: parent.width - 12
+                        width: Math.max(300, rightScroll.availableWidth - 14)
                         spacing: 14
 
                         // =====================================================
-                        // 1. GENERAL & RICH MOTD EDITOR
+                        // 1. GENERAL & CLEAN RICH MOTD EDITOR
                         // =====================================================
                         ColumnLayout {
                             visible: modal.activeSection === "general"
                             Layout.fillWidth: true
-                            spacing: 14
+                            spacing: 12
 
-                            Text { text: "General & Rich MOTD"; color: blaze.themeTextPrimary; font.family: blaze.pixelFontFamily; font.pixelSize: 14 }
+                            Text { text: "General & MOTD"; color: blaze.themeTextPrimary; font.family: blaze.pixelFontFamily; font.pixelSize: 14 }
 
                             RowLayout {
                                 Layout.fillWidth: true
                                 spacing: 14
 
-                                // 64x64 Server Icon preview & buttons
                                 Rectangle {
-                                    width: 72; height: 72; color: blaze.themeBgFrame
+                                    width: 68; height: 68; color: blaze.themeBgFrame
                                     Rectangle {
                                         anchors.fill: parent; anchors.margins: 2; color: "#0B0E14"
                                         Image {
@@ -490,19 +532,19 @@ Popup {
                                 }
 
                                 ColumnLayout {
-                                    Layout.fillWidth: true; spacing: 8
+                                    Layout.fillWidth: true; spacing: 6
                                     Text { text: "SERVER NAME"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 9 }
-                                    TextField {
-                                        id: srvNameField; Layout.fillWidth: true; implicitHeight: 36
-                                        color: blaze.themeTextPrimary; font.family: blaze.uiFontFamily; font.pixelSize: 13; leftPadding: 10
-                                        background: SFieldBg { focused: srvNameField.activeFocus }
-                                    }
                                     RowLayout {
-                                        spacing: 8
-                                        TactileButton { text: "Change server-icon.png..."; variant: "ghost"; fontSize: 10; implicitHeight: 30; onClicked: serverIconPicker.open() }
+                                        Layout.fillWidth: true; spacing: 8
+                                        TextField {
+                                            id: srvNameField; Layout.fillWidth: true; implicitHeight: 36
+                                            color: blaze.themeTextPrimary; font.family: blaze.pixelFontFamily; font.pixelSize: 12; leftPadding: 10
+                                            background: SFieldBg { focused: srvNameField.activeFocus }
+                                        }
+                                        TactileButton { text: "Change Icon"; variant: "ghost"; fontSize: 10; implicitHeight: 36; onClicked: serverIconPicker.open() }
                                         TactileButton {
                                             visible: Boolean(blaze.selectedServerConfig.hasCustomIcon)
-                                            text: "Reset Icon"; variant: "ghost"; fontSize: 10; implicitHeight: 30
+                                            text: "Reset"; variant: "ghost"; fontSize: 10; implicitHeight: 36
                                             onClicked: blaze.clearSelectedServerIcon()
                                         }
                                     }
@@ -512,14 +554,14 @@ Popup {
                             Rectangle { Layout.fillWidth: true; height: 1; color: blaze.themeBorderSubtle }
 
                             // Live In-Game Minecraft Multiplayer Preview
-                            Text { text: "LIVE IN-GAME SERVER LIST PREVIEW"; color: blaze.accentSoft; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
+                            Text { text: "LIVE IN-GAME PREVIEW"; color: blaze.accentSoft; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
 
                             Rectangle {
                                 Layout.fillWidth: true
-                                implicitHeight: 84
-                                radius: 4
-                                color: "#121318"
-                                border.color: "#2E3445"
+                                implicitHeight: 80
+                                radius: blaze.themeRadiusCard
+                                color: "#101218"
+                                border.color: blaze.themeBorderStrong
                                 border.width: 1
 
                                 RowLayout {
@@ -528,7 +570,7 @@ Popup {
                                     spacing: 12
 
                                     Rectangle {
-                                        width: 64; height: 64; color: "#090B10"; border.color: "#2A2F3D"; border.width: 1
+                                        width: 60; height: 60; color: "#090B10"; border.color: blaze.themeBorder; border.width: 1
                                         Image {
                                             anchors.fill: parent; anchors.margins: 1
                                             source: blaze.selectedServerConfig.iconUrl || ""
@@ -544,6 +586,7 @@ Popup {
 
                                         RowLayout {
                                             Layout.fillWidth: true
+                                            spacing: 8
                                             Text {
                                                 text: srvNameField.text.length > 0 ? srvNameField.text : "Minecraft Server"
                                                 color: "#FFFFFF"
@@ -558,15 +601,14 @@ Popup {
                                                 font.family: blaze.pixelFontFamily
                                                 font.pixelSize: 11
                                             }
-                                            // Classic 5-bar green signal icon
                                             Row {
                                                 spacing: 2
-                                                Layout.alignment: Qt.AlignBottom
+                                                Layout.alignment: Qt.AlignVCenter
                                                 Repeater {
                                                     model: [4, 7, 10, 13, 16]
                                                     delegate: Rectangle {
                                                         width: 3; height: modelData
-                                                        anchors.bottom: parent ? parent.bottom : undefined
+                                                        y: 16 - modelData
                                                         color: "#55FF55"
                                                     }
                                                 }
@@ -587,101 +629,148 @@ Popup {
                                 }
                             }
 
-                            // 16 Minecraft Color Palette Buttons
+                            // Clean Compact Wrapping Toolbar (Colors Popover + Symbols Popover + Style buttons — zero overflow!)
                             ColumnLayout {
                                 Layout.fillWidth: true
                                 spacing: 6
-                                Text { text: "MINECRAFT COLOR CODES (CLICK TO INSERT)"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 9 }
+
+                                Text { text: "MOTD EDITOR (SUPPORTS \u00A7, &, \\n AND ASCII/UNICODE)"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 9 }
+
                                 Flow {
                                     Layout.fillWidth: true
-                                    spacing: 5
-                                    Repeater {
-                                        model: modal.mcColors
-                                        delegate: Rectangle {
-                                            width: 34; height: 28; radius: 4
-                                            color: modelData.hex
-                                            border.color: clrMa.containsMouse ? "#FFFFFF" : "#3A4054"
-                                            border.width: clrMa.containsMouse ? 2 : 1
-                                            Text {
-                                                anchors.centerIn: parent
-                                                text: "\u00A7" + modelData.code
-                                                color: (modelData.code === "f" || modelData.code === "e" || modelData.code === "a" || modelData.code === "b" || modelData.code === "7") ? "#111111" : "#FFFFFF"
-                                                font.family: blaze.monoFontFamily
-                                                font.pixelSize: 10
-                                                font.weight: Font.Bold
-                                            }
-                                            MouseArea {
-                                                id: clrMa
-                                                anchors.fill: parent
-                                                hoverEnabled: true
-                                                cursorShape: Qt.PointingHandCursor
-                                                onClicked: modal.insertMotdToken("\u00A7" + modelData.code)
-                                            }
-                                            ToolTip.visible: clrMa.containsMouse
-                                            ToolTip.delay: 250
-                                            ToolTip.text: modelData.name + " (\u00A7" + modelData.code + ")"
+                                    spacing: 6
+
+                                    // Colors Picker Popover Button
+                                    Item {
+                                        width: colorPickBtn.implicitWidth
+                                        height: 30
+                                        TactileButton {
+                                            id: colorPickBtn
+                                            text: "Color \u25BE"
+                                            variant: "primary"
+                                            fontSize: 10
+                                            implicitHeight: 30
+                                            onClicked: colorSwatchPopup.open()
                                         }
-                                    }
-                                }
-                            }
-
-                            // Text Formatting Toolbar
-                            RowLayout {
-                                Layout.fillWidth: true
-                                spacing: 6
-                                TactileButton { text: "Bold"; variant: "ghost"; fontSize: 10; implicitHeight: 28; onClicked: modal.insertMotdToken("\u00A7l") }
-                                TactileButton { text: "Italic"; variant: "ghost"; fontSize: 10; implicitHeight: 28; onClicked: modal.insertMotdToken("\u00A7o") }
-                                TactileButton { text: "Underline"; variant: "ghost"; fontSize: 10; implicitHeight: 28; onClicked: modal.insertMotdToken("\u00A7n") }
-                                TactileButton { text: "Strike"; variant: "ghost"; fontSize: 10; implicitHeight: 28; onClicked: modal.insertMotdToken("\u00A7m") }
-                                TactileButton { text: "Obfuscate"; variant: "ghost"; fontSize: 10; implicitHeight: 28; onClicked: modal.insertMotdToken("\u00A7k") }
-                                TactileButton { text: "Reset"; variant: "ghost"; fontSize: 10; implicitHeight: 28; onClicked: modal.insertMotdToken("\u00A7r") }
-                                TactileButton { text: "Line 2 (\\n)"; variant: "ghost"; fontSize: 10; implicitHeight: 28; onClicked: modal.insertMotdToken("\n") }
-                                TactileButton {
-                                    text: "& -> \u00A7"
-                                    variant: "ghost"; fontSize: 10; implicitHeight: 28
-                                    onClicked: motdEditorArea.text = motdEditorArea.text.replace(/&([0-9a-fk-orA-FK-OR])/g, "\u00A7$1")
-                                }
-                            }
-
-                            // ASCII / Unicode Symbols Bar
-                            ColumnLayout {
-                                Layout.fillWidth: true
-                                spacing: 5
-                                Text { text: "ASCII / UNICODE SYMBOLS (SUPPORTED IN MINECRAFT FONT)"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 9 }
-                                Flow {
-                                    Layout.fillWidth: true
-                                    spacing: 4
-                                    Repeater {
-                                        model: modal.asciiSymbols
-                                        delegate: Rectangle {
-                                            width: 28; height: 26; radius: 4
-                                            color: symMa.containsMouse ? blaze.themeBgCardHover : "#131722"
-                                            border.color: symMa.containsMouse ? blaze.accentSoft : blaze.themeBorder
-                                            border.width: 1
-                                            Text {
-                                                anchors.centerIn: parent
-                                                text: modelData
-                                                color: blaze.themeTextPrimary
-                                                font.family: blaze.monoFontFamily
-                                                font.pixelSize: 12
+                                        Popup {
+                                            id: colorSwatchPopup
+                                            y: 34
+                                            padding: 10
+                                            closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+                                            background: Rectangle {
+                                                color: blaze.themeBgFrame
+                                                Rectangle {
+                                                    anchors.fill: parent; anchors.margins: blaze.themeFrameWidth
+                                                    radius: blaze.themeRadiusCard
+                                                    color: blaze.themeBgPopup; border.color: blaze.themeBorderStrong; border.width: 1
+                                                }
                                             }
-                                            MouseArea {
-                                                id: symMa
-                                                anchors.fill: parent
-                                                hoverEnabled: true
-                                                cursorShape: Qt.PointingHandCursor
-                                                onClicked: modal.insertMotdToken(modelData)
+                                            contentItem: Item {
+                                                implicitWidth: colorGrid.implicitWidth
+                                                implicitHeight: colorGrid.implicitHeight
+                                                GridLayout {
+                                                    id: colorGrid
+                                                    columns: 4
+                                                    columnSpacing: 6
+                                                    rowSpacing: 6
+                                                    Repeater {
+                                                        model: modal.mcColors
+                                                        delegate: Rectangle {
+                                                            width: 44; height: 28
+                                                            radius: blaze.themeRadiusControl
+                                                            color: modelData.hex
+                                                            border.color: cswMa.containsMouse ? "#FFFFFF" : blaze.themeBgFrame
+                                                            border.width: cswMa.containsMouse ? 2 : 1
+                                                            Text {
+                                                                anchors.centerIn: parent
+                                                                text: "\u00A7" + modelData.code
+                                                                color: (modelData.code === "f" || modelData.code === "e" || modelData.code === "a" || modelData.code === "b" || modelData.code === "7") ? "#111111" : "#FFFFFF"
+                                                                font.family: blaze.monoFontFamily; font.pixelSize: 10; font.weight: Font.Bold
+                                                            }
+                                                            MouseArea {
+                                                                id: cswMa
+                                                                anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                                                onClicked: { modal.insertMotdToken("\u00A7" + modelData.code); colorSwatchPopup.close() }
+                                                            }
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
                                     }
-                                }
-                            }
 
-                            // Custom Raw MOTD Field supporting § / & / ASCII / \n directly
-                            ColumnLayout {
-                                Layout.fillWidth: true
-                                spacing: 4
-                                Text { text: "CUSTOM MOTD TEXT (SUPPORTS \u00A7, &, \\n AND ASCII/UNICODE CODES)"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 9 }
+                                    // Symbols Picker Popover Button
+                                    Item {
+                                        width: symPickBtn.implicitWidth
+                                        height: 30
+                                        TactileButton {
+                                            id: symPickBtn
+                                            text: "Symbols \u25BE"
+                                            variant: "ghost"
+                                            fontSize: 10
+                                            implicitHeight: 30
+                                            onClicked: symPickerPopup.open()
+                                        }
+                                        Popup {
+                                            id: symPickerPopup
+                                            y: 34
+                                            padding: 10
+                                            closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+                                            background: Rectangle {
+                                                color: blaze.themeBgFrame
+                                                Rectangle {
+                                                    anchors.fill: parent; anchors.margins: blaze.themeFrameWidth
+                                                    radius: blaze.themeRadiusCard
+                                                    color: blaze.themeBgPopup; border.color: blaze.themeBorderStrong; border.width: 1
+                                                }
+                                            }
+                                            contentItem: Item {
+                                                implicitWidth: symGrid.implicitWidth
+                                                implicitHeight: symGrid.implicitHeight
+                                                GridLayout {
+                                                    id: symGrid
+                                                    columns: 5
+                                                    columnSpacing: 5
+                                                    rowSpacing: 5
+                                                    Repeater {
+                                                        model: modal.asciiSymbols
+                                                        delegate: Rectangle {
+                                                            width: 32; height: 28
+                                                            radius: blaze.themeRadiusControl
+                                                            color: smMa.containsMouse ? blaze.themeBgCardHover : blaze.themeBgInput
+                                                            border.color: smMa.containsMouse ? blaze.accentSoft : blaze.themeBorder
+                                                            border.width: 1
+                                                            Text {
+                                                                anchors.centerIn: parent
+                                                                text: modelData
+                                                                color: blaze.themeTextPrimary
+                                                                font.family: blaze.monoFontFamily; font.pixelSize: 12
+                                                            }
+                                                            MouseArea {
+                                                                id: smMa
+                                                                anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                                                onClicked: { modal.insertMotdToken(modelData); symPickerPopup.close() }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    TactileButton { text: "B"; variant: "ghost"; fontSize: 10; implicitWidth: 34; implicitHeight: 30; onClicked: modal.insertMotdToken("\u00A7l") }
+                                    TactileButton { text: "I"; variant: "ghost"; fontSize: 10; implicitWidth: 34; implicitHeight: 30; onClicked: modal.insertMotdToken("\u00A7o") }
+                                    TactileButton { text: "U"; variant: "ghost"; fontSize: 10; implicitWidth: 34; implicitHeight: 30; onClicked: modal.insertMotdToken("\u00A7n") }
+                                    TactileButton { text: "S"; variant: "ghost"; fontSize: 10; implicitWidth: 34; implicitHeight: 30; onClicked: modal.insertMotdToken("\u00A7m") }
+                                    TactileButton { text: "Reset"; variant: "ghost"; fontSize: 10; implicitHeight: 30; onClicked: modal.insertMotdToken("\u00A7r") }
+                                    TactileButton { text: "Line 2"; variant: "ghost"; fontSize: 10; implicitHeight: 30; onClicked: modal.insertMotdToken("\n") }
+                                    TactileButton {
+                                        text: "& -> \u00A7"; variant: "ghost"; fontSize: 10; implicitHeight: 30
+                                        onClicked: motdEditorArea.text = motdEditorArea.text.replace(/&([0-9a-fk-orA-FK-OR])/g, "\u00A7$1")
+                                    }
+                                }
+
+                                // Custom Raw MOTD Text Box
                                 Rectangle {
                                     Layout.fillWidth: true
                                     implicitHeight: 84
@@ -707,13 +796,11 @@ Popup {
                                         }
                                     }
                                 }
+
                                 Text {
-                                    text: "Blaze automatically encodes \u00A7 and Unicode symbols as \\uXXXX when saving server.properties so Minecraft displays colors accurately."
-                                    color: blaze.themeTextMuted
-                                    font.family: blaze.uiFontFamily
-                                    font.pixelSize: 10
-                                    wrapMode: Text.WordWrap
-                                    Layout.fillWidth: true
+                                    text: "Automatically escapes \u00A7 and Unicode characters as \\uXXXX in server.properties so Minecraft displays colors properly."
+                                    color: blaze.themeTextMuted; font.family: blaze.uiFontFamily; font.pixelSize: 10
+                                    wrapMode: Text.WordWrap; Layout.fillWidth: true
                                 }
                             }
                         }
@@ -853,7 +940,7 @@ Popup {
                             STextProp { propKey: "max-chained-neighbor-updates"; label: "MAX CHAINED NEIGHBOR UPDATES"; placeholder: "1000000" }
                             STextProp { propKey: "bug-report-link"; label: "BUG REPORT LINK (OPTIONAL)"; placeholder: "" }
 
-                            SCheckRow { propKey: "sync-chunk-writes"; label: "Sync Chunk Writes"; hint: "Synchronous disk writes protect chunks against power loss (disabling boosts speed slightly)." }
+                            SCheckRow { propKey: "sync-chunk-writes"; label: "Sync Chunk Writes"; hint: "Synchronous disk writes protect chunks against power loss." }
                             SCheckRow { propKey: "use-native-transport"; label: "Use Native Transport"; hint: "Linux epoll packet optimization." }
                         }
 
@@ -869,7 +956,7 @@ Popup {
 
                             RowLayout {
                                 Layout.fillWidth: true; spacing: 12
-                                STextProp { propKey: "server-ip"; label: "BIND IP ADDRESS (LEAVE EMPTY FOR ALL)"; placeholder: "0.0.0.0" }
+                                STextProp { propKey: "server-ip"; label: "BIND IP ADDRESS (EMPTY = ALL)"; placeholder: "0.0.0.0" }
                                 STextProp { propKey: "server-port"; label: "SERVER PORT"; placeholder: "25565" }
                                 STextProp { propKey: "max-players"; label: "MAX PLAYERS"; placeholder: "20" }
                             }
@@ -910,13 +997,16 @@ Popup {
                             SCheckRow { propKey: "prevent-proxy-connections"; label: "Prevent Proxy / VPN Connections"; hint: "Kick players whose ISP/AS differs from Mojang authentication." }
 
                             RowLayout {
-                                Layout.fillWidth: true; spacing: 10
+                                Layout.fillWidth: true; spacing: 14
                                 ColumnLayout {
-                                    Layout.fillWidth: true; spacing: 1
-                                    Text { text: "Accept Minecraft EULA (eula.txt)"; color: blaze.themeTextPrimary; font.family: blaze.uiFontFamily; font.pixelSize: 12; font.weight: Font.Medium }
-                                    Text { text: "Required by Mojang to start any Minecraft server."; color: blaze.themeTextMuted; font.family: blaze.uiFontFamily; font.pixelSize: 10 }
+                                    Layout.fillWidth: true; spacing: 2
+                                    Text { text: "Accept Minecraft EULA (eula.txt)"; color: blaze.themeTextPrimary; font.family: blaze.pixelFontFamily; font.pixelSize: 12 }
+                                    Text { text: "Required by Mojang to start any Minecraft server."; color: blaze.themeTextMuted; font.family: blaze.uiFontFamily; font.pixelSize: 11 }
                                 }
-                                CheckBox { id: srvEulaToggle; checked: true }
+                                OreThemeToggle {
+                                    checked: modal.eulaAcceptedDraft
+                                    onToggled: function(v) { modal.eulaAcceptedDraft = v }
+                                }
                             }
 
                             Rectangle { Layout.fillWidth: true; height: 1; color: blaze.themeBorderSubtle }
@@ -938,57 +1028,7 @@ Popup {
                         }
 
                         // =====================================================
-                        // 7. ALL SERVER.PROPERTIES (SEARCHABLE COMPLETE MAP)
-                        // =====================================================
-                        ColumnLayout {
-                            visible: modal.activeSection === "allprops"
-                            Layout.fillWidth: true
-                            spacing: 10
-
-                            Text { text: "All server.properties Keys"; color: blaze.themeTextPrimary; font.family: blaze.pixelFontFamily; font.pixelSize: 14 }
-                            Text {
-                                text: "Every standard Minecraft key plus any custom/Paper/modded keys present in server.properties."
-                                color: blaze.themeTextMuted; font.family: blaze.uiFontFamily; font.pixelSize: 11
-                            }
-
-                            TextField {
-                                id: allPropsSearchInput
-                                Layout.fillWidth: true; implicitHeight: 36
-                                placeholderText: "Search any server.properties key or value..."
-                                placeholderTextColor: "#5E6578"; color: blaze.themeTextPrimary; font.family: blaze.monoFontFamily; leftPadding: 10
-                                onTextChanged: modal.allPropsFilter = text
-                                background: SFieldBg { focused: allPropsSearchInput.activeFocus }
-                            }
-
-                            Repeater {
-                                model: modal.sortedFilteredPropKeys()
-                                delegate: RowLayout {
-                                    Layout.fillWidth: true
-                                    spacing: 10
-                                    readonly property string pKey: modelData
-                                    Text {
-                                        Layout.preferredWidth: 250
-                                        text: pKey
-                                        color: blaze.accentSoft
-                                        font.family: blaze.monoFontFamily
-                                        font.pixelSize: 11
-                                        elide: Text.ElideRight
-                                    }
-                                    TextField {
-                                        id: rawPropField
-                                        Layout.fillWidth: true; implicitHeight: 32
-                                        text: modal.pStr(pKey, "")
-                                        color: blaze.themeTextPrimary
-                                        font.family: blaze.monoFontFamily; font.pixelSize: 11; leftPadding: 8
-                                        onTextEdited: modal.setProp(pKey, text)
-                                        background: SFieldBg { focused: rawPropField.activeFocus }
-                                    }
-                                }
-                            }
-                        }
-
-                        // =====================================================
-                        // 8. JVM & MEMORY
+                        // 7. JVM & MEMORY
                         // =====================================================
                         ColumnLayout {
                             visible: modal.activeSection === "jvm"
@@ -1036,7 +1076,7 @@ Popup {
                         }
 
                         // =====================================================
-                        // 9. PLAYERS & WHITELIST
+                        // 8. PLAYERS & WHITELIST
                         // =====================================================
                         ColumnLayout {
                             visible: modal.activeSection === "players"
@@ -1076,7 +1116,6 @@ Popup {
                                 }
                             }
 
-                            // Online Now
                             Text { text: "ONLINE NOW (" + (blaze.serverOnlinePlayers ? blaze.serverOnlinePlayers.length : 0) + ")"; color: "#5AF094"; font.family: blaze.pixelFontFamily; font.pixelSize: 9 }
                             Text {
                                 visible: !blaze.serverOnlinePlayers || blaze.serverOnlinePlayers.length === 0
@@ -1096,7 +1135,6 @@ Popup {
 
                             Rectangle { Layout.fillWidth: true; height: 1; color: blaze.themeBorderSubtle }
 
-                            // Whitelist
                             Text { text: "WHITELIST (" + ((blaze.serverPlayersState.whitelist || []).length) + ")"; color: blaze.accentSoft; font.family: blaze.pixelFontFamily; font.pixelSize: 9 }
                             Repeater {
                                 model: blaze.serverPlayersState.whitelist || []
@@ -1107,7 +1145,6 @@ Popup {
                                 }
                             }
 
-                            // Operators
                             Text { text: "OPERATORS (" + ((blaze.serverPlayersState.ops || []).length) + ")"; color: "#FFCA63"; font.family: blaze.pixelFontFamily; font.pixelSize: 9 }
                             Repeater {
                                 model: blaze.serverPlayersState.ops || []
@@ -1118,7 +1155,6 @@ Popup {
                                 }
                             }
 
-                            // Banned
                             Text { text: "BANNED (" + ((blaze.serverPlayersState.banned || []).length) + ")"; color: "#FF6E7A"; font.family: blaze.pixelFontFamily; font.pixelSize: 9 }
                             Repeater {
                                 model: blaze.serverPlayersState.banned || []
@@ -1142,7 +1178,7 @@ Popup {
                 Layout.fillWidth: true
                 spacing: 8
                 Text {
-                    text: "Changes apply immediately to server.properties (restart running server to take effect)."
+                    text: "Changes save directly to server.properties (restart running server to apply)."
                     color: blaze.themeTextMuted; font.family: blaze.uiFontFamily; font.pixelSize: 11; Layout.fillWidth: true
                 }
                 TactileButton { text: "Cancel"; variant: "ghost"; fontSize: 11; implicitHeight: 38; onClicked: modal.close() }
