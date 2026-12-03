@@ -7,23 +7,37 @@ Rectangle {
     id: root
     color: blaze.themeBgPage
 
-    // Two-level navigation inheriting HomeDashboardView -> HomeView
+    // Two-level navigation inheriting HomeDashboardView -> HomeView -> InstanceContentBrowserView
     property bool viewingServerDetail: false
+    property bool browsingServerHub: false
     property string activePane: "console" // "console", "content", "files", "logs", "snapshots"
     property bool confirmingHeroDelete: false
     property string contentSearch: ""
 
-    // Server Files tab state
+    // In-App Modrinth Server Hub Browser state
+    property string hubQuery: ""
+    property string hubSort: "downloads"
+    property int hubPage: 1
+
+    // Server Files tab state (matching HomeView.qml Files tab)
     property string filesCurrentDir: ""
+    property string filesSearchQuery: ""
     property var serverFilesList: []
     property string editingFileRelPath: ""
     property bool creatingFolderInline: false
 
-    // Server Logs tab state
+    // Server Logs tab state (matching HomeView.qml Logs tab)
     property var serverLogFilesList: []
+    property var serverLogFileNames: []
     property string selectedLogFile: ""
-    property string selectedLogContent: ""
+    property var selectedLogLines: []
     property string logSearchText: ""
+
+    // Server Snapshots Git-style tab state (matching InstanceSnapshotsTab.qml)
+    property string selectedSnapId: "__WORKING__"
+    property string snapDiffSubTab: "content" // "content", "configs"
+    property var snapWorkingDiff: ({})
+    property var snapSelectedDiff: ({})
 
     function openCreateFromInstance(instanceId) {
         createSrvModal.openFromInstance(instanceId || "")
@@ -31,13 +45,24 @@ Rectangle {
 
     function openServerDetail(serverId) {
         confirmingHeroDelete = false
+        browsingServerHub = false
         blaze.selectServer(serverId)
         viewingServerDetail = true
         activePane = "console"
         editingFileRelPath = ""
         filesCurrentDir = ""
+        filesSearchQuery = ""
         refreshFilesTab()
         refreshLogsTab()
+        refreshSnapshotsTab()
+    }
+
+    function openServerHubBrowser() {
+        hubQuery = ""
+        hubSort = "downloads"
+        hubPage = 1
+        browsingServerHub = true
+        blaze.searchServerHub("", hubSort, 1)
     }
 
     function refreshFilesTab() {
@@ -48,11 +73,23 @@ Rectangle {
         serverFilesList = blaze.listServerFiles(filesCurrentDir)
     }
 
+    function filteredFilesList() {
+        var list = serverFilesList || []
+        var q = filesSearchQuery.trim().toLowerCase()
+        if (!q.length) return list
+        var out = []
+        for (var i = 0; i < list.length; ++i) {
+            if (String(list[i].name || "").toLowerCase().indexOf(q) >= 0) out.push(list[i])
+        }
+        return out
+    }
+
     function navigateFilesUp() {
         if (!filesCurrentDir.length) return
         var idx = filesCurrentDir.lastIndexOf("/")
         filesCurrentDir = idx >= 0 ? filesCurrentDir.slice(0, idx) : ""
         editingFileRelPath = ""
+        filesSearchQuery = ""
         refreshFilesTab()
     }
 
@@ -60,6 +97,7 @@ Rectangle {
         if (item.isDir) {
             filesCurrentDir = item.relPath
             editingFileRelPath = ""
+            filesSearchQuery = ""
             refreshFilesTab()
         } else if (item.isText) {
             editingFileRelPath = item.relPath
@@ -69,55 +107,82 @@ Rectangle {
         }
     }
 
+    function selectLogFileByName(fname) {
+        selectedLogFile = fname || ""
+        if (!selectedLogFile.length) {
+            selectedLogLines = []
+            return
+        }
+        var raw = blaze.readServerLogFile(selectedLogFile) || ""
+        selectedLogLines = raw.length > 0 ? raw.split(/\r?\n/) : []
+    }
+
     function refreshLogsTab() {
         if (!blaze.selectedServerConfig || !blaze.selectedServerConfig.id) {
             serverLogFilesList = []
+            serverLogFileNames = []
             selectedLogFile = ""
-            selectedLogContent = ""
+            selectedLogLines = []
             return
         }
         var list = blaze.listServerLogFiles()
         serverLogFilesList = list
-        if (list.length > 0) {
-            var keep = false
-            for (var i = 0; i < list.length; ++i) {
-                if (list[i].name === selectedLogFile) { keep = true; break }
-            }
-            if (!keep) selectedLogFile = list[0].name
-            selectedLogContent = blaze.readServerLogFile(selectedLogFile)
+        var names = []
+        for (var i = 0; i < list.length; ++i) names.push(list[i].name)
+        serverLogFileNames = names
+        if (names.length > 0) {
+            if (names.indexOf(selectedLogFile) < 0) selectedLogFile = names[0]
+            selectLogFileByName(selectedLogFile)
         } else {
             selectedLogFile = ""
-            selectedLogContent = ""
+            selectedLogLines = []
         }
     }
 
-    function filteredLogDisplay() {
-        var raw = selectedLogContent || ""
+    function filteredLogLinesList() {
+        var arr = selectedLogLines || []
         var q = logSearchText.trim().toLowerCase()
-        if (!q.length) return raw
-        var lines = raw.split("\n")
+        if (!q.length) return arr
         var out = []
-        for (var i = 0; i < lines.length; ++i) {
-            if (lines[i].toLowerCase().indexOf(q) >= 0) out.push(lines[i])
+        for (var i = 0; i < arr.length; ++i) {
+            if (arr[i].toLowerCase().indexOf(q) >= 0) out.push(arr[i])
         }
-        return out.join("\n")
+        return out
     }
 
-    function openModrinthForServer() {
-        var c = blaze.selectedServerConfig || {}
-        var plat = String(c.platform || "paper").toLowerCase()
-        var ver = encodeURIComponent(String(c.mcVersion || ""))
-        var url = "https://modrinth.com/plugins"
-        if (c.isPlugin) {
-            url = "https://modrinth.com/plugins?g=categories:" + encodeURIComponent(plat) + (ver.length ? ("&v=" + ver) : "")
-        } else if (c.isModded) {
-            url = "https://modrinth.com/mods?g=categories:" + encodeURIComponent(plat) +
-                  (ver.length ? ("&v=" + ver) : "") +
-                  "&e=server_side:required&e=server_side:optional"
+    function refreshSnapshotsTab() {
+        blaze.refreshServerSnapshots()
+        snapWorkingDiff = blaze.computeServerSnapshotDiff("__WORKING__")
+        var snaps = blaze.serverSnapshots || []
+        if (snaps.length === 0) {
+            selectedSnapId = "__WORKING__"
+            snapSelectedDiff = snapWorkingDiff
         } else {
-            url = "https://modrinth.com/datapacks" + (ver.length ? ("?v=" + ver) : "")
+            if (selectedSnapId !== "__WORKING__") {
+                var found = false
+                for (var i = 0; i < snaps.length; ++i) {
+                    if (snaps[i].id === selectedSnapId) { found = true; break }
+                }
+                if (!found) selectedSnapId = snaps[0].id
+            }
+            snapSelectedDiff = (selectedSnapId === "__WORKING__")
+                               ? snapWorkingDiff
+                               : blaze.computeServerSnapshotDiff(selectedSnapId)
         }
-        blaze.openUrl(url)
+    }
+
+    function selectSnapshotItem(sid) {
+        selectedSnapId = sid
+        snapSelectedDiff = (sid === "__WORKING__")
+                           ? snapWorkingDiff
+                           : blaze.computeServerSnapshotDiff(sid)
+    }
+
+    function formatDownloads(n) {
+        var v = Number(n || 0)
+        if (v >= 1000000) return (v / 1000000).toFixed(1) + "M"
+        if (v >= 1000) return (v / 1000).toFixed(1) + "K"
+        return String(v)
     }
 
     function platformAccent(plat) {
@@ -155,6 +220,17 @@ Rectangle {
         function onServersChanged() {
             if (!blaze.selectedServerConfig || !blaze.selectedServerConfig.id) {
                 root.viewingServerDetail = false
+                root.browsingServerHub = false
+            }
+        }
+        function onServerSnapshotsChanged() {
+            if (root.activePane === "snapshots" && !blaze.serverSnapshotsBusy) {
+                root.snapWorkingDiff = blaze.computeServerSnapshotDiff("__WORKING__")
+                if (root.selectedSnapId === "__WORKING__") {
+                    root.snapSelectedDiff = root.snapWorkingDiff
+                } else {
+                    root.snapSelectedDiff = blaze.computeServerSnapshotDiff(root.selectedSnapId)
+                }
             }
         }
     }
@@ -240,6 +316,83 @@ Rectangle {
                 anchors.fill: parent; anchors.margins: blaze.themeFrameWidth
                 color: blaze.themeTextPrimary; border.color: blaze.accentBright; border.width: 1
                 radius: blaze.themeRadiusControl
+            }
+        }
+    }
+
+    // Exact SubTabPill inherited from HomeView.qml (Instance design pattern)
+    component SubTabPill: Rectangle {
+        id: stp
+        property string tabId: ""
+        property string label: ""
+        property int badgeCount: -1
+        readonly property bool activePill: root.activePane === tabId
+
+        implicitWidth: stpRow.implicitWidth + 28
+        implicitHeight: 38
+        color: blaze.themeBgFrame
+        radius: blaze.isModernTheme ? Math.round(height / 2) : blaze.themeRadiusControl
+
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: blaze.themeFrameWidth
+            radius: blaze.isModernTheme ? Math.round(height / 2) : blaze.themeRadiusControl
+            color: stp.activePill ? blaze.accentTint : (stpMouse.containsMouse ? blaze.themeBgCardHover : blaze.themeBgCard)
+            border.width: (blaze.isModernTheme && !stp.activePill && !stpMouse.containsMouse) ? 0 : 1
+            border.color: stp.activePill ? (blaze.isModernTheme ? blaze.accentBorderMuted : blaze.accentBright) : (stpMouse.containsMouse ? blaze.themeBorderStrong : blaze.themeBorder)
+            Behavior on color { ColorAnimation { duration: 100 } }
+            Behavior on border.color { ColorAnimation { duration: 100 } }
+
+            RowLayout {
+                id: stpRow
+                anchors.centerIn: parent
+                spacing: 8
+
+                Text {
+                    text: stp.label
+                    color: stp.activePill ? blaze.accentSoft : (stpMouse.containsMouse ? blaze.themeTextPrimary : blaze.themeTextMuted)
+                    Behavior on color { ColorAnimation { duration: 110 } }
+                    font.family: blaze.pixelFontFamily
+                    font.pixelSize: 11
+                    font.weight: blaze.isVolcanicTheme ? Font.Normal : Font.DemiBold
+                    Layout.alignment: Qt.AlignVCenter
+                }
+
+                Rectangle {
+                    visible: stp.badgeCount >= 0
+                    Layout.alignment: Qt.AlignVCenter
+                    radius: blaze.isModernTheme ? 9 : blaze.themeRadiusSmall
+                    color: stp.activePill ? blaze.accentColor : blaze.themeBadgeBg
+                    border.width: blaze.isModernTheme ? 0 : 1
+                    border.color: stp.activePill ? blaze.accentSoft : blaze.themeBorder
+                    implicitWidth: Math.max(20, stpBadgeTxt.implicitWidth + 10)
+                    implicitHeight: 18
+                    Text {
+                        id: stpBadgeTxt
+                        anchors.centerIn: parent
+                        text: String(stp.badgeCount)
+                        color: stp.activePill ? "#FFFFFF" : blaze.themeBadgeFg
+                        font.family: blaze.monoFontFamily
+                        font.pixelSize: 10
+                        font.weight: Font.Bold
+                    }
+                }
+            }
+        }
+
+        MouseArea {
+            id: stpMouse
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: {
+                if (root.activePane === stp.tabId) return
+                root.editingFileRelPath = ""
+                if (stp.tabId === "content") blaze.refreshSelectedServerContent()
+                else if (stp.tabId === "files") root.refreshFilesTab()
+                else if (stp.tabId === "logs") root.refreshLogsTab()
+                else if (stp.tabId === "snapshots") root.refreshSnapshotsTab()
+                root.activePane = stp.tabId
             }
         }
     }
@@ -511,7 +664,7 @@ Rectangle {
     // VIEW 2: SERVER DETAIL VIEW (Inherits HomeView.qml + Mockup #2)
     // =========================================================================
     ColumnLayout {
-        visible: root.viewingServerDetail && Boolean(blaze.selectedServerConfig.id)
+        visible: root.viewingServerDetail && !root.browsingServerHub && Boolean(blaze.selectedServerConfig.id)
         anchors.fill: parent
         anchors.margins: 20
         spacing: 14
@@ -731,8 +884,12 @@ Rectangle {
                                             spacing: 2
 
                                             MenuRowItem {
-                                                label: "Players, Whitelist & OPs..."
+                                                label: "Players..."
                                                 onTriggered: { srvMorePopup.close(); serverSettingsModal.openSection("players") }
+                                            }
+                                            MenuRowItem {
+                                                label: "Whitelists..."
+                                                onTriggered: { srvMorePopup.close(); serverSettingsModal.openSection("whitelists") }
                                             }
                                             MenuRowItem {
                                                 label: "Open Server Folder"
@@ -881,41 +1038,23 @@ Rectangle {
             }
         }
 
-        // 5 Tabs matching Mockup #2 (Console | Plg/Mods | Files | Logs | Snapshot)
+        // 5 Tabs strictly inheriting HomeView.qml SubTabPill style
         RowLayout {
             Layout.fillWidth: true
-            spacing: 6
+            spacing: 8
 
-            TactileButton {
-                text: "Console"
-                variant: root.activePane === "console" ? "primary" : "ghost"
-                fontSize: 10; implicitHeight: 34
-                onClicked: root.activePane = "console"
+            SubTabPill { tabId: "console"; label: "Console" }
+            SubTabPill {
+                tabId: "content"
+                label: blaze.selectedServerConfig.isPlugin ? "Plugins" : (blaze.selectedServerConfig.isModded ? "Mods" : "Plugins / Mods")
+                badgeCount: (blaze.serverContentItems || []).length
             }
-            TactileButton {
-                text: (blaze.selectedServerConfig.isPlugin ? "Plugins" : (blaze.selectedServerConfig.isModded ? "Mods" : "Plugins / Mods")) +
-                      " (" + (blaze.serverContentItems ? blaze.serverContentItems.length : 0) + ")"
-                variant: root.activePane === "content" ? "primary" : "ghost"
-                fontSize: 10; implicitHeight: 34
-                onClicked: { blaze.refreshSelectedServerContent(); root.activePane = "content" }
-            }
-            TactileButton {
-                text: "Files"
-                variant: root.activePane === "files" ? "primary" : "ghost"
-                fontSize: 10; implicitHeight: 34
-                onClicked: { root.refreshFilesTab(); root.activePane = "files" }
-            }
-            TactileButton {
-                text: "Logs"
-                variant: root.activePane === "logs" ? "primary" : "ghost"
-                fontSize: 10; implicitHeight: 34
-                onClicked: { root.refreshLogsTab(); root.activePane = "logs" }
-            }
-            TactileButton {
-                text: "Snapshots (" + (blaze.serverSnapshots ? blaze.serverSnapshots.length : 0) + ")"
-                variant: root.activePane === "snapshots" ? "primary" : "ghost"
-                fontSize: 10; implicitHeight: 34
-                onClicked: { blaze.refreshServerSnapshots(); root.activePane = "snapshots" }
+            SubTabPill { tabId: "files"; label: "Files" }
+            SubTabPill { tabId: "logs"; label: "Logs" }
+            SubTabPill {
+                tabId: "snapshots"
+                label: "Snapshots"
+                badgeCount: (blaze.serverSnapshots || []).length
             }
             Item { Layout.fillWidth: true }
         }
@@ -1013,9 +1152,9 @@ Rectangle {
                     ToolTip.visible: isHovered
                     ToolTip.delay: 250
                     ToolTip.text: blaze.selectedServerConfig.isPlugin
-                                  ? "Open Modrinth Plugins page filtered for this server"
-                                  : "Open Modrinth Mods page filtered for this server"
-                    onClicked: root.openModrinthForServer()
+                                  ? "Browse and install Modrinth Plugins inside Blaze Launcher"
+                                  : "Browse and install Modrinth Server Mods inside Blaze Launcher"
+                    onClicked: root.openServerHubBrowser()
                 }
                 TactileButton { text: "+ Add JAR"; variant: "ghost"; fontSize: 10; implicitHeight: 38; onClicked: serverJarPicker.open() }
                 TactileButton {
@@ -1079,7 +1218,7 @@ Rectangle {
         }
 
         // =====================================================================
-        // TAB 3: Server Files Browser & Inline Text/Config Editor
+        // TAB 3: Server Files Browser (Strictly inherits HomeView.qml Files Tab!)
         // =====================================================================
         ColumnLayout {
             visible: root.activePane === "files"
@@ -1087,77 +1226,168 @@ Rectangle {
             Layout.fillHeight: true
             spacing: 10
 
-            // Top Path & Toolbar
+            // Row 1 (Browsing): [ Up Arrow ]  [ Search files and folders in this directory... ]  [ ... ]
+            // Row 1 (Editing):  [ Back Arrow ] [ server / path ] [ Save File ]
             RowLayout {
-                Layout.fillWidth: true; spacing: 8
-                TactileButton {
-                    text: "Up"
-                    variant: "ghost"; fontSize: 10; implicitHeight: 34
-                    enabledButton: root.filesCurrentDir.length > 0 && root.editingFileRelPath.length === 0
-                    onClicked: root.navigateFilesUp()
-                }
-                Rectangle {
-                    Layout.fillWidth: true; implicitHeight: 34; radius: 4
-                    color: "#0E121B"; border.color: blaze.themeBorder; border.width: 1
-                    Text {
-                        anchors.verticalCenter: parent.verticalCenter
-                        anchors.left: parent.left; anchors.leftMargin: 12
-                        text: root.editingFileRelPath.length > 0
-                              ? ("Editing: /" + root.editingFileRelPath)
-                              : ("/" + root.filesCurrentDir)
-                        color: blaze.accentSoft; font.family: blaze.monoFontFamily; font.pixelSize: 11
-                    }
-                }
+                Layout.fillWidth: true
+                spacing: 8
+
                 TactileButton {
                     visible: root.editingFileRelPath.length === 0
-                    text: "+ Folder"; variant: "ghost"; fontSize: 10; implicitHeight: 34
-                    onClicked: { root.creatingFolderInline = !root.creatingFolderInline; newFolderField.text = "" }
+                    text: ""
+                    iconKind: "arrow_up"
+                    variant: "ghost"
+                    enabledButton: root.filesCurrentDir.length > 0
+                    implicitWidth: 38; implicitHeight: 38
+                    ToolTip.visible: isHovered; ToolTip.delay: 250; ToolTip.text: "Up one folder"
+                    onClicked: { srvFilesSearchInput.text = ""; root.navigateFilesUp() }
                 }
-                TactileButton {
-                    visible: root.editingFileRelPath.length === 0
-                    text: "Open in Explorer"; variant: "ghost"; fontSize: 10; implicitHeight: 34
-                    onClicked: blaze.openServerPathInOs(root.filesCurrentDir)
-                }
-                TactileButton {
-                    visible: root.editingFileRelPath.length === 0
-                    text: "Refresh"; variant: "ghost"; fontSize: 10; implicitHeight: 34
-                    onClicked: root.refreshFilesTab()
-                }
+
                 TactileButton {
                     visible: root.editingFileRelPath.length > 0
-                    text: "Save File"; variant: "emerald"; fontSize: 10; implicitHeight: 34
-                    onClicked: blaze.writeServerTextFile(root.editingFileRelPath, fileEditorArea.text)
-                }
-                TactileButton {
-                    visible: root.editingFileRelPath.length > 0
-                    text: "Close Editor"; variant: "ghost"; fontSize: 10; implicitHeight: 34
+                    text: ""
+                    iconKind: "arrow_left"
+                    variant: "ghost"
+                    implicitWidth: 38; implicitHeight: 38
+                    ToolTip.visible: isHovered; ToolTip.delay: 250; ToolTip.text: "Back to files"
                     onClicked: { root.editingFileRelPath = ""; root.refreshFilesTab() }
                 }
-            }
 
-            // Inline New Folder Bar
-            RowLayout {
-                visible: root.creatingFolderInline && root.editingFileRelPath.length === 0
-                Layout.fillWidth: true; spacing: 8
                 TextField {
-                    id: newFolderField; Layout.fillWidth: true; implicitHeight: 34
-                    placeholderText: "New folder name..."
-                    placeholderTextColor: "#5E6578"; color: blaze.themeTextPrimary; font.family: blaze.monoFontFamily; leftPadding: 10
-                    background: OreFieldBg { focused: newFolderField.activeFocus }
+                    id: srvFilesSearchInput
+                    visible: root.editingFileRelPath.length === 0
+                    Layout.fillWidth: true; implicitHeight: 38
+                    placeholderText: "Search files and folders in this directory..."
+                    placeholderTextColor: blaze.themeTextDim
+                    color: blaze.themeTextPrimary
+                    font.family: blaze.monoFontFamily; font.pixelSize: 12
+                    leftPadding: 14; rightPadding: 12
+                    onTextChanged: root.filesSearchQuery = text
+                    background: OreFieldBg { focused: srvFilesSearchInput.activeFocus }
                 }
+
+                Rectangle {
+                    visible: root.editingFileRelPath.length > 0
+                    Layout.fillWidth: true; implicitHeight: 38
+                    color: blaze.themeBgFrame
+                    Rectangle {
+                        anchors.fill: parent; anchors.margins: blaze.themeFrameWidth; radius: blaze.themeRadiusControl
+                        color: blaze.themeBgInput; border.color: blaze.themeBorder; border.width: 1
+                    }
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.left: parent.left; anchors.right: parent.right
+                        anchors.leftMargin: 12; anchors.rightMargin: 12
+                        text: "server / " + root.editingFileRelPath
+                        color: blaze.themeTextSecondary; font.family: blaze.monoFontFamily; font.pixelSize: 12
+                        elide: Text.ElideMiddle
+                    }
+                }
+
                 TactileButton {
-                    text: "Create"; variant: "primary"; fontSize: 10; implicitHeight: 34
-                    enabledButton: newFolderField.text.trim().length > 0
-                    onClicked: {
-                        if (blaze.createServerFolder(root.filesCurrentDir, newFolderField.text)) {
-                            root.creatingFolderInline = false
-                            root.refreshFilesTab()
+                    visible: root.editingFileRelPath.length > 0
+                    text: "Save File"; variant: "primary"; fontSize: 11; implicitHeight: 38
+                    onClicked: blaze.writeServerTextFile(root.editingFileRelPath, fileEditorArea.text)
+                }
+
+                Item {
+                    visible: root.editingFileRelPath.length === 0
+                    implicitWidth: 38; implicitHeight: 38
+                    TactileButton {
+                        id: srvFilesDotsBtn
+                        anchors.fill: parent; text: ""; iconKind: "dots"; variant: "ghost"; implicitHeight: 38
+                        ToolTip.visible: isHovered; ToolTip.delay: 250; ToolTip.text: "Folder actions"
+                        onClicked: srvFilesToolbarMenu.open()
+                    }
+                    Popup {
+                        id: srvFilesToolbarMenu
+                        x: srvFilesDotsBtn.width - width; y: srvFilesDotsBtn.height + 4
+                        width: 226; padding: 6
+                        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+                        background: Rectangle {
+                            color: blaze.themeBgFrame
+                            Rectangle {
+                                anchors.fill: parent; anchors.margins: blaze.themeFrameWidth; radius: blaze.themeRadiusCard
+                                color: blaze.themeBgPopup; border.color: blaze.themeBorderStrong; border.width: 1
+                            }
+                        }
+                        contentItem: Item {
+                            implicitWidth: 214
+                            implicitHeight: sfMenuCol.implicitHeight
+                            ColumnLayout {
+                                id: sfMenuCol
+                                anchors.fill: parent; spacing: 2
+                                MenuRowItem {
+                                    label: "+ New Folder"
+                                    onTriggered: {
+                                        srvFilesToolbarMenu.close()
+                                        newFolderField.text = ""
+                                        root.creatingFolderInline = true
+                                        newFolderField.forceActiveFocus()
+                                    }
+                                }
+                                MenuRowItem {
+                                    label: "Open in File Explorer"
+                                    onTriggered: { srvFilesToolbarMenu.close(); blaze.openServerPathInOs(root.filesCurrentDir) }
+                                }
+                                MenuRowItem {
+                                    label: "Refresh Directory"
+                                    onTriggered: { srvFilesToolbarMenu.close(); root.refreshFilesTab() }
+                                }
+                            }
                         }
                     }
                 }
             }
 
-            // File List OR Inline Text Editor
+            // Inline New Folder Row
+            RowLayout {
+                visible: root.creatingFolderInline && root.editingFileRelPath.length === 0
+                Layout.fillWidth: true; spacing: 8
+                TextField {
+                    id: newFolderField; Layout.fillWidth: true; implicitHeight: 36
+                    placeholderText: "New folder name..."
+                    placeholderTextColor: blaze.themeTextDim; color: blaze.themeTextPrimary; font.family: blaze.monoFontFamily; leftPadding: 12
+                    onAccepted: {
+                        if (text.trim().length > 0 && blaze.createServerFolder(root.filesCurrentDir, text)) {
+                            root.creatingFolderInline = false; root.refreshFilesTab()
+                        }
+                    }
+                    background: OreFieldBg { focused: newFolderField.activeFocus }
+                }
+                TactileButton {
+                    text: "Create"; variant: "primary"; fontSize: 10; implicitHeight: 36
+                    enabledButton: newFolderField.text.trim().length > 0
+                    onClicked: {
+                        if (blaze.createServerFolder(root.filesCurrentDir, newFolderField.text)) {
+                            root.creatingFolderInline = false; root.refreshFilesTab()
+                        }
+                    }
+                }
+                TactileButton { text: "Cancel"; variant: "ghost"; fontSize: 10; implicitHeight: 36; onClicked: root.creatingFolderInline = false }
+            }
+
+            // Breadcrumb & Item Count Row (exact HomeView.qml style)
+            RowLayout {
+                visible: root.editingFileRelPath.length === 0
+                Layout.fillWidth: true
+                Text {
+                    text: root.filesCurrentDir.length > 0 ? ("server / " + root.filesCurrentDir.replace(/\//g, " / ")) : "server"
+                    color: blaze.themeTextSecondary
+                    font.family: blaze.monoFontFamily
+                    font.pixelSize: 11
+                    Layout.fillWidth: true
+                    elide: Text.ElideMiddle
+                }
+                Text {
+                    text: root.filteredFilesList().length + " items"
+                    color: blaze.themeTextMuted
+                    font.family: blaze.monoFontFamily
+                    font.pixelSize: 11
+                }
+            }
+
+            // Inline Text Editor OR Directory List (strictly matching HomeView.qml)
             Rectangle {
                 Layout.fillWidth: true; Layout.fillHeight: true
                 color: blaze.themeBgFrame
@@ -1167,60 +1397,136 @@ Rectangle {
                     border.color: blaze.themeBorder; border.width: 1
                 }
 
-                // Inline Text Editor
                 ScrollView {
                     visible: root.editingFileRelPath.length > 0
                     anchors.fill: parent; anchors.margins: 10; clip: true
                     TextArea {
                         id: fileEditorArea
-                        color: "#D8DFEE"
-                        font.family: blaze.monoFontFamily
-                        font.pixelSize: 12
-                        wrapMode: TextArea.NoWrap
-                        background: null
+                        color: "#D8DFEE"; font.family: blaze.monoFontFamily; font.pixelSize: 12
+                        wrapMode: TextArea.NoWrap; background: null
                     }
                 }
 
-                // Directory Listing
                 ListView {
                     id: srvFilesListView
                     visible: root.editingFileRelPath.length === 0
-                    anchors.fill: parent; anchors.margins: 12; clip: true; spacing: 4
-                    model: root.serverFilesList
+                    anchors.fill: parent; anchors.margins: 10; clip: true; spacing: 4
+                    model: root.filteredFilesList()
                     ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
                     delegate: Rectangle {
-                        width: srvFilesListView.width; height: 40; radius: 4
-                        color: fRowMa.containsMouse ? "#171D2B" : "#10141E"
-                        border.color: fRowMa.containsMouse ? blaze.accentBorderMuted : "#1C2232"; border.width: 1
+                        id: sfRow
+                        width: srvFilesListView.width
+                        height: 44
+                        color: blaze.themeBgFrame
+                        radius: blaze.themeRadiusControl
+
+                        Rectangle {
+                            anchors.fill: parent; anchors.margins: blaze.themeFrameWidth
+                            radius: blaze.themeRadiusControl
+                            color: fRowMa.containsMouse ? blaze.themeBgCardHover : blaze.themeBgInput
+                            border.color: fRowMa.containsMouse ? blaze.themeBorderStrong : blaze.themeBorderSubtle
+                            border.width: 1
+                        }
 
                         RowLayout {
-                            anchors.fill: parent; anchors.leftMargin: 12; anchors.rightMargin: 10; spacing: 10
-                            Rectangle {
-                                implicitWidth: fTag.implicitWidth + 10; implicitHeight: 18; radius: 3
-                                color: modelData.isDir ? "#1B263B" : (modelData.isText ? "#172920" : "#1F2230")
-                                Text {
-                                    id: fTag; anchors.centerIn: parent
-                                    text: modelData.isDir ? "DIR" : (modelData.isText ? "EDIT" : "FILE")
-                                    color: modelData.isDir ? "#8BE9FD" : (modelData.isText ? "#6CF5A8" : "#9BA4BA")
-                                    font.family: blaze.pixelFontFamily; font.pixelSize: 8
+                            anchors.fill: parent
+                            anchors.leftMargin: 12; anchors.rightMargin: 8
+                            spacing: 12
+
+                            // Crisp drawn amber Folder or Document icon matching HomeView.qml!
+                            Canvas {
+                                width: 18; height: 16
+                                property bool dirFlag: Boolean(modelData.isDir)
+                                property bool textFlag: Boolean(modelData.isText)
+                                onDirFlagChanged: requestPaint()
+                                onPaint: {
+                                    var ctx = getContext("2d")
+                                    ctx.clearRect(0, 0, width, height)
+                                    if (dirFlag) {
+                                        ctx.fillStyle = "#E5A43B"
+                                        ctx.fillRect(1, 2, 7, 3)
+                                        ctx.fillRect(1, 4, 16, 10)
+                                        ctx.fillStyle = "#C48224"
+                                        ctx.fillRect(1, 12, 16, 2)
+                                    } else {
+                                        ctx.fillStyle = textFlag ? "#8BE9FD" : "#8F9BB3"
+                                        ctx.fillRect(3, 1, 9, 14)
+                                        ctx.fillRect(12, 4, 3, 11)
+                                        ctx.fillStyle = "#0F131D"
+                                        ctx.fillRect(5, 5, 7, 1.5)
+                                        ctx.fillRect(5, 8, 7, 1.5)
+                                        ctx.fillRect(5, 11, 5, 1.5)
+                                    }
                                 }
                             }
+
                             Text {
                                 text: modelData.name
-                                color: blaze.themeTextPrimary; font.family: blaze.monoFontFamily; font.pixelSize: 12
+                                color: modelData.isDir ? "#F0C36D" : blaze.themeTextPrimary
+                                font.family: blaze.monoFontFamily; font.pixelSize: 12
                                 elide: Text.ElideRight; Layout.fillWidth: true
                             }
+
                             Text {
-                                visible: !modelData.isDir
-                                text: root.formatFileSize(modelData.sizeBytes)
-                                color: blaze.themeTextMuted; font.family: blaze.monoFontFamily; font.pixelSize: 10
+                                text: modelData.modifiedAt || ""
+                                color: blaze.themeTextMuted
+                                font.family: blaze.monoFontFamily; font.pixelSize: 10
                             }
-                            TactileButton {
-                                text: "Delete"; variant: "ghost"; fontSize: 9; implicitHeight: 24
-                                enabledButton: !blaze.serverRunning && !blaze.serverBusy
-                                onClicked: {
-                                    if (blaze.deleteServerFile(modelData.relPath)) root.refreshFilesTab()
+
+                            Text {
+                                Layout.preferredWidth: 68
+                                horizontalAlignment: Text.AlignRight
+                                text: modelData.isDir ? "Folder" : root.formatFileSize(modelData.sizeBytes)
+                                color: blaze.themeTextMuted
+                                font.family: blaze.monoFontFamily; font.pixelSize: 10
+                            }
+
+                            // Row 3-dot Menu (Edit / Open / Delete) matching HomeView.qml
+                            Item {
+                                implicitWidth: 32; implicitHeight: 28
+                                TactileButton {
+                                    id: sfRowDots
+                                    anchors.fill: parent; text: ""; iconKind: "dots"; variant: "ghost"; implicitHeight: 28
+                                    onClicked: sfRowPopup.open()
+                                }
+                                Popup {
+                                    id: sfRowPopup
+                                    x: sfRowDots.width - width; y: sfRowDots.height + 4
+                                    width: 196; padding: 6
+                                    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+                                    background: Rectangle {
+                                        color: blaze.themeBgFrame
+                                        Rectangle {
+                                            anchors.fill: parent; anchors.margins: blaze.themeFrameWidth; radius: blaze.themeRadiusCard
+                                            color: blaze.themeBgPopup; border.color: blaze.themeBorderStrong; border.width: 1
+                                        }
+                                    }
+                                    contentItem: Item {
+                                        implicitWidth: 184
+                                        implicitHeight: sfRowMenuCol.implicitHeight
+                                        ColumnLayout {
+                                            id: sfRowMenuCol
+                                            anchors.fill: parent; spacing: 2
+                                            MenuRowItem {
+                                                visible: Boolean(modelData.isDir) || Boolean(modelData.isText)
+                                                label: modelData.isDir ? "Open Folder" : "Edit File"
+                                                onTriggered: { sfRowPopup.close(); root.openServerFile(modelData) }
+                                            }
+                                            MenuRowItem {
+                                                label: "Reveal in Explorer"
+                                                onTriggered: { sfRowPopup.close(); blaze.openServerPathInOs(modelData.relPath) }
+                                            }
+                                            MenuRowItem {
+                                                label: "Delete"
+                                                danger: true
+                                                onTriggered: {
+                                                    sfRowPopup.close()
+                                                    if (blaze.deleteServerFile(modelData.relPath)) root.refreshFilesTab()
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1228,7 +1534,7 @@ Rectangle {
                         MouseArea {
                             id: fRowMa
                             anchors.fill: parent
-                            anchors.rightMargin: 76
+                            anchors.rightMargin: 44
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
                             onClicked: root.openServerFile(modelData)
@@ -1239,110 +1545,119 @@ Rectangle {
         }
 
         // =====================================================================
-        // TAB 4: Server Logs Browser (latest.log & .log.gz archive viewer)
+        // TAB 4: Server Logs (Strictly inherits HomeView.qml Logs Tab!)
         // =====================================================================
-        RowLayout {
+        ColumnLayout {
             visible: root.activePane === "logs"
             Layout.fillWidth: true
             Layout.fillHeight: true
-            spacing: 12
+            spacing: 10
 
-            // Left Log Files List
-            Rectangle {
-                Layout.preferredWidth: 230
-                Layout.fillHeight: true
-                color: blaze.themeBgFrame
-                Rectangle {
-                    anchors.fill: parent; anchors.margins: blaze.themeFrameWidth; radius: blaze.themeRadiusCard
-                    color: blaze.themeBgCard; border.color: blaze.themeBorder; border.width: 1
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 10
+
+                OreComboBox {
+                    id: srvLogCombo
+                    visible: root.serverLogFileNames.length > 0
+                    Layout.preferredWidth: 260
+                    implicitHeight: 42
+                    label: ""
+                    displayValue: root.selectedLogFile
+                    model: root.serverLogFileNames
+                    currentIndex: Math.max(0, root.serverLogFileNames.indexOf(root.selectedLogFile))
+                    onActivated: function(idx) {
+                        if (idx >= 0 && idx < root.serverLogFileNames.length)
+                            root.selectLogFileByName(root.serverLogFileNames[idx])
+                    }
                 }
-                ColumnLayout {
-                    anchors.fill: parent; anchors.margins: 10; spacing: 8
-                    RowLayout {
-                        Layout.fillWidth: true
-                        Text { text: "LOG FILES"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 9; Layout.fillWidth: true }
-                        TactileButton { text: "Refresh"; variant: "ghost"; fontSize: 9; implicitHeight: 24; onClicked: root.refreshLogsTab() }
-                    }
-                    Text {
-                        visible: root.serverLogFilesList.length === 0
-                        text: "No log files in logs/ yet."
-                        color: blaze.themeTextMuted; font.family: blaze.uiFontFamily; font.pixelSize: 11
-                    }
-                    ListView {
-                        id: logFilesLv
-                        Layout.fillWidth: true; Layout.fillHeight: true; clip: true; spacing: 4
-                        model: root.serverLogFilesList
-                        delegate: Rectangle {
-                            width: logFilesLv.width; height: 38; radius: 4
-                            readonly property bool isSel: root.selectedLogFile === modelData.name
-                            color: isSel ? blaze.accentTint : (lfMa.containsMouse ? blaze.themeBgCardHover : "#10141E")
-                            border.color: isSel ? blaze.accentColor : "#1E2434"; border.width: 1
-                            ColumnLayout {
-                                anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 8; spacing: 1
-                                Text { text: modelData.name; color: blaze.themeTextPrimary; font.family: blaze.monoFontFamily; font.pixelSize: 10; elide: Text.ElideRight; Layout.fillWidth: true }
-                                Text { text: (modelData.sizeKb || 0) + " KB"; color: blaze.themeTextMuted; font.family: blaze.monoFontFamily; font.pixelSize: 9 }
-                            }
-                            MouseArea {
-                                id: lfMa
-                                anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                                onClicked: {
-                                    root.selectedLogFile = modelData.name
-                                    root.selectedLogContent = blaze.readServerLogFile(modelData.name)
-                                }
-                            }
-                        }
-                    }
-                    TactileButton {
-                        Layout.fillWidth: true; text: "Open logs/ Folder"; variant: "ghost"; fontSize: 9; implicitHeight: 28
-                        onClicked: blaze.openServerSubfolder("logs")
-                    }
+
+                TextField {
+                    id: logFilterInput
+                    visible: root.selectedLogLines.length > 0
+                    Layout.fillWidth: true
+                    implicitHeight: 42
+                    placeholderText: "Search lines in " + (root.selectedLogFile || "latest.log") + "..."
+                    placeholderTextColor: blaze.themeTextDim
+                    color: blaze.themeTextPrimary
+                    font.family: blaze.monoFontFamily; font.pixelSize: 12
+                    leftPadding: 12
+                    onTextChanged: root.logSearchText = text
+                    background: OreFieldBg { focused: logFilterInput.activeFocus }
+                }
+
+                Item {
+                    visible: root.selectedLogLines.length === 0
+                    Layout.fillWidth: true
+                }
+
+                TactileButton {
+                    text: "Refresh"; variant: "ghost"; fontSize: 11; implicitHeight: 42
+                    onClicked: root.refreshLogsTab()
+                }
+                TactileButton {
+                    visible: root.selectedLogLines.length > 0
+                    text: "Copy"; variant: "ghost"; fontSize: 11; implicitHeight: 42
+                    onClicked: blaze.copyToClipboard(root.filteredLogLinesList().join("\n"))
+                }
+                TactileButton {
+                    text: "logs Folder"; iconKind: "folder"; variant: "ghost"; fontSize: 11; implicitHeight: 42
+                    onClicked: blaze.openServerSubfolder("logs")
                 }
             }
 
-            // Right Log Reader
-            ColumnLayout {
-                Layout.fillWidth: true; Layout.fillHeight: true; spacing: 8
-                RowLayout {
-                    Layout.fillWidth: true; spacing: 8
-                    TextField {
-                        id: logFilterInput
-                        Layout.fillWidth: true; implicitHeight: 34
-                        placeholderText: "Filter lines in " + (root.selectedLogFile || "log") + "..."
-                        placeholderTextColor: "#5E6578"; color: blaze.themeTextPrimary; font.family: blaze.monoFontFamily; leftPadding: 10
-                        onTextChanged: root.logSearchText = text
-                        background: OreFieldBg { focused: logFilterInput.activeFocus }
-                    }
-                    TactileButton {
-                        text: "Copy Log"; variant: "ghost"; fontSize: 10; implicitHeight: 34
-                        enabledButton: root.selectedLogContent.length > 0
-                        onClicked: blaze.copyToClipboard(root.filteredLogDisplay())
-                    }
-                }
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                color: blaze.themeBgFrame
+
                 Rectangle {
-                    Layout.fillWidth: true; Layout.fillHeight: true
-                    color: blaze.themeBgFrame
-                    Rectangle {
-                        anchors.fill: parent; anchors.margins: blaze.themeFrameWidth; radius: blaze.themeRadiusCard
-                        color: "#090B0F"; border.color: blaze.themeBorderSubtle; border.width: 1
-                    }
-                    ScrollView {
-                        anchors.fill: parent; anchors.margins: 10; clip: true
-                        TextArea {
-                            readOnly: true
-                            text: root.filteredLogDisplay()
-                            color: "#C8CEDE"
-                            font.family: blaze.monoFontFamily
-                            font.pixelSize: 11
-                            wrapMode: TextArea.WrapAnywhere
-                            background: null
+                    anchors.fill: parent; anchors.margins: blaze.themeFrameWidth; radius: blaze.themeRadiusCard
+                    color: "#090B0F"; border.color: blaze.themeBorderSubtle; border.width: 1
+                }
+
+                ListView {
+                    id: srvLogFileListView
+                    visible: root.selectedLogLines.length > 0
+                    anchors.fill: parent; anchors.margins: 12; clip: true; spacing: 2
+                    model: root.activePane === "logs" ? root.filteredLogLinesList() : []
+                    onCountChanged: if (count > 0) positionViewAtEnd()
+
+                    delegate: Text {
+                        width: srvLogFileListView.width
+                        text: modelData
+                        font.family: blaze.monoFontFamily; font.pixelSize: 12
+                        wrapMode: Text.WrapAnywhere
+                        color: {
+                            if (modelData.indexOf("ERROR") >= 0 || modelData.indexOf("Exception") >= 0 || modelData.indexOf("FATAL") >= 0)
+                                return "#FF6E7A"
+                            if (modelData.indexOf("WARN") >= 0)
+                                return "#FFCA63"
+                            return "#C8CEDE"
                         }
+                    }
+                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                }
+
+                ColumnLayout {
+                    visible: root.selectedLogLines.length === 0
+                    anchors.centerIn: parent; spacing: 8
+                    Text {
+                        Layout.alignment: Qt.AlignHCenter
+                        text: "No logs recorded for '" + (blaze.selectedServerConfig.name || "server") + "' yet."
+                        color: blaze.themeTextSecondary; font.family: blaze.pixelFontFamily; font.pixelSize: 12
+                    }
+                    Text {
+                        Layout.alignment: Qt.AlignHCenter
+                        text: "Start this server once to generate logs/latest.log."
+                        color: blaze.themeTextMuted; font.family: blaze.uiFontFamily; font.pixelSize: 12
                     }
                 }
             }
         }
 
         // =====================================================================
-        // TAB 5: Server Snapshots
+        // TAB 5: Server Snapshots (Strictly inherits InstanceSnapshotsTab.qml 2-Column Git Layout!)
         // =====================================================================
         ColumnLayout {
             visible: root.activePane === "snapshots"
@@ -1350,84 +1665,604 @@ Rectangle {
             Layout.fillHeight: true
             spacing: 10
 
+            // Top summary bar matching InstanceSnapshotsTab.qml
             RowLayout {
-                Layout.fillWidth: true; spacing: 8
-                TextField {
-                    id: srvSnapLabelField
-                    Layout.fillWidth: true; implicitHeight: 38
-                    placeholderText: "Snapshot message (e.g. Before adding Create mod)..."
-                    placeholderTextColor: "#5E6578"; color: blaze.themeTextPrimary; font.family: blaze.uiFontFamily; leftPadding: 12
-                    background: OreFieldBg { focused: srvSnapLabelField.activeFocus }
+                Layout.fillWidth: true
+                spacing: 10
+                Text {
+                    text: (blaze.serverSnapshots ? blaze.serverSnapshots.length : 0) +
+                          ((blaze.serverSnapshots && blaze.serverSnapshots.length === 1) ? " snapshot" : " snapshots") +
+                          "  |  " + (blaze.serverSnapshotsStorageLabel || "0 B")
+                    color: blaze.themeTextMuted
+                    font.family: blaze.monoFontFamily
+                    font.pixelSize: 11
+                    Layout.fillWidth: true
                 }
                 TactileButton {
-                    text: blaze.serverSnapshotsBusy ? "Working..." : "+ Create Snapshot"
-                    variant: "primary"; fontSize: 10; implicitHeight: 38
-                    enabledButton: !blaze.serverSnapshotsBusy
-                    onClicked: { blaze.createServerSnapshot(srvSnapLabelField.text); srvSnapLabelField.text = "" }
-                }
-                TactileButton { text: "Refresh"; variant: "ghost"; fontSize: 10; implicitHeight: 38; onClicked: blaze.refreshServerSnapshots() }
-            }
-
-            Text {
-                text: "Tracks server mods/plugins, config/, kubejs/, scripts/, server.properties, ops.json & whitelist.json  |  Storage: " + (blaze.serverSnapshotsStorageLabel || "0 B")
-                color: blaze.themeTextMuted; font.family: blaze.monoFontFamily; font.pixelSize: 11
-            }
-
-            Rectangle {
-                Layout.fillWidth: true; Layout.fillHeight: true
-                color: blaze.themeBgFrame
-                Rectangle {
-                    anchors.fill: parent; anchors.margins: blaze.themeFrameWidth; radius: blaze.themeRadiusCard
-                    color: blaze.themeBgCard; border.color: blaze.themeBorder; border.width: 1
-                }
-                Text {
                     visible: !blaze.serverSnapshots || blaze.serverSnapshots.length === 0
-                    anchors.centerIn: parent
-                    text: "No snapshots for this server yet. Create one before changing mods or configs."
-                    color: blaze.themeTextMuted; font.family: blaze.uiFontFamily; font.pixelSize: 13
+                    text: "+ Create Snapshot"
+                    variant: "primary"; fontSize: 10; implicitHeight: 34
+                    enabledButton: !blaze.serverSnapshotsBusy
+                    onClicked: { srvCommitMsgField.text = ""; srvCommitSnapPopup.open() }
                 }
-                ListView {
-                    id: srvSnapList
-                    anchors.fill: parent; anchors.margins: 12; clip: true; spacing: 8
-                    model: blaze.serverSnapshots
-                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
-                    delegate: Rectangle {
-                        width: srvSnapList.width; height: 64; radius: 6
-                        color: modelData.isHead ? "#161E2B" : "#111520"
-                        border.color: modelData.isHead ? blaze.accentColor : "#22293C"; border.width: 1
-                        RowLayout {
-                            anchors.fill: parent; anchors.leftMargin: 14; anchors.rightMargin: 12; spacing: 10
+                TactileButton {
+                    text: "Refresh"; variant: "ghost"; fontSize: 10; implicitHeight: 34
+                    onClicked: root.refreshSnapshotsTab()
+                }
+            }
+
+            // 2-Column Git Snapshots Workspace (Left: Working Tree + Commits, Right: Diff Viewer)
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                spacing: 12
+
+                // Left Sidebar (268px, exact InstanceSnapshotsTab.qml look)
+                Rectangle {
+                    Layout.preferredWidth: 268
+                    Layout.fillHeight: true
+                    color: blaze.themeBgFrame
+                    Rectangle {
+                        anchors.fill: parent; anchors.margins: blaze.themeFrameWidth; radius: blaze.themeRadiusCard
+                        color: blaze.themeBgCard; border.color: blaze.themeBorder; border.width: 1
+                    }
+
+                    ColumnLayout {
+                        anchors.fill: parent; anchors.margins: 12; spacing: 10
+
+                        Text { text: "WORKING TREE"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 9 }
+
+                        // Current Changes Card
+                        Rectangle {
+                            id: wtCard
+                            Layout.fillWidth: true
+                            implicitHeight: 54
+                            color: blaze.themeBgFrame
+                            readonly property bool isSel: root.selectedSnapId === "__WORKING__"
+                            readonly property bool isDirty: Boolean(root.snapWorkingDiff && root.snapWorkingDiff.hasChanges)
+                            Rectangle {
+                                anchors.fill: parent; anchors.margins: blaze.themeFrameWidth; radius: blaze.themeRadiusControl
+                                color: wtCard.isSel ? blaze.accentTint : (wtMa.containsMouse ? blaze.themeBgCardHover : blaze.themeBgInput)
+                                border.color: wtCard.isSel ? blaze.accentColor : blaze.themeBorder; border.width: 1
+                            }
                             ColumnLayout {
-                                Layout.fillWidth: true; spacing: 4
+                                anchors.fill: parent; anchors.margins: 10; spacing: 3
                                 RowLayout {
-                                    spacing: 8
-                                    Text { text: modelData.label || "Snapshot"; color: blaze.themeTextPrimary; font.family: blaze.uiFontFamily; font.pixelSize: 13; font.weight: Font.DemiBold; elide: Text.ElideRight }
+                                    Layout.fillWidth: true
+                                    Text { text: "Current Changes"; color: blaze.themeTextPrimary; font.family: blaze.uiFontFamily; font.pixelSize: 12; font.weight: Font.DemiBold; Layout.fillWidth: true }
                                     Rectangle {
-                                        visible: Boolean(modelData.isHead)
-                                        implicitWidth: 42; implicitHeight: 16; radius: 3; color: blaze.accentColor
-                                        Text { anchors.centerIn: parent; text: "HEAD"; color: "#FFFFFF"; font.family: blaze.pixelFontFamily; font.pixelSize: 8 }
-                                    }
-                                    Rectangle {
-                                        visible: Boolean(modelData.isAuto)
-                                        implicitWidth: 42; implicitHeight: 16; radius: 3; color: "#28334A"
-                                        Text { anchors.centerIn: parent; text: "AUTO"; color: "#9CB4E0"; font.family: blaze.pixelFontFamily; font.pixelSize: 8 }
+                                        implicitWidth: wtStTxt.implicitWidth + 10; implicitHeight: 16; radius: blaze.themeRadiusSmall
+                                        color: wtCard.isDirty ? "#302312" : "#12291C"
+                                        border.color: wtCard.isDirty ? "#D99B2B" : "#29D66B"; border.width: 1
+                                        Text {
+                                            id: wtStTxt; anchors.centerIn: parent
+                                            text: wtCard.isDirty ? "MODIFIED" : "CLEAN"
+                                            color: wtCard.isDirty ? "#FFCA63" : "#5AF094"
+                                            font.family: blaze.pixelFontFamily; font.pixelSize: 7
+                                        }
                                     }
                                 }
                                 Text {
-                                    text: (modelData.createdAt || "") + "  |  " + (modelData.modCount || 0) + " mods/plugins  |  " + (modelData.configCount || 0) + " configs"
+                                    text: (!blaze.serverSnapshots || blaze.serverSnapshots.length === 0)
+                                          ? "No initial snapshot yet"
+                                          : (wtCard.isDirty ? "Uncommitted server edits" : "Matches latest HEAD snapshot")
+                                    color: blaze.themeTextMuted; font.family: blaze.uiFontFamily; font.pixelSize: 10; elide: Text.ElideRight; Layout.fillWidth: true
+                                }
+                            }
+                            MouseArea {
+                                id: wtMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                onClicked: root.selectSnapshotItem("__WORKING__")
+                            }
+                        }
+
+                        Text { text: "SNAPSHOT COMMITS"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 9 }
+
+                        ListView {
+                            id: srvSnapCommitList
+                            Layout.fillWidth: true; Layout.fillHeight: true; clip: true; spacing: 6
+                            model: blaze.serverSnapshots
+                            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                            delegate: Rectangle {
+                                id: scCard
+                                width: srvSnapCommitList.width
+                                height: 72
+                                color: blaze.themeBgFrame
+                                readonly property bool isSel: root.selectedSnapId === modelData.id
+
+                                Rectangle {
+                                    anchors.fill: parent; anchors.margins: blaze.themeFrameWidth; radius: blaze.themeRadiusControl
+                                    color: scCard.isSel ? blaze.accentTint : (scMa.containsMouse ? blaze.themeBgCardHover : blaze.themeBgInput)
+                                    border.color: scCard.isSel ? blaze.accentColor : blaze.themeBorder; border.width: 1
+                                }
+
+                                ColumnLayout {
+                                    anchors.fill: parent; anchors.margins: 10; spacing: 4
+                                    RowLayout {
+                                        Layout.fillWidth: true; spacing: 6
+                                        Text {
+                                            text: modelData.label || "Snapshot"
+                                            color: blaze.themeTextPrimary; font.family: blaze.uiFontFamily; font.pixelSize: 12; font.weight: Font.DemiBold
+                                            elide: Text.ElideRight; Layout.fillWidth: true
+                                        }
+                                        Item {
+                                            implicitWidth: 26; implicitHeight: 24
+                                            TactileButton {
+                                                id: scDots; anchors.fill: parent; text: ""; iconKind: "dots"; variant: "ghost"; implicitHeight: 24
+                                                onClicked: scPop.open()
+                                            }
+                                            Popup {
+                                                id: scPop
+                                                x: scDots.width - width; y: scDots.height + 4
+                                                width: 180; padding: 6
+                                                closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+                                                background: Rectangle {
+                                                    color: blaze.themeBgFrame
+                                                    Rectangle { anchors.fill: parent; anchors.margins: blaze.themeFrameWidth; radius: blaze.themeRadiusCard; color: blaze.themeBgPopup; border.color: blaze.themeBorderStrong; border.width: 1 }
+                                                }
+                                                contentItem: Item {
+                                                    implicitWidth: 168; implicitHeight: scPopCol.implicitHeight
+                                                    ColumnLayout {
+                                                        id: scPopCol; anchors.fill: parent; spacing: 2
+                                                        MenuRowItem {
+                                                            label: "Restore Snapshot"
+                                                            onTriggered: { scPop.close(); blaze.rollbackServerSnapshot(modelData.id) }
+                                                        }
+                                                        MenuRowItem {
+                                                            label: "Delete Snapshot"
+                                                            danger: true
+                                                            onTriggered: { scPop.close(); blaze.deleteServerSnapshot(modelData.id) }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    RowLayout {
+                                        spacing: 5
+                                        Rectangle {
+                                            visible: Boolean(modelData.isHead)
+                                            implicitWidth: 36; implicitHeight: 15; radius: blaze.themeRadiusSmall; color: blaze.accentColor
+                                            Text { anchors.centerIn: parent; text: "HEAD"; color: "#FFFFFF"; font.family: blaze.pixelFontFamily; font.pixelSize: 7 }
+                                        }
+                                        Rectangle {
+                                            visible: Boolean(modelData.isAuto)
+                                            implicitWidth: 36; implicitHeight: 15; radius: blaze.themeRadiusSmall; color: "#28334A"
+                                            Text { anchors.centerIn: parent; text: "AUTO"; color: "#9CB4E0"; font.family: blaze.pixelFontFamily; font.pixelSize: 7 }
+                                        }
+                                        Text {
+                                            text: modelData.createdAt || ""
+                                            color: blaze.themeTextMuted; font.family: blaze.monoFontFamily; font.pixelSize: 9; elide: Text.ElideRight; Layout.fillWidth: true
+                                        }
+                                    }
+                                    Text {
+                                        text: (modelData.modCount || 0) + " mods/plugins  |  " + (modelData.configCount || 0) + " configs"
+                                        color: blaze.themeTextMuted; font.family: blaze.monoFontFamily; font.pixelSize: 9
+                                    }
+                                }
+
+                                MouseArea {
+                                    id: scMa; anchors.fill: parent; anchors.rightMargin: 38; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                    onClicked: root.selectSnapshotItem(modelData.id)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Right Diff Panel (matching InstanceSnapshotsTab.qml!)
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    color: blaze.themeBgFrame
+                    Rectangle {
+                        anchors.fill: parent; anchors.margins: blaze.themeFrameWidth; radius: blaze.themeRadiusCard
+                        color: blaze.themeBgCard; border.color: blaze.themeBorder; border.width: 1
+                    }
+
+                    ColumnLayout {
+                        anchors.fill: parent; anchors.margins: 16; spacing: 12
+
+                        // Commit / Working Tree Header
+                        RowLayout {
+                            Layout.fillWidth: true; spacing: 10
+                            ColumnLayout {
+                                Layout.fillWidth: true; spacing: 2
+                                Text {
+                                    text: root.selectedSnapId === "__WORKING__"
+                                          ? "Current Working Tree Changes"
+                                          : (root.snapSelectedDiff.targetLabel || "Snapshot Details")
+                                    color: blaze.themeTextPrimary; font.family: blaze.pixelFontFamily; font.pixelSize: 13
+                                }
+                                Text {
+                                    text: root.selectedSnapId === "__WORKING__"
+                                          ? "Comparing live server files against latest HEAD snapshot"
+                                          : ("Diff from " + (root.snapSelectedDiff.baseLabel || "initial state"))
                                     color: blaze.themeTextMuted; font.family: blaze.monoFontFamily; font.pixelSize: 10
                                 }
                             }
                             TactileButton {
-                                text: "Restore"; variant: "emerald"; fontSize: 10; implicitHeight: 30
-                                enabledButton: !blaze.serverRunning && !blaze.serverBusy && !blaze.serverSnapshotsBusy
-                                onClicked: blaze.rollbackServerSnapshot(modelData.id)
+                                visible: root.selectedSnapId === "__WORKING__" &&
+                                         ((!blaze.serverSnapshots || blaze.serverSnapshots.length === 0) || Boolean(root.snapWorkingDiff && root.snapWorkingDiff.hasChanges))
+                                text: (!blaze.serverSnapshots || blaze.serverSnapshots.length === 0) ? "+ Create Initial Snapshot" : "Commit Changes"
+                                variant: "primary"; fontSize: 10; implicitHeight: 34
+                                enabledButton: !blaze.serverSnapshotsBusy
+                                onClicked: { srvCommitMsgField.text = ""; srvCommitSnapPopup.open() }
                             }
                             TactileButton {
-                                text: "Delete"; variant: "ghost"; fontSize: 10; implicitHeight: 30
-                                enabledButton: !blaze.serverSnapshotsBusy
-                                onClicked: blaze.deleteServerSnapshot(modelData.id)
+                                visible: root.selectedSnapId !== "__WORKING__"
+                                text: "Restore This Snapshot"
+                                variant: "emerald"; fontSize: 10; implicitHeight: 34
+                                enabledButton: !blaze.serverRunning && !blaze.serverBusy && !blaze.serverSnapshotsBusy
+                                onClicked: blaze.rollbackServerSnapshot(root.selectedSnapId)
                             }
+                        }
+
+                        // Sub-tabs: Mods & Runtime vs Configs & Scripts
+                        RowLayout {
+                            Layout.fillWidth: true; spacing: 8
+                            TactileButton {
+                                text: "Mods / Plugins & Runtime (" + (((root.snapSelectedDiff.modDiffs || []).length) + ((root.snapSelectedDiff.runtimeDiffs || []).length)) + ")"
+                                variant: root.snapDiffSubTab === "content" ? "primary" : "ghost"
+                                fontSize: 10; implicitHeight: 32
+                                onClicked: root.snapDiffSubTab = "content"
+                            }
+                            TactileButton {
+                                text: "Configs & Files (" + ((root.snapSelectedDiff.fileDiffs || []).length) + ")"
+                                variant: root.snapDiffSubTab === "configs" ? "primary" : "ghost"
+                                fontSize: 10; implicitHeight: 32
+                                onClicked: root.snapDiffSubTab = "configs"
+                            }
+                            Item { Layout.fillWidth: true }
+                        }
+
+                        // Diff rows list
+                        ScrollView {
+                            Layout.fillWidth: true; Layout.fillHeight: true; clip: true
+                            contentWidth: availableWidth
+
+                            ColumnLayout {
+                                width: parent.width - 8
+                                spacing: 6
+
+                                // Empty diff notice
+                                Text {
+                                    visible: (root.snapDiffSubTab === "content" &&
+                                              ((root.snapSelectedDiff.modDiffs || []).length === 0) &&
+                                              ((root.snapSelectedDiff.runtimeDiffs || []).length === 0)) ||
+                                             (root.snapDiffSubTab === "configs" &&
+                                              ((root.snapSelectedDiff.fileDiffs || []).length === 0))
+                                    text: root.selectedSnapId === "__WORKING__"
+                                          ? ((!blaze.serverSnapshots || blaze.serverSnapshots.length === 0)
+                                             ? "Create your first server snapshot to track changes to mods/plugins, server.properties, ops.json, whitelist.json, and configs."
+                                             : "Working tree is clean — no changes in this category since HEAD.")
+                                          : "No changes recorded in this category for this snapshot."
+                                    color: blaze.themeTextMuted; font.family: blaze.uiFontFamily; font.pixelSize: 12
+                                    wrapMode: Text.WordWrap; Layout.fillWidth: true
+                                }
+
+                                // Runtime diffs
+                                Repeater {
+                                    model: root.snapDiffSubTab === "content" ? (root.snapSelectedDiff.runtimeDiffs || []) : []
+                                    delegate: Rectangle {
+                                        Layout.fillWidth: true; implicitHeight: 36; radius: blaze.themeRadiusControl
+                                        color: "#111622"; border.color: "#22304A"; border.width: 1
+                                        RowLayout {
+                                            anchors.fill: parent; anchors.leftMargin: 10; anchors.rightMargin: 10; spacing: 8
+                                            Rectangle { implicitWidth: 56; implicitHeight: 18; radius: 3; color: "#1B2E4B"; Text { anchors.centerIn: parent; text: "RUNTIME"; color: "#8BE9FD"; font.family: blaze.pixelFontFamily; font.pixelSize: 8 } }
+                                            Text { text: modelData.label; color: blaze.themeTextPrimary; font.family: blaze.uiFontFamily; font.pixelSize: 12 }
+                                            Text { text: (modelData.oldValue ? (modelData.oldValue + " -> ") : "") + (modelData.newValue || ""); color: blaze.accentSoft; font.family: blaze.monoFontFamily; font.pixelSize: 11; Layout.fillWidth: true; elide: Text.ElideRight }
+                                        }
+                                    }
+                                }
+
+                                // Mod / Plugin diffs
+                                Repeater {
+                                    model: root.snapDiffSubTab === "content" ? (root.snapSelectedDiff.modDiffs || []) : []
+                                    delegate: Rectangle {
+                                        Layout.fillWidth: true; implicitHeight: 38; radius: blaze.themeRadiusControl
+                                        color: "#111622"; border.color: "#1E2638"; border.width: 1
+                                        readonly property string st: String(modelData.status || "").toUpperCase()
+                                        RowLayout {
+                                            anchors.fill: parent; anchors.leftMargin: 10; anchors.rightMargin: 10; spacing: 8
+                                            Rectangle {
+                                                implicitWidth: 62; implicitHeight: 18; radius: 3
+                                                color: st === "ADDED" ? "#132B1D" : (st === "REMOVED" ? "#331419" : "#2E2312")
+                                                Text {
+                                                    anchors.centerIn: parent; text: st
+                                                    color: st === "ADDED" ? "#5AF094" : (st === "REMOVED" ? "#FF7C88" : "#FFCA63")
+                                                    font.family: blaze.pixelFontFamily; font.pixelSize: 8
+                                                }
+                                            }
+                                            Text { text: modelData.displayName || modelData.newFile || modelData.oldFile; color: blaze.themeTextPrimary; font.family: blaze.uiFontFamily; font.pixelSize: 12; Layout.fillWidth: true; elide: Text.ElideRight }
+                                            Text { text: modelData.newVersion || modelData.oldVersion || ""; color: blaze.themeTextMuted; font.family: blaze.monoFontFamily; font.pixelSize: 10 }
+                                        }
+                                    }
+                                }
+
+                                // Config / server.properties file diffs
+                                Repeater {
+                                    model: root.snapDiffSubTab === "configs" ? (root.snapSelectedDiff.fileDiffs || []) : []
+                                    delegate: Rectangle {
+                                        Layout.fillWidth: true; implicitHeight: 36; radius: blaze.themeRadiusControl
+                                        color: "#111622"; border.color: "#1E2638"; border.width: 1
+                                        readonly property string st: String(modelData.status || "").toUpperCase()
+                                        RowLayout {
+                                            anchors.fill: parent; anchors.leftMargin: 10; anchors.rightMargin: 10; spacing: 8
+                                            Rectangle {
+                                                implicitWidth: 68; implicitHeight: 18; radius: 3
+                                                color: st === "ADDED" ? "#132B1D" : (st === "REMOVED" ? "#331419" : "#2E2312")
+                                                Text {
+                                                    anchors.centerIn: parent; text: st
+                                                    color: st === "ADDED" ? "#5AF094" : (st === "REMOVED" ? "#FF7C88" : "#FFCA63")
+                                                    font.family: blaze.pixelFontFamily; font.pixelSize: 8
+                                                }
+                                            }
+                                            Text { text: modelData.relPath; color: blaze.themeTextPrimary; font.family: blaze.monoFontFamily; font.pixelSize: 11; Layout.fillWidth: true; elide: Text.ElideRight }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // =========================================================================
+    // VIEW 3: IN-APP MODRINTH PLUGINS / SERVER MODS BROWSER (Inherits InstanceContentBrowserView!)
+    // =========================================================================
+    ColumnLayout {
+        visible: root.viewingServerDetail && root.browsingServerHub && Boolean(blaze.selectedServerConfig.id)
+        anchors.fill: parent
+        anchors.margins: 20
+        spacing: 14
+
+        // Top Bar: Back + Title + Context Badge
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 12
+
+            TactileButton {
+                text: "Back to Server"
+                iconKind: "arrow_left"
+                variant: "ghost"
+                fontSize: 10
+                implicitHeight: 38
+                onClicked: {
+                    root.browsingServerHub = false
+                    blaze.refreshSelectedServerContent()
+                }
+            }
+
+            ColumnLayout {
+                Layout.fillWidth: true; spacing: 2
+                Text {
+                    text: blaze.selectedServerConfig.isPlugin
+                          ? ("Browse Modrinth Plugins  —  " + (blaze.selectedServerConfig.name || ""))
+                          : (blaze.selectedServerConfig.isModded
+                             ? ("Browse Modrinth Server Mods  —  " + (blaze.selectedServerConfig.name || ""))
+                             : ("Browse Modrinth Datapacks  —  " + (blaze.selectedServerConfig.name || "")))
+                    color: blaze.themeTextPrimary
+                    font.family: blaze.pixelFontFamily
+                    font.pixelSize: 15
+                }
+                Text {
+                    text: "Filtered for " + (blaze.selectedServerConfig.platform || "") + " " + (blaze.selectedServerConfig.mcVersion || "") + "  |  " + blaze.serverHubTotalHits + " compatible projects"
+                    color: blaze.themeTextMuted
+                    font.family: blaze.monoFontFamily
+                    font.pixelSize: 11
+                }
+            }
+        }
+
+        // Search + Sort Bar
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 10
+
+            TextField {
+                id: hubSearchInput
+                Layout.fillWidth: true
+                implicitHeight: 42
+                placeholderText: blaze.selectedServerConfig.isPlugin
+                                 ? "Search Modrinth plugins (e.g. LuckPerms, EssentialsX, WorldEdit, Simple Voice Chat)..."
+                                 : "Search Modrinth server mods (e.g. Lithium, Simple Voice Chat, Chunky, FerriteCore)..."
+                placeholderTextColor: blaze.themeTextDim
+                color: blaze.themeTextPrimary
+                font.family: blaze.uiFontFamily; font.pixelSize: 12; leftPadding: 14
+                onAccepted: {
+                    root.hubQuery = text
+                    root.hubPage = 1
+                    blaze.searchServerHub(root.hubQuery, root.hubSort, 1)
+                }
+                background: OreFieldBg { focused: hubSearchInput.activeFocus }
+            }
+
+            OreComboBox {
+                id: hubSortCombo
+                Layout.preferredWidth: 168
+                implicitHeight: 42
+                label: ""
+                model: ["Downloads", "Relevance", "Newest"]
+                onActivated: function(idx) {
+                    var vals = ["downloads", "relevance", "newest"]
+                    root.hubSort = vals[idx] || "downloads"
+                    root.hubPage = 1
+                    blaze.searchServerHub(hubSearchInput.text, root.hubSort, 1)
+                }
+            }
+
+            TactileButton {
+                text: "Search"
+                variant: "primary"
+                fontSize: 11
+                implicitWidth: 108
+                implicitHeight: 42
+                onClicked: {
+                    root.hubQuery = hubSearchInput.text
+                    root.hubPage = 1
+                    blaze.searchServerHub(root.hubQuery, root.hubSort, 1)
+                }
+            }
+        }
+
+        // Results List
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            color: blaze.themeBgFrame
+            Rectangle {
+                anchors.fill: parent; anchors.margins: blaze.themeFrameWidth; radius: blaze.themeRadiusCard
+                color: blaze.themeBgCard; border.color: blaze.themeBorder; border.width: 1
+            }
+
+            RowLayout {
+                visible: blaze.serverHubBusy
+                anchors.centerIn: parent; spacing: 10
+                BlazeSpinner { size: 24 }
+                Text { text: "Searching Modrinth..."; color: blaze.themeTextSecondary; font.family: blaze.pixelFontFamily; font.pixelSize: 12 }
+            }
+
+            Text {
+                visible: !blaze.serverHubBusy && (blaze.serverHubResults || []).length === 0
+                anchors.centerIn: parent
+                text: "No compatible Modrinth projects found for your search."
+                color: blaze.themeTextMuted; font.family: blaze.uiFontFamily; font.pixelSize: 13
+            }
+
+            ListView {
+                id: srvHubListView
+                visible: !blaze.serverHubBusy
+                anchors.fill: parent; anchors.margins: 12; clip: true; spacing: 8
+                model: blaze.serverHubResults
+                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                delegate: Rectangle {
+                    width: srvHubListView.width
+                    height: 78
+                    color: blaze.themeBgFrame
+                    radius: blaze.themeRadiusCard
+
+                    Rectangle {
+                        anchors.fill: parent; anchors.margins: blaze.themeFrameWidth
+                        radius: blaze.themeRadiusCard
+                        color: blaze.themeBgInput
+                        border.color: blaze.themeBorder; border.width: 1
+                    }
+
+                    RowLayout {
+                        anchors.fill: parent; anchors.margins: 12; spacing: 14
+
+                        Rectangle {
+                            width: 52; height: 52; radius: blaze.themeRadiusControl
+                            color: "#0C1018"; border.color: blaze.themeBorder; border.width: 1
+                            Image {
+                                anchors.fill: parent; anchors.margins: 2
+                                source: modelData.iconUrl || ""
+                                asynchronous: true
+                                fillMode: Image.PreserveAspectFit
+                            }
+                        }
+
+                        ColumnLayout {
+                            Layout.fillWidth: true; spacing: 3
+                            RowLayout {
+                                Layout.fillWidth: true; spacing: 8
+                                Text {
+                                    text: modelData.title || modelData.slug
+                                    color: blaze.themeTextPrimary; font.family: blaze.pixelFontFamily; font.pixelSize: 13
+                                    elide: Text.ElideRight
+                                }
+                                Text {
+                                    text: "by " + (modelData.author || "unknown") + "  |  " + root.formatDownloads(modelData.downloads) + " downloads"
+                                    color: blaze.themeTextMuted; font.family: blaze.monoFontFamily; font.pixelSize: 10
+                                    elide: Text.ElideRight; Layout.fillWidth: true
+                                }
+                            }
+                            Text {
+                                text: modelData.summary || ""
+                                color: blaze.themeTextSecondary; font.family: blaze.uiFontFamily; font.pixelSize: 11
+                                elide: Text.ElideRight; maximumLineCount: 2; wrapMode: Text.WordWrap; Layout.fillWidth: true
+                            }
+                        }
+
+                        TactileButton {
+                            readonly property bool isInst: Boolean(modelData.installed)
+                            readonly property bool isWorking: blaze.serverHubInstallingId === modelData.projectId
+                            text: isWorking ? "Installing..." : (isInst ? "Installed" : "Install")
+                            variant: isInst ? "ghost" : "emerald"
+                            fontSize: 10
+                            implicitWidth: 112
+                            implicitHeight: 36
+                            enabledButton: !isInst && !isWorking && blaze.serverHubInstallingId.length === 0
+                            onClicked: blaze.installServerHubProject(modelData.projectId, modelData.title, modelData.slug, modelData.iconUrl)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Pagination Bar
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 8
+            Item { Layout.fillWidth: true }
+            TactileButton {
+                text: "Previous"; variant: "ghost"; fontSize: 10; implicitHeight: 32
+                enabledButton: !blaze.serverHubBusy && root.hubPage > 1
+                onClicked: { root.hubPage--; blaze.searchServerHub(root.hubQuery, root.hubSort, root.hubPage) }
+            }
+            Text {
+                text: "Page " + root.hubPage + " of " + Math.max(1, Math.ceil((blaze.serverHubTotalHits || 1) / 20))
+                color: blaze.themeTextMuted; font.family: blaze.monoFontFamily; font.pixelSize: 11
+            }
+            TactileButton {
+                text: "Next"; variant: "ghost"; fontSize: 10; implicitHeight: 32
+                enabledButton: !blaze.serverHubBusy && (root.hubPage * 20) < (blaze.serverHubTotalHits || 0)
+                onClicked: { root.hubPage++; blaze.searchServerHub(root.hubQuery, root.hubSort, root.hubPage) }
+            }
+            Item { Layout.fillWidth: true }
+        }
+    }
+
+    // Commit / Create Server Snapshot Modal
+    Popup {
+        id: srvCommitSnapPopup
+        anchors.centerIn: Overlay.overlay
+        width: 460
+        height: 210
+        modal: true
+        focus: true
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        Overlay.modal: Rectangle { color: "#C0050608" }
+        background: Rectangle {
+            color: blaze.themeBgFrame
+            Rectangle { anchors.fill: parent; anchors.margins: blaze.themeFrameWidth; radius: blaze.themeRadiusCard; color: blaze.themeBgCard; border.color: blaze.themeBorderStrong; border.width: 1 }
+        }
+        contentItem: Item {
+            ColumnLayout {
+                anchors.fill: parent; anchors.margins: 20; spacing: 12
+                Text {
+                    text: (!blaze.serverSnapshots || blaze.serverSnapshots.length === 0) ? "Create Initial Server Snapshot" : "Commit Server Changes"
+                    color: blaze.themeTextPrimary; font.family: blaze.pixelFontFamily; font.pixelSize: 14
+                }
+                Text { text: "COMMIT MESSAGE"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 9 }
+                TextField {
+                    id: srvCommitMsgField; Layout.fillWidth: true; implicitHeight: 38
+                    placeholderText: "e.g. Installed LuckPerms & configured spawn protection..."
+                    placeholderTextColor: blaze.themeTextDim; color: blaze.themeTextPrimary; font.family: blaze.uiFontFamily; leftPadding: 12
+                    background: OreFieldBg { focused: srvCommitMsgField.activeFocus }
+                }
+                RowLayout {
+                    Layout.fillWidth: true; Item { Layout.fillWidth: true }
+                    TactileButton { text: "Cancel"; variant: "ghost"; fontSize: 10; onClicked: srvCommitSnapPopup.close() }
+                    TactileButton {
+                        text: "Commit Snapshot"; variant: "emerald"; fontSize: 10; implicitWidth: 156
+                        onClicked: {
+                            blaze.createServerSnapshot(srvCommitMsgField.text)
+                            srvCommitSnapPopup.close()
                         }
                     }
                 }
