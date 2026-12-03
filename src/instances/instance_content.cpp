@@ -25,6 +25,7 @@ bool EndsWithIgnoreCase(const std::string& str, const std::string& suffix) {
 std::filesystem::path ResolveCategoryDir(const std::filesystem::path& game_dir, const std::string& category) {
     if (category == "resourcepacks") return game_dir / "resourcepacks";
     if (category == "shaderpacks") return game_dir / "shaderpacks";
+    if (category == "plugins") return game_dir / "plugins";
     return game_dir / "mods";
 }
 
@@ -68,7 +69,7 @@ std::vector<ContentItem> InstanceContent::ListItems(const std::filesystem::path&
         if (fname.empty() || fname.front() == '.') continue;
 
         const bool is_disabled = EndsWithIgnoreCase(fname, ".disabled");
-        if (category == "mods") {
+        if (category == "mods" || category == "plugins") {
             if (!EndsWithIgnoreCase(fname, ".jar") && !EndsWithIgnoreCase(fname, ".jar.disabled")) {
                 continue;
             }

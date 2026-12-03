@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <mutex>
@@ -12,6 +13,11 @@ namespace blaze::proc {
 
 using LogCallback = std::function<void(const std::string& line)>;
 using ExitCallback = std::function<void(int exit_code)>;
+
+struct ProcessStats {
+    uint64_t ram_bytes = 0;
+    double cpu_percent = 0.0;
+};
 
 class ProcessRunner {
 public:
@@ -31,6 +37,9 @@ public:
     // Send a line/command to child process stdin (e.g. Minecraft server console commands)
     bool WriteStdin(const std::string& line);
 
+    // Query live RAM (working set bytes) and CPU usage % for the running child process
+    bool GetStats(ProcessStats& out_stats);
+
     void Stop();
     bool IsRunning() const { return running_.load(); }
 
@@ -39,6 +48,8 @@ private:
     std::mutex handle_mutex_;
     void* process_handle_ = nullptr;
     void* stdin_write_handle_ = nullptr;
+    uint64_t prev_proc_time_100ns_ = 0;
+    int64_t prev_sample_steady_ms_ = 0;
     std::thread reader_thread_;
 };
 

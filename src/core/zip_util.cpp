@@ -152,4 +152,37 @@ bool ListArchiveEntries(const std::filesystem::path& archive_path,
     return true;
 }
 
+bool ReadArchiveEntry(const std::filesystem::path& archive_path,
+                      const std::string& entry_name,
+                      std::string& out_data) {
+    out_data.clear();
+    mz_zip_archive zip{};
+    const std::string archive_str = archive_path.string();
+    if (!mz_zip_reader_init_file(&zip, archive_str.c_str(), 0)) {
+        return false;
+    }
+
+    std::string norm = entry_name;
+    std::replace(norm.begin(), norm.end(), '\\', '/');
+    while (!norm.empty() && norm.front() == '/') norm.erase(norm.begin());
+
+    int idx = mz_zip_reader_locate_file(&zip, norm.c_str(), nullptr, 0);
+    if (idx < 0) {
+        mz_zip_reader_end(&zip);
+        return false;
+    }
+
+    size_t sz = 0;
+    void* ptr = mz_zip_reader_extract_to_heap(&zip, static_cast<mz_uint>(idx), &sz, 0);
+    if (!ptr) {
+        mz_zip_reader_end(&zip);
+        return false;
+    }
+
+    out_data.assign(static_cast<const char*>(ptr), sz);
+    mz_free(ptr);
+    mz_zip_reader_end(&zip);
+    return true;
+}
+
 } // namespace blaze::zip

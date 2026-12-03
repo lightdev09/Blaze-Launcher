@@ -7,6 +7,7 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#include <psapi.h>
 #include <shellapi.h>
 #endif
 
@@ -141,6 +142,8 @@ bool ProcessRunner::Start(const std::filesystem::path& executable,
         std::lock_guard<std::mutex> lock(handle_mutex_);
         process_handle_ = pi.hProcess;
         stdin_write_handle_ = stdin_write;
+        prev_proc_time_100ns_ = 0;
+        prev_sample_steady_ms_ = 0;
     }
     running_.store(true);
 
@@ -217,6 +220,48 @@ bool ProcessRunner::WriteStdin(const std::string& line) {
     return ok && written == payload.size();
 #else
     (void)line;
+    return false;
+#endif
+}
+
+bool ProcessRunner::GetStats(ProcessStats& out_stats) {
+    out_stats = {};
+#ifdef _WIN32
+    std::lock_guard<std::mutex> lock(handle_mutex_);
+    if (!running_.load() || !process_handle_) return false;
+    HANDLE h = static_cast<HANDLE>(process_handle_);
+
+    PROCESS_MEMORY_COUNTERS pmc{};
+    pmc.cb = sizeof(pmc);
+    if (K32GetProcessMemoryInfo(h, &pmc, sizeof(pmc))) {
+        out_stats.ram_bytes = static_cast<uint64_t>(pmc.WorkingSetSize);
+    }
+
+    FILETIME ft_create{}, ft_exit{}, ft_kernel{}, ft_user{};
+    if (GetProcessTimes(h, &ft_create, &ft_exit, &ft_kernel, &ft_user)) {
+        auto to_u64 = [](const FILETIME& ft) -> uint64_t {
+            return (static_cast<uint64_t>(ft.dwHighDateTime) << 32) | ft.dwLowDateTime;
+        };
+        uint64_t cur_proc_100ns = to_u64(ft_kernel) + to_u64(ft_user);
+        int64_t now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                             std::chrono::steady_clock::now().time_since_epoch())
+                             .count();
+        if (prev_sample_steady_ms_ > 0 && now_ms > prev_sample_steady_ms_) {
+            uint64_t dt_proc = (cur_proc_100ns >= prev_proc_time_100ns_) ? (cur_proc_100ns - prev_proc_time_100ns_) : 0;
+            double dt_wall_100ns = static_cast<double>(now_ms - prev_sample_steady_ms_) * 10000.0;
+            SYSTEM_INFO si{};
+            GetSystemInfo(&si);
+            double cores = std::max(1.0, static_cast<double>(si.dwNumberOfProcessors));
+            double pct = (dt_wall_100ns > 0.0) ? (100.0 * static_cast<double>(dt_proc) / (dt_wall_100ns * cores)) : 0.0;
+            if (pct < 0.0) pct = 0.0;
+            if (pct > 100.0) pct = 100.0;
+            out_stats.cpu_percent = pct;
+        }
+        prev_proc_time_100ns_ = cur_proc_100ns;
+        prev_sample_steady_ms_ = now_ms;
+    }
+    return true;
+#else
     return false;
 #endif
 }

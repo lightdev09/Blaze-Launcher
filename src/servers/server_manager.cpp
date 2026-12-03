@@ -2,14 +2,26 @@
 #include "core/crypto.h"
 #include "core/http_client.h"
 #include "core/paths.h"
+#include "core/process.h"
+#include "core/zip_util.h"
+#include "mods/mod_platform.h"
+#include "mojang/loader_installer.h"
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
+#include <chrono>
+#include <ctime>
 #include <fstream>
+#include <iomanip>
 #include <map>
+#include <regex>
+#include <set>
 #include <sstream>
+#include <unordered_map>
+#include <unordered_set>
 
 namespace blaze::servers {
 
@@ -33,6 +45,14 @@ std::string Lower(std::string s) {
     return s;
 }
 
+std::string Trim(const std::string& s) {
+    size_t b = 0;
+    while (b < s.size() && std::isspace(static_cast<unsigned char>(s[b]))) ++b;
+    size_t e = s.size();
+    while (e > b && std::isspace(static_cast<unsigned char>(s[e - 1]))) --e;
+    return s.substr(b, e - b);
+}
+
 std::string MakeSlug(const std::string& name) {
     std::string slug;
     for (unsigned char c : name) {
@@ -47,7 +67,38 @@ std::string MakeSlug(const std::string& name) {
     return slug;
 }
 
-void InferJavaRequirement(const std::string& mc_version, int& out_major, std::string& out_comp) {
+std::vector<std::string> SplitArgsString(const std::string& raw) {
+    std::vector<std::string> out;
+    std::string cur;
+    bool in_quotes = false;
+    char quote_char = 0;
+    for (size_t i = 0; i < raw.size(); ++i) {
+        char c = raw[i];
+        if (in_quotes) {
+            if (c == quote_char) {
+                in_quotes = false;
+            } else {
+                cur.push_back(c);
+            }
+        } else {
+            if (c == '"' || c == '\'') {
+                in_quotes = true;
+                quote_char = c;
+            } else if (std::isspace(static_cast<unsigned char>(c))) {
+                if (!cur.empty()) {
+                    out.push_back(cur);
+                    cur.clear();
+                }
+            } else {
+                cur.push_back(c);
+            }
+        }
+    }
+    if (!cur.empty()) out.push_back(cur);
+    return out;
+}
+
+void InferJavaRequirementFromVersion(const std::string& mc_version, int& out_major, std::string& out_comp) {
     out_major = 21;
     out_comp = "java-runtime-delta";
     try {
@@ -87,7 +138,312 @@ void InferJavaRequirement(const std::string& mc_version, int& out_major, std::st
     } catch (...) {}
 }
 
+std::string NormalizeForgeFullVersion(const std::string& mc_version, const std::string& loader_ver) {
+    std::string prefix = mc_version + "-";
+    if (loader_ver.rfind(prefix, 0) == 0) return loader_ver;
+    return prefix + loader_ver;
+}
+
+std::string NormalizeNeoForgeCoordVersion(const std::string& mc_version, const std::string& loader_ver) {
+    if (mc_version == "1.20.1") {
+        std::string prefix = "1.20.1-";
+        if (loader_ver.rfind(prefix, 0) == 0) return loader_ver;
+        return prefix + loader_ver;
+    }
+    return loader_ver;
+}
+
+// Finds modern Forge/NeoForge @libraries/.../win_args.txt (or unix_args.txt fallback) inside srv_dir
+std::string FindForgeStyleArgsFile(const std::filesystem::path& srv_dir, bool prefer_neoforge) {
+    std::error_code ec;
+    const char* subpaths[2] = {
+        prefer_neoforge ? "libraries/net/neoforged/neoforge" : "libraries/net/minecraftforge/forge",
+        prefer_neoforge ? "libraries/net/neoforged/forge" : "libraries/net/neoforged/neoforge"
+    };
+    for (const char* sub : subpaths) {
+        auto root = srv_dir / sub;
+        if (!std::filesystem::exists(root, ec) || !std::filesystem::is_directory(root, ec)) continue;
+        std::filesystem::path best_args;
+        std::filesystem::file_time_type best_time{};
+        for (const auto& entry : std::filesystem::recursive_directory_iterator(
+                 root, std::filesystem::directory_options::skip_permission_denied, ec)) {
+            if (!entry.is_regular_file(ec)) continue;
+            std::string fn = Lower(entry.path().filename().string());
+#ifdef _WIN32
+            if (fn != "win_args.txt") continue;
+#else
+            if (fn != "unix_args.txt") continue;
+#endif
+            auto ft = entry.last_write_time(ec);
+            if (best_args.empty() || ft > best_time) {
+                best_args = entry.path();
+                best_time = ft;
+            }
+        }
+        if (!best_args.empty()) {
+            auto rel = std::filesystem::relative(best_args, srv_dir, ec);
+            if (!ec) return rel.generic_string();
+        }
+    }
+    return {};
+}
+
+// Finds legacy Forge <= 1.16.5 executable server JAR (e.g. forge-1.16.5-36.2.42.jar) in srv_dir
+std::string FindLegacyForgeJar(const std::filesystem::path& srv_dir) {
+    std::error_code ec;
+    if (!std::filesystem::exists(srv_dir, ec)) return {};
+    for (const auto& entry : std::filesystem::directory_iterator(srv_dir, ec)) {
+        if (!entry.is_regular_file(ec)) continue;
+        std::string fn = entry.path().filename().string();
+        std::string low = Lower(fn);
+        if (low.rfind("forge-", 0) == 0 && low.size() > 4 && low.substr(low.size() - 4) == ".jar" &&
+            low.find("installer") == std::string::npos && low.find("minecraft_server") == std::string::npos) {
+            return fn;
+        }
+    }
+    return {};
+}
+
+std::string ExtractXmlTag(const std::string& xml, const std::string& tag) {
+    std::string open = "<" + tag + ">";
+    std::string close = "</" + tag + ">";
+    size_t b = xml.find(open);
+    if (b == std::string::npos) return {};
+    b += open.size();
+    size_t e = xml.find(close, b);
+    if (e == std::string::npos) return {};
+    return Trim(xml.substr(b, e - b));
+}
+
+// Simple TOML key-value helper for mods.toml / neoforge.mods.toml
+struct ParsedModsToml {
+    std::string mod_id;
+    std::string display_name;
+    std::string version;
+    bool client_only = false;
+    std::string client_reason;
+};
+
+ParsedModsToml ParseForgeNeoModsToml(const std::string& toml) {
+    ParsedModsToml res;
+    std::istringstream iss(toml);
+    std::string line;
+    std::string current_section;
+    bool in_first_mod = false;
+    bool saw_first_mod = false;
+    bool dep_is_mc_or_loader = false;
+    bool dep_mandatory = true;
+    std::string dep_side;
+
+    auto flush_dep = [&]() {
+        if (dep_is_mc_or_loader && dep_mandatory && Lower(dep_side) == "client") {
+            res.client_only = true;
+            res.client_reason = "mods.toml: side=\"CLIENT\"";
+        }
+        dep_is_mc_or_loader = false;
+        dep_mandatory = true;
+        dep_side.clear();
+    };
+
+    auto strip_quotes = [](std::string v) {
+        v = Trim(v);
+        // strip trailing inline comment outside quotes
+        if (!v.empty() && (v.front() == '"' || v.front() == '\'')) {
+            char q = v.front();
+            size_t end = v.find(q, 1);
+            if (end != std::string::npos) return v.substr(1, end - 1);
+        }
+        size_t hash = v.find('#');
+        if (hash != std::string::npos) v = Trim(v.substr(0, hash));
+        return v;
+    };
+
+    while (std::getline(iss, line)) {
+        std::string t = Trim(line);
+        if (t.empty() || t[0] == '#') continue;
+
+        if (t.front() == '[') {
+            if (current_section.rfind("[[dependencies", 0) == 0) flush_dep();
+            current_section = Lower(t);
+            if (current_section == "[[mods]]") {
+                if (!saw_first_mod) {
+                    in_first_mod = true;
+                    saw_first_mod = true;
+                } else {
+                    in_first_mod = false;
+                }
+            } else {
+                in_first_mod = false;
+            }
+            continue;
+        }
+
+        size_t eq = t.find('=');
+        if (eq == std::string::npos) continue;
+        std::string key = Lower(Trim(t.substr(0, eq)));
+        std::string val = strip_quotes(t.substr(eq + 1));
+
+        if (key == "clientsideonly" && Lower(val) == "true") {
+            res.client_only = true;
+            res.client_reason = "mods.toml: clientSideOnly=true";
+        }
+
+        if (in_first_mod) {
+            if (key == "modid" && res.mod_id.empty()) res.mod_id = val;
+            else if (key == "displayname" && res.display_name.empty()) res.display_name = val;
+            else if (key == "version" && res.version.empty() && val.find("${") == std::string::npos) res.version = val;
+        } else if (current_section.rfind("[[dependencies", 0) == 0) {
+            if (key == "modid") {
+                std::string lv = Lower(val);
+                if (lv == "minecraft" || lv == "forge" || lv == "neoforge") dep_is_mc_or_loader = true;
+            } else if (key == "mandatory" || key == "type") {
+                std::string lv = Lower(val);
+                if (lv == "false" || lv == "optional") dep_mandatory = false;
+            } else if (key == "side") {
+                dep_side = val;
+            }
+        }
+    }
+    if (current_section.rfind("[[dependencies", 0) == 0) flush_dep();
+    return res;
+}
+
+// Curated set of pure client-only mod IDs / filename stems (catches Forge/NeoForge mods that only use @Mod(dist = Dist.CLIENT))
+const std::unordered_set<std::string>& KnownClientOnlyModIds() {
+    static const std::unordered_set<std::string> kIds = {
+        "sodium", "embeddium", "rubidium", "magnesium", "chlorine",
+        "iris", "oculus", "optifine", "optifabric",
+        "indium", "reeses-sodium-options", "reeses_sodium_options", "sodium-extra", "sodium_extra",
+        "sodiumoptionsapi", "embeddium_extra", "rubidium_extra", "textrue_embeddium_options",
+        "entityculling", "entity_model_features", "entity_texture_features", "emf", "etf",
+        "immediatelyfast", "lambdynlights", "lambdynamiclights", "dynamiclights",
+        "modmenu", "replaymod", "flashback",
+        "sound_physics_remastered", "ambientsounds", "presencefootsteps", "visuality",
+        "fallingleaves", "falling_leaves", "particular", "subtle_effects", "effective",
+        "firstperson", "firstpersonmod", "notenoughanimations", "skinlayers3d", "3dskinlayers",
+        "capes", "waveycapes", "essential", "e4mc_minecraft", "e4mc", "world-host", "world_host",
+        "bobby", "farsight", "zoomify", "ok_zoomer", "okzoomer", "wi_zoom", "logical_zoom",
+        "controlling", "searchables", "mousetweaks", "betterf3", "blur", "blurplus",
+        "cherishedworlds", "continuity", "cullleaves", "moreculling", "dynamic_fps", "dynamicfps",
+        "polytone", "animatica", "citresewn", "colormatic", "enhancedblockentities", "ebe",
+        "fabrishot", "fancymenu", "drippyloadingscreen", "melody",
+        "legendarytooltips", "prism", "chat_heads", "eatinganimationid", "eatinganimation",
+        "held-item-info", "status-effect-bars", "pickupnotifier", "raised", "smoothboot",
+        "borderlessmining", "cubes-without-borders", "fullscreenwindowed", "fastquit",
+        "make_bubbles_pop", "modelfix", "itemphysiclite", "betterthirdperson", "cameraoverhaul",
+        "freelook", "shulkerboxtooltip", "appleskin_client", "xaerominimap", "xaeroworldmap",
+        "equipmentcompare", "advancementplaques", "itemborders", "highlight", "lightoverlay",
+        "minihud", "litematica", "tweakeroo", "itemscroller", "malilib",
+        "mainmenucredits", "packmenu", "custommainmenu", "resourceloader",
+        "irisflw", "oculusflw", "flywheel_client", "badoptimizations", "nvidium", "vulkanmod",
+        "c2me_client", "noxesium", "authme", "reauth", "in-game-account-switcher", "ias"
+    };
+    return kIds;
+}
+
+bool MatchesKnownClientOnly(const std::string& mod_id, const std::string& file_name) {
+    const auto& ids = KnownClientOnlyModIds();
+    std::string id_low = Lower(mod_id);
+    if (!id_low.empty()) {
+        if (ids.count(id_low) > 0) return true;
+        std::string id_dash = id_low;
+        std::replace(id_dash.begin(), id_dash.end(), '_', '-');
+        if (ids.count(id_dash) > 0) return true;
+        std::string id_under = id_low;
+        std::replace(id_under.begin(), id_under.end(), '-', '_');
+        if (ids.count(id_under) > 0) return true;
+    }
+
+    // Filename stem prefix fallback when mod_id wasn't extracted
+    std::string fn_low = Lower(file_name);
+    if (fn_low.size() > 4 && fn_low.substr(fn_low.size() - 4) == ".jar") {
+        fn_low = fn_low.substr(0, fn_low.size() - 4);
+    }
+    // Check clean token prefix before version separator (-, +, _)
+    for (const auto& kid : ids) {
+        if (kid.size() < 4) continue;
+        if (fn_low == kid ||
+            fn_low.rfind(kid + "-", 0) == 0 ||
+            fn_low.rfind(kid + "_", 0) == 0 ||
+            fn_low.rfind(kid + "+", 0) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+std::string CurrentUtcTimestampIso() {
+    auto now = std::chrono::system_clock::now();
+    std::time_t tt = std::chrono::system_clock::to_time_t(now);
+    std::tm tm_utc{};
+#ifdef _WIN32
+    gmtime_s(&tm_utc, &tt);
+#else
+    gmtime_r(&tt, &tm_utc);
+#endif
+    std::ostringstream oss;
+    oss << std::put_time(&tm_utc, "%Y-%m-%d %H:%M:%S +0000");
+    return oss.str();
+}
+
+std::string FormatDashedUuid(const std::string& hex32) {
+    std::string clean;
+    for (char c : hex32) {
+        if (std::isxdigit(static_cast<unsigned char>(c))) clean.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+    }
+    if (clean.size() != 32) return hex32;
+    return clean.substr(0, 8) + "-" + clean.substr(8, 4) + "-" +
+           clean.substr(12, 4) + "-" + clean.substr(16, 4) + "-" + clean.substr(20, 12);
+}
+
+// Deterministic offline-mode UUID (uses SHA-1 hash formatted as UUID v3/v5 fallback when Mojang API is unavailable)
+std::string OfflineFallbackUuid(const std::string& username) {
+    std::string h = crypto::Sha1Hex("OfflinePlayer:" + username);
+    if (h.size() < 32) h.append(32 - h.size(), '0');
+    std::string u = h.substr(0, 32);
+    // Set version nibble to 3 and variant bits to RFC 4122
+    u[12] = '3';
+    int v = std::stoi(u.substr(16, 1), nullptr, 16);
+    v = (v & 0x3) | 0x8;
+    const char* hex = "0123456789abcdef";
+    u[16] = hex[v];
+    return FormatDashedUuid(u);
+}
+
+json ReadJsonArrayFile(const std::filesystem::path& path) {
+    std::ifstream ifs(path);
+    if (!ifs) return json::array();
+    try {
+        json j;
+        ifs >> j;
+        if (j.is_array()) return j;
+    } catch (...) {}
+    return json::array();
+}
+
+bool WriteJsonFile(const std::filesystem::path& path, const json& j, std::string& out_error) {
+    std::error_code ec;
+    std::filesystem::create_directories(path.parent_path(), ec);
+    std::ofstream ofs(path, std::ios::trunc);
+    if (!ofs) {
+        out_error = "Failed to open file for writing: " + path.string();
+        return false;
+    }
+    ofs << j.dump(2) << "\n";
+    return true;
+}
+
 } // namespace
+
+bool ServerManager::IsModdedPlatform(const std::string& platform) {
+    std::string p = Lower(platform);
+    return p == "fabric" || p == "quilt" || p == "forge" || p == "neoforge";
+}
+
+bool ServerManager::IsPluginPlatform(const std::string& platform) {
+    std::string p = Lower(platform);
+    return p == "paper" || p == "purpur";
+}
 
 void ServerManager::Load() {
     servers_.clear();
@@ -107,14 +463,33 @@ void ServerManager::Load() {
                 s.name = it.value("name", "Local Server");
                 s.platform = it.value("platform", "Paper");
                 s.mc_version = it.value("mc_version", "1.21.4");
+                s.loader_version = it.value("loader_version", "");
+                s.source_instance_id = it.value("source_instance_id", "");
                 s.ram_mb = std::clamp(it.value("ram_mb", 4096), 1024, 32768);
                 s.port = std::clamp(it.value("port", 25565), 1024, 65535);
+                s.jvm_preset = it.value("jvm_preset", "aikar");
+                s.custom_jvm_args = it.value("custom_jvm_args", "");
+
                 s.motd = it.value("motd", "A Blaze Launcher Server");
                 s.max_players = std::clamp(it.value("max_players", 20), 1, 1000);
                 s.gamemode = it.value("gamemode", "survival");
                 s.difficulty = it.value("difficulty", "normal");
                 s.online_mode = it.value("online_mode", true);
                 s.eula_accepted = it.value("eula_accepted", true);
+
+                s.pvp = it.value("pvp", true);
+                s.white_list = it.value("white_list", false);
+                s.allow_flight = it.value("allow_flight", false);
+                s.hardcore = it.value("hardcore", false);
+                s.enable_command_block = it.value("enable_command_block", false);
+                s.view_distance = std::clamp(it.value("view_distance", 10), 3, 32);
+                s.simulation_distance = std::clamp(it.value("simulation_distance", 10), 3, 32);
+                s.spawn_protection = std::clamp(it.value("spawn_protection", 16), 0, 256);
+                s.level_seed = it.value("level_seed", "");
+                s.level_type = it.value("level_type", "minecraft:normal");
+                s.enforce_secure_profile = it.value("enforce_secure_profile", true);
+                s.resource_pack = it.value("resource_pack", "");
+
                 if (!s.id.empty()) {
                     servers_.push_back(std::move(s));
                 }
@@ -136,14 +511,30 @@ void ServerManager::Save() const {
             {"name", s.name},
             {"platform", s.platform},
             {"mc_version", s.mc_version},
+            {"loader_version", s.loader_version},
+            {"source_instance_id", s.source_instance_id},
             {"ram_mb", s.ram_mb},
             {"port", s.port},
+            {"jvm_preset", s.jvm_preset},
+            {"custom_jvm_args", s.custom_jvm_args},
             {"motd", s.motd},
             {"max_players", s.max_players},
             {"gamemode", s.gamemode},
             {"difficulty", s.difficulty},
             {"online_mode", s.online_mode},
-            {"eula_accepted", s.eula_accepted}
+            {"eula_accepted", s.eula_accepted},
+            {"pvp", s.pvp},
+            {"white_list", s.white_list},
+            {"allow_flight", s.allow_flight},
+            {"hardcore", s.hardcore},
+            {"enable_command_block", s.enable_command_block},
+            {"view_distance", s.view_distance},
+            {"simulation_distance", s.simulation_distance},
+            {"spawn_protection", s.spawn_protection},
+            {"level_seed", s.level_seed},
+            {"level_type", s.level_type},
+            {"enforce_secure_profile", s.enforce_secure_profile},
+            {"resource_pack", s.resource_pack}
         });
     }
     json root = {
@@ -189,7 +580,9 @@ ServerInstance& ServerManager::CreateServer(const std::string& name,
                                             const std::string& mc_version,
                                             int ram_mb,
                                             int port,
-                                            bool eula_accepted) {
+                                            bool eula_accepted,
+                                            const std::string& loader_version,
+                                            const std::string& source_instance_id) {
     std::string base = MakeSlug(name);
     std::string id = base;
     int suffix = 2;
@@ -202,6 +595,8 @@ ServerInstance& ServerManager::CreateServer(const std::string& name,
     srv.name = name.empty() ? (platform + " " + mc_version + " Server") : name;
     srv.platform = platform.empty() ? "Vanilla" : platform;
     srv.mc_version = mc_version.empty() ? "1.21.4" : mc_version;
+    srv.loader_version = loader_version;
+    srv.source_instance_id = source_instance_id;
     srv.ram_mb = std::clamp(ram_mb, 1024, 32768);
     srv.port = std::clamp(port, 1024, 65535);
     srv.eula_accepted = eula_accepted;
@@ -210,9 +605,9 @@ ServerInstance& ServerManager::CreateServer(const std::string& name,
     std::error_code ec;
     auto dir = ServerDir(srv);
     std::filesystem::create_directories(dir, ec);
-    if (Lower(srv.platform) == "fabric") {
+    if (IsModdedPlatform(srv.platform)) {
         std::filesystem::create_directories(dir / "mods", ec);
-    } else if (Lower(srv.platform) == "paper" || Lower(srv.platform) == "purpur") {
+    } else if (IsPluginPlatform(srv.platform)) {
         std::filesystem::create_directories(dir / "plugins", ec);
     }
 
@@ -265,6 +660,7 @@ void ServerManager::WriteConfigFiles(const ServerInstance& srv) const {
         }
     }
 
+    auto bstr = [](bool v) { return std::string(v ? "true" : "false"); };
     std::map<std::string, std::string> overrides = {
         {"server-port", std::to_string(srv.port)},
         {"query.port", std::to_string(srv.port)},
@@ -272,7 +668,20 @@ void ServerManager::WriteConfigFiles(const ServerInstance& srv) const {
         {"max-players", std::to_string(srv.max_players)},
         {"gamemode", Lower(srv.gamemode)},
         {"difficulty", Lower(srv.difficulty)},
-        {"online-mode", srv.online_mode ? "true" : "false"}
+        {"online-mode", bstr(srv.online_mode)},
+        {"pvp", bstr(srv.pvp)},
+        {"white-list", bstr(srv.white_list)},
+        {"enforce-whitelist", bstr(srv.white_list)},
+        {"allow-flight", bstr(srv.allow_flight)},
+        {"hardcore", bstr(srv.hardcore)},
+        {"enable-command-block", bstr(srv.enable_command_block)},
+        {"view-distance", std::to_string(srv.view_distance)},
+        {"simulation-distance", std::to_string(srv.simulation_distance)},
+        {"spawn-protection", std::to_string(srv.spawn_protection)},
+        {"level-seed", srv.level_seed},
+        {"level-type", srv.level_type.empty() ? "minecraft:normal" : srv.level_type},
+        {"enforce-secure-profile", bstr(srv.enforce_secure_profile)},
+        {"resource-pack", srv.resource_pack}
     };
 
     std::ofstream pofs(props_path, std::ios::trunc);
@@ -303,6 +712,269 @@ void ServerManager::WriteConfigFiles(const ServerInstance& srv) const {
     }
 }
 
+void ServerManager::InferJavaRequirement(const std::string& mc_version,
+                                         const mojang::VersionManifest& /*manifest*/,
+                                         int& out_major,
+                                         std::string& out_component) {
+    InferJavaRequirementFromVersion(mc_version, out_major, out_component);
+    std::error_code ec;
+    auto cached_vjson = paths::VersionsDir() / mc_version / (mc_version + ".json");
+    if (std::filesystem::exists(cached_vjson, ec)) {
+        std::ifstream ifs(cached_vjson);
+        if (ifs) {
+            try {
+                json vj;
+                ifs >> vj;
+                if (vj.contains("javaVersion") && vj["javaVersion"].is_object()) {
+                    out_major = vj["javaVersion"].value("majorVersion", out_major);
+                    out_component = vj["javaVersion"].value("component", out_component);
+                }
+            } catch (...) {}
+        }
+    }
+}
+
+std::vector<std::string> ServerManager::BuildJvmArgs(const ServerInstance& srv, int java_major) {
+    std::vector<std::string> args;
+    const int ram = std::clamp(srv.ram_mb, 1024, 32768);
+    const std::string preset = Lower(srv.jvm_preset);
+
+    if (preset == "aikar") {
+        const bool high_ram = (ram >= 12288);
+        args = {
+            "-Xms" + std::to_string(ram) + "M",
+            "-Xmx" + std::to_string(ram) + "M",
+            "-XX:+UseG1GC",
+            "-XX:+ParallelRefProcEnabled",
+            "-XX:MaxGCPauseMillis=200",
+            "-XX:+UnlockExperimentalVMOptions",
+            "-XX:+DisableExplicitGC",
+            "-XX:+AlwaysPreTouch",
+            high_ram ? "-XX:G1NewSizePercent=40" : "-XX:G1NewSizePercent=30",
+            high_ram ? "-XX:G1MaxNewSizePercent=50" : "-XX:G1MaxNewSizePercent=40",
+            high_ram ? "-XX:G1HeapRegionSize=16M" : "-XX:G1HeapRegionSize=8M",
+            high_ram ? "-XX:G1ReservePercent=15" : "-XX:G1ReservePercent=20",
+            "-XX:G1HeapWastePercent=5",
+            "-XX:G1MixedGCCountTarget=4",
+            high_ram ? "-XX:InitiatingHeapOccupancyPercent=20" : "-XX:InitiatingHeapOccupancyPercent=15",
+            "-XX:G1MixedGCLiveThresholdPercent=90",
+            "-XX:G1RSetUpdatingPauseTimePercent=5",
+            "-XX:SurvivorRatio=32",
+            "-XX:+PerfDisableSharedMem",
+            "-XX:MaxTenuringThreshold=1"
+        };
+    } else if (preset == "zgc") {
+        args.push_back("-Xms" + std::to_string(ram) + "M");
+        args.push_back("-Xmx" + std::to_string(ram) + "M");
+        if (java_major >= 21) {
+            args.push_back("-XX:+UseZGC");
+            if (java_major < 24) {
+                // Generational ZGC became default in Java 24 (flag deprecated in 24)
+                args.push_back("-XX:+ZGenerational");
+            }
+        } else if (java_major >= 17) {
+            args.push_back("-XX:+UseZGC");
+        } else {
+            args.push_back("-XX:+UseG1GC");
+        }
+    } else if (preset == "custom") {
+        args.push_back("-Xms512M");
+        args.push_back("-Xmx" + std::to_string(ram) + "M");
+    } else {
+        // Default G1GC
+        args = {
+            "-Xms512M",
+            "-Xmx" + std::to_string(ram) + "M",
+            "-XX:+UseG1GC"
+        };
+    }
+
+    if (!Trim(srv.custom_jvm_args).empty()) {
+        auto extra = SplitArgsString(srv.custom_jvm_args);
+        for (auto& a : extra) args.push_back(std::move(a));
+    }
+
+    return args;
+}
+
+bool ServerManager::EnsureServerPrepared(const ServerInstance& srv,
+                                         const std::filesystem::path& srv_dir,
+                                         const mojang::VersionManifest& manifest,
+                                         const std::filesystem::path& java_exe,
+                                         int java_major,
+                                         ServerStatusCallback on_status,
+                                         ServerLogCallback on_log,
+                                         const std::atomic<bool>& cancel_flag,
+                                         std::vector<std::string>& out_launch_args,
+                                         std::string& out_error) {
+    out_launch_args.clear();
+    std::error_code ec;
+    std::filesystem::create_directories(srv_dir, ec);
+
+    const std::string plat = Lower(srv.platform);
+    auto jvm_args = BuildJvmArgs(srv, java_major);
+
+    // -------------------------------------------------------------------------
+    // 1. FORGE / NEOFORGE (Installer-based --installServer -> @win_args.txt or legacy JAR)
+    // -------------------------------------------------------------------------
+    if (plat == "forge" || plat == "neoforge") {
+        const bool is_neo = (plat == "neoforge");
+        std::string args_rel = FindForgeStyleArgsFile(srv_dir, is_neo);
+        std::string legacy_jar = is_neo ? std::string{} : FindLegacyForgeJar(srv_dir);
+
+        if (args_rel.empty() && legacy_jar.empty()) {
+            std::string loader_ver = Trim(srv.loader_version);
+            if (loader_ver.empty()) {
+                if (on_status) on_status("Resolving latest " + srv.platform + " version for Minecraft " + srv.mc_version + "...");
+                std::vector<std::string> vers;
+                if (!mojang::LoaderInstaller::FetchLoaderVersions(srv.platform, srv.mc_version, vers, out_error) || vers.empty()) {
+                    if (out_error.empty()) {
+                        out_error = srv.platform + " has no server builds available for Minecraft " + srv.mc_version + ".";
+                    }
+                    return false;
+                }
+                loader_ver = vers.front();
+            }
+
+            std::string installer_url;
+            if (is_neo) {
+                std::string coord_ver = NormalizeNeoForgeCoordVersion(srv.mc_version, loader_ver);
+                if (srv.mc_version == "1.20.1") {
+                    installer_url = "https://maven.neoforged.net/releases/net/neoforged/forge/" + coord_ver +
+                                    "/forge-" + coord_ver + "-installer.jar";
+                } else {
+                    installer_url = "https://maven.neoforged.net/releases/net/neoforged/neoforge/" + coord_ver +
+                                    "/neoforge-" + coord_ver + "-installer.jar";
+                }
+            } else {
+                std::string full_ver = NormalizeForgeFullVersion(srv.mc_version, loader_ver);
+                installer_url = "https://maven.minecraftforge.net/net/minecraftforge/forge/" + full_ver +
+                                "/forge-" + full_ver + "-installer.jar";
+            }
+
+            auto installer_jar = srv_dir / (plat + "-installer.jar");
+            if (on_status) on_status("Downloading " + srv.platform + " " + loader_ver + " server installer...");
+            if (on_log) on_log("[SERVER] Downloading " + installer_url);
+            if (!http::Client::DownloadFile(installer_url, installer_jar, out_error, nullptr, &cancel_flag)) {
+                return false;
+            }
+
+            if (on_status) on_status("Installing " + srv.platform + " server files (this takes 20-60 seconds)...");
+            if (on_log) on_log("[SERVER] Running " + srv.platform + " --installServer...");
+            int exit_code = -1;
+            std::vector<std::string> inst_args = {"-jar", installer_jar.filename().string(), "--installServer"};
+            bool ran = proc::RunProcessSync(java_exe, inst_args, srv_dir, on_log, cancel_flag, exit_code, out_error);
+            // Clean up installer jar after install (keep log only if failed)
+            if (ran && exit_code == 0) {
+                std::filesystem::remove(installer_jar, ec);
+            } else {
+                if (out_error.empty()) {
+                    out_error = srv.platform + " server installer failed with exit code " + std::to_string(exit_code) + ".";
+                }
+                return false;
+            }
+
+            args_rel = FindForgeStyleArgsFile(srv_dir, is_neo);
+            legacy_jar = is_neo ? std::string{} : FindLegacyForgeJar(srv_dir);
+        }
+
+        if (!args_rel.empty()) {
+            out_launch_args = std::move(jvm_args);
+            out_launch_args.push_back("@" + args_rel);
+            out_launch_args.push_back("nogui");
+            return true;
+        }
+        if (!legacy_jar.empty()) {
+            out_launch_args = std::move(jvm_args);
+            out_launch_args.push_back("-jar");
+            out_launch_args.push_back(legacy_jar);
+            out_launch_args.push_back("nogui");
+            return true;
+        }
+
+        out_error = srv.platform + " installation finished, but no server launch args or JAR was found in " + srv_dir.string();
+        return false;
+    }
+
+    // -------------------------------------------------------------------------
+    // 2. QUILT SERVER (Quilt Installer CLI -> quilt-server-launch.jar)
+    // -------------------------------------------------------------------------
+    if (plat == "quilt") {
+        auto quilt_jar = srv_dir / "quilt-server-launch.jar";
+        if (!std::filesystem::exists(quilt_jar, ec) || std::filesystem::file_size(quilt_jar, ec) <= 1024) {
+            std::string loader_ver = Trim(srv.loader_version);
+            if (loader_ver.empty()) {
+                if (on_status) on_status("Resolving latest Quilt loader for Minecraft " + srv.mc_version + "...");
+                std::vector<std::string> vers;
+                if (!mojang::LoaderInstaller::FetchLoaderVersions("Quilt", srv.mc_version, vers, out_error) || vers.empty()) {
+                    if (out_error.empty()) {
+                        out_error = "Quilt does not support Minecraft " + srv.mc_version + " yet.";
+                    }
+                    return false;
+                }
+                loader_ver = vers.front();
+            }
+
+            if (on_status) on_status("Fetching latest Quilt server installer...");
+            auto meta_resp = http::Client::Get(
+                "https://maven.quiltmc.org/repository/release/org/quiltmc/quilt-installer/maven-metadata.xml");
+            std::string inst_ver = meta_resp.Ok() ? ExtractXmlTag(meta_resp.body, "release") : "";
+            if (inst_ver.empty() && meta_resp.Ok()) inst_ver = ExtractXmlTag(meta_resp.body, "latest");
+            if (inst_ver.empty()) inst_ver = "0.9.1";
+
+            std::string inst_url = "https://maven.quiltmc.org/repository/release/org/quiltmc/quilt-installer/" +
+                                   inst_ver + "/quilt-installer-" + inst_ver + ".jar";
+            auto installer_jar = srv_dir / "quilt-installer.jar";
+            if (!http::Client::DownloadFile(inst_url, installer_jar, out_error, nullptr, &cancel_flag)) {
+                return false;
+            }
+
+            if (on_status) on_status("Installing Quilt server (" + loader_ver + ")...");
+            if (on_log) on_log("[SERVER] Running quilt-installer " + inst_ver + " for " + srv.mc_version + " / " + loader_ver);
+            int exit_code = -1;
+            std::vector<std::string> inst_args = {
+                "-jar", installer_jar.filename().string(),
+                "install", "server", srv.mc_version, loader_ver,
+                "--install-dir=.", "--download-server"
+            };
+            bool ran = proc::RunProcessSync(java_exe, inst_args, srv_dir, on_log, cancel_flag, exit_code, out_error);
+            if (ran && exit_code == 0) {
+                std::filesystem::remove(installer_jar, ec);
+            } else {
+                if (out_error.empty()) {
+                    out_error = "Quilt server installer failed with exit code " + std::to_string(exit_code) + ".";
+                }
+                return false;
+            }
+        }
+
+        if (!std::filesystem::exists(quilt_jar, ec)) {
+            out_error = "Quilt installation completed, but quilt-server-launch.jar was not created.";
+            return false;
+        }
+        out_launch_args = std::move(jvm_args);
+        out_launch_args.push_back("-jar");
+        out_launch_args.push_back("quilt-server-launch.jar");
+        out_launch_args.push_back("nogui");
+        return true;
+    }
+
+    // -------------------------------------------------------------------------
+    // 3. VANILLA / FABRIC / PAPER / PURPUR (Single server.jar)
+    // -------------------------------------------------------------------------
+    int dummy_major = java_major;
+    std::string dummy_comp;
+    if (!EnsureServerJar(srv, srv_dir, manifest, on_status, cancel_flag, dummy_major, dummy_comp, out_error)) {
+        return false;
+    }
+
+    out_launch_args = std::move(jvm_args);
+    out_launch_args.push_back("-jar");
+    out_launch_args.push_back("server.jar");
+    out_launch_args.push_back("nogui");
+    return true;
+}
+
 bool ServerManager::EnsureServerJar(const ServerInstance& srv,
                                     const std::filesystem::path& srv_dir,
                                     const mojang::VersionManifest& manifest,
@@ -311,7 +983,7 @@ bool ServerManager::EnsureServerJar(const ServerInstance& srv,
                                     int& out_required_java_major,
                                     std::string& out_java_component,
                                     std::string& out_error) {
-    InferJavaRequirement(srv.mc_version, out_required_java_major, out_java_component);
+    InferJavaRequirement(srv.mc_version, manifest, out_required_java_major, out_java_component);
 
     auto jar_path = srv_dir / "server.jar";
     std::error_code ec;
@@ -371,22 +1043,31 @@ bool ServerManager::EnsureServerJar(const ServerInstance& srv,
 
     // 2. FABRIC SERVER (Direct executable server launcher JAR from Fabric Meta v2)
     if (plat == "fabric") {
-        if (on_status) on_status("Resolving latest Fabric server loader & installer for " + srv.mc_version + "...");
-        auto ldr_resp = http::Client::Get(
-            "https://meta.fabricmc.net/v2/versions/loader/" + http::Client::UrlEncode(srv.mc_version));
+        if (on_status) on_status("Resolving Fabric server loader & installer for " + srv.mc_version + "...");
         auto inst_resp = http::Client::Get("https://meta.fabricmc.net/v2/versions/installer");
-        if (!ldr_resp.Ok() || !inst_resp.Ok()) {
-            out_error = "Failed to query Fabric Meta API for Minecraft " + srv.mc_version + ".";
+        if (!inst_resp.Ok()) {
+            out_error = "Failed to query Fabric Meta installer API.";
             return false;
         }
 
-        std::string loader_ver;
+        std::string loader_ver = Trim(srv.loader_version);
+        if (loader_ver.empty()) {
+            auto ldr_resp = http::Client::Get(
+                "https://meta.fabricmc.net/v2/versions/loader/" + http::Client::UrlEncode(srv.mc_version));
+            if (!ldr_resp.Ok()) {
+                out_error = "Failed to query Fabric Meta API for Minecraft " + srv.mc_version + ".";
+                return false;
+            }
+            try {
+                auto lj = json::parse(ldr_resp.body);
+                if (lj.is_array() && !lj.empty() && lj[0].contains("loader")) {
+                    loader_ver = lj[0]["loader"].value("version", "");
+                }
+            } catch (...) {}
+        }
+
         std::string installer_ver;
         try {
-            auto lj = json::parse(ldr_resp.body);
-            if (lj.is_array() && !lj.empty() && lj[0].contains("loader")) {
-                loader_ver = lj[0]["loader"].value("version", "");
-            }
             auto ij = json::parse(inst_resp.body);
             if (ij.is_array() && !ij.empty()) {
                 installer_ver = ij[0].value("version", "");
@@ -414,7 +1095,7 @@ bool ServerManager::EnsureServerJar(const ServerInstance& srv,
             "https://api.papermc.io/v2/projects/paper/versions/" + http::Client::UrlEncode(srv.mc_version) + "/builds");
         if (!b_resp.Ok()) {
             out_error = "PaperMC does not have builds for Minecraft " + srv.mc_version +
-                        " yet (Paper usually supports stable 1.21.x / latest releases once ported; try Vanilla or Fabric for brand-new drops).";
+                        " yet (Paper usually supports stable releases once ported; try Vanilla or Fabric for brand-new drops).";
             return false;
         }
 
@@ -459,6 +1140,565 @@ bool ServerManager::EnsureServerJar(const ServerInstance& srv,
 
     out_error = "Unknown server platform: " + srv.platform;
     return false;
+}
+
+// =============================================================================
+// 3-Layer Client-to-Server Mod Stripper
+// =============================================================================
+std::vector<ModServerAnalysis> ServerManager::AnalyzeInstanceModsForServer(
+    const std::filesystem::path& instance_game_dir,
+    bool allow_network) {
+    std::vector<ModServerAnalysis> results;
+    std::error_code ec;
+    auto mods_dir = instance_game_dir / "mods";
+    if (!std::filesystem::exists(mods_dir, ec) || !std::filesystem::is_directory(mods_dir, ec)) {
+        return results;
+    }
+
+    // Load tracked Modrinth/CurseForge metadata from blaze-content.json
+    auto manifest = mods::ModPlatform::LoadContentManifest(instance_game_dir);
+    std::unordered_map<std::string, mods::InstalledContentMeta> meta_by_file;
+    std::vector<std::string> modrinth_ids;
+    std::set<std::string> seen_mr_ids;
+    for (const auto& m : manifest) {
+        if (Lower(m.category) != "mods") continue;
+        meta_by_file[Lower(m.file_name)] = m;
+        if (Lower(m.platform) == "modrinth" && !m.project_id.empty() && seen_mr_ids.insert(m.project_id).second) {
+            modrinth_ids.push_back(m.project_id);
+        }
+    }
+
+    // Layer 1: Batch query Modrinth for live server_side / client_side tags (single fast HTTP request per 100 mods)
+    std::unordered_map<std::string, std::pair<std::string, std::string>> mr_sides; // project_id -> {client_side, server_side}
+    if (allow_network && !modrinth_ids.empty()) {
+        for (size_t offset = 0; offset < modrinth_ids.size(); offset += 100) {
+            json id_arr = json::array();
+            size_t end = std::min(modrinth_ids.size(), offset + 100);
+            for (size_t i = offset; i < end; ++i) id_arr.push_back(modrinth_ids[i]);
+            std::string url = "https://api.modrinth.com/v2/projects?ids=" + http::Client::UrlEncode(id_arr.dump());
+            auto resp = http::Client::Get(url);
+            if (!resp.Ok()) continue;
+            try {
+                auto arr = json::parse(resp.body);
+                if (arr.is_array()) {
+                    for (const auto& p : arr) {
+                        std::string pid = p.value("id", "");
+                        if (!pid.empty()) {
+                            mr_sides[pid] = {
+                                Lower(p.value("client_side", "")),
+                                Lower(p.value("server_side", ""))
+                            };
+                        }
+                    }
+                }
+            } catch (...) {}
+        }
+    }
+
+    // Inspect each enabled .jar file in <instance>/mods/
+    for (const auto& entry : std::filesystem::directory_iterator(mods_dir, ec)) {
+        if (!entry.is_regular_file(ec)) continue;
+        std::string fn = entry.path().filename().string();
+        std::string low = Lower(fn);
+        if (low.size() <= 4 || low.substr(low.size() - 4) != ".jar") continue; // Skip .disabled or non-jar files
+
+        ModServerAnalysis item;
+        item.file_name = fn;
+        item.display_name = fn.substr(0, fn.size() - 4);
+        item.size_bytes = entry.file_size(ec);
+        item.reason = "Server / Both";
+
+        // Apply tracked title if present
+        std::string mr_project_id;
+        if (auto mit = meta_by_file.find(low); mit != meta_by_file.end()) {
+            if (!mit->second.title.empty()) item.display_name = mit->second.title;
+            if (!mit->second.version_number.empty()) item.version = mit->second.version_number;
+            if (Lower(mit->second.platform) == "modrinth") mr_project_id = mit->second.project_id;
+        }
+
+        // Layer 2: Direct in-JAR manifest inspection (Fabric, Quilt, NeoForge, Forge)
+        std::string jar_text;
+        bool jar_checked_client_only = false;
+        std::string jar_reason;
+
+        if (zip::ReadArchiveEntry(entry.path(), "fabric.mod.json", jar_text)) {
+            try {
+                auto fj = json::parse(jar_text);
+                if (fj.is_object()) {
+                    item.mod_id = fj.value("id", "");
+                    if (fj.contains("name") && fj["name"].is_string() && !fj["name"].get<std::string>().empty()) {
+                        item.display_name = fj["name"].get<std::string>();
+                    }
+                    if (item.version.empty() && fj.contains("version") && fj["version"].is_string()) {
+                        item.version = fj["version"].get<std::string>();
+                    }
+                    std::string env = Lower(fj.value("environment", "*"));
+                    if (env == "client") {
+                        jar_checked_client_only = true;
+                        jar_reason = "fabric.mod.json: environment=client";
+                    } else if (fj.contains("entrypoints") && fj["entrypoints"].is_object()) {
+                        const auto& ep = fj["entrypoints"];
+                        bool has_client = ep.contains("client") && ep["client"].is_array() && !ep["client"].empty();
+                        bool has_main = ep.contains("main") && ep["main"].is_array() && !ep["main"].empty();
+                        bool has_server = ep.contains("server") && ep["server"].is_array() && !ep["server"].empty();
+                        bool has_prelaunch = ep.contains("preLaunch") && ep["preLaunch"].is_array() && !ep["preLaunch"].empty();
+                        if (has_client && !has_main && !has_server && !has_prelaunch) {
+                            // Double-check mixins aren't shared mixins before flagging
+                            bool has_non_client_mixin = false;
+                            if (fj.contains("mixins") && fj["mixins"].is_array()) {
+                                for (const auto& mx : fj["mixins"]) {
+                                    if (mx.is_string()) {
+                                        if (Lower(mx.get<std::string>()).find("client") == std::string::npos) {
+                                            has_non_client_mixin = true;
+                                        }
+                                    } else if (mx.is_object()) {
+                                        if (Lower(mx.value("environment", "*")) != "client") {
+                                            has_non_client_mixin = true;
+                                        }
+                                    }
+                                }
+                            }
+                            if (!has_non_client_mixin) {
+                                jar_checked_client_only = true;
+                                jar_reason = "fabric.mod.json: client-only entrypoints";
+                            }
+                        }
+                    }
+                }
+            } catch (...) {}
+        } else if (zip::ReadArchiveEntry(entry.path(), "quilt.mod.json", jar_text)) {
+            try {
+                auto qj = json::parse(jar_text);
+                if (qj.is_object()) {
+                    if (qj.contains("quilt_loader") && qj["quilt_loader"].is_object()) {
+                        const auto& ql = qj["quilt_loader"];
+                        item.mod_id = ql.value("id", "");
+                        if (ql.contains("metadata") && ql["metadata"].is_object()) {
+                            std::string qname = ql["metadata"].value("name", "");
+                            if (!qname.empty()) item.display_name = qname;
+                        }
+                        if (item.version.empty()) item.version = ql.value("version", "");
+                    }
+                    if (qj.contains("minecraft") && qj["minecraft"].is_object()) {
+                        if (Lower(qj["minecraft"].value("environment", "*")) == "client") {
+                            jar_checked_client_only = true;
+                            jar_reason = "quilt.mod.json: environment=client";
+                        }
+                    }
+                }
+            } catch (...) {}
+        } else if (zip::ReadArchiveEntry(entry.path(), "META-INF/neoforge.mods.toml", jar_text) ||
+                   zip::ReadArchiveEntry(entry.path(), "META-INF/mods.toml", jar_text)) {
+            auto parsed = ParseForgeNeoModsToml(jar_text);
+            if (!parsed.mod_id.empty()) item.mod_id = parsed.mod_id;
+            if (!parsed.display_name.empty()) item.display_name = parsed.display_name;
+            if (item.version.empty() && !parsed.version.empty()) item.version = parsed.version;
+            if (parsed.client_only) {
+                jar_checked_client_only = true;
+                jar_reason = parsed.client_reason;
+            }
+        }
+
+        // Combine Layer 1 (Modrinth), Layer 2 (JAR), and Layer 3 (Curated client-only IDs)
+        bool is_mr_client_only = false;
+        bool is_mr_server_supported = false;
+        if (!mr_project_id.empty()) {
+            if (auto sit = mr_sides.find(mr_project_id); sit != mr_sides.end()) {
+                if (sit->second.second == "unsupported") {
+                    is_mr_client_only = true;
+                } else if (sit->second.second == "required" || sit->second.second == "optional") {
+                    is_mr_server_supported = true;
+                }
+            }
+        }
+
+        if (jar_checked_client_only) {
+            item.client_only = true;
+            item.include = false;
+            item.reason = jar_reason;
+        } else if (is_mr_client_only) {
+            item.client_only = true;
+            item.include = false;
+            item.reason = "Modrinth metadata: server_side=unsupported";
+        } else if (!is_mr_server_supported && MatchesKnownClientOnly(item.mod_id, item.file_name)) {
+            item.client_only = true;
+            item.include = false;
+            item.reason = "Known client-only mod";
+        } else {
+            item.client_only = false;
+            item.include = true;
+            item.reason = is_mr_server_supported ? "Modrinth: server supported" : "Server / Both";
+        }
+
+        results.push_back(std::move(item));
+    }
+
+    // Sort: Server mods first (alphabetical), then auto-skipped client-only mods (alphabetical)
+    std::sort(results.begin(), results.end(), [](const ModServerAnalysis& a, const ModServerAnalysis& b) {
+        if (a.client_only != b.client_only) return !a.client_only;
+        return Lower(a.display_name) < Lower(b.display_name);
+    });
+    return results;
+}
+
+bool ServerManager::SyncFilesFromInstance(const std::filesystem::path& instance_game_dir,
+                                          const std::filesystem::path& server_dir,
+                                          const std::set<std::string>& included_mod_files,
+                                          bool copy_configs,
+                                          bool clean_removed_mods,
+                                          int& out_mods_copied,
+                                          int& out_config_files_copied,
+                                          std::string& out_error) {
+    out_mods_copied = 0;
+    out_config_files_copied = 0;
+    std::error_code ec;
+
+    auto src_mods = instance_game_dir / "mods";
+    auto dst_mods = server_dir / "mods";
+    std::filesystem::create_directories(dst_mods, ec);
+
+    if (clean_removed_mods && std::filesystem::exists(dst_mods, ec)) {
+        for (const auto& entry : std::filesystem::directory_iterator(dst_mods, ec)) {
+            if (!entry.is_regular_file(ec)) continue;
+            std::string fn = entry.path().filename().string();
+            std::string low = Lower(fn);
+            bool is_jar = (low.size() > 4 && low.substr(low.size() - 4) == ".jar") ||
+                          (low.size() > 13 && low.substr(low.size() - 13) == ".jar.disabled");
+            if (is_jar && included_mod_files.count(fn) == 0) {
+                std::filesystem::remove(entry.path(), ec);
+            }
+        }
+    }
+
+    if (std::filesystem::exists(src_mods, ec)) {
+        for (const auto& fn : included_mod_files) {
+            auto src_f = src_mods / fn;
+            if (!std::filesystem::exists(src_f, ec) || !std::filesystem::is_regular_file(src_f, ec)) continue;
+            auto dst_f = dst_mods / fn;
+            ec.clear();
+            std::filesystem::copy_file(src_f, dst_f, std::filesystem::copy_options::overwrite_existing, ec);
+            if (!ec) {
+                ++out_mods_copied;
+            }
+        }
+    }
+
+    if (copy_configs) {
+        static const char* kSyncDirs[] = {"config", "defaultconfigs", "kubejs", "scripts", "global_packs"};
+        for (const char* dname : kSyncDirs) {
+            auto sdir = instance_game_dir / dname;
+            if (!std::filesystem::exists(sdir, ec) || !std::filesystem::is_directory(sdir, ec)) continue;
+            for (auto it = std::filesystem::recursive_directory_iterator(
+                     sdir, std::filesystem::directory_options::skip_permission_denied, ec);
+                 !ec && it != std::filesystem::recursive_directory_iterator();
+                 it.increment(ec)) {
+                if (!it->is_regular_file(ec)) continue;
+                auto rel = std::filesystem::relative(it->path(), instance_game_dir, ec);
+                if (ec) continue;
+                auto dst_p = server_dir / rel;
+                std::filesystem::create_directories(dst_p.parent_path(), ec);
+                ec.clear();
+                std::filesystem::copy_file(it->path(), dst_p, std::filesystem::copy_options::overwrite_existing, ec);
+                if (!ec) ++out_config_files_copied;
+            }
+        }
+    }
+
+    (void)out_error;
+    return true;
+}
+
+// =============================================================================
+// Crash-Log Client-Only Mod Detector
+// =============================================================================
+ClientCrashModDetection ServerManager::DetectClientOnlyCrashMod(
+    const std::filesystem::path& server_dir,
+    const std::vector<std::string>& recent_logs) {
+    ClientCrashModDetection out;
+    if (recent_logs.empty()) return out;
+
+    // 1. Check whether the recent logs contain a client-on-dedicated-server crash signature
+    bool has_client_crash = false;
+    std::string crash_reason;
+    std::string combined;
+    size_t start_idx = recent_logs.size() > 250 ? recent_logs.size() - 250 : 0;
+    for (size_t i = start_idx; i < recent_logs.size(); ++i) {
+        const auto& l = recent_logs[i];
+        combined += l + "\n";
+        std::string low = Lower(l);
+        if (low.find("invalid dist dedicated_server") != std::string::npos) {
+            has_client_crash = true;
+            crash_reason = "Attempted to load client-only class on DEDICATED_SERVER";
+        } else if (low.find("classnotfoundexception: net.minecraft.client") != std::string::npos ||
+                   low.find("noclassdeffounderror: net/minecraft/client") != std::string::npos ||
+                   low.find("cannot load class net.minecraft.client") != std::string::npos ||
+                   low.find("cannot load class net/minecraft/client") != std::string::npos) {
+            has_client_crash = true;
+            if (crash_reason.empty()) crash_reason = "Client class (net.minecraft.client.*) loaded on dedicated server";
+        } else if (low.find("in environment type server") != std::string::npos &&
+                   (low.find("client") != std::string::npos || low.find("mixin") != std::string::npos)) {
+            has_client_crash = true;
+            if (crash_reason.empty()) crash_reason = "Client-only mixin or class applied in SERVER environment";
+        } else if (low.find("dist.dedicated_server") != std::string::npos &&
+                   low.find("client") != std::string::npos) {
+            has_client_crash = true;
+            if (crash_reason.empty()) crash_reason = "Mod attempted client operation on Dist.DEDICATED_SERVER";
+        }
+    }
+    if (!has_client_crash) return out;
+
+    // 2. Index installed enabled JARs in <server_dir>/mods/ (mod_id, display_name, filename)
+    auto mods = AnalyzeInstanceModsForServer(server_dir, false);
+    if (mods.empty()) return out;
+
+    std::string combined_low = Lower(combined);
+
+    // 2a. Explicit JAR filename match in logs (e.g. "Mod File: /.../mods/foo.jar" or "mods/foo.jar")
+    for (const auto& m : mods) {
+        std::string fn_low = Lower(m.file_name);
+        if (combined_low.find(fn_low) != std::string::npos) {
+            out.found = true;
+            out.mod_file = m.file_name;
+            out.mod_id = m.mod_id;
+            out.mod_name = m.display_name;
+            out.reason = crash_reason;
+            return out;
+        }
+    }
+
+    // 2b. Explicit mod ID / failure message patterns:
+    //     "Failure message: <Name> (<modid>)"
+    //     "from mod <modid>" / "in mod '<modid>'" / "mod '<modid>'" / "caused by mod <modid>"
+    static const std::regex kModPatterns[] = {
+        std::regex(R"(Failure message:.*?\(([a-zA-Z0-9_\-]+)\))", std::regex::icase),
+        std::regex(R"((?:from|in|by)\s+mod\s+['"]?([a-zA-Z0-9_\-]+)['"]?)", std::regex::icase),
+        std::regex(R"(mixin\s+config\s+([a-zA-Z0-9_\-\.]+)\.mixins\.json)", std::regex::icase),
+        std::regex(R"(entrypoint\s+'[^']+'\s+for\s+mod\s+'([a-zA-Z0-9_\-]+)')", std::regex::icase)
+    };
+
+    std::vector<std::string> candidate_ids;
+    for (const auto& rx : kModPatterns) {
+        auto begin = std::sregex_iterator(combined.begin(), combined.end(), rx);
+        auto end = std::sregex_iterator();
+        for (auto it = begin; it != end; ++it) {
+            if (it->size() >= 2) {
+                std::string cid = Lower((*it)[1].str());
+                if (!cid.empty() && cid != "minecraft" && cid != "forge" && cid != "neoforge" &&
+                    cid != "fabric" && cid != "fabricloader" && cid != "java") {
+                    candidate_ids.push_back(cid);
+                }
+            }
+        }
+    }
+
+    for (const auto& cid : candidate_ids) {
+        for (const auto& m : mods) {
+            std::string mid = Lower(m.mod_id);
+            std::string fn = Lower(m.file_name);
+            if ((!mid.empty() && mid == cid) || (cid.size() >= 4 && fn.find(cid) != std::string::npos)) {
+                out.found = true;
+                out.mod_file = m.file_name;
+                out.mod_id = m.mod_id;
+                out.mod_name = m.display_name;
+                out.reason = crash_reason;
+                return out;
+            }
+        }
+    }
+
+    // 2c. Stack trace package token match against installed mod IDs (prefer client-flagged mods first)
+    for (int pass = 0; pass < 2; ++pass) {
+        for (const auto& m : mods) {
+            if (pass == 0 && !m.client_only) continue;
+            std::string mid = Lower(m.mod_id);
+            if (mid.size() < 4) continue;
+            if (combined_low.find("." + mid + ".") != std::string::npos ||
+                combined_low.find("/" + mid + "/") != std::string::npos) {
+                out.found = true;
+                out.mod_file = m.file_name;
+                out.mod_id = m.mod_id;
+                out.mod_name = m.display_name;
+                out.reason = crash_reason;
+                return out;
+            }
+        }
+    }
+
+    return out;
+}
+
+// =============================================================================
+// Server Players Management (ops.json, whitelist.json, banned-players.json)
+// =============================================================================
+ServerPlayersState ServerManager::LoadPlayersState(const std::filesystem::path& server_dir) {
+    ServerPlayersState st;
+
+    for (const auto& it : ReadJsonArrayFile(server_dir / "ops.json")) {
+        if (!it.is_object()) continue;
+        ServerPlayerEntry e;
+        e.uuid = it.value("uuid", "");
+        e.name = it.value("name", "");
+        e.op_level = it.value("level", 4);
+        e.bypasses_limit = it.value("bypassesPlayerLimit", false);
+        if (!e.name.empty()) st.ops.push_back(std::move(e));
+    }
+
+    for (const auto& it : ReadJsonArrayFile(server_dir / "whitelist.json")) {
+        if (!it.is_object()) continue;
+        ServerPlayerEntry e;
+        e.uuid = it.value("uuid", "");
+        e.name = it.value("name", "");
+        if (!e.name.empty()) st.whitelist.push_back(std::move(e));
+    }
+
+    for (const auto& it : ReadJsonArrayFile(server_dir / "banned-players.json")) {
+        if (!it.is_object()) continue;
+        ServerPlayerEntry e;
+        e.uuid = it.value("uuid", "");
+        e.name = it.value("name", "");
+        e.ban_created = it.value("created", "");
+        e.ban_reason = it.value("reason", "Banned by an operator.");
+        if (!e.name.empty()) st.banned.push_back(std::move(e));
+    }
+
+    return st;
+}
+
+std::string ServerManager::ResolvePlayerUuid(const std::string& username, bool online_mode) {
+    std::string trimmed = Trim(username);
+    if (trimmed.empty()) return {};
+    if (online_mode) {
+        auto resp = http::Client::Get("https://api.mojang.com/users/profiles/minecraft/" + http::Client::UrlEncode(trimmed));
+        if (resp.Ok()) {
+            try {
+                auto j = json::parse(resp.body);
+                std::string raw_id = j.value("id", "");
+                if (raw_id.size() == 32) {
+                    return FormatDashedUuid(raw_id);
+                }
+            } catch (...) {}
+        }
+    }
+    return OfflineFallbackUuid(trimmed);
+}
+
+bool ServerManager::AddOp(const std::filesystem::path& server_dir,
+                          const std::string& username,
+                          int level,
+                          bool online_mode,
+                          std::string& out_error) {
+    std::string name = Trim(username);
+    if (name.empty()) {
+        out_error = "Username cannot be empty.";
+        return false;
+    }
+    auto path = server_dir / "ops.json";
+    auto arr = ReadJsonArrayFile(path);
+    std::string low = Lower(name);
+    for (auto& it : arr) {
+        if (it.is_object() && Lower(it.value("name", "")) == low) {
+            it["level"] = std::clamp(level, 1, 4);
+            return WriteJsonFile(path, arr, out_error);
+        }
+    }
+    arr.push_back({
+        {"uuid", ResolvePlayerUuid(name, online_mode)},
+        {"name", name},
+        {"level", std::clamp(level, 1, 4)},
+        {"bypassesPlayerLimit", false}
+    });
+    return WriteJsonFile(path, arr, out_error);
+}
+
+bool ServerManager::RemoveOp(const std::filesystem::path& server_dir,
+                             const std::string& username,
+                             std::string& out_error) {
+    auto path = server_dir / "ops.json";
+    auto arr = ReadJsonArrayFile(path);
+    std::string low = Lower(Trim(username));
+    json next = json::array();
+    for (const auto& it : arr) {
+        if (it.is_object() && Lower(it.value("name", "")) == low) continue;
+        next.push_back(it);
+    }
+    return WriteJsonFile(path, next, out_error);
+}
+
+bool ServerManager::AddWhitelist(const std::filesystem::path& server_dir,
+                                 const std::string& username,
+                                 bool online_mode,
+                                 std::string& out_error) {
+    std::string name = Trim(username);
+    if (name.empty()) {
+        out_error = "Username cannot be empty.";
+        return false;
+    }
+    auto path = server_dir / "whitelist.json";
+    auto arr = ReadJsonArrayFile(path);
+    std::string low = Lower(name);
+    for (const auto& it : arr) {
+        if (it.is_object() && Lower(it.value("name", "")) == low) return true;
+    }
+    arr.push_back({
+        {"uuid", ResolvePlayerUuid(name, online_mode)},
+        {"name", name}
+    });
+    return WriteJsonFile(path, arr, out_error);
+}
+
+bool ServerManager::RemoveWhitelist(const std::filesystem::path& server_dir,
+                                    const std::string& username,
+                                    std::string& out_error) {
+    auto path = server_dir / "whitelist.json";
+    auto arr = ReadJsonArrayFile(path);
+    std::string low = Lower(Trim(username));
+    json next = json::array();
+    for (const auto& it : arr) {
+        if (it.is_object() && Lower(it.value("name", "")) == low) continue;
+        next.push_back(it);
+    }
+    return WriteJsonFile(path, next, out_error);
+}
+
+bool ServerManager::AddBan(const std::filesystem::path& server_dir,
+                           const std::string& username,
+                           const std::string& reason,
+                           bool online_mode,
+                           std::string& out_error) {
+    std::string name = Trim(username);
+    if (name.empty()) {
+        out_error = "Username cannot be empty.";
+        return false;
+    }
+    auto path = server_dir / "banned-players.json";
+    auto arr = ReadJsonArrayFile(path);
+    std::string low = Lower(name);
+    for (const auto& it : arr) {
+        if (it.is_object() && Lower(it.value("name", "")) == low) return true;
+    }
+    arr.push_back({
+        {"uuid", ResolvePlayerUuid(name, online_mode)},
+        {"name", name},
+        {"created", CurrentUtcTimestampIso()},
+        {"source", "Blaze Launcher"},
+        {"expires", "forever"},
+        {"reason", Trim(reason).empty() ? "Banned by an operator." : Trim(reason)}
+    });
+    return WriteJsonFile(path, arr, out_error);
+}
+
+bool ServerManager::RemoveBan(const std::filesystem::path& server_dir,
+                              const std::string& username,
+                              std::string& out_error) {
+    auto path = server_dir / "banned-players.json";
+    auto arr = ReadJsonArrayFile(path);
+    std::string low = Lower(Trim(username));
+    json next = json::array();
+    for (const auto& it : arr) {
+        if (it.is_object() && Lower(it.value("name", "")) == low) continue;
+        next.push_back(it);
+    }
+    return WriteJsonFile(path, next, out_error);
 }
 
 } // namespace blaze::servers

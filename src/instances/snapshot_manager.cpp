@@ -494,8 +494,15 @@ std::vector<std::filesystem::path> EnumerateTrackedConfigRelPaths(const std::fil
         rels.emplace_back(rel_str);
     };
 
-    // 1. options.txt (keybinds, video & audio settings)
+    // 1. options.txt (keybinds, video & audio settings) and optional dedicated-server root configs
     add_if_regular(game_dir / "options.txt", "options.txt");
+    static const char* kServerRootConfigs[] = {
+        "server.properties", "bukkit.yml", "spigot.yml", "purpur.yml",
+        "ops.json", "whitelist.json", "banned-players.json"
+    };
+    for (const char* sfile : kServerRootConfigs) {
+        add_if_regular(game_dir / sfile, sfile);
+    }
 
     // 2. Recursive directories: config/, defaultconfigs/, kubejs/, scripts/, global_packs/
     static const char* kDirs[] = {"config", "defaultconfigs", "kubejs", "scripts", "global_packs"};
@@ -637,6 +644,43 @@ SnapshotManifestData CaptureLiveState(const std::filesystem::path& game_dir,
             }
         }
         data.mods.push_back(std::move(e));
+    }
+
+    // 1b. Dedicated server plugins (plugins/*.jar / *.jar.disabled) if present
+    auto plugins_dir = game_dir / "plugins";
+    if (std::filesystem::exists(plugins_dir, ec) && std::filesystem::is_directory(plugins_dir, ec)) {
+        for (const auto& entry : std::filesystem::directory_iterator(plugins_dir, ec)) {
+            if (!entry.is_regular_file(ec)) continue;
+            std::string fn = entry.path().filename().string();
+            std::string low = ToLower(fn);
+            bool is_jar = (low.size() > 4 && low.substr(low.size() - 4) == ".jar") ||
+                          (low.size() > 13 && low.substr(low.size() - 13) == ".jar.disabled");
+            if (!is_jar) continue;
+            if (MatchesIgnoreRules("plugins/" + fn, ignore_rules)) continue;
+
+            SnapshotModEntry e;
+            e.category = "plugins";
+            e.file_name = fn;
+            e.base_name = StripDisabled(fn);
+            e.enabled = !(low.size() > 9 && low.substr(low.size() - 9) == ".disabled");
+            e.display_name = e.base_name;
+            if (e.display_name.size() > 4 && ToLower(e.display_name.substr(e.display_name.size() - 4)) == ".jar") {
+                e.display_name = e.display_name.substr(0, e.display_name.size() - 4);
+            }
+            apply_tracked_meta(e);
+            if (e.sha1.empty() || (!store_root.empty() && backup_jars)) {
+                if (auto h = crypto::Sha1FileHex(entry.path())) e.sha1 = *h;
+            }
+            const bool should_store_bin = !store_root.empty() && backup_jars && !e.sha1.empty();
+            if (should_store_bin) {
+                auto dst_jar = jars_dir / (e.sha1 + ".jar");
+                if (StoreBinaryFile(entry.path(), dst_jar, use_hardlink)) {
+                    e.jar_backed_up = true;
+                    ++out_jar_backups;
+                }
+            }
+            data.mods.push_back(std::move(e));
+        }
     }
 
     // 2. Resource Packs & Shader Packs (zip/disabled + folder packs; skip *.txt which are tracked as configs)
@@ -2174,6 +2218,7 @@ bool SnapshotManager::RollbackSnapshot(const std::filesystem::path& game_dir,
         };
 
         restore_category_dir(game_dir / "mods", "mods", "", true);
+        restore_category_dir(game_dir / "plugins", "plugins", "", true);
         restore_category_dir(game_dir / "resourcepacks", "resourcepacks", "", false);
         restore_category_dir(game_dir / "shaderpacks", "shaderpacks", "", false);
         restore_category_dir(game_dir / "datapacks", "datapacks", "", false);
