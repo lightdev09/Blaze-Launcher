@@ -25,4 +25,9 @@ bool ListArchiveEntries(const std::filesystem::path& archive_path,
                         std::vector<std::string>& out_entries,
                         std::string& out_error);
 
+// Read a single entry from a ZIP/JAR archive into memory (returns false if archive or entry missing).
+bool ReadArchiveEntry(const std::filesystem::path& archive_path,
+                      const std::string& entry_name,
+                      std::string& out_data);
+
 } // namespace blaze::zip

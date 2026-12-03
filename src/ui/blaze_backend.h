@@ -259,6 +259,16 @@ class BlazeBackend : public QObject {
     Q_PROPERTY(bool serverBusy READ serverBusy NOTIFY serversChanged)
     Q_PROPERTY(QString serverStatus READ serverStatus NOTIFY serversChanged)
     Q_PROPERTY(QStringList serverLogs READ serverLogs NOTIFY serverLogsChanged)
+    Q_PROPERTY(QVariantMap serverTelemetry READ serverTelemetry NOTIFY serverTelemetryChanged)
+    Q_PROPERTY(QStringList serverOnlinePlayers READ serverOnlinePlayers NOTIFY serverPlayersChanged)
+    Q_PROPERTY(QVariantMap serverPlayersState READ serverPlayersState NOTIFY serverPlayersChanged)
+    Q_PROPERTY(QVariantList serverContentItems READ serverContentItems NOTIFY serverContentChanged)
+    Q_PROPERTY(QVariantMap serverCrashModAlert READ serverCrashModAlert NOTIFY serversChanged)
+    Q_PROPERTY(QVariantList serverInstanceAnalysis READ serverInstanceAnalysis NOTIFY serverAnalysisChanged)
+    Q_PROPERTY(bool serverAnalysisBusy READ serverAnalysisBusy NOTIFY serverAnalysisChanged)
+    Q_PROPERTY(QVariantList serverSnapshots READ serverSnapshots NOTIFY serverSnapshotsChanged)
+    Q_PROPERTY(QString serverSnapshotsStorageLabel READ serverSnapshotsStorageLabel NOTIFY serverSnapshotsChanged)
+    Q_PROPERTY(bool serverSnapshotsBusy READ serverSnapshotsBusy NOTIFY serverSnapshotsChanged)
 
 public:
     explicit BlazeBackend(PlayerHeadProvider* head_provider, QObject* parent = nullptr);
@@ -485,6 +495,16 @@ public:
     bool serverBusy() const { return server_busy_; }
     QString serverStatus() const { return server_status_; }
     QStringList serverLogs() const { return server_logs_; }
+    QVariantMap serverTelemetry() const { return server_telemetry_; }
+    QStringList serverOnlinePlayers() const { return server_online_players_; }
+    QVariantMap serverPlayersState() const { return server_players_state_; }
+    QVariantList serverContentItems() const { return server_content_items_; }
+    QVariantMap serverCrashModAlert() const { return server_crash_mod_alert_; }
+    QVariantList serverInstanceAnalysis() const { return server_instance_analysis_; }
+    bool serverAnalysisBusy() const { return server_analysis_busy_; }
+    QVariantList serverSnapshots() const { return server_snapshots_; }
+    QString serverSnapshotsStorageLabel() const { return server_snapshots_storage_label_; }
+    bool serverSnapshotsBusy() const { return server_snapshots_busy_; }
 
     QVariantMap crashDiagnosis() const { return crash_diagnosis_; }
     bool crashAnalysisBusy() const { return crash_analysis_busy_; }
@@ -826,6 +846,32 @@ public:
     Q_INVOKABLE void clearServerLogs();
     Q_INVOKABLE void openServerSubfolder(const QString& subfolder);
 
+    // Phase 1 Server Maker Overhaul: Instance-to-Server, Crash Auto-Fix, Players, Mods/Plugins, Server Snapshots
+    Q_INVOKABLE void analyzeInstanceForServer(const QString& instanceId);
+    Q_INVOKABLE void createServerFromInstance(const QString& instanceId,
+                                              const QString& serverName,
+                                              int ramMb,
+                                              int port,
+                                              bool eulaAccepted,
+                                              bool copyConfigs,
+                                              const QStringList& includedModFiles);
+    Q_INVOKABLE void syncSelectedServerFromSourceInstance(bool copyConfigs,
+                                                          const QStringList& includedModFiles);
+    Q_INVOKABLE void disableCrashModAndRestart();
+    Q_INVOKABLE void dismissServerCrashAlert();
+    Q_INVOKABLE void refreshSelectedServerPlayers();
+    Q_INVOKABLE void serverPlayerAction(const QString& action,
+                                        const QString& username,
+                                        const QString& reason = QString());
+    Q_INVOKABLE void refreshSelectedServerContent();
+    Q_INVOKABLE void toggleServerContentItem(const QString& fileName);
+    Q_INVOKABLE void deleteServerContentItem(const QString& fileName);
+    Q_INVOKABLE void importServerContentFile(const QString& fileUrlOrPath);
+    Q_INVOKABLE void refreshServerSnapshots();
+    Q_INVOKABLE void createServerSnapshot(const QString& label);
+    Q_INVOKABLE void rollbackServerSnapshot(const QString& snapshotId);
+    Q_INVOKABLE void deleteServerSnapshot(const QString& snapshotId);
+
 signals:
     void stateChanged();
     void launchProgressChanged();
@@ -854,6 +900,11 @@ signals:
     void logsChanged();
     void serversChanged();
     void serverLogsChanged();
+    void serverTelemetryChanged();
+    void serverPlayersChanged();
+    void serverContentChanged();
+    void serverAnalysisChanged();
+    void serverSnapshotsChanged();
     void requestAuthModal();
     void requestMinimizeWindow();
     void requestRefocusWindow();
@@ -982,6 +1033,23 @@ private:
     bool server_busy_ = false;
     QString server_status_;
     QStringList server_logs_;
+    QVariantMap server_telemetry_;
+    QStringList server_online_players_;
+    QVariantMap server_players_state_;
+    QVariantList server_content_items_;
+    QVariantMap server_crash_mod_alert_;
+    QVariantList server_instance_analysis_;
+    bool server_analysis_busy_ = false;
+    QVariantList server_snapshots_;
+    QString server_snapshots_storage_label_;
+    bool server_snapshots_busy_ = false;
+    bool server_ready_for_players_ = false;
+    int64_t server_started_epoch_sec_ = 0;
+    QTimer server_stats_timer_;
+    std::thread server_aux_thread_;
+    std::thread server_snap_thread_;
+    std::vector<std::string> server_session_logs_;
+    std::mutex server_session_logs_mutex_;
     QString active_skin_path_;
     QString active_cape_path_;
     QString active_preset_id_ = QStringLiteral("steve");
