@@ -1377,8 +1377,12 @@ QVariantList BlazeBackend::javaRuntimes() const {
 QVariantList BlazeBackend::servers() const {
     QVariantList out;
     const auto* sel = servers_.SelectedServer();
+    std::error_code ec;
     for (const auto& s : servers_.Servers()) {
         QVariantMap m;
+        auto sdir = servers_.ServerDir(s);
+        auto icon_path = sdir / "server-icon.png";
+        const bool has_icon = std::filesystem::exists(icon_path, ec);
         m["id"] = QString::fromStdString(s.id);
         m["name"] = QString::fromStdString(s.name);
         m["platform"] = QString::fromStdString(s.platform);
@@ -1387,6 +1391,13 @@ QVariantList BlazeBackend::servers() const {
         m["sourceInstanceId"] = QString::fromStdString(s.source_instance_id);
         m["ramMb"] = s.ram_mb;
         m["port"] = s.port;
+        m["motd"] = QString::fromStdString(s.motd);
+        m["maxPlayers"] = s.max_players;
+        m["hasCustomIcon"] = has_icon;
+        m["iconUrl"] = has_icon
+                           ? (QUrl::fromLocalFile(QString::fromStdString(icon_path.string())).toString() +
+                              QString("?rev=%1").arg(server_icon_rev_))
+                           : DefaultMcIconQmlUrl();
         m["selected"] = (sel && sel->id == s.id);
         m["running"] = (server_running_ && running_server_id_ == QString::fromStdString(s.id));
         out.append(m);
@@ -1396,7 +1407,11 @@ QVariantList BlazeBackend::servers() const {
 
 QVariantMap BlazeBackend::selectedServerConfig() const {
     QVariantMap m;
+    std::error_code ec;
     if (const auto* s = servers_.SelectedServer()) {
+        auto sdir = servers_.ServerDir(*s);
+        auto icon_path = sdir / "server-icon.png";
+        const bool has_icon = std::filesystem::exists(icon_path, ec);
         m["id"] = QString::fromStdString(s->id);
         m["name"] = QString::fromStdString(s->name);
         m["platform"] = QString::fromStdString(s->platform);
@@ -1412,6 +1427,11 @@ QVariantMap BlazeBackend::selectedServerConfig() const {
         m["sourceInstanceName"] = src_name;
         m["isModded"] = servers::ServerManager::IsModdedPlatform(s->platform);
         m["isPlugin"] = servers::ServerManager::IsPluginPlatform(s->platform);
+        m["hasCustomIcon"] = has_icon;
+        m["iconUrl"] = has_icon
+                           ? (QUrl::fromLocalFile(QString::fromStdString(icon_path.string())).toString() +
+                              QString("?rev=%1").arg(server_icon_rev_))
+                           : DefaultMcIconQmlUrl();
         m["ramMb"] = s->ram_mb;
         m["port"] = s->port;
         m["jvmPreset"] = QString::fromStdString(s->jvm_preset);
@@ -1436,6 +1456,17 @@ QVariantMap BlazeBackend::selectedServerConfig() const {
         m["resourcePack"] = QString::fromStdString(s->resource_pack);
     }
     return m;
+}
+
+QVariantMap BlazeBackend::selectedServerProperties() const {
+    QVariantMap out;
+    if (const auto* s = servers_.SelectedServer()) {
+        auto props = servers::ServerManager::ReadAllProperties(servers_.ServerDir(*s), s);
+        for (const auto& [k, v] : props) {
+            out[QString::fromStdString(k)] = QString::fromStdString(v);
+        }
+    }
+    return out;
 }
 
 bool BlazeBackend::IsInstanceRunning(const std::string& id) const {
@@ -5831,6 +5862,388 @@ void BlazeBackend::saveSelectedServerConfig(const QVariantMap& cfg) {
     notice_banner_ = QString::fromStdString("Saved server.properties and JVM settings for '" + srv->name + "'.");
     emit serversChanged();
     emit stateChanged();
+}
+
+void BlazeBackend::saveSelectedServerAllProperties(const QVariantMap& props, const QVariantMap& meta) {
+    auto* srv = servers_.SelectedServer();
+    if (!srv) return;
+
+    if (meta.contains("name")) {
+        QString nm = meta.value("name").toString().trimmed();
+        if (!nm.isEmpty()) srv->name = nm.toStdString();
+    }
+    if (meta.contains("ramMb")) srv->ram_mb = std::clamp(meta.value("ramMb").toInt(), 1024, 32768);
+    if (meta.contains("jvmPreset")) srv->jvm_preset = meta.value("jvmPreset").toString().toStdString();
+    if (meta.contains("customJvmArgs")) srv->custom_jvm_args = meta.value("customJvmArgs").toString().toStdString();
+    if (meta.contains("eulaAccepted")) srv->eula_accepted = meta.value("eulaAccepted").toBool();
+
+    std::map<std::string, std::string> pmap;
+    for (auto it = props.cbegin(); it != props.cend(); ++it) {
+        pmap[it.key().toStdString()] = it.value().toString().toStdString();
+    }
+
+    auto get_str = [&](const std::string& k, const std::string& def) {
+        auto it = pmap.find(k);
+        return it != pmap.end() ? it->second : def;
+    };
+    auto get_bool = [&](const std::string& k, bool def) {
+        auto it = pmap.find(k);
+        if (it == pmap.end()) return def;
+        std::string v = it->second;
+        for (char& c : v) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return v == "true" || v == "1";
+    };
+    auto get_int = [&](const std::string& k, int def, int lo, int hi) {
+        auto it = pmap.find(k);
+        if (it == pmap.end()) return def;
+        try {
+            return std::clamp(std::stoi(it->second), lo, hi);
+        } catch (...) {
+            return def;
+        }
+    };
+
+    srv->port = get_int("server-port", srv->port, 1024, 65535);
+    srv->max_players = get_int("max-players", srv->max_players, 1, 1000);
+    srv->motd = get_str("motd", srv->motd);
+    srv->gamemode = get_str("gamemode", srv->gamemode);
+    srv->difficulty = get_str("difficulty", srv->difficulty);
+    srv->online_mode = get_bool("online-mode", srv->online_mode);
+    srv->pvp = get_bool("pvp", srv->pvp);
+    srv->white_list = get_bool("white-list", srv->white_list);
+    srv->allow_flight = get_bool("allow-flight", srv->allow_flight);
+    srv->hardcore = get_bool("hardcore", srv->hardcore);
+    srv->enable_command_block = get_bool("enable-command-block", srv->enable_command_block);
+    srv->view_distance = get_int("view-distance", srv->view_distance, 3, 32);
+    srv->simulation_distance = get_int("simulation-distance", srv->simulation_distance, 3, 32);
+    srv->spawn_protection = get_int("spawn-protection", srv->spawn_protection, 0, 256);
+    srv->level_seed = get_str("level-seed", srv->level_seed);
+    srv->level_type = get_str("level-type", srv->level_type);
+    srv->enforce_secure_profile = get_bool("enforce-secure-profile", srv->enforce_secure_profile);
+    srv->resource_pack = get_str("resource-pack", srv->resource_pack);
+
+    std::string err;
+    if (!servers::ServerManager::WriteAllProperties(servers_.ServerDir(*srv), pmap, srv->eula_accepted, err)) {
+        error_banner_ = QString::fromStdString(err);
+        emit stateChanged();
+        return;
+    }
+    servers_.Save();
+    notice_banner_ = QString::fromStdString("Saved all settings & server.properties for '" + srv->name + "'.");
+    emit serversChanged();
+    emit stateChanged();
+}
+
+void BlazeBackend::setSelectedServerIcon(const QString& fileUrlOrPath) {
+    const auto* srv = servers_.SelectedServer();
+    if (!srv || fileUrlOrPath.trimmed().isEmpty()) return;
+
+    QUrl qurl(fileUrlOrPath);
+    QString local_str = qurl.isLocalFile() ? qurl.toLocalFile() : fileUrlOrPath;
+    QImage img(local_str);
+    if (img.isNull()) {
+        error_banner_ = QStringLiteral("Could not load selected image for server-icon.png.");
+        emit stateChanged();
+        return;
+    }
+
+    // Center-crop to square and scale to exact 64x64 PNG as strictly required by Minecraft servers
+    const int side = std::min(img.width(), img.height());
+    QImage cropped = img.copy((img.width() - side) / 2, (img.height() - side) / 2, side, side);
+    QImage scaled = cropped.scaled(64, 64, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
+                        .convertToFormat(QImage::Format_RGBA8888);
+
+    auto dst = servers_.ServerDir(*srv) / "server-icon.png";
+    std::error_code ec;
+    std::filesystem::create_directories(dst.parent_path(), ec);
+    if (!scaled.save(QString::fromStdString(dst.string()), "PNG")) {
+        error_banner_ = QStringLiteral("Failed to save server-icon.png.");
+        emit stateChanged();
+        return;
+    }
+
+    ++server_icon_rev_;
+    notice_banner_ = QStringLiteral("Updated server-icon.png (64x64 PNG).");
+    emit serversChanged();
+    emit stateChanged();
+}
+
+void BlazeBackend::clearSelectedServerIcon() {
+    const auto* srv = servers_.SelectedServer();
+    if (!srv) return;
+    std::error_code ec;
+    std::filesystem::remove(servers_.ServerDir(*srv) / "server-icon.png", ec);
+    ++server_icon_rev_;
+    notice_banner_ = QStringLiteral("Reset server icon to default.");
+    emit serversChanged();
+    emit stateChanged();
+}
+
+namespace {
+
+bool ResolveSafeServerSubpath(const std::filesystem::path& srv_root,
+                              const std::string& rel_raw,
+                              std::filesystem::path& out_abs) {
+    std::error_code ec;
+    auto canon_root = std::filesystem::weakly_canonical(srv_root, ec);
+    std::string rel = rel_raw;
+    std::replace(rel.begin(), rel.end(), '\\', '/');
+    while (!rel.empty() && rel.front() == '/') rel.erase(rel.begin());
+    if (rel.find("..") != std::string::npos) return false;
+    auto target = rel.empty() ? canon_root : std::filesystem::weakly_canonical(canon_root / rel, ec);
+    auto root_str = canon_root.generic_string();
+    auto tgt_str = target.generic_string();
+    if (tgt_str != root_str && tgt_str.rfind(root_str + "/", 0) != 0) return false;
+    out_abs = target;
+    return true;
+}
+
+bool IsEditableServerTextExt(const std::string& fname) {
+    auto dot = fname.rfind('.');
+    if (dot == std::string::npos) return false;
+    std::string ext = fname.substr(dot + 1);
+    for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    static const std::unordered_set<std::string> kExts = {
+        "properties", "txt", "json", "json5", "yml", "yaml", "toml", "cfg", "conf",
+        "ini", "log", "md", "mcmeta", "snbt", "js", "zs", "bat", "sh", "xml", "csv"
+    };
+    return kExts.count(ext) > 0;
+}
+
+std::string DecompressGzipBytes(const std::string& gz) {
+    if (gz.size() < 18 || static_cast<unsigned char>(gz[0]) != 0x1F || static_cast<unsigned char>(gz[1]) != 0x8B) {
+        return {};
+    }
+    size_t pos = 10;
+    unsigned char flg = static_cast<unsigned char>(gz[3]);
+    if (flg & 0x04) { // FEXTRA
+        if (pos + 2 > gz.size()) return {};
+        uint16_t xlen = static_cast<uint16_t>(static_cast<unsigned char>(gz[pos]) |
+                                              (static_cast<unsigned char>(gz[pos + 1]) << 8));
+        pos += 2 + xlen;
+    }
+    if (flg & 0x08) { // FNAME
+        while (pos < gz.size() && gz[pos] != '\0') ++pos;
+        ++pos;
+    }
+    if (flg & 0x10) { // FCOMMENT
+        while (pos < gz.size() && gz[pos] != '\0') ++pos;
+        ++pos;
+    }
+    if (flg & 0x02) pos += 2; // FHCRC
+    if (pos + 8 >= gz.size()) return {};
+
+    size_t comp_len = gz.size() - pos - 8;
+    size_t out_len = 0;
+    void* raw = tinfl_decompress_mem_to_heap(gz.data() + pos, comp_len, &out_len, 0);
+    if (!raw) return {};
+    // Cap returned log display at 1.5 MB to keep UI snappy
+    const size_t cap = std::min<size_t>(out_len, 1500000);
+    std::string out(static_cast<const char*>(raw), cap);
+    mz_free(raw);
+    return out;
+}
+
+} // namespace
+
+QVariantList BlazeBackend::listServerFiles(const QString& relDir) const {
+    QVariantList out;
+    const auto* srv = servers_.SelectedServer();
+    if (!srv) return out;
+
+    auto root = servers_.ServerDir(*srv);
+    std::filesystem::path dir;
+    if (!ResolveSafeServerSubpath(root, relDir.toStdString(), dir)) return out;
+
+    std::error_code ec;
+    if (!std::filesystem::exists(dir, ec) || !std::filesystem::is_directory(dir, ec)) return out;
+
+    struct Row {
+        std::string name;
+        std::string rel;
+        bool is_dir = false;
+        uint64_t size = 0;
+        bool is_text = false;
+    };
+    std::vector<Row> rows;
+    for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+        std::string fn = entry.path().filename().string();
+        if (fn == ".blaze-snapshots") continue;
+        auto rel = std::filesystem::relative(entry.path(), root, ec);
+        if (ec) continue;
+        Row r;
+        r.name = fn;
+        r.rel = rel.generic_string();
+        r.is_dir = entry.is_directory(ec);
+        r.size = r.is_dir ? 0 : entry.file_size(ec);
+        r.is_text = !r.is_dir && IsEditableServerTextExt(fn) && r.size <= 2 * 1024 * 1024;
+        rows.push_back(std::move(r));
+    }
+
+    std::sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) {
+        if (a.is_dir != b.is_dir) return a.is_dir;
+        std::string la = a.name, lb = b.name;
+        for (char& c : la) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        for (char& c : lb) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return la < lb;
+    });
+
+    for (const auto& r : rows) {
+        QVariantMap m;
+        m["name"] = QString::fromStdString(r.name);
+        m["relPath"] = QString::fromStdString(r.rel);
+        m["isDir"] = r.is_dir;
+        m["sizeBytes"] = static_cast<qint64>(r.size);
+        m["isText"] = r.is_text;
+        out.append(m);
+    }
+    return out;
+}
+
+QString BlazeBackend::readServerTextFile(const QString& relPath) const {
+    const auto* srv = servers_.SelectedServer();
+    if (!srv) return {};
+    std::filesystem::path target;
+    if (!ResolveSafeServerSubpath(servers_.ServerDir(*srv), relPath.toStdString(), target)) return {};
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(target, ec) || std::filesystem::file_size(target, ec) > 2 * 1024 * 1024) {
+        return {};
+    }
+    std::ifstream ifs(target, std::ios::binary);
+    if (!ifs) return {};
+    std::string content((std::istreambuf_iterator<char>(ifs)), {});
+    return QString::fromUtf8(content.data(), static_cast<qsizetype>(content.size()));
+}
+
+bool BlazeBackend::writeServerTextFile(const QString& relPath, const QString& content) {
+    const auto* srv = servers_.SelectedServer();
+    if (!srv) return false;
+    std::filesystem::path target;
+    if (!ResolveSafeServerSubpath(servers_.ServerDir(*srv), relPath.toStdString(), target)) return false;
+    std::ofstream ofs(target, std::ios::binary | std::ios::trunc);
+    if (!ofs) {
+        error_banner_ = QStringLiteral("Failed to write file.");
+        emit stateChanged();
+        return false;
+    }
+    QByteArray utf8 = content.toUtf8();
+    ofs.write(utf8.constData(), utf8.size());
+    notice_banner_ = QString("Saved %1.").arg(relPath);
+    emit serversChanged();
+    emit stateChanged();
+    return true;
+}
+
+bool BlazeBackend::createServerFolder(const QString& relDir, const QString& folderName) {
+    const auto* srv = servers_.SelectedServer();
+    QString clean = folderName.trimmed();
+    if (!srv || clean.isEmpty() || clean.contains('/') || clean.contains('\\') || clean.contains("..")) return false;
+    std::string combined = relDir.trimmed().isEmpty() ? clean.toStdString()
+                                                      : (relDir.trimmed().toStdString() + "/" + clean.toStdString());
+    std::filesystem::path target;
+    if (!ResolveSafeServerSubpath(servers_.ServerDir(*srv), combined, target)) return false;
+    std::error_code ec;
+    return std::filesystem::create_directories(target, ec);
+}
+
+bool BlazeBackend::deleteServerFile(const QString& relPath) {
+    if (server_running_ || server_busy_) {
+        error_banner_ = QStringLiteral("Stop the server before deleting server files.");
+        emit stateChanged();
+        return false;
+    }
+    const auto* srv = servers_.SelectedServer();
+    if (!srv || relPath.trimmed().isEmpty()) return false;
+    std::filesystem::path target;
+    if (!ResolveSafeServerSubpath(servers_.ServerDir(*srv), relPath.toStdString(), target)) return false;
+    if (target == servers_.ServerDir(*srv)) return false;
+    std::error_code ec;
+    std::filesystem::remove_all(target, ec);
+    if (ec) {
+        error_banner_ = QString::fromStdString("Could not delete file: " + ec.message());
+        emit stateChanged();
+        return false;
+    }
+    refreshSelectedServerContent();
+    refreshSelectedServerPlayers();
+    return true;
+}
+
+void BlazeBackend::openServerPathInOs(const QString& relPath) {
+    const auto* srv = servers_.SelectedServer();
+    if (!srv) return;
+    std::filesystem::path target;
+    if (!ResolveSafeServerSubpath(servers_.ServerDir(*srv), relPath.toStdString(), target)) return;
+    std::error_code ec;
+    if (std::filesystem::is_regular_file(target, ec)) {
+        proc::OpenFolderInExplorer(target.parent_path());
+    } else {
+        proc::OpenFolderInExplorer(target);
+    }
+}
+
+QVariantList BlazeBackend::listServerLogFiles() const {
+    QVariantList out;
+    const auto* srv = servers_.SelectedServer();
+    if (!srv) return out;
+
+    auto logs_dir = servers_.ServerDir(*srv) / "logs";
+    std::error_code ec;
+    if (!std::filesystem::exists(logs_dir, ec) || !std::filesystem::is_directory(logs_dir, ec)) return out;
+
+    struct LRow {
+        std::string name;
+        uint64_t size = 0;
+        std::filesystem::file_time_type mtime{};
+    };
+    std::vector<LRow> rows;
+    for (const auto& entry : std::filesystem::directory_iterator(logs_dir, ec)) {
+        if (!entry.is_regular_file(ec)) continue;
+        std::string fn = entry.path().filename().string();
+        std::string low = fn;
+        for (char& c : low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        bool ok = (low.size() > 4 && low.substr(low.size() - 4) == ".log") ||
+                  (low.size() > 7 && low.substr(low.size() - 7) == ".log.gz");
+        if (!ok) continue;
+        rows.push_back({fn, entry.file_size(ec), entry.last_write_time(ec)});
+    }
+
+    std::sort(rows.begin(), rows.end(), [](const LRow& a, const LRow& b) {
+        if (a.name == "latest.log") return true;
+        if (b.name == "latest.log") return false;
+        return a.mtime > b.mtime;
+    });
+
+    for (const auto& r : rows) {
+        QVariantMap m;
+        m["name"] = QString::fromStdString(r.name);
+        m["sizeKb"] = static_cast<int>((r.size + 1023ULL) / 1024ULL);
+        out.append(m);
+    }
+    return out;
+}
+
+QString BlazeBackend::readServerLogFile(const QString& fileName) const {
+    const auto* srv = servers_.SelectedServer();
+    QString clean = fileName.trimmed();
+    if (!srv || clean.isEmpty() || clean.contains('/') || clean.contains('\\') || clean.contains("..")) return {};
+
+    auto target = servers_.ServerDir(*srv) / "logs" / clean.toStdString();
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(target, ec)) return {};
+
+    std::ifstream ifs(target, std::ios::binary);
+    if (!ifs) return {};
+    std::string raw((std::istreambuf_iterator<char>(ifs)), {});
+
+    if (clean.endsWith(QStringLiteral(".gz"), Qt::CaseInsensitive)) {
+        std::string text = DecompressGzipBytes(raw);
+        return QString::fromUtf8(text.data(), static_cast<qsizetype>(text.size()));
+    }
+    if (raw.size() > 1500000) {
+        raw = raw.substr(raw.size() - 1500000);
+    }
+    return QString::fromUtf8(raw.data(), static_cast<qsizetype>(raw.size()));
 }
 
 void BlazeBackend::startSelectedServer() {

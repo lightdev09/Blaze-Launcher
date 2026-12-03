@@ -635,22 +635,267 @@ std::filesystem::path ServerManager::ServerDir(const ServerInstance& srv) const 
     return ServersRootDir() / srv.id;
 }
 
-void ServerManager::WriteConfigFiles(const ServerInstance& srv) const {
-    auto dir = ServerDir(srv);
+namespace {
+
+// Encodes UTF-8 string into Java .properties value format:
+//   - Real newlines -> \n
+//   - Non-ASCII codepoints (such as § U+00A7, ★ U+2605, » U+00BB, etc.) -> \uXXXX so Minecraft's
+//     ISO-8859-1 .properties parser always renders colors & ASCII/Unicode symbols cleanly!
+std::string EscapeJavaPropertiesValue(const std::string& utf8) {
+    std::ostringstream out;
+    const size_t n = utf8.size();
+    for (size_t i = 0; i < n; ) {
+        unsigned char c = static_cast<unsigned char>(utf8[i]);
+        if (c == '\r') {
+            ++i;
+            continue;
+        }
+        if (c == '\n') {
+            out << "\\n";
+            ++i;
+            continue;
+        }
+        if (c == '\t') {
+            out << "\\t";
+            ++i;
+            continue;
+        }
+        if (c < 0x80) {
+            out << static_cast<char>(c);
+            ++i;
+            continue;
+        }
+        // Decode UTF-8 codepoint
+        uint32_t cp = 0;
+        size_t adv = 1;
+        if ((c & 0xE0) == 0xC0 && i + 1 < n) {
+            cp = ((c & 0x1F) << 6) | (static_cast<unsigned char>(utf8[i + 1]) & 0x3F);
+            adv = 2;
+        } else if ((c & 0xF0) == 0xE0 && i + 2 < n) {
+            cp = ((c & 0x0F) << 12) |
+                 ((static_cast<unsigned char>(utf8[i + 1]) & 0x3F) << 6) |
+                 (static_cast<unsigned char>(utf8[i + 2]) & 0x3F);
+            adv = 3;
+        } else if ((c & 0xF8) == 0xF0 && i + 3 < n) {
+            cp = ((c & 0x07) << 18) |
+                 ((static_cast<unsigned char>(utf8[i + 1]) & 0x3F) << 12) |
+                 ((static_cast<unsigned char>(utf8[i + 2]) & 0x3F) << 6) |
+                 (static_cast<unsigned char>(utf8[i + 3]) & 0x3F);
+            adv = 4;
+        } else {
+            cp = c;
+            adv = 1;
+        }
+        i += adv;
+        if (cp <= 0xFFFF) {
+            out << "\\u" << std::hex << std::nouppercase << std::setw(4) << std::setfill('0') << cp << std::dec;
+        } else {
+            // Surrogate pair
+            uint32_t v = cp - 0x10000;
+            uint32_t hi = 0xD800 | (v >> 10);
+            uint32_t lo = 0xDC00 | (v & 0x3FF);
+            out << "\\u" << std::hex << std::nouppercase << std::setw(4) << std::setfill('0') << hi
+                << "\\u" << std::setw(4) << std::setfill('0') << lo << std::dec;
+        }
+    }
+    return out.str();
+}
+
+void AppendUtf8(std::string& out, uint32_t cp) {
+    if (cp <= 0x7F) {
+        out.push_back(static_cast<char>(cp));
+    } else if (cp <= 0x7FF) {
+        out.push_back(static_cast<char>(0xC0 | (cp >> 6)));
+        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    } else if (cp <= 0xFFFF) {
+        out.push_back(static_cast<char>(0xE0 | (cp >> 12)));
+        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    } else {
+        out.push_back(static_cast<char>(0xF0 | (cp >> 18)));
+        out.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+    }
+}
+
+std::string UnescapeJavaPropertiesValue(const std::string& raw) {
+    std::string out;
+    out.reserve(raw.size());
+    for (size_t i = 0; i < raw.size(); ++i) {
+        if (raw[i] == '\\' && i + 1 < raw.size()) {
+            char nxt = raw[i + 1];
+            if (nxt == 'n') { out.push_back('\n'); ++i; continue; }
+            if (nxt == 't') { out.push_back('\t'); ++i; continue; }
+            if (nxt == 'r') { ++i; continue; }
+            if (nxt == ':' || nxt == '=' || nxt == '\\') { out.push_back(nxt); ++i; continue; }
+            if (nxt == 'u' && i + 5 < raw.size()) {
+                std::string hex4 = raw.substr(i + 2, 4);
+                bool ok = true;
+                for (char hc : hex4) {
+                    if (!std::isxdigit(static_cast<unsigned char>(hc))) { ok = false; break; }
+                }
+                if (ok) {
+                    uint32_t cp = static_cast<uint32_t>(std::stoul(hex4, nullptr, 16));
+                    i += 5;
+                    // Handle surrogate pair
+                    if (cp >= 0xD800 && cp <= 0xDBFF && i + 6 < raw.size() && raw[i + 1] == '\\' && raw[i + 2] == 'u') {
+                        std::string hex4b = raw.substr(i + 3, 4);
+                        bool okb = true;
+                        for (char hc : hex4b) {
+                            if (!std::isxdigit(static_cast<unsigned char>(hc))) { okb = false; break; }
+                        }
+                        if (okb) {
+                            uint32_t lo = static_cast<uint32_t>(std::stoul(hex4b, nullptr, 16));
+                            if (lo >= 0xDC00 && lo <= 0xDFFF) {
+                                cp = 0x10000 + (((cp - 0xD800) << 10) | (lo - 0xDC00));
+                                i += 6;
+                            }
+                        }
+                    }
+                    AppendUtf8(out, cp);
+                    continue;
+                }
+            }
+        }
+        out.push_back(raw[i]);
+    }
+    return out;
+}
+
+} // namespace
+
+std::map<std::string, std::string> ServerManager::DefaultServerProperties() {
+    return {
+        {"accepts-transfers", "false"},
+        {"allow-flight", "false"},
+        {"allow-nether", "true"},
+        {"broadcast-console-to-ops", "true"},
+        {"broadcast-rcon-to-ops", "true"},
+        {"bug-report-link", ""},
+        {"difficulty", "normal"},
+        {"enable-command-block", "false"},
+        {"enable-jmx-monitoring", "false"},
+        {"enable-query", "false"},
+        {"enable-rcon", "false"},
+        {"enable-status", "true"},
+        {"enforce-secure-profile", "true"},
+        {"enforce-whitelist", "false"},
+        {"entity-broadcast-range-percentage", "100"},
+        {"force-gamemode", "false"},
+        {"function-permission-level", "2"},
+        {"gamemode", "survival"},
+        {"generate-structures", "true"},
+        {"generator-settings", "{}"},
+        {"hardcore", "false"},
+        {"hide-online-players", "false"},
+        {"initial-disabled-packs", ""},
+        {"initial-enabled-packs", "vanilla"},
+        {"level-name", "world"},
+        {"level-seed", ""},
+        {"level-type", "minecraft:normal"},
+        {"log-ips", "true"},
+        {"max-chained-neighbor-updates", "1000000"},
+        {"max-players", "20"},
+        {"max-tick-time", "60000"},
+        {"max-world-size", "29999984"},
+        {"motd", "A Blaze Launcher Server"},
+        {"network-compression-threshold", "256"},
+        {"online-mode", "true"},
+        {"op-permission-level", "4"},
+        {"pause-when-empty-seconds", "60"},
+        {"player-idle-timeout", "0"},
+        {"prevent-proxy-connections", "false"},
+        {"pvp", "true"},
+        {"query.port", "25565"},
+        {"rate-limit", "0"},
+        {"rcon.password", ""},
+        {"rcon.port", "25575"},
+        {"region-file-compression", "deflate"},
+        {"require-resource-pack", "false"},
+        {"resource-pack", ""},
+        {"resource-pack-id", ""},
+        {"resource-pack-prompt", ""},
+        {"resource-pack-sha1", ""},
+        {"server-ip", ""},
+        {"server-port", "25565"},
+        {"simulation-distance", "10"},
+        {"spawn-animals", "true"},
+        {"spawn-monsters", "true"},
+        {"spawn-npcs", "true"},
+        {"spawn-protection", "16"},
+        {"sync-chunk-writes", "true"},
+        {"text-filtering-config", ""},
+        {"text-filtering-version", "0"},
+        {"use-native-transport", "true"},
+        {"view-distance", "10"},
+        {"white-list", "false"}
+    };
+}
+
+std::map<std::string, std::string> ServerManager::ReadAllProperties(const std::filesystem::path& server_dir,
+                                                                    const ServerInstance* fallback_srv) {
+    auto props = DefaultServerProperties();
+    if (fallback_srv) {
+        auto bstr = [](bool v) { return std::string(v ? "true" : "false"); };
+        props["server-port"] = std::to_string(fallback_srv->port);
+        props["query.port"] = std::to_string(fallback_srv->port);
+        props["motd"] = fallback_srv->motd;
+        props["max-players"] = std::to_string(fallback_srv->max_players);
+        props["gamemode"] = Lower(fallback_srv->gamemode);
+        props["difficulty"] = Lower(fallback_srv->difficulty);
+        props["online-mode"] = bstr(fallback_srv->online_mode);
+        props["pvp"] = bstr(fallback_srv->pvp);
+        props["white-list"] = bstr(fallback_srv->white_list);
+        props["allow-flight"] = bstr(fallback_srv->allow_flight);
+        props["hardcore"] = bstr(fallback_srv->hardcore);
+        props["enable-command-block"] = bstr(fallback_srv->enable_command_block);
+        props["view-distance"] = std::to_string(fallback_srv->view_distance);
+        props["simulation-distance"] = std::to_string(fallback_srv->simulation_distance);
+        props["spawn-protection"] = std::to_string(fallback_srv->spawn_protection);
+        props["level-seed"] = fallback_srv->level_seed;
+        props["level-type"] = fallback_srv->level_type.empty() ? "minecraft:normal" : fallback_srv->level_type;
+        props["enforce-secure-profile"] = bstr(fallback_srv->enforce_secure_profile);
+        props["resource-pack"] = fallback_srv->resource_pack;
+    }
+
+    std::ifstream ifs(server_dir / "server.properties");
+    if (!ifs) return props;
+
+    std::string line;
+    while (std::getline(ifs, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        std::string t = Trim(line);
+        if (t.empty() || t[0] == '#' || t[0] == '!') continue;
+        size_t eq = line.find('=');
+        if (eq == std::string::npos) continue;
+        std::string key = Trim(line.substr(0, eq));
+        std::string raw_val = line.substr(eq + 1);
+        if (!key.empty()) {
+            props[key] = UnescapeJavaPropertiesValue(raw_val);
+        }
+    }
+    return props;
+}
+
+bool ServerManager::WriteAllProperties(const std::filesystem::path& server_dir,
+                                       const std::map<std::string, std::string>& props,
+                                       bool eula_accepted,
+                                       std::string& out_error) {
     std::error_code ec;
-    std::filesystem::create_directories(dir, ec);
+    std::filesystem::create_directories(server_dir, ec);
 
     // 1. eula.txt
     {
-        std::ofstream eula_ofs(dir / "eula.txt", std::ios::trunc);
+        std::ofstream eula_ofs(server_dir / "eula.txt", std::ios::trunc);
         if (eula_ofs) {
             eula_ofs << "# Managed by Blaze Launcher (https://aka.ms/MinecraftEULA)\n";
-            eula_ofs << "eula=" << (srv.eula_accepted ? "true" : "false") << "\n";
+            eula_ofs << "eula=" << (eula_accepted ? "true" : "false") << "\n";
         }
     }
 
-    // 2. server.properties (preserve any existing custom lines while updating managed keys)
-    auto props_path = dir / "server.properties";
+    // 2. server.properties (preserve comments & any extra keys)
+    auto props_path = server_dir / "server.properties";
     std::vector<std::string> existing_lines;
     if (std::ifstream pifs(props_path); pifs) {
         std::string line;
@@ -660,56 +905,74 @@ void ServerManager::WriteConfigFiles(const ServerInstance& srv) const {
         }
     }
 
-    auto bstr = [](bool v) { return std::string(v ? "true" : "false"); };
-    std::map<std::string, std::string> overrides = {
-        {"server-port", std::to_string(srv.port)},
-        {"query.port", std::to_string(srv.port)},
-        {"motd", srv.motd},
-        {"max-players", std::to_string(srv.max_players)},
-        {"gamemode", Lower(srv.gamemode)},
-        {"difficulty", Lower(srv.difficulty)},
-        {"online-mode", bstr(srv.online_mode)},
-        {"pvp", bstr(srv.pvp)},
-        {"white-list", bstr(srv.white_list)},
-        {"enforce-whitelist", bstr(srv.white_list)},
-        {"allow-flight", bstr(srv.allow_flight)},
-        {"hardcore", bstr(srv.hardcore)},
-        {"enable-command-block", bstr(srv.enable_command_block)},
-        {"view-distance", std::to_string(srv.view_distance)},
-        {"simulation-distance", std::to_string(srv.simulation_distance)},
-        {"spawn-protection", std::to_string(srv.spawn_protection)},
-        {"level-seed", srv.level_seed},
-        {"level-type", srv.level_type.empty() ? "minecraft:normal" : srv.level_type},
-        {"enforce-secure-profile", bstr(srv.enforce_secure_profile)},
-        {"resource-pack", srv.resource_pack}
+    auto format_val = [](const std::string& key, const std::string& val) -> std::string {
+        if (key == "motd" || key == "resource-pack-prompt") {
+            return EscapeJavaPropertiesValue(val);
+        }
+        return val;
     };
 
+    std::map<std::string, std::string> remaining = props;
     std::ofstream pofs(props_path, std::ios::trunc);
-    if (!pofs) return;
+    if (!pofs) {
+        out_error = "Failed to open server.properties for writing.";
+        return false;
+    }
 
-    for (const auto& line : existing_lines) {
-        if (line.empty() || line.front() == '#') {
-            pofs << line << "\n";
-            continue;
-        }
-        size_t eq = line.find('=');
-        if (eq == std::string::npos) {
-            pofs << line << "\n";
-            continue;
-        }
-        std::string key = line.substr(0, eq);
-        auto it = overrides.find(key);
-        if (it != overrides.end()) {
-            pofs << key << "=" << it->second << "\n";
-            overrides.erase(it);
-        } else {
-            pofs << line << "\n";
+    if (existing_lines.empty()) {
+        pofs << "# Minecraft server properties (Managed by Blaze Launcher)\n";
+    } else {
+        for (const auto& line : existing_lines) {
+            if (line.empty() || line.front() == '#' || line.front() == '!') {
+                pofs << line << "\n";
+                continue;
+            }
+            size_t eq = line.find('=');
+            if (eq == std::string::npos) {
+                pofs << line << "\n";
+                continue;
+            }
+            std::string key = Trim(line.substr(0, eq));
+            auto it = remaining.find(key);
+            if (it != remaining.end()) {
+                pofs << key << "=" << format_val(key, it->second) << "\n";
+                remaining.erase(it);
+            } else {
+                pofs << line << "\n";
+            }
         }
     }
 
-    for (const auto& [k, v] : overrides) {
-        pofs << k << "=" << v << "\n";
+    for (const auto& [k, v] : remaining) {
+        pofs << k << "=" << format_val(k, v) << "\n";
     }
+    return true;
+}
+
+void ServerManager::WriteConfigFiles(const ServerInstance& srv) const {
+    auto dir = ServerDir(srv);
+    auto props = ReadAllProperties(dir, &srv);
+    auto bstr = [](bool v) { return std::string(v ? "true" : "false"); };
+    props["server-port"] = std::to_string(srv.port);
+    props["motd"] = srv.motd;
+    props["max-players"] = std::to_string(srv.max_players);
+    props["gamemode"] = Lower(srv.gamemode);
+    props["difficulty"] = Lower(srv.difficulty);
+    props["online-mode"] = bstr(srv.online_mode);
+    props["pvp"] = bstr(srv.pvp);
+    props["white-list"] = bstr(srv.white_list);
+    props["allow-flight"] = bstr(srv.allow_flight);
+    props["hardcore"] = bstr(srv.hardcore);
+    props["enable-command-block"] = bstr(srv.enable_command_block);
+    props["view-distance"] = std::to_string(srv.view_distance);
+    props["simulation-distance"] = std::to_string(srv.simulation_distance);
+    props["spawn-protection"] = std::to_string(srv.spawn_protection);
+    props["level-seed"] = srv.level_seed;
+    props["level-type"] = srv.level_type.empty() ? "minecraft:normal" : srv.level_type;
+    props["enforce-secure-profile"] = bstr(srv.enforce_secure_profile);
+    props["resource-pack"] = srv.resource_pack;
+    std::string err;
+    WriteAllProperties(dir, props, srv.eula_accepted, err);
 }
 
 void ServerManager::InferJavaRequirement(const std::string& mc_version,
