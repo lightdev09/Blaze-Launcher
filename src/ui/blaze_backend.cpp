@@ -131,6 +131,7 @@ BlazeBackend::~BlazeBackend() {
     if (server_hub_thread_.joinable()) server_hub_thread_.join();
     if (server_hub_install_thread_.joinable()) server_hub_install_thread_.join();
     if (server_content_sync_thread_.joinable()) server_content_sync_thread_.join();
+    if (server_platform_versions_thread_.joinable()) server_platform_versions_thread_.join();
     if (worlds_thread_.joinable()) worlds_thread_.join();
     if (worlds_scan_thread_.joinable()) worlds_scan_thread_.join();
     if (screenshots_thread_.joinable()) screenshots_thread_.join();
@@ -5807,6 +5808,113 @@ void BlazeBackend::selectServer(const QString& id) {
     if (snapshot_target_is_server_) {
         refreshInstanceSnapshots();
     }
+}
+
+void BlazeBackend::fetchServerPlatformVersions(const QString& platform) {
+    QString plat = platform.trimmed();
+    if (plat.isEmpty()) plat = QStringLiteral("Paper");
+
+    const bool include_snaps = instances_.Config().show_snapshots;
+    std::string cache_key = ToLowerAscii(plat.toStdString()) + (include_snaps ? ":snap" : ":rel");
+
+    // Vanilla uses the already-loaded Mojang manifest directly (no extra network hop)
+    if (ToLowerAscii(plat.toStdString()) == "vanilla") {
+        std::vector<std::string> vers;
+        std::string err;
+        servers::ServerManager::FetchAvailablePlatformVersions("Vanilla", manifest_, include_snaps, vers, err);
+        QStringList list;
+        list.reserve(static_cast<int>(vers.size()));
+        for (const auto& v : vers) list.append(QString::fromStdString(v));
+        server_platform_versions_pending_.clear();
+        server_platform_versions_platform_ = plat;
+        server_platform_versions_ = std::move(list);
+        server_platform_versions_busy_ = false;
+        server_platform_versions_error_ = server_platform_versions_.isEmpty() ? QString::fromStdString(err) : QString();
+        emit serverPlatformVersionsChanged();
+        return;
+    }
+
+    if (auto it = server_platform_versions_cache_.find(cache_key); it != server_platform_versions_cache_.end() && !it->second.isEmpty()) {
+        server_platform_versions_pending_.clear();
+        server_platform_versions_platform_ = plat;
+        server_platform_versions_ = it->second;
+        server_platform_versions_busy_ = false;
+        server_platform_versions_error_.clear();
+        emit serverPlatformVersionsChanged();
+        return;
+    }
+
+    server_platform_versions_platform_ = plat;
+    server_platform_versions_busy_ = true;
+    server_platform_versions_error_.clear();
+    server_platform_versions_.clear();
+    emit serverPlatformVersionsChanged();
+
+    if (server_platform_versions_in_flight_) {
+        server_platform_versions_pending_ = plat;
+        return;
+    }
+
+    StartFetchServerPlatformVersions(plat);
+}
+
+void BlazeBackend::StartFetchServerPlatformVersions(const QString& platform) {
+    if (server_platform_versions_thread_.joinable()) {
+        server_platform_versions_thread_.join();
+    }
+    server_platform_versions_in_flight_ = true;
+
+    const std::string plat_s = platform.toStdString();
+    const bool include_snaps = instances_.Config().show_snapshots;
+    const std::string cache_key = ToLowerAscii(plat_s) + (include_snaps ? ":snap" : ":rel");
+    const mojang::VersionManifest manifest_copy = manifest_;
+
+    server_platform_versions_thread_ = std::thread([this, platform, plat_s, include_snaps, cache_key, manifest_copy]() {
+        std::vector<std::string> vers;
+        std::string err;
+        bool ok = servers::ServerManager::FetchAvailablePlatformVersions(plat_s, manifest_copy, include_snaps, vers, err);
+
+        QStringList list;
+        list.reserve(static_cast<int>(vers.size()));
+        for (const auto& v : vers) list.append(QString::fromStdString(v));
+
+        QMetaObject::invokeMethod(this, [this, platform, cache_key, ok, list = std::move(list), err = std::move(err)]() mutable {
+            if (ok && !list.isEmpty()) {
+                server_platform_versions_cache_[cache_key] = list;
+            }
+            if (!server_platform_versions_pending_.isEmpty()) {
+                QString next_plat = server_platform_versions_pending_;
+                server_platform_versions_pending_.clear();
+                const bool snaps_now = instances_.Config().show_snapshots;
+                std::string next_key = ToLowerAscii(next_plat.toStdString()) + (snaps_now ? ":snap" : ":rel");
+                if (auto it = server_platform_versions_cache_.find(next_key); it != server_platform_versions_cache_.end() && !it->second.isEmpty()) {
+                    if (server_platform_versions_thread_.joinable()) server_platform_versions_thread_.join();
+                    server_platform_versions_in_flight_ = false;
+                    server_platform_versions_platform_ = next_plat;
+                    server_platform_versions_ = it->second;
+                    server_platform_versions_busy_ = false;
+                    server_platform_versions_error_.clear();
+                    emit serverPlatformVersionsChanged();
+                    return;
+                }
+                StartFetchServerPlatformVersions(next_plat);
+                return;
+            }
+
+            if (server_platform_versions_thread_.joinable()) {
+                server_platform_versions_thread_.join();
+            }
+            server_platform_versions_in_flight_ = false;
+
+            // Only update active UI list if this response matches the currently selected platform
+            if (server_platform_versions_platform_.compare(platform, Qt::CaseInsensitive) == 0) {
+                server_platform_versions_ = std::move(list);
+                server_platform_versions_busy_ = false;
+                server_platform_versions_error_ = ok ? QString() : QString::fromStdString(err);
+                emit serverPlatformVersionsChanged();
+            }
+        }, Qt::QueuedConnection);
+    });
 }
 
 void BlazeBackend::createServer(const QString& name,

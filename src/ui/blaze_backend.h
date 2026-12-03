@@ -284,6 +284,10 @@ class BlazeBackend : public QObject {
     Q_PROPERTY(QString serverHubError READ serverHubError NOTIFY serverHubChanged)
     Q_PROPERTY(bool serverContentSyncing READ serverContentSyncing NOTIFY serverContentChanged)
     Q_PROPERTY(bool serverContentUpdating READ serverContentUpdating NOTIFY serverHubChanged)
+    Q_PROPERTY(QStringList serverPlatformVersions READ serverPlatformVersions NOTIFY serverPlatformVersionsChanged)
+    Q_PROPERTY(bool serverPlatformVersionsBusy READ serverPlatformVersionsBusy NOTIFY serverPlatformVersionsChanged)
+    Q_PROPERTY(QString serverPlatformVersionsPlatform READ serverPlatformVersionsPlatform NOTIFY serverPlatformVersionsChanged)
+    Q_PROPERTY(QString serverPlatformVersionsError READ serverPlatformVersionsError NOTIFY serverPlatformVersionsChanged)
 
 public:
     explicit BlazeBackend(PlayerHeadProvider* head_provider, QObject* parent = nullptr);
@@ -533,6 +537,10 @@ public:
     QString serverHubError() const { return server_hub_error_; }
     bool serverContentSyncing() const { return server_content_syncing_; }
     bool serverContentUpdating() const { return server_content_updating_; }
+    QStringList serverPlatformVersions() const { return server_platform_versions_; }
+    bool serverPlatformVersionsBusy() const { return server_platform_versions_busy_; }
+    QString serverPlatformVersionsPlatform() const { return server_platform_versions_platform_; }
+    QString serverPlatformVersionsError() const { return server_platform_versions_error_; }
 
     QVariantMap crashDiagnosis() const { return crash_diagnosis_; }
     bool crashAnalysisBusy() const { return crash_analysis_busy_; }
@@ -868,6 +876,7 @@ public:
     Q_INVOKABLE void clearProjectDetailsCache();
 
     Q_INVOKABLE void selectServer(const QString& id);
+    Q_INVOKABLE void fetchServerPlatformVersions(const QString& platform);
     Q_INVOKABLE void createServer(const QString& name,
                                   const QString& platform,
                                   const QString& mcVersion,
@@ -973,6 +982,7 @@ signals:
     void serverAnalysisChanged();
     void serverSnapshotsChanged();
     void serverHubChanged();
+    void serverPlatformVersionsChanged();
     void requestAuthModal();
     void requestMinimizeWindow();
     void requestRefocusWindow();
@@ -1133,6 +1143,15 @@ private:
     std::thread server_hub_thread_;
     std::thread server_hub_install_thread_;
     std::thread server_content_sync_thread_;
+    QStringList server_platform_versions_;
+    bool server_platform_versions_busy_ = false;
+    QString server_platform_versions_platform_;
+    QString server_platform_versions_error_;
+    bool server_platform_versions_in_flight_ = false;
+    QString server_platform_versions_pending_;
+    std::unordered_map<std::string, QStringList> server_platform_versions_cache_;
+    std::thread server_platform_versions_thread_;
+    void StartFetchServerPlatformVersions(const QString& platform);
     std::vector<std::string> server_session_logs_;
     std::mutex server_session_logs_mutex_;
     QString active_skin_path_;
