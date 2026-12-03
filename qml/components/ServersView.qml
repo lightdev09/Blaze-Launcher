@@ -863,22 +863,56 @@ Rectangle {
                         onClicked: root.viewingServerDetail = false
                     }
 
-                    // 64x64 Server Icon (clickable to change)
-                    Rectangle {
-                        Layout.alignment: Qt.AlignTop
-                        width: 68; height: 68
-                        color: blaze.themeBgFrame
+                    // 64x64 Server Icon with Status Border & Top-Right Status Dot (Black=Off, Yellow=Starting, Green=Running)
+                    Item {
+                        id: heroIconBox
+                        Layout.alignment: Qt.AlignVCenter
+                        width: 70; height: 70
+
+                        readonly property bool isOnline: blaze.serverRunning && Boolean(blaze.serverTelemetry.ready)
+                        readonly property bool isStarting: blaze.serverBusy || (blaze.serverRunning && !Boolean(blaze.serverTelemetry.ready))
+                        readonly property color statusBorderColor: isOnline ? "#2EE87A" : (isStarting ? "#F2C94C" : (icoMa.containsMouse ? blaze.accentSoft : "#1A1F2B"))
+                        readonly property color statusDotColor: isOnline ? "#2EE87A" : (isStarting ? "#F2C94C" : "#0A0C10")
+                        readonly property string statusTip: isOnline ? "Status: Running" : (isStarting ? "Status: Starting..." : "Status: Offline")
+
                         Rectangle {
-                            anchors.fill: parent; anchors.margins: 2; color: "#090B10"
-                            border.color: icoMa.containsMouse ? blaze.accentSoft : blaze.themeBorderStrong
-                            border.width: 1
+                            anchors.fill: parent
+                            radius: blaze.themeRadiusCard
+                            color: "#090B10"
+                            border.color: heroIconBox.statusBorderColor
+                            border.width: 2
+                            Behavior on border.color { ColorAnimation { duration: 180 } }
+
                             Image {
-                                anchors.fill: parent; anchors.margins: 1
+                                anchors.fill: parent
+                                anchors.margins: 3
                                 source: blaze.selectedServerConfig.iconUrl || ""
                                 smooth: false
                                 fillMode: Image.PreserveAspectCrop
                             }
                         }
+
+                        // Top-right status dot
+                        Rectangle {
+                            id: statusDotRing
+                            z: 5
+                            width: 16; height: 16; radius: 8
+                            anchors.top: parent.top
+                            anchors.right: parent.right
+                            anchors.topMargin: -4
+                            anchors.rightMargin: -4
+                            color: "#0B0E15"
+                            border.color: (heroIconBox.isOnline || heroIconBox.isStarting) ? "#0B0E15" : "#3A4256"
+                            border.width: 1
+
+                            Rectangle {
+                                anchors.centerIn: parent
+                                width: 10; height: 10; radius: 5
+                                color: heroIconBox.statusDotColor
+                                Behavior on color { ColorAnimation { duration: 180 } }
+                            }
+                        }
+
                         MouseArea {
                             id: icoMa
                             anchors.fill: parent
@@ -888,7 +922,7 @@ Rectangle {
                         }
                         ToolTip.visible: icoMa.containsMouse
                         ToolTip.delay: 250
-                        ToolTip.text: "Click to change server-icon.png (64x64)"
+                        ToolTip.text: heroIconBox.statusTip + "  |  Click to change server-icon.png (64x64)"
                     }
 
                     // Server Name + In-Game MOTD + Address [copy icon]
@@ -982,19 +1016,10 @@ Rectangle {
                         }
                     }
 
-                    // Right: Single-line [ Settings ] [ Start / Stop ] [ ... ]
+                    // Right: Single-line [ Play/Stop ] [ Settings ] [ ... ]
                     RowLayout {
                         Layout.alignment: Qt.AlignVCenter
                         spacing: 8
-
-                        TactileButton {
-                            text: "Settings"
-                            iconKind: "gear"
-                            variant: "ghost"
-                            fontSize: 11
-                            implicitHeight: 38
-                            onClicked: serverSettingsModal.openSection("general")
-                        }
 
                         TactileButton {
                             visible: !blaze.serverRunning && !blaze.serverBusy
@@ -1023,6 +1048,15 @@ Rectangle {
                             fontSize: 11
                             implicitHeight: 38
                             onClicked: blaze.killServer()
+                        }
+
+                        TactileButton {
+                            text: "Settings"
+                            iconKind: "gear"
+                            variant: "ghost"
+                            fontSize: 11
+                            implicitHeight: 38
+                            onClicked: serverSettingsModal.openSection("general")
                         }
 
                         Item {
@@ -1120,33 +1154,180 @@ Rectangle {
                     }
                 }
 
-                // Live Telemetry Bar when running
-                Rectangle {
+                // Live Telemetry Stat Boxes when running (RAM / CPU / PLAYERS / UPTIME)
+                RowLayout {
                     visible: blaze.serverRunning
                     Layout.fillWidth: true
-                    implicitHeight: 32
-                    radius: 4
-                    color: "#0C1018"
-                    border.color: blaze.serverTelemetry.ready ? "#2A6B48" : "#5D4B21"
-                    border.width: 1
+                    spacing: 8
 
-                    RowLayout {
-                        anchors.fill: parent
-                        anchors.leftMargin: 12; anchors.rightMargin: 12; spacing: 18
-                        RowLayout {
-                            spacing: 6
-                            Rectangle { width: 8; height: 8; radius: 4; color: blaze.serverTelemetry.ready ? "#3BE382" : "#FFCA63" }
-                            Text {
-                                text: blaze.serverTelemetry.ready ? "ONLINE" : "STARTING"
-                                color: blaze.serverTelemetry.ready ? "#5AF094" : "#FFCA63"
-                                font.family: blaze.pixelFontFamily; font.pixelSize: 9
+                    // RAM Box
+                    Rectangle {
+                        id: ramStatBox
+                        Layout.fillWidth: true
+                        implicitHeight: 46
+                        color: blaze.themeBgFrame
+                        radius: blaze.themeRadiusControl
+                        readonly property int curRam: Number(blaze.serverTelemetry.ramMb || 0)
+                        readonly property int maxRam: Math.max(1, Number(blaze.serverTelemetry.maxRamMb || blaze.selectedServerConfig.ramMb || 2048))
+                        readonly property real ramRatio: Math.min(1.0, curRam / maxRam)
+
+                        Rectangle {
+                            anchors.fill: parent
+                            anchors.margins: blaze.themeFrameWidth
+                            radius: blaze.themeRadiusControl
+                            color: "#0C1018"
+                            border.color: blaze.themeBorder
+                            border.width: 1
+                            clip: true
+
+                            ColumnLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 12; anchors.rightMargin: 12
+                                anchors.topMargin: 5; anchors.bottomMargin: 6
+                                spacing: 1
+                                Text {
+                                    text: "RAM"
+                                    color: blaze.themeTextMuted
+                                    font.family: blaze.pixelFontFamily
+                                    font.pixelSize: 8
+                                }
+                                Text {
+                                    text: ramStatBox.curRam + " / " + ramStatBox.maxRam + " MB"
+                                    color: "#E4E9F4"
+                                    font.family: blaze.monoFontFamily
+                                    font.pixelSize: 12
+                                    font.weight: Font.DemiBold
+                                    elide: Text.ElideRight
+                                    Layout.fillWidth: true
+                                }
+                            }
+
+                            Rectangle {
+                                anchors.left: parent.left
+                                anchors.bottom: parent.bottom
+                                height: 2
+                                width: Math.round(parent.width * ramStatBox.ramRatio)
+                                color: ramStatBox.ramRatio > 0.85 ? "#FF9E4A" : "#3BE382"
+                                Behavior on width { NumberAnimation { duration: 240; easing.type: Easing.OutCubic } }
                             }
                         }
-                        Text { text: "RAM " + (blaze.serverTelemetry.ramMb || 0) + " / " + (blaze.serverTelemetry.maxRamMb || 4096) + " MB"; color: "#D4DAE8"; font.family: blaze.monoFontFamily; font.pixelSize: 11 }
-                        Text { text: "CPU " + Number(blaze.serverTelemetry.cpuPercent || 0).toFixed(1) + "%"; color: "#D4DAE8"; font.family: blaze.monoFontFamily; font.pixelSize: 11 }
-                        Text { text: "PLAYERS " + (blaze.serverTelemetry.onlineCount || 0) + " / " + (blaze.serverTelemetry.maxPlayers || 20); color: "#8BE9FD"; font.family: blaze.monoFontFamily; font.pixelSize: 11 }
-                        Item { Layout.fillWidth: true }
-                        Text { text: "UPTIME " + (blaze.serverTelemetry.uptimeText || "0m 00s"); color: blaze.themeTextMuted; font.family: blaze.monoFontFamily; font.pixelSize: 11 }
+                    }
+
+                    // CPU Box
+                    Rectangle {
+                        Layout.fillWidth: true
+                        implicitHeight: 46
+                        color: blaze.themeBgFrame
+                        radius: blaze.themeRadiusControl
+
+                        Rectangle {
+                            anchors.fill: parent
+                            anchors.margins: blaze.themeFrameWidth
+                            radius: blaze.themeRadiusControl
+                            color: "#0C1018"
+                            border.color: blaze.themeBorder
+                            border.width: 1
+
+                            ColumnLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 12; anchors.rightMargin: 12
+                                anchors.topMargin: 5; anchors.bottomMargin: 6
+                                spacing: 1
+                                Text {
+                                    text: "CPU"
+                                    color: blaze.themeTextMuted
+                                    font.family: blaze.pixelFontFamily
+                                    font.pixelSize: 8
+                                }
+                                Text {
+                                    text: Number(blaze.serverTelemetry.cpuPercent || 0).toFixed(1) + "%"
+                                    color: "#E4E9F4"
+                                    font.family: blaze.monoFontFamily
+                                    font.pixelSize: 12
+                                    font.weight: Font.DemiBold
+                                    elide: Text.ElideRight
+                                    Layout.fillWidth: true
+                                }
+                            }
+                        }
+                    }
+
+                    // PLAYERS Box
+                    Rectangle {
+                        Layout.fillWidth: true
+                        implicitHeight: 46
+                        color: blaze.themeBgFrame
+                        radius: blaze.themeRadiusControl
+
+                        Rectangle {
+                            anchors.fill: parent
+                            anchors.margins: blaze.themeFrameWidth
+                            radius: blaze.themeRadiusControl
+                            color: "#0C1018"
+                            border.color: blaze.themeBorder
+                            border.width: 1
+
+                            ColumnLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 12; anchors.rightMargin: 12
+                                anchors.topMargin: 5; anchors.bottomMargin: 6
+                                spacing: 1
+                                Text {
+                                    text: "PLAYERS"
+                                    color: blaze.themeTextMuted
+                                    font.family: blaze.pixelFontFamily
+                                    font.pixelSize: 8
+                                }
+                                Text {
+                                    text: (blaze.serverTelemetry.onlineCount || 0) + " / " + (blaze.serverTelemetry.maxPlayers || 20)
+                                    color: "#8BE9FD"
+                                    font.family: blaze.monoFontFamily
+                                    font.pixelSize: 12
+                                    font.weight: Font.DemiBold
+                                    elide: Text.ElideRight
+                                    Layout.fillWidth: true
+                                }
+                            }
+                        }
+                    }
+
+                    // UPTIME Box
+                    Rectangle {
+                        Layout.fillWidth: true
+                        implicitHeight: 46
+                        color: blaze.themeBgFrame
+                        radius: blaze.themeRadiusControl
+
+                        Rectangle {
+                            anchors.fill: parent
+                            anchors.margins: blaze.themeFrameWidth
+                            radius: blaze.themeRadiusControl
+                            color: "#0C1018"
+                            border.color: blaze.themeBorder
+                            border.width: 1
+
+                            ColumnLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 12; anchors.rightMargin: 12
+                                anchors.topMargin: 5; anchors.bottomMargin: 6
+                                spacing: 1
+                                Text {
+                                    text: "UPTIME"
+                                    color: blaze.themeTextMuted
+                                    font.family: blaze.pixelFontFamily
+                                    font.pixelSize: 8
+                                }
+                                Text {
+                                    text: blaze.serverTelemetry.uptimeText || "0m 00s"
+                                    color: "#E4E9F4"
+                                    font.family: blaze.monoFontFamily
+                                    font.pixelSize: 12
+                                    font.weight: Font.DemiBold
+                                    elide: Text.ElideRight
+                                    Layout.fillWidth: true
+                                }
+                            }
+                        }
                     }
                 }
             }

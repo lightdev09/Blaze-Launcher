@@ -1011,19 +1011,20 @@ void ServerManager::InferJavaRequirement(const std::string& mc_version,
 std::vector<std::string> ServerManager::BuildJvmArgs(const ServerInstance& srv, int java_major) {
     std::vector<std::string> args;
     const int ram = std::clamp(srv.ram_mb, 1024, 32768);
+    // Start with a modest initial heap and grow dynamically on demand up to -Xmx<ram>M
+    const int init_ram = std::min(512, ram);
     const std::string preset = Lower(srv.jvm_preset);
 
     if (preset == "aikar") {
         const bool high_ram = (ram >= 12288);
         args = {
-            "-Xms" + std::to_string(ram) + "M",
+            "-Xms" + std::to_string(init_ram) + "M",
             "-Xmx" + std::to_string(ram) + "M",
             "-XX:+UseG1GC",
             "-XX:+ParallelRefProcEnabled",
             "-XX:MaxGCPauseMillis=200",
             "-XX:+UnlockExperimentalVMOptions",
             "-XX:+DisableExplicitGC",
-            "-XX:+AlwaysPreTouch",
             high_ram ? "-XX:G1NewSizePercent=40" : "-XX:G1NewSizePercent=30",
             high_ram ? "-XX:G1MaxNewSizePercent=50" : "-XX:G1MaxNewSizePercent=40",
             high_ram ? "-XX:G1HeapRegionSize=16M" : "-XX:G1HeapRegionSize=8M",
@@ -1037,8 +1038,11 @@ std::vector<std::string> ServerManager::BuildJvmArgs(const ServerInstance& srv, 
             "-XX:+PerfDisableSharedMem",
             "-XX:MaxTenuringThreshold=1"
         };
+        if (java_major >= 12) {
+            args.push_back("-XX:G1PeriodicGCInterval=60000");
+        }
     } else if (preset == "zgc") {
-        args.push_back("-Xms" + std::to_string(ram) + "M");
+        args.push_back("-Xms" + std::to_string(init_ram) + "M");
         args.push_back("-Xmx" + std::to_string(ram) + "M");
         if (java_major >= 21) {
             args.push_back("-XX:+UseZGC");
@@ -1052,15 +1056,18 @@ std::vector<std::string> ServerManager::BuildJvmArgs(const ServerInstance& srv, 
             args.push_back("-XX:+UseG1GC");
         }
     } else if (preset == "custom") {
-        args.push_back("-Xms512M");
+        args.push_back("-Xms" + std::to_string(init_ram) + "M");
         args.push_back("-Xmx" + std::to_string(ram) + "M");
     } else {
         // Default G1GC
         args = {
-            "-Xms512M",
+            "-Xms" + std::to_string(init_ram) + "M",
             "-Xmx" + std::to_string(ram) + "M",
             "-XX:+UseG1GC"
         };
+        if (java_major >= 12) {
+            args.push_back("-XX:G1PeriodicGCInterval=60000");
+        }
     }
 
     if (!Trim(srv.custom_jvm_args).empty()) {
