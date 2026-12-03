@@ -150,6 +150,7 @@ qt_add_executable(BlazeLauncher
     src/instances/instance_content.cpp
     src/instances/launcher_importer.cpp
     src/instances/settings_profile_manager.cpp
+    src/instances/snapshot_manager.cpp
     src/servers/server_manager.cpp
     src/ui/hero_scene_3d.h
     src/ui/hero_scene_3d.cpp
@@ -186,6 +187,7 @@ qt_add_qml_module(BlazeLauncher
         qml/components/DependencyPromptModal.qml
         qml/components/VersionChangelogModal.qml
         qml/components/CrashDiagnosisModal.qml
+        qml/components/InstanceSnapshotsTab.qml
     RESOURCES
         assets/fonts/MinecraftOfficial.ttf
         assets/fonts/JetBrainsMono-Medium.ttf

@@ -28,6 +28,7 @@ Rectangle {
     property string menuTargetName: ""
     property string menuTargetRelPath: ""
     property bool menuTargetIsDir: false
+    property bool menuTargetSnapshotIgnored: false
     property bool menuConfirmingDelete: false
     property string renamingOldName: ""
     property bool renamingScreenshotMode: false
@@ -241,12 +242,13 @@ Rectangle {
         menuTargetName = itemData.name || ""
         menuTargetRelPath = itemData.relPath || ""
         menuTargetIsDir = Boolean(itemData.isDir)
+        menuTargetSnapshotIgnored = Boolean(itemData.snapshotIgnored)
         menuConfirmingDelete = false
         var ov = Overlay.overlay
         if (ov && anchorBtn) {
             var pt = anchorBtn.mapToItem(ov, anchorBtn.width - fileItemMenu.width, anchorBtn.height + 4)
             fileItemMenu.x = Math.max(8, Math.min(ov.width - fileItemMenu.width - 8, pt.x))
-            var estH = 204
+            var estH = 240
             fileItemMenu.y = (pt.y + estH > ov.height - 8)
                 ? Math.max(8, pt.y - anchorBtn.height - estH - 8)
                 : Math.max(8, pt.y)
@@ -267,13 +269,14 @@ Rectangle {
         if (visible) {
             if (homeRoot.activeSubTab === "files") blaze.refreshInstanceFiles()
             else if (homeRoot.activeSubTab === "logs") blaze.refreshInstanceLogs()
+            else if (homeRoot.activeSubTab === "snapshots") blaze.refreshInstanceSnapshots()
             else if (homeRoot.activeSubTab === "screenshots") blaze.refreshInstanceScreenshots()
             else if (homeRoot.activeSubTab === "datapacks") homeRoot.refreshInstanceDatapacks()
         }
     }
 
     property int lastSubTabIdx: 0
-    readonly property var subTabOrder: ["mods", "resourcepacks", "shaderpacks", "datapacks", "screenshots", "files", "logs"]
+    readonly property var subTabOrder: ["mods", "resourcepacks", "shaderpacks", "datapacks", "screenshots", "files", "logs", "snapshots"]
 
     onActiveSubTabChanged: {
         if (visible) blaze.setDiscordUiContext("instance", activeSubTab)
@@ -300,6 +303,7 @@ Rectangle {
                 homeRoot.refreshInstanceDatapacks()
                 if (homeRoot.activeSubTab === "files") blaze.refreshInstanceFiles()
                 else if (homeRoot.activeSubTab === "logs") blaze.refreshInstanceLogs()
+                else if (homeRoot.activeSubTab === "snapshots") blaze.refreshInstanceSnapshots()
                 else if (homeRoot.activeSubTab === "screenshots") blaze.refreshInstanceScreenshots()
             }
         }
@@ -449,6 +453,7 @@ Rectangle {
                 homeRoot.editingFileRelPath = ""
                 if (stp.tabId === "files") blaze.refreshInstanceFiles()
                 else if (stp.tabId === "logs") blaze.refreshInstanceLogs()
+                else if (stp.tabId === "snapshots") blaze.refreshInstanceSnapshots()
                 else if (stp.tabId === "screenshots") blaze.refreshInstanceScreenshots()
                 else if (stp.tabId === "datapacks") homeRoot.refreshInstanceDatapacks()
                 homeRoot.activeSubTab = stp.tabId
@@ -2175,6 +2180,7 @@ Rectangle {
                         if (homeRoot.activeSubTab === "screenshots") return pillShots
                         if (homeRoot.activeSubTab === "files") return pillFiles
                         if (homeRoot.activeSubTab === "logs") return pillLogs
+                        if (homeRoot.activeSubTab === "snapshots") return pillSnapshots
                         return pillMods
                     }
 
@@ -2190,6 +2196,7 @@ Rectangle {
                         SubTabPill { id: pillShots;     tabId: "screenshots";   label: "Screenshots";    badgeCount: blaze.instanceScreenshots.length }
                         SubTabPill { id: pillFiles;     tabId: "files";         label: "Files";          badgeCount: -1 }
                         SubTabPill { id: pillLogs;      tabId: "logs";          label: "Logs";           badgeCount: -1 }
+                        SubTabPill { id: pillSnapshots; tabId: "snapshots";     label: "Snapshots";      badgeCount: blaze.instanceSnapshotsCount > 0 ? blaze.instanceSnapshotsCount : -1 }
                     }
 
                     // Single gliding molten underline indicator (Volcanic & Classic only; Modern uses pill highlight)
@@ -3344,12 +3351,33 @@ Rectangle {
 
                                     Text {
                                         text: modelData.name
-                                        color: modelData.isDir ? "#FFD4A3" : blaze.themeTextPrimary
+                                        color: Boolean(modelData.snapshotIgnored)
+                                               ? blaze.themeTextMuted
+                                               : (modelData.isDir ? "#FFD4A3" : blaze.themeTextPrimary)
                                         font.family: blaze.monoFontFamily
                                         font.pixelSize: 13
                                         font.weight: modelData.isDir ? Font.Bold : Font.Medium
                                         elide: Text.ElideRight
                                         Layout.fillWidth: true
+                                    }
+
+                                    Rectangle {
+                                        visible: Boolean(modelData.snapshotIgnored)
+                                        radius: blaze.themeRadiusSmall
+                                        color: "#232836"
+                                        border.color: "#434C63"
+                                        border.width: 1
+                                        implicitWidth: ignBadgeLbl.implicitWidth + 10
+                                        implicitHeight: 18
+                                        Text {
+                                            id: ignBadgeLbl
+                                            anchors.centerIn: parent
+                                            text: "IGNORED"
+                                            color: "#99A4BD"
+                                            font.family: blaze.monoFontFamily
+                                            font.pixelSize: 8
+                                            font.weight: Font.Bold
+                                        }
                                     }
 
                                     Text {
@@ -3563,6 +3591,13 @@ Rectangle {
                         }
                     }
                 }
+            }
+
+            // SUB-TAB: GIT-STYLE INSTANCE SNAPSHOTS & CONFIG DIFFING
+            InstanceSnapshotsTab {
+                visible: homeRoot.activeSubTab === "snapshots"
+                anchors.fill: parent
+                onRequestOpenSnapshotSettings: homeRoot.requestInstanceSettings("snapshots")
             }
             } // end subTabStage
     }
@@ -4112,11 +4147,11 @@ Rectangle {
         }
     }
 
-    // Shared File/Folder Row Action Popup (1. Rename, 2. Open in File Explorer, 3. Move, 4. Copy, 5. Delete)
+    // Shared File/Folder Row Action Popup (1. Rename, 2. Open in File Explorer, 3. Move, 4. Copy, 5. Snapshot Ignore, 6. Delete)
     Popup {
         id: fileItemMenu
         parent: Overlay.overlay
-        width: 226
+        width: 248
         padding: 6
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
         enter: Transition {
@@ -4174,6 +4209,13 @@ Rectangle {
                     homeRoot.fileClipMode = "copy"
                     homeRoot.fileClipRelPath = homeRoot.menuTargetRelPath
                     homeRoot.fileClipName = homeRoot.menuTargetName
+                }
+            }
+            MenuRowItem {
+                label: homeRoot.menuTargetSnapshotIgnored ? "Remove from Snapshot Ignore" : "Add to Snapshot Ignore"
+                onTriggered: {
+                    fileItemMenu.close()
+                    blaze.toggleSnapshotIgnorePath(homeRoot.menuTargetRelPath, homeRoot.menuTargetIsDir)
                 }
             }
             Rectangle {

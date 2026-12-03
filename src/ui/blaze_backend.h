@@ -129,6 +129,11 @@ class BlazeBackend : public QObject {
     Q_PROPERTY(bool showPlaytime READ showPlaytime NOTIFY settingsChanged)
     Q_PROPERTY(bool autoOpenLogsOnCrash READ autoOpenLogsOnCrash NOTIFY settingsChanged)
     Q_PROPERTY(bool showSnapshots READ showSnapshots NOTIFY settingsChanged)
+    Q_PROPERTY(bool autoSnapshotBeforeUpdates READ autoSnapshotBeforeUpdates NOTIFY settingsChanged)
+    Q_PROPERTY(int maxAutoSnapshots READ maxAutoSnapshots NOTIFY settingsChanged)
+    Q_PROPERTY(bool snapshotBackupJars READ snapshotBackupJars NOTIFY settingsChanged)
+    Q_PROPERTY(QString snapshotStorageMode READ snapshotStorageMode NOTIFY settingsChanged)
+    Q_PROPERTY(QString snapshotIgnorePatterns READ snapshotIgnorePatterns NOTIFY settingsChanged)
     Q_PROPERTY(QString dependencyInstallPolicy READ dependencyInstallPolicy NOTIFY settingsChanged)
     Q_PROPERTY(QString accentColor READ accentColor NOTIFY settingsChanged)
     Q_PROPERTY(QString accentHover READ accentHover NOTIFY settingsChanged)
@@ -238,6 +243,12 @@ class BlazeBackend : public QObject {
     Q_PROPERTY(QVariantList accounts READ accounts NOTIFY stateChanged)
     Q_PROPERTY(QVariantMap crashDiagnosis READ crashDiagnosis NOTIFY crashAnalysisChanged)
     Q_PROPERTY(bool crashAnalysisBusy READ crashAnalysisBusy NOTIFY crashAnalysisChanged)
+    Q_PROPERTY(QVariantList instanceSnapshots READ instanceSnapshots NOTIFY snapshotsChanged)
+    Q_PROPERTY(int instanceSnapshotsCount READ instanceSnapshotsCount NOTIFY snapshotsChanged)
+    Q_PROPERTY(QString headSnapshotId READ headSnapshotId NOTIFY snapshotsChanged)
+    Q_PROPERTY(QString instanceSnapshotsStorageLabel READ instanceSnapshotsStorageLabel NOTIFY snapshotsChanged)
+    Q_PROPERTY(bool snapshotsBusy READ snapshotsBusy NOTIFY snapshotsChanged)
+    Q_PROPERTY(QVariantMap pendingCheckoutJournal READ pendingCheckoutJournal NOTIFY snapshotsChanged)
     Q_PROPERTY(QStringList versionOptions READ versionOptions NOTIFY stateChanged)
     Q_PROPERTY(QVariantList javaRuntimes READ javaRuntimes NOTIFY stateChanged)
     Q_PROPERTY(QStringList logs READ logs NOTIFY logsChanged)
@@ -353,6 +364,11 @@ public:
     bool showPlaytime() const { return instances_.Config().show_playtime; }
     bool autoOpenLogsOnCrash() const { return instances_.Config().auto_open_logs_on_crash; }
     bool showSnapshots() const { return instances_.Config().show_snapshots; }
+    bool autoSnapshotBeforeUpdates() const { return instances_.Config().auto_snapshot_before_updates; }
+    int maxAutoSnapshots() const { return instances_.Config().max_auto_snapshots; }
+    bool snapshotBackupJars() const { return instances_.Config().snapshot_backup_jars; }
+    QString snapshotStorageMode() const { return QString::fromStdString(instances_.Config().snapshot_storage_mode); }
+    QString snapshotIgnorePatterns() const;
     QString dependencyInstallPolicy() const { return QString::fromStdString(instances_.Config().dependency_install_policy); }
     QString accentColor() const;
     QString accentHover() const;
@@ -472,6 +488,12 @@ public:
 
     QVariantMap crashDiagnosis() const { return crash_diagnosis_; }
     bool crashAnalysisBusy() const { return crash_analysis_busy_; }
+    QVariantList instanceSnapshots() const { return instance_snapshots_; }
+    int instanceSnapshotsCount() const { return instance_snapshots_.size(); }
+    QString headSnapshotId() const { return head_snapshot_id_; }
+    QString instanceSnapshotsStorageLabel() const { return instance_snapshots_storage_label_; }
+    bool snapshotsBusy() const { return snapshots_busy_; }
+    QVariantMap pendingCheckoutJournal() const { return pending_checkout_journal_; }
 
     Q_INVOKABLE void selectInstance(const QString& id);
     Q_INVOKABLE void playSelected();
@@ -731,6 +753,41 @@ public:
                                          bool autoOpenLogsOnCrash,
                                          bool showSnapshots,
                                          const QString& dependencyPolicy);
+    Q_INVOKABLE void setGlobalSnapshotSettings(bool autoBeforeUpdates,
+                                               int maxAutoSnapshots,
+                                               bool backupJars,
+                                               const QString& storageMode = QString());
+    Q_INVOKABLE void setGlobalSnapshotIgnorePatterns(const QString& patterns);
+    Q_INVOKABLE void resetGlobalSnapshotIgnorePatterns();
+    Q_INVOKABLE QString defaultSnapshotIgnorePatterns() const;
+
+    // Git-Style Instance Snapshots & Config Diffing
+    Q_INVOKABLE void refreshInstanceSnapshots();
+    Q_INVOKABLE void createInstanceSnapshot(const QString& label = QString());
+    Q_INVOKABLE void createInstanceSnapshotWithOptions(const QString& label,
+                                                       const QString& instanceIgnoreRules,
+                                                       bool saveIgnoreToInstance);
+    Q_INVOKABLE bool toggleSnapshotIgnorePath(const QString& relPath, bool isDir);
+    Q_INVOKABLE QVariantList listSnapshotIgnorableItems() const;
+    Q_INVOKABLE bool isSnapshotPathIgnored(const QString& relPath, bool isDir) const;
+    Q_INVOKABLE bool renameInstanceSnapshot(const QString& snapshotId, const QString& newLabel);
+    Q_INVOKABLE bool deleteInstanceSnapshot(const QString& snapshotId);
+    Q_INVOKABLE QVariantMap computeSnapshotDiff(const QString& baseSnapshotId,
+                                                const QString& targetSnapshotId = QString());
+    Q_INVOKABLE QVariantMap computeSnapshotCommitDiff(const QString& snapshotId);
+    Q_INVOKABLE QVariantMap computeSnapshotFileDiff(const QString& baseSnapshotId,
+                                                    const QString& targetSnapshotId,
+                                                    const QString& relPath);
+    Q_INVOKABLE bool restoreSnapshotFile(const QString& snapshotId, const QString& relPath);
+    Q_INVOKABLE bool restoreSnapshotFileChanges(const QString& snapshotId,
+                                                const QString& relPath,
+                                                const QVariantList& changeIds);
+    Q_INVOKABLE void rollbackInstanceSnapshot(const QString& snapshotId,
+                                              bool restoreMods,
+                                              bool restoreConfigs,
+                                              bool createRevertCommit = false);
+    Q_INVOKABLE void recoverPendingCheckout(bool resumeTarget);
+    Q_INVOKABLE void dismissPendingCheckoutJournal();
     Q_INVOKABLE void setMemoryAndWindowDefaults(int minRamMb,
                                                 int maxRamMb,
                                                 const QString& extraJvmArgs,
@@ -777,6 +834,7 @@ signals:
     void filesChanged();
     void instanceLogsChanged();
     void crashAnalysisChanged();
+    void snapshotsChanged();
     void modpackVersionsChanged();
     void loaderVersionsChanged();
     void worldsChanged();
@@ -1077,6 +1135,21 @@ private:
     bool item_versions_busy_ = false;
     QString item_versions_error_;
     void StartFetchItemVersions(const PendingItemVersionsReq& req);
+    void EffectiveSnapshotSettingsFor(const instances::Instance& inst,
+                                      bool& out_auto,
+                                      int& out_max_auto,
+                                      bool& out_backup_jars) const;
+    std::string EffectiveSnapshotIgnorePatternsFor(const instances::Instance& inst) const;
+    void TryAutoSnapshot(const instances::Instance& inst,
+                         const std::string& label,
+                         const std::string& trigger);
+
+    QVariantList instance_snapshots_;
+    QString head_snapshot_id_;
+    QString instance_snapshots_storage_label_;
+    QVariantMap pending_checkout_journal_;
+    bool snapshots_busy_ = false;
+    std::thread snapshot_thread_;
 
     QStringList logs_;
 };

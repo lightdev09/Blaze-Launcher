@@ -9,7 +9,7 @@ Rectangle {
 
     signal requestOpenAuthModal()
 
-    // Active category tab: "appearance", "behaviour", "social", "java", "memory", "hooks", "profiles"
+    // Active category tab: "appearance", "behaviour", "social", "java", "memory", "hooks", "profiles", "snapshots"
     property string activeCategory: "appearance"
     onActiveCategoryChanged: {
         settingsScroll.contentY = 0
@@ -33,8 +33,9 @@ Rectangle {
         { id: "social",     title: "Social",            subtitle: "Discord Rich Presence and linked accounts",            icon: "social"  },
         { id: "java",       title: "Java Settings",     subtitle: "Default Java executable and detected local runtimes",  icon: "java"    },
         { id: "memory",     title: "Memory & Window",   subtitle: "Default RAM allocation, JVM flags, and window size",   icon: "memory"  },
-        { id: "hooks",      title: "Launch Hooks",      subtitle: "Global pre-launch, wrapper, and post-exit commands",   icon: "hooks"   },
-        { id: "profiles",   title: "Profile Syncing",   subtitle: "Saved settings presets and cross-instance sync",       icon: "sync"    }
+        { id: "hooks",      title: "Launch Hooks",      subtitle: "Global pre-launch, wrapper, and post-exit commands",   icon: "hooks"     },
+        { id: "profiles",   title: "Profile Syncing",   subtitle: "Saved settings presets and cross-instance sync",       icon: "sync"      },
+        { id: "snapshots",  title: "Snapshots",         subtitle: "Global auto-snapshot, JAR backup, and retention rules", icon: "snapshots" }
     ]
 
     readonly property var activeCategoryMeta: {
@@ -548,6 +549,17 @@ Rectangle {
                             ctx.beginPath()
                             ctx.moveTo(11.6, 3.2); ctx.lineTo(12.8, 5.8); ctx.lineTo(10.0, 5.8)
                             ctx.moveTo(4.4, 12.8); ctx.lineTo(3.2, 10.2); ctx.lineTo(6.0, 10.2)
+                            ctx.stroke()
+                        } else if (kind === "snapshots") {
+                            // History clock / commit snapshot icon
+                            ctx.beginPath()
+                            ctx.arc(8.3, 8, 5.2, -Math.PI * 0.65, Math.PI * 1.1)
+                            ctx.stroke()
+                            ctx.beginPath()
+                            ctx.moveTo(3.2, 4.4); ctx.lineTo(3.2, 7.2); ctx.lineTo(6.0, 7.2)
+                            ctx.stroke()
+                            ctx.beginPath()
+                            ctx.moveTo(8.3, 5.2); ctx.lineTo(8.3, 8.2); ctx.lineTo(10.6, 9.5)
                             ctx.stroke()
                         }
                     }
@@ -2696,6 +2708,256 @@ Rectangle {
                                         font.family: blaze.uiFontFamily
                                         font.pixelSize: 12
                                         Layout.fillWidth: true
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // =========================================================
+                    // CATEGORY 8: SNAPSHOTS
+                    // =========================================================
+                    ColumnLayout {
+                        visible: settingsRoot.activeCategory === "snapshots"
+                        Layout.fillWidth: true
+                        spacing: 16
+
+                        Rectangle {
+                            Layout.fillWidth: true
+                            implicitHeight: snapCfgCol.implicitHeight + 36
+                            color: blaze.themeBgFrame
+                            radius: blaze.themeRadiusCard
+                            Rectangle {
+                                anchors.fill: parent; anchors.margins: blaze.themeFrameWidth
+                                radius: blaze.themeRadiusCard
+                                color: blaze.themeBgCard; border.color: blaze.themeBorder; border.width: 1
+                            }
+
+                            ColumnLayout {
+                                id: snapCfgCol
+                                anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                                anchors.margins: 18
+                                spacing: 14
+
+                                Text {
+                                    text: "Global Snapshot Settings"
+                                    color: blaze.themeTextPrimary
+                                    font.family: blaze.pixelFontFamily
+                                    font.pixelSize: 13
+                                }
+
+                                SettingsToggleRow {
+                                    title: "Auto-snapshot before bulk updates & modpack upgrades"
+                                    subtitle: "Automatically capture mods, resource packs, shaders, datapacks, config/, kubejs/, and options.txt before Update All, Modpack Upgrades, Bulk Remove, or Mod Transfers."
+                                    checked: blaze.autoSnapshotBeforeUpdates
+                                    onToggled: function(v) {
+                                        blaze.setGlobalSnapshotSettings(v, blaze.maxAutoSnapshots, blaze.snapshotBackupJars)
+                                    }
+                                }
+
+                                Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: blaze.themeDivider }
+
+                                SettingsToggleRow {
+                                    title: "Back up mod & pack files for full version rollbacks"
+                                    subtitle: "Keep mod JARs, resource packs, shaders, and datapacks restorable on full rollback."
+                                    checked: blaze.snapshotBackupJars
+                                    onToggled: function(v) {
+                                        blaze.setGlobalSnapshotSettings(blaze.autoSnapshotBeforeUpdates, blaze.maxAutoSnapshots, v, blaze.snapshotStorageMode)
+                                    }
+                                }
+
+                                OreComboBox {
+                                    id: globalSnapStorageCombo
+                                    Layout.fillWidth: true
+                                    implicitHeight: 46
+                                    enabled: blaze.snapshotBackupJars
+                                    opacity: blaze.snapshotBackupJars ? 1.0 : 0.45
+                                    label: "MOD & PACK SNAPSHOT STORAGE MODE"
+                                    readonly property var keys: ["hardlink", "redownload", "copy"]
+                                    readonly property var labels: [
+                                        "Hard Link",
+                                        "On-Demand Re-download",
+                                        "Full Copy"
+                                    ]
+                                    model: labels
+                                    itemTooltips: [
+                                        "Saves almost zero extra disk space by linking directly to your existing mod and pack files. If you later delete or update a mod, the snapshot still keeps the old copy safe for instant offline rollbacks.",
+                                        "Does not store copies of Modrinth or CurseForge mods/packs, keeping snapshots tiny. When you roll back, Blaze Launcher automatically re-downloads any missing older versions from the internet (custom local mods are still kept offline).",
+                                        "Makes a completely separate copy of every mod and pack file inside your snapshots folder. Uses more disk space, but keeps every snapshot 100% independent and available offline."
+                                    ]
+                                    currentIndex: Math.max(0, keys.indexOf(blaze.snapshotStorageMode || "hardlink"))
+                                    displayValue: labels[Math.max(0, keys.indexOf(blaze.snapshotStorageMode || "hardlink"))]
+                                    onActivated: function(idx) {
+                                        if (idx >= 0 && idx < keys.length) {
+                                            blaze.setGlobalSnapshotSettings(
+                                                blaze.autoSnapshotBeforeUpdates,
+                                                blaze.maxAutoSnapshots,
+                                                blaze.snapshotBackupJars,
+                                                keys[idx]
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: blaze.themeDivider }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 12
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 2
+                                        Text {
+                                            text: "Auto-snapshot retention limit (per instance)"
+                                            color: blaze.themeTextPrimary
+                                            font.family: blaze.uiFontFamily
+                                            font.pixelSize: 12
+                                            font.weight: Font.DemiBold
+                                        }
+                                        Text {
+                                            text: "Oldest automatic snapshots above this limit are pruned automatically. Manual snapshots are never deleted."
+                                            color: blaze.themeTextMuted
+                                            font.family: blaze.uiFontFamily
+                                            font.pixelSize: 11
+                                            wrapMode: Text.WordWrap
+                                            Layout.fillWidth: true
+                                        }
+                                    }
+
+                                    Row {
+                                        spacing: 6
+                                        Repeater {
+                                            model: [5, 10, 15, 25, 50]
+                                            delegate: TactileButton {
+                                                text: String(modelData)
+                                                variant: blaze.maxAutoSnapshots === modelData ? "primary" : "ghost"
+                                                fontSize: 10
+                                                implicitWidth: 42
+                                                implicitHeight: 30
+                                                onClicked: blaze.setGlobalSnapshotSettings(blaze.autoSnapshotBeforeUpdates, modelData, blaze.snapshotBackupJars)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Global .gitignore-Style Snapshot Ignore List Card
+                        Rectangle {
+                            Layout.fillWidth: true
+                            implicitHeight: snapIgnoreCol.implicitHeight + 36
+                            color: blaze.themeBgFrame
+                            radius: blaze.themeRadiusCard
+                            Rectangle {
+                                anchors.fill: parent; anchors.margins: blaze.themeFrameWidth
+                                radius: blaze.themeRadiusCard
+                                color: blaze.themeBgCard; border.color: blaze.themeBorder; border.width: 1
+                            }
+
+                            ColumnLayout {
+                                id: snapIgnoreCol
+                                anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                                anchors.margins: 18
+                                spacing: 12
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 10
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 2
+                                        Text {
+                                            text: "Default Snapshot Ignore List (.gitignore)"
+                                            color: blaze.themeTextPrimary
+                                            font.family: blaze.pixelFontFamily
+                                            font.pixelSize: 13
+                                        }
+                                        Text {
+                                            text: "Files and folders matching these patterns are skipped during snapshots and left untouched on rollback. Supports # comments, * / ** / ? globs, trailing / for directories, and ! to re-include a path."
+                                            color: blaze.themeTextMuted
+                                            font.family: blaze.uiFontFamily
+                                            font.pixelSize: 11
+                                            wrapMode: Text.WordWrap
+                                            Layout.fillWidth: true
+                                        }
+                                    }
+                                }
+
+                                Rectangle {
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: 230
+                                    color: blaze.themeBgFrame
+                                    radius: blaze.themeRadiusControl
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        anchors.margins: blaze.themeFrameWidth
+                                        radius: blaze.themeRadiusControl
+                                        color: blaze.themeBgInput
+                                        border.color: globalSnapIgnoreEdit.activeFocus ? blaze.accentBright : blaze.themeBorder
+                                        border.width: 1
+                                        clip: true
+
+                                        Flickable {
+                                            id: globalIgnoreFlick
+                                            anchors.fill: parent
+                                            anchors.margins: 6
+                                            contentWidth: width
+                                            contentHeight: globalSnapIgnoreEdit.implicitHeight
+                                            clip: true
+                                            boundsBehavior: Flickable.StopAtBounds
+                                            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                                            TextArea {
+                                                id: globalSnapIgnoreEdit
+                                                width: globalIgnoreFlick.width - 10
+                                                height: Math.max(globalIgnoreFlick.height, implicitHeight)
+                                                text: blaze.snapshotIgnorePatterns
+                                                color: blaze.themeTextPrimary
+                                                selectionColor: blaze.accentColor
+                                                selectedTextColor: "#FFFFFF"
+                                                font.family: blaze.monoFontFamily
+                                                font.pixelSize: 11
+                                                wrapMode: TextEdit.NoWrap
+                                                background: null
+                                                padding: 4
+                                            }
+                                        }
+                                    }
+                                }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 8
+
+                                    Text {
+                                        text: globalSnapIgnoreEdit.text !== blaze.snapshotIgnorePatterns
+                                              ? "Unsaved changes to ignore rules"
+                                              : "Matches saved global ignore list"
+                                        color: globalSnapIgnoreEdit.text !== blaze.snapshotIgnorePatterns
+                                               ? "#FFD080" : blaze.themeTextDim
+                                        font.family: blaze.monoFontFamily
+                                        font.pixelSize: 10
+                                        Layout.fillWidth: true
+                                    }
+
+                                    TactileButton {
+                                        text: "Reset Defaults"
+                                        variant: "ghost"
+                                        fontSize: 10
+                                        implicitHeight: 32
+                                        onClicked: {
+                                            blaze.resetGlobalSnapshotIgnorePatterns()
+                                            globalSnapIgnoreEdit.text = blaze.snapshotIgnorePatterns
+                                        }
+                                    }
+
+                                    TactileButton {
+                                        text: "Save Ignore List"
+                                        variant: "primary"
+                                        fontSize: 10
+                                        implicitHeight: 32
+                                        enabledButton: globalSnapIgnoreEdit.text !== blaze.snapshotIgnorePatterns
+                                        onClicked: blaze.setGlobalSnapshotIgnorePatterns(globalSnapIgnoreEdit.text)
                                     }
                                 }
                             }

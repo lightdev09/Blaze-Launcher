@@ -1,4 +1,5 @@
 #include "instances/instance_manager.h"
+#include "instances/snapshot_manager.h"
 #include "core/paths.h"
 
 #include <nlohmann/json.hpp>
@@ -275,7 +276,23 @@ void InstanceManager::Load() {
             config_.discord_rpc_enabled = cj.value("discord_rpc_enabled", true);
             config_.discord_rpc_show_idle = cj.value("discord_rpc_show_idle", true);
             config_.discord_rpc_show_instance_name = cj.value("discord_rpc_show_instance_name", true);
+            config_.auto_snapshot_before_updates = cj.value("auto_snapshot_before_updates", true);
+            config_.max_auto_snapshots = std::clamp(cj.value("max_auto_snapshots", 15), 1, 100);
+            config_.snapshot_backup_jars = cj.value("snapshot_backup_jars", true);
+            {
+                std::string ssm = LowerAscii(TrimAscii(cj.value("snapshot_storage_mode", "hardlink")));
+                config_.snapshot_storage_mode = (ssm == "redownload" || ssm == "copy") ? ssm : "hardlink";
+            }
+            config_.snapshot_ignore_customized = cj.value("snapshot_ignore_customized", false);
+            if (config_.snapshot_ignore_customized && cj.contains("snapshot_ignore_patterns")) {
+                config_.snapshot_ignore_patterns = cj.value("snapshot_ignore_patterns", "");
+            } else {
+                config_.snapshot_ignore_patterns = SnapshotManager::DefaultIgnorePatterns();
+            }
         } catch (...) {}
+    }
+    if (!config_.snapshot_ignore_customized && config_.snapshot_ignore_patterns.empty()) {
+        config_.snapshot_ignore_patterns = SnapshotManager::DefaultIgnorePatterns();
     }
 
     // Load instances.json
@@ -328,6 +345,16 @@ void InstanceManager::Load() {
                     inst.play_time_seconds = std::max<int64_t>(0, it.value("play_time_seconds", static_cast<int64_t>(0)));
                     inst.last_played = it.value("last_played", "Never played");
                     inst.badge = it.value("badge", MakeBadge(inst.name));
+                    {
+                        std::string sm = LowerAscii(TrimAscii(it.value("snapshot_auto_mode", "inherit")));
+                        inst.snapshot_auto_mode = (sm == "always" || sm == "never") ? sm : "inherit";
+                        inst.snapshot_max_auto_override = std::clamp(it.value("snapshot_max_auto_override", 0), 0, 100);
+                        std::string jm = LowerAscii(TrimAscii(it.value("snapshot_backup_jars_mode", "inherit")));
+                        inst.snapshot_backup_jars_mode = (jm == "always" || jm == "never") ? jm : "inherit";
+                        std::string im = LowerAscii(TrimAscii(it.value("snapshot_ignore_mode", "inherit")));
+                        inst.snapshot_ignore_mode = (im == "extend" || im == "custom") ? im : "inherit";
+                        inst.snapshot_ignore_patterns = it.value("snapshot_ignore_patterns", "");
+                    }
                     if (inst.group.empty()) {
                         inst.group = DefaultGroupForInstance(inst);
                         migrated_groups = true;
@@ -379,7 +406,13 @@ void InstanceManager::SaveConfig() const {
         {"default_settings_profile_id", config_.default_settings_profile_id},
         {"discord_rpc_enabled", config_.discord_rpc_enabled},
         {"discord_rpc_show_idle", config_.discord_rpc_show_idle},
-        {"discord_rpc_show_instance_name", config_.discord_rpc_show_instance_name}
+        {"discord_rpc_show_instance_name", config_.discord_rpc_show_instance_name},
+        {"auto_snapshot_before_updates", config_.auto_snapshot_before_updates},
+        {"max_auto_snapshots", config_.max_auto_snapshots},
+        {"snapshot_backup_jars", config_.snapshot_backup_jars},
+        {"snapshot_storage_mode", config_.snapshot_storage_mode},
+        {"snapshot_ignore_customized", config_.snapshot_ignore_customized},
+        {"snapshot_ignore_patterns", config_.snapshot_ignore_patterns}
     };
     std::ofstream ofs(paths::ConfigFile(), std::ios::trunc);
     if (ofs) ofs << cj.dump(2);
@@ -419,7 +452,12 @@ void InstanceManager::Save() const {
             {"verbose_logging", inst.verbose_logging},
             {"play_time_seconds", inst.play_time_seconds},
             {"last_played", inst.last_played},
-            {"badge", inst.badge}
+            {"badge", inst.badge},
+            {"snapshot_auto_mode", inst.snapshot_auto_mode},
+            {"snapshot_max_auto_override", inst.snapshot_max_auto_override},
+            {"snapshot_backup_jars_mode", inst.snapshot_backup_jars_mode},
+            {"snapshot_ignore_mode", inst.snapshot_ignore_mode},
+            {"snapshot_ignore_patterns", inst.snapshot_ignore_patterns}
         });
     }
     json root = {

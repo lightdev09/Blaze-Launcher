@@ -37,6 +37,30 @@ Popup {
     onOpened: secScroll.contentY = 0
     property string editLoader: "Vanilla"
     property string editGroup: "Vanilla"
+    property string editSnapAutoMode: "inherit"
+    property int editSnapMaxAutoOverride: 0
+    property string editSnapBackupJarsMode: "inherit"
+    property string editSnapIgnoreMode: "inherit"
+    property string editSnapExtendPatterns: ""
+    property string editSnapCustomPatterns: ""
+
+    function switchSnapIgnoreMode(nextMode) {
+        if (modal.editSnapIgnoreMode === nextMode) return
+        if (modal.editSnapIgnoreMode === "extend") {
+            modal.editSnapExtendPatterns = instSnapIgnoreEdit.text
+        } else if (modal.editSnapIgnoreMode === "custom") {
+            modal.editSnapCustomPatterns = instSnapIgnoreEdit.text
+        }
+        modal.editSnapIgnoreMode = nextMode
+        if (nextMode === "extend") {
+            instSnapIgnoreEdit.text = modal.editSnapExtendPatterns
+        } else if (nextMode === "custom") {
+            if (modal.editSnapCustomPatterns.trim().length === 0) {
+                modal.editSnapCustomPatterns = blaze.snapshotIgnorePatterns
+            }
+            instSnapIgnoreEdit.text = modal.editSnapCustomPatterns
+        }
+    }
     property bool creatingGroupInline: false
     property bool includeSavesInExport: false
     property bool confirmingDelete: false
@@ -112,6 +136,17 @@ Popup {
         jdwpPortField.text = String(c.jdwpPort || 5005)
         verboseCheck.checked = Boolean(c.verboseLogging)
 
+        editSnapAutoMode = c.snapshotAutoMode || "inherit"
+        editSnapMaxAutoOverride = c.snapshotMaxAutoOverride || 0
+        editSnapBackupJarsMode = c.snapshotBackupJarsMode || "inherit"
+        editSnapIgnoreMode = c.snapshotIgnoreMode || "inherit"
+        var savedPat = c.snapshotIgnorePatterns || ""
+        editSnapExtendPatterns = (editSnapIgnoreMode === "extend") ? savedPat : ""
+        editSnapCustomPatterns = (editSnapIgnoreMode === "custom" && savedPat.trim().length > 0)
+                                 ? savedPat : (blaze.snapshotIgnorePatterns || "")
+        instSnapIgnoreEdit.text = (editSnapIgnoreMode === "custom") ? editSnapCustomPatterns : editSnapExtendPatterns
+        blaze.refreshInstanceSnapshots()
+
         if (c.isModpack && blaze.modpackVersions.length === 0 && !blaze.modpackVersionsBusy) {
             blaze.fetchSelectedModpackVersions()
         }
@@ -138,6 +173,11 @@ Popup {
         cur.enableJdwpDebug = jdwpCheck.checked
         cur.jdwpPort = parseInt(jdwpPortField.text) || 5005
         cur.verboseLogging = verboseCheck.checked
+        cur.snapshotAutoMode = modal.editSnapAutoMode
+        cur.snapshotMaxAutoOverride = modal.editSnapMaxAutoOverride
+        cur.snapshotBackupJarsMode = modal.editSnapBackupJarsMode
+        cur.snapshotIgnoreMode = modal.editSnapIgnoreMode
+        cur.snapshotIgnorePatterns = (modal.editSnapIgnoreMode === "inherit") ? "" : instSnapIgnoreEdit.text
         blaze.saveInstanceSettings(cur)
     }
 
@@ -785,6 +825,7 @@ Popup {
                 ModalSidebarBtn { secId: "window";       label: "Window" }
                 ModalSidebarBtn { secId: "hooks";        label: "Launch Hooks" }
                 ModalSidebarBtn { secId: "profiles";     label: "Profiles" }
+                ModalSidebarBtn { secId: "snapshots";    label: "Snapshots" }
 
                 Item { Layout.fillHeight: true }
             }
@@ -2219,6 +2260,215 @@ Popup {
                                                     modScopeServers.checked,
                                                     modScopeLauncher.checked)) {
                                                 modNewProfileName.text = ""
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // TAB 7: PER-INSTANCE SNAPSHOT SETTINGS
+                    ColumnLayout {
+                        visible: modal.currentSection === "snapshots"
+                        Layout.fillWidth: true
+                        spacing: 14
+
+                        Text {
+                            text: "Instance Snapshot Settings"
+                            color: blaze.themeTextPrimary
+                            font.family: blaze.pixelFontFamily
+                            font.pixelSize: 13
+                        }
+
+                        Text {
+                            text: "Override global snapshot rules for this instance. Currently storing " +
+                                  blaze.instanceSnapshotsCount + " snapshot" + (blaze.instanceSnapshotsCount === 1 ? "" : "s") +
+                                  (blaze.instanceSnapshotsStorageLabel.length > 0 ? (" (" + blaze.instanceSnapshotsStorageLabel + ")") : "") + "."
+                            color: blaze.themeTextMuted
+                            font.family: blaze.uiFontFamily
+                            font.pixelSize: 12
+                            wrapMode: Text.WordWrap
+                            Layout.fillWidth: true
+                        }
+
+                        Rectangle {
+                            Layout.fillWidth: true
+                            implicitHeight: instSnapCardCol.implicitHeight + 28
+                            color: blaze.themeBgFrame
+                            radius: blaze.themeRadiusCard
+                            Rectangle {
+                                anchors.fill: parent
+                                anchors.margins: blaze.themeFrameWidth
+                                radius: blaze.themeRadiusCard
+                                color: blaze.themeBgCardAlt
+                                border.color: blaze.themeBorder
+                                border.width: 1
+                            }
+
+                            ColumnLayout {
+                                id: instSnapCardCol
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.top: parent.top
+                                anchors.margins: 14
+                                spacing: 14
+
+                                // Auto-snapshot override
+                                OreComboBox {
+                                    id: snapAutoCombo
+                                    Layout.fillWidth: true
+                                    implicitHeight: 46
+                                    label: "AUTO-SNAPSHOT BEFORE UPDATES"
+                                    readonly property var keys: ["inherit", "always", "never"]
+                                    readonly property var labels: ["Inherit Global", "Always Enable", "Disable for Instance"]
+                                    model: labels
+                                    currentIndex: Math.max(0, keys.indexOf(modal.editSnapAutoMode))
+                                    displayValue: labels[Math.max(0, keys.indexOf(modal.editSnapAutoMode))]
+                                    onActivated: function(idx) {
+                                        if (idx >= 0 && idx < keys.length) modal.editSnapAutoMode = keys[idx]
+                                    }
+                                }
+
+                                // JAR Backup override
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 4
+                                    OreComboBox {
+                                        id: snapJarsCombo
+                                        Layout.fillWidth: true
+                                        implicitHeight: 46
+                                        label: "BACKUP MOD JARS FOR FULL ROLLBACK"
+                                        readonly property var keys: ["inherit", "always", "never"]
+                                        readonly property var labels: ["Inherit Global", "Always Back Up JARs", "Configs Only"]
+                                        model: labels
+                                        currentIndex: Math.max(0, keys.indexOf(modal.editSnapBackupJarsMode))
+                                        displayValue: labels[Math.max(0, keys.indexOf(modal.editSnapBackupJarsMode))]
+                                        onActivated: function(idx) {
+                                            if (idx >= 0 && idx < keys.length) modal.editSnapBackupJarsMode = keys[idx]
+                                        }
+                                    }
+                                    Text {
+                                        text: "Disabling saves disk space while still snapshotting all configs & scripts."
+                                        color: blaze.themeTextDim
+                                        font.family: blaze.uiFontFamily
+                                        font.pixelSize: 11
+                                        wrapMode: Text.WordWrap
+                                        Layout.fillWidth: true
+                                    }
+                                }
+
+                                // Auto-snapshot retention override
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 4
+                                    OreComboBox {
+                                        id: snapMaxAutoCombo
+                                        Layout.fillWidth: true
+                                        implicitHeight: 46
+                                        label: "MAX AUTO-SNAPSHOTS KEPT"
+                                        readonly property var vals: [0, 5, 10, 15, 25, 50]
+                                        readonly property var labels: ["Inherit Global", "5", "10", "15", "25", "50"]
+                                        model: labels
+                                        currentIndex: Math.max(0, vals.indexOf(modal.editSnapMaxAutoOverride))
+                                        displayValue: labels[Math.max(0, vals.indexOf(modal.editSnapMaxAutoOverride))]
+                                        onActivated: function(idx) {
+                                            if (idx >= 0 && idx < vals.length) modal.editSnapMaxAutoOverride = vals[idx]
+                                        }
+                                    }
+                                    Text {
+                                        text: "Manual snapshots are never auto-deleted."
+                                        color: blaze.themeTextDim
+                                        font.family: blaze.uiFontFamily
+                                        font.pixelSize: 11
+                                    }
+                                }
+
+                                Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: blaze.themeDivider }
+
+                                // Per-instance ignore rules
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 6
+                                    Text {
+                                        text: "SNAPSHOT IGNORE LIST"
+                                        color: blaze.themeTextMuted
+                                        font.family: blaze.pixelFontFamily
+                                        font.pixelSize: 10
+                                    }
+                                    Text {
+                                        text: "Exclude extra files/folders from this instance's snapshots or override the global ignore list."
+                                        color: blaze.themeTextDim
+                                        font.family: blaze.uiFontFamily
+                                        font.pixelSize: 11
+                                        wrapMode: Text.WordWrap
+                                        Layout.fillWidth: true
+                                    }
+                                    RowLayout {
+                                        spacing: 8
+                                        TactileButton {
+                                            text: "Inherit Global"
+                                            variant: modal.editSnapIgnoreMode === "inherit" ? "primary" : "ghost"
+                                            fontSize: 10
+                                            implicitHeight: 32
+                                            onClicked: modal.switchSnapIgnoreMode("inherit")
+                                        }
+                                        TactileButton {
+                                            text: "Add to Global"
+                                            variant: modal.editSnapIgnoreMode === "extend" ? "emerald" : "ghost"
+                                            fontSize: 10
+                                            implicitHeight: 32
+                                            onClicked: modal.switchSnapIgnoreMode("extend")
+                                        }
+                                        TactileButton {
+                                            text: "Custom Override"
+                                            variant: modal.editSnapIgnoreMode === "custom" ? "amber" : "ghost"
+                                            fontSize: 10
+                                            implicitHeight: 32
+                                            onClicked: modal.switchSnapIgnoreMode("custom")
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        visible: modal.editSnapIgnoreMode !== "inherit"
+                                        Layout.fillWidth: true
+                                        Layout.preferredHeight: 140
+                                        color: blaze.themeBgFrame
+                                        radius: blaze.themeRadiusControl
+                                        Rectangle {
+                                            anchors.fill: parent
+                                            anchors.margins: blaze.themeFrameWidth
+                                            radius: blaze.themeRadiusControl
+                                            color: blaze.themeBgInput
+                                            border.color: instSnapIgnoreEdit.activeFocus ? blaze.accentBright : blaze.themeBorder
+                                            border.width: 1
+                                            clip: true
+
+                                            Flickable {
+                                                id: instIgnoreFlick
+                                                anchors.fill: parent
+                                                anchors.margins: 6
+                                                contentWidth: width
+                                                contentHeight: instSnapIgnoreEdit.implicitHeight
+                                                clip: true
+                                                boundsBehavior: Flickable.StopAtBounds
+                                                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                                                TextArea {
+                                                    id: instSnapIgnoreEdit
+                                                    width: instIgnoreFlick.width - 10
+                                                    height: Math.max(instIgnoreFlick.height, implicitHeight)
+                                                    placeholderText: "# One .gitignore pattern per line, e.g.\nconfig/my_local_mod/**\n!config/my_local_mod/keep.json"
+                                                    placeholderTextColor: blaze.themeTextDim
+                                                    color: blaze.themeTextPrimary
+                                                    selectionColor: blaze.accentColor
+                                                    selectedTextColor: "#FFFFFF"
+                                                    font.family: blaze.monoFontFamily
+                                                    font.pixelSize: 11
+                                                    wrapMode: TextEdit.NoWrap
+                                                    background: null
+                                                    padding: 4
+                                                }
                                             }
                                         }
                                     }
