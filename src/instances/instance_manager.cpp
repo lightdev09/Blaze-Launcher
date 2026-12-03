@@ -289,10 +289,27 @@ void InstanceManager::Load() {
             } else {
                 config_.snapshot_ignore_patterns = SnapshotManager::DefaultIgnorePatterns();
             }
+
+            config_.server_auto_snapshot_before_updates = cj.value("server_auto_snapshot_before_updates", true);
+            config_.server_max_auto_snapshots = std::clamp(cj.value("server_max_auto_snapshots", 15), 1, 100);
+            config_.server_snapshot_backup_jars = cj.value("server_snapshot_backup_jars", true);
+            {
+                std::string ssm = LowerAscii(TrimAscii(cj.value("server_snapshot_storage_mode", "hardlink")));
+                config_.server_snapshot_storage_mode = (ssm == "redownload" || ssm == "copy") ? ssm : "hardlink";
+            }
+            config_.server_snapshot_ignore_customized = cj.value("server_snapshot_ignore_customized", false);
+            if (config_.server_snapshot_ignore_customized && cj.contains("server_snapshot_ignore_patterns")) {
+                config_.server_snapshot_ignore_patterns = cj.value("server_snapshot_ignore_patterns", "");
+            } else {
+                config_.server_snapshot_ignore_patterns = SnapshotManager::DefaultServerIgnorePatterns();
+            }
         } catch (...) {}
     }
     if (!config_.snapshot_ignore_customized && config_.snapshot_ignore_patterns.empty()) {
         config_.snapshot_ignore_patterns = SnapshotManager::DefaultIgnorePatterns();
+    }
+    if (!config_.server_snapshot_ignore_customized && config_.server_snapshot_ignore_patterns.empty()) {
+        config_.server_snapshot_ignore_patterns = SnapshotManager::DefaultServerIgnorePatterns();
     }
 
     // Load instances.json
@@ -412,7 +429,13 @@ void InstanceManager::SaveConfig() const {
         {"snapshot_backup_jars", config_.snapshot_backup_jars},
         {"snapshot_storage_mode", config_.snapshot_storage_mode},
         {"snapshot_ignore_customized", config_.snapshot_ignore_customized},
-        {"snapshot_ignore_patterns", config_.snapshot_ignore_patterns}
+        {"snapshot_ignore_patterns", config_.snapshot_ignore_patterns},
+        {"server_auto_snapshot_before_updates", config_.server_auto_snapshot_before_updates},
+        {"server_max_auto_snapshots", config_.server_max_auto_snapshots},
+        {"server_snapshot_backup_jars", config_.server_snapshot_backup_jars},
+        {"server_snapshot_storage_mode", config_.server_snapshot_storage_mode},
+        {"server_snapshot_ignore_customized", config_.server_snapshot_ignore_customized},
+        {"server_snapshot_ignore_patterns", config_.server_snapshot_ignore_patterns}
     };
     std::ofstream ofs(paths::ConfigFile(), std::ios::trunc);
     if (ofs) ofs << cj.dump(2);

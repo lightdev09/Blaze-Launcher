@@ -46,6 +46,14 @@ struct LauncherConfig {
     bool snapshot_ignore_customized = false;
     std::string snapshot_ignore_patterns;
 
+    // Independent Global Server Snapshot Settings
+    bool server_auto_snapshot_before_updates = true;
+    int server_max_auto_snapshots = 15;
+    bool server_snapshot_backup_jars = true;
+    std::string server_snapshot_storage_mode = "hardlink"; // "hardlink", "redownload", "copy"
+    bool server_snapshot_ignore_customized = false;
+    std::string server_snapshot_ignore_patterns;
+
     std::string EffectiveMsClientId() const {
         if constexpr (blaze::build_config::kIsOfficialRelease) {
             return std::string(blaze::build_config::kDefaultMsClientId);

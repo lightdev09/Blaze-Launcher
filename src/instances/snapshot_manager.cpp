@@ -1192,6 +1192,47 @@ std::string SnapshotManager::DefaultIgnorePatterns() {
         "*.secret\n";
 }
 
+std::string SnapshotManager::DefaultServerIgnorePatterns() {
+    return
+        "# Temporary, backup, lock & OS metadata files\n"
+        "*.tmp\n"
+        "*.bak\n"
+        "*.old\n"
+        "*.part\n"
+        "*.lock\n"
+        "*.lck\n"
+        "*.blaze-bak\n"
+        "Thumbs.db\n"
+        ".DS_Store\n"
+        "desktop.ini\n"
+        "\n"
+        "# Server logs, crash dumps, caches & runtime libraries\n"
+        "logs/**\n"
+        "crash-reports/**\n"
+        "debug/**\n"
+        "cache/**\n"
+        "**/cache/**\n"
+        "**/.cache/**\n"
+        "**/backups/**\n"
+        "libraries/**\n"
+        "versions/**\n"
+        "*.log\n"
+        "*.log.gz\n"
+        "*.sparkprofile\n"
+        "*.jfr\n"
+        "*.hprof\n"
+        "\n"
+        "# Remapped plugins, metrics & volatile player/auth caches\n"
+        "plugins/.paper-remapped/**\n"
+        "plugins/bStats/**\n"
+        "plugins/spark/**\n"
+        "config/spark/**\n"
+        "usercache.json\n"
+        "usernamecache.json\n"
+        "*.token\n"
+        "*.secret\n";
+}
+
 bool SnapshotManager::IsPathIgnored(const std::string& rel_path, const std::string& ignore_patterns_text) {
     auto rules = ParseIgnoreRules(ignore_patterns_text);
     return MatchesIgnoreRules(rel_path, rules);

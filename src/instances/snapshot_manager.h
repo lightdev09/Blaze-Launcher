@@ -164,8 +164,9 @@ public:
     static CheckoutJournalInfo GetPendingCheckoutJournal(const std::filesystem::path& game_dir);
     static void ClearCheckoutJournal(const std::filesystem::path& game_dir);
 
-    // Researched .gitignore-style default ignore list for Minecraft instances
+    // Researched .gitignore-style default ignore list for Minecraft instances & dedicated servers
     static std::string DefaultIgnorePatterns();
+    static std::string DefaultServerIgnorePatterns();
     static bool IsPathIgnored(const std::string& rel_path, const std::string& ignore_patterns_text);
 
     static std::vector<SnapshotMeta> ListSnapshots(const std::filesystem::path& game_dir);

@@ -11,6 +11,7 @@ Rectangle {
 
     // Active category tab: "appearance", "behaviour", "social", "java", "memory", "hooks", "profiles", "snapshots"
     property string activeCategory: "appearance"
+    property string snapshotsSubTab: "instances" // "instances" | "servers"
     onActiveCategoryChanged: {
         settingsScroll.contentY = 0
         catFadeAnim.restart()
@@ -2715,12 +2716,42 @@ Rectangle {
                     }
 
                     // =========================================================
-                    // CATEGORY 8: SNAPSHOTS
+                    // CATEGORY 8: SNAPSHOTS (Instances & Servers Sub-Categories)
                     // =========================================================
                     ColumnLayout {
                         visible: settingsRoot.activeCategory === "snapshots"
                         Layout.fillWidth: true
                         spacing: 16
+
+                        // Sub-Category Switcher: Instances | Servers
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+
+                            TactileButton {
+                                text: "Instances"
+                                variant: settingsRoot.snapshotsSubTab === "instances" ? "primary" : "ghost"
+                                fontSize: 11
+                                implicitHeight: 34
+                                onClicked: settingsRoot.snapshotsSubTab = "instances"
+                            }
+                            TactileButton {
+                                text: "Servers"
+                                variant: settingsRoot.snapshotsSubTab === "servers" ? "primary" : "ghost"
+                                fontSize: 11
+                                implicitHeight: 34
+                                onClicked: settingsRoot.snapshotsSubTab = "servers"
+                            }
+                            Item { Layout.fillWidth: true }
+                        }
+
+                        // -----------------------------------------------------
+                        // SUB-CATEGORY A: INSTANCES
+                        // -----------------------------------------------------
+                        ColumnLayout {
+                            visible: settingsRoot.snapshotsSubTab === "instances"
+                            Layout.fillWidth: true
+                            spacing: 16
 
                         Rectangle {
                             Layout.fillWidth: true
@@ -2962,6 +2993,257 @@ Rectangle {
                                 }
                             }
                         }
+                        } // end Instances sub-category
+
+                        // -----------------------------------------------------
+                        // SUB-CATEGORY B: SERVERS (Independent Global Server Defaults)
+                        // -----------------------------------------------------
+                        ColumnLayout {
+                            visible: settingsRoot.snapshotsSubTab === "servers"
+                            Layout.fillWidth: true
+                            spacing: 16
+
+                            Rectangle {
+                                Layout.fillWidth: true
+                                implicitHeight: srvSnapCfgCol.implicitHeight + 36
+                                color: blaze.themeBgFrame
+                                radius: blaze.themeRadiusCard
+                                Rectangle {
+                                    anchors.fill: parent; anchors.margins: blaze.themeFrameWidth
+                                    radius: blaze.themeRadiusCard
+                                    color: blaze.themeBgCard; border.color: blaze.themeBorder; border.width: 1
+                                }
+
+                                ColumnLayout {
+                                    id: srvSnapCfgCol
+                                    anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                                    anchors.margins: 18
+                                    spacing: 14
+
+                                    Text {
+                                        text: "Global Server Snapshot Settings"
+                                        color: blaze.themeTextPrimary
+                                        font.family: blaze.pixelFontFamily
+                                        font.pixelSize: 13
+                                    }
+
+                                    SettingsToggleRow {
+                                        title: "Auto-snapshot before server plugin/mod changes & instance sync"
+                                        subtitle: "Automatically capture plugins, mods, datapacks, server.properties, bukkit/spigot/purpur configs, and plugin configs before installing, removing, or syncing."
+                                        checked: blaze.serverAutoSnapshotBeforeUpdates
+                                        onToggled: function(v) {
+                                            blaze.setGlobalServerSnapshotSettings(v, blaze.serverMaxAutoSnapshots, blaze.serverSnapshotBackupJars)
+                                        }
+                                    }
+
+                                    Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: blaze.themeDivider }
+
+                                    SettingsToggleRow {
+                                        title: "Back up plugin, mod & datapack files for full version rollbacks"
+                                        subtitle: "Keep server plugin JARs, mod JARs, and world datapacks restorable on full rollback."
+                                        checked: blaze.serverSnapshotBackupJars
+                                        onToggled: function(v) {
+                                            blaze.setGlobalServerSnapshotSettings(blaze.serverAutoSnapshotBeforeUpdates, blaze.serverMaxAutoSnapshots, v, blaze.serverSnapshotStorageMode)
+                                        }
+                                    }
+
+                                    OreComboBox {
+                                        id: globalSrvSnapStorageCombo
+                                        Layout.fillWidth: true
+                                        implicitHeight: 46
+                                        enabled: blaze.serverSnapshotBackupJars
+                                        opacity: blaze.serverSnapshotBackupJars ? 1.0 : 0.45
+                                        label: "PLUGIN, MOD & PACK SNAPSHOT STORAGE MODE"
+                                        readonly property var keys: ["hardlink", "redownload", "copy"]
+                                        readonly property var labels: [
+                                            "Hard Link",
+                                            "On-Demand Re-download",
+                                            "Full Copy"
+                                        ]
+                                        model: labels
+                                        itemTooltips: [
+                                            "Saves almost zero extra disk space by linking directly to your existing server plugin and mod files. If you later delete or update a plugin, the snapshot still keeps the old copy safe for instant offline rollbacks.",
+                                            "Does not store copies of Modrinth plugins/mods, keeping server snapshots tiny. When you roll back, Blaze Launcher automatically re-downloads any missing older versions from the internet (custom local JARs are still kept offline).",
+                                            "Makes a completely separate copy of every server plugin, mod, and datapack inside your snapshots folder. Uses more disk space, but keeps every snapshot 100% independent and available offline."
+                                        ]
+                                        currentIndex: Math.max(0, keys.indexOf(blaze.serverSnapshotStorageMode || "hardlink"))
+                                        displayValue: labels[Math.max(0, keys.indexOf(blaze.serverSnapshotStorageMode || "hardlink"))]
+                                        onActivated: function(idx) {
+                                            if (idx >= 0 && idx < keys.length) {
+                                                blaze.setGlobalServerSnapshotSettings(
+                                                    blaze.serverAutoSnapshotBeforeUpdates,
+                                                    blaze.serverMaxAutoSnapshots,
+                                                    blaze.serverSnapshotBackupJars,
+                                                    keys[idx]
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: blaze.themeDivider }
+
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 12
+                                        ColumnLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 2
+                                            Text {
+                                                text: "Auto-snapshot retention limit (per server)"
+                                                color: blaze.themeTextPrimary
+                                                font.family: blaze.uiFontFamily
+                                                font.pixelSize: 12
+                                                font.weight: Font.DemiBold
+                                            }
+                                            Text {
+                                                text: "Oldest automatic snapshots above this limit are pruned automatically. Manual snapshots are never deleted."
+                                                color: blaze.themeTextMuted
+                                                font.family: blaze.uiFontFamily
+                                                font.pixelSize: 11
+                                                wrapMode: Text.WordWrap
+                                                Layout.fillWidth: true
+                                            }
+                                        }
+
+                                        Row {
+                                            spacing: 6
+                                            Repeater {
+                                                model: [5, 10, 15, 25, 50]
+                                                delegate: TactileButton {
+                                                    text: String(modelData)
+                                                    variant: blaze.serverMaxAutoSnapshots === modelData ? "primary" : "ghost"
+                                                    fontSize: 10
+                                                    implicitWidth: 42
+                                                    implicitHeight: 30
+                                                    onClicked: blaze.setGlobalServerSnapshotSettings(blaze.serverAutoSnapshotBeforeUpdates, modelData, blaze.serverSnapshotBackupJars)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Global Server .gitignore-Style Snapshot Ignore List Card
+                            Rectangle {
+                                Layout.fillWidth: true
+                                implicitHeight: srvSnapIgnoreCol.implicitHeight + 36
+                                color: blaze.themeBgFrame
+                                radius: blaze.themeRadiusCard
+                                Rectangle {
+                                    anchors.fill: parent; anchors.margins: blaze.themeFrameWidth
+                                    radius: blaze.themeRadiusCard
+                                    color: blaze.themeBgCard; border.color: blaze.themeBorder; border.width: 1
+                                }
+
+                                ColumnLayout {
+                                    id: srvSnapIgnoreCol
+                                    anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                                    anchors.margins: 18
+                                    spacing: 12
+
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 10
+                                        ColumnLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 2
+                                            Text {
+                                                text: "Default Server Snapshot Ignore List (.gitignore)"
+                                                color: blaze.themeTextPrimary
+                                                font.family: blaze.pixelFontFamily
+                                                font.pixelSize: 13
+                                            }
+                                            Text {
+                                                text: "Files and folders matching these patterns are skipped during server snapshots and left untouched on rollback. Supports # comments, * / ** / ? globs, trailing / for directories, and ! to re-include a path."
+                                                color: blaze.themeTextMuted
+                                                font.family: blaze.uiFontFamily
+                                                font.pixelSize: 11
+                                                wrapMode: Text.WordWrap
+                                                Layout.fillWidth: true
+                                            }
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        Layout.fillWidth: true
+                                        Layout.preferredHeight: 230
+                                        color: blaze.themeBgFrame
+                                        radius: blaze.themeRadiusControl
+                                        Rectangle {
+                                            anchors.fill: parent
+                                            anchors.margins: blaze.themeFrameWidth
+                                            radius: blaze.themeRadiusControl
+                                            color: blaze.themeBgInput
+                                            border.color: globalSrvSnapIgnoreEdit.activeFocus ? blaze.accentBright : blaze.themeBorder
+                                            border.width: 1
+                                            clip: true
+
+                                            Flickable {
+                                                id: globalSrvIgnoreFlick
+                                                anchors.fill: parent
+                                                anchors.margins: 6
+                                                contentWidth: width
+                                                contentHeight: globalSrvSnapIgnoreEdit.implicitHeight
+                                                clip: true
+                                                boundsBehavior: Flickable.StopAtBounds
+                                                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                                                TextArea {
+                                                    id: globalSrvSnapIgnoreEdit
+                                                    width: globalSrvIgnoreFlick.width - 10
+                                                    height: Math.max(globalSrvIgnoreFlick.height, implicitHeight)
+                                                    text: blaze.serverSnapshotIgnorePatterns
+                                                    color: blaze.themeTextPrimary
+                                                    selectionColor: blaze.accentColor
+                                                    selectedTextColor: "#FFFFFF"
+                                                    font.family: blaze.monoFontFamily
+                                                    font.pixelSize: 11
+                                                    wrapMode: TextEdit.NoWrap
+                                                    background: null
+                                                    padding: 4
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 8
+
+                                        Text {
+                                            text: globalSrvSnapIgnoreEdit.text !== blaze.serverSnapshotIgnorePatterns
+                                                  ? "Unsaved changes to server ignore rules"
+                                                  : "Matches saved global server ignore list"
+                                            color: globalSrvSnapIgnoreEdit.text !== blaze.serverSnapshotIgnorePatterns
+                                                   ? "#FFD080" : blaze.themeTextDim
+                                            font.family: blaze.monoFontFamily
+                                            font.pixelSize: 10
+                                            Layout.fillWidth: true
+                                        }
+
+                                        TactileButton {
+                                            text: "Reset Defaults"
+                                            variant: "ghost"
+                                            fontSize: 10
+                                            implicitHeight: 32
+                                            onClicked: {
+                                                blaze.resetGlobalServerSnapshotIgnorePatterns()
+                                                globalSrvSnapIgnoreEdit.text = blaze.serverSnapshotIgnorePatterns
+                                            }
+                                        }
+
+                                        TactileButton {
+                                            text: "Save Ignore List"
+                                            variant: "primary"
+                                            fontSize: 10
+                                            implicitHeight: 32
+                                            enabledButton: globalSrvSnapIgnoreEdit.text !== blaze.serverSnapshotIgnorePatterns
+                                            onClicked: blaze.setGlobalServerSnapshotIgnorePatterns(globalSrvSnapIgnoreEdit.text)
+                                        }
+                                    }
+                                }
+                            }
+                        } // end Servers sub-category
                     }
 
                     Item { implicitHeight: 20 }
