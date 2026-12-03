@@ -255,6 +255,7 @@ class BlazeBackend : public QObject {
 
     Q_PROPERTY(QVariantList servers READ servers NOTIFY serversChanged)
     Q_PROPERTY(QVariantMap selectedServerConfig READ selectedServerConfig NOTIFY serversChanged)
+    Q_PROPERTY(QVariantMap selectedServerProperties READ selectedServerProperties NOTIFY serversChanged)
     Q_PROPERTY(bool serverRunning READ serverRunning NOTIFY serversChanged)
     Q_PROPERTY(bool serverBusy READ serverBusy NOTIFY serversChanged)
     Q_PROPERTY(QString serverStatus READ serverStatus NOTIFY serversChanged)
@@ -491,6 +492,7 @@ public:
 
     QVariantList servers() const;
     QVariantMap selectedServerConfig() const;
+    QVariantMap selectedServerProperties() const;
     bool serverRunning() const { return server_running_; }
     bool serverBusy() const { return server_busy_; }
     QString serverStatus() const { return server_status_; }
@@ -839,6 +841,17 @@ public:
                                   bool eulaAccepted);
     Q_INVOKABLE void deleteSelectedServer();
     Q_INVOKABLE void saveSelectedServerConfig(const QVariantMap& cfg);
+    Q_INVOKABLE void saveSelectedServerAllProperties(const QVariantMap& props, const QVariantMap& meta);
+    Q_INVOKABLE void setSelectedServerIcon(const QString& fileUrlOrPath);
+    Q_INVOKABLE void clearSelectedServerIcon();
+    Q_INVOKABLE QVariantList listServerFiles(const QString& relDir = QString()) const;
+    Q_INVOKABLE QString readServerTextFile(const QString& relPath) const;
+    Q_INVOKABLE bool writeServerTextFile(const QString& relPath, const QString& content);
+    Q_INVOKABLE bool createServerFolder(const QString& relDir, const QString& folderName);
+    Q_INVOKABLE bool deleteServerFile(const QString& relPath);
+    Q_INVOKABLE void openServerPathInOs(const QString& relPath);
+    Q_INVOKABLE QVariantList listServerLogFiles() const;
+    Q_INVOKABLE QString readServerLogFile(const QString& fileName) const;
     Q_INVOKABLE void startSelectedServer();
     Q_INVOKABLE void stopServerGracefully();
     Q_INVOKABLE void killServer();
@@ -1043,6 +1056,7 @@ private:
     QVariantList server_snapshots_;
     QString server_snapshots_storage_label_;
     bool server_snapshots_busy_ = false;
+    int server_icon_rev_ = 1;
     bool server_ready_for_players_ = false;
     int64_t server_started_epoch_sec_ = 0;
     QTimer server_stats_timer_;

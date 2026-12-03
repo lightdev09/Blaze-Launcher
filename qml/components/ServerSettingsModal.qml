@@ -1,0 +1,1153 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Dialogs
+import QtQuick.Layouts
+
+Popup {
+    id: modal
+    anchors.centerIn: Overlay.overlay
+    width: Math.min(980, Overlay.overlay ? Overlay.overlay.width - 60 : 940)
+    height: Math.min(700, Overlay.overlay ? Overlay.overlay.height - 60 : 660)
+    modal: true
+    focus: true
+    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+
+    property string activeSection: "general" // "general", "gameplay", "world", "performance", "network", "security", "allprops", "jvm", "players"
+    property var propDraft: ({})
+    property string allPropsFilter: ""
+    property string srvJvmPreset: "aikar"
+    property int propRev: 0
+
+    readonly property var gamemodeLabels: ["Survival", "Creative", "Adventure", "Spectator"]
+    readonly property var gamemodeValues: ["survival", "creative", "adventure", "spectator"]
+    readonly property var difficultyLabels: ["Peaceful", "Easy", "Normal", "Hard"]
+    readonly property var difficultyValues: ["peaceful", "easy", "normal", "hard"]
+    readonly property var levelTypeLabels: ["Default", "Flat", "Large Biomes", "Amplified", "Single Biome"]
+    readonly property var levelTypeValues: ["minecraft:normal", "minecraft:flat", "minecraft:large_biomes", "minecraft:amplified", "minecraft:single_biome_surface"]
+    readonly property var opLevelLabels: ["1 - Bypass Spawn Protection", "2 - Cheats & Command Blocks", "3 - Kick / Ban / Whitelist", "4 - Full Admin (Stop Server)"]
+    readonly property var opLevelValues: ["1", "2", "3", "4"]
+    readonly property var compressionLabels: ["Deflate (Default)", "LZ4 (Faster)", "None (Uncompressed)"]
+    readonly property var compressionValues: ["deflate", "lz4", "none"]
+
+    readonly property var mcColors: [
+        { code: "0", name: "Black",        hex: "#000000" },
+        { code: "1", name: "Dark Blue",    hex: "#0000AA" },
+        { code: "2", name: "Dark Green",   hex: "#00AA00" },
+        { code: "3", name: "Dark Aqua",    hex: "#00AAAA" },
+        { code: "4", name: "Dark Red",     hex: "#AA0000" },
+        { code: "5", name: "Dark Purple",  hex: "#AA00AA" },
+        { code: "6", name: "Gold",         hex: "#FFAA00" },
+        { code: "7", name: "Gray",         hex: "#AAAAAA" },
+        { code: "8", name: "Dark Gray",    hex: "#555555" },
+        { code: "9", name: "Blue",         hex: "#5555FF" },
+        { code: "a", name: "Green",        hex: "#55FF55" },
+        { code: "b", name: "Aqua",         hex: "#55FFFF" },
+        { code: "c", name: "Red",          hex: "#FF5555" },
+        { code: "d", name: "Light Purple", hex: "#FF55FF" },
+        { code: "e", name: "Yellow",       hex: "#FFFF55" },
+        { code: "f", name: "White",        hex: "#FFFFFF" }
+    ]
+
+    // Pure Minecraft-font geometric & ASCII glyphs (no color emojis)
+    readonly property var asciiSymbols: [
+        "\u2605", "\u2606", "\u00BB", "\u00AB", "\u2022", "\u25C6", "\u2726", "\u2500",
+        "\u2550", "\u2503", "\u27A4", "\u2714", "\u2718", "\u2666", "\u2660", "\u2665",
+        "\u2663", "|", "~", "/"
+    ]
+
+    function mcMotdToHtml(raw) {
+        if (!raw) return "<span style='color:#AAAAAA;'>A Minecraft Server</span>"
+        var str = String(raw).replace(/\\n/g, "\n")
+        var colorMap = {
+            "0": "#000000", "1": "#0000AA", "2": "#00AA00", "3": "#00AAAA",
+            "4": "#AA0000", "5": "#AA00AA", "6": "#FFAA00", "7": "#AAAAAA",
+            "8": "#555555", "9": "#5555FF", "a": "#55FF55", "b": "#55FFFF",
+            "c": "#FF5555", "d": "#FF55FF", "e": "#FFFF55", "f": "#FFFFFF"
+        }
+        var curColor = "#AAAAAA"
+        var bold = false, italic = false, under = false, strike = false
+        var out = ""
+        var buf = ""
+        function flush() {
+            if (!buf.length) return
+            var esc = buf.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/ /g, "&nbsp;")
+            var st = "color:" + curColor + ";"
+            if (bold) st += "font-weight:bold;"
+            if (italic) st += "font-style:italic;"
+            var dec = []
+            if (under) dec.push("underline")
+            if (strike) dec.push("line-through")
+            if (dec.length) st += "text-decoration:" + dec.join(" ") + ";"
+            out += "<span style='" + st + "'>" + esc + "</span>"
+            buf = ""
+        }
+        for (var i = 0; i < str.length; ++i) {
+            var ch = str.charAt(i)
+            if (ch === "\n") {
+                flush()
+                out += "<br/>"
+                continue
+            }
+            if ((ch === "\u00A7" || ch === "&") && i + 1 < str.length) {
+                var code = str.charAt(i + 1).toLowerCase()
+                if (colorMap[code]) {
+                    flush()
+                    curColor = colorMap[code]
+                    bold = false; italic = false; under = false; strike = false
+                    i++
+                    continue
+                } else if (code === "l") { flush(); bold = true; i++; continue }
+                else if (code === "o") { flush(); italic = true; i++; continue }
+                else if (code === "n") { flush(); under = true; i++; continue }
+                else if (code === "m") { flush(); strike = true; i++; continue }
+                else if (code === "k") { i++; continue }
+                else if (code === "r") {
+                    flush()
+                    curColor = "#AAAAAA"
+                    bold = false; italic = false; under = false; strike = false
+                    i++
+                    continue
+                }
+            }
+            buf += ch
+        }
+        flush()
+        return out
+    }
+
+    function pStr(key, defVal) {
+        var _r = propRev
+        var v = propDraft[key]
+        return (v !== undefined && v !== null) ? String(v) : (defVal || "")
+    }
+    function pBool(key, defVal) {
+        var _r = propRev
+        var v = propDraft[key]
+        if (v === undefined || v === null) return Boolean(defVal)
+        return String(v).toLowerCase() === "true"
+    }
+    function pInt(key, defVal, lo, hi) {
+        var _r = propRev
+        var n = parseInt(propDraft[key])
+        if (isNaN(n)) n = defVal
+        if (lo !== undefined && n < lo) n = lo
+        if (hi !== undefined && n > hi) n = hi
+        return n
+    }
+    function setProp(key, val) {
+        var next = Object.assign({}, propDraft)
+        next[key] = String(val)
+        propDraft = next
+        propRev++
+    }
+
+    function insertMotdToken(tok) {
+        var pos = motdEditorArea.cursorPosition
+        var txt = motdEditorArea.text
+        motdEditorArea.text = txt.slice(0, pos) + tok + txt.slice(pos)
+        motdEditorArea.cursorPosition = pos + tok.length
+        motdEditorArea.forceActiveFocus()
+    }
+
+    function sortedFilteredPropKeys() {
+        var _r = propRev
+        var keys = Object.keys(propDraft || {}).sort()
+        var q = allPropsFilter.trim().toLowerCase()
+        if (!q.length) return keys
+        var out = []
+        for (var i = 0; i < keys.length; ++i) {
+            var k = keys[i]
+            if (k.toLowerCase().indexOf(q) >= 0 || String(propDraft[k] || "").toLowerCase().indexOf(q) >= 0) {
+                out.push(k)
+            }
+        }
+        return out
+    }
+
+    function loadFromBackend() {
+        var c = blaze.selectedServerConfig || {}
+        var p = blaze.selectedServerProperties || {}
+        var copy = {}
+        var keys = Object.keys(p)
+        for (var i = 0; i < keys.length; ++i) copy[keys[i]] = String(p[keys[i]])
+        propDraft = copy
+        propRev++
+
+        srvNameField.text = c.name || ""
+        motdEditorArea.text = copy["motd"] !== undefined ? copy["motd"] : (c.motd || "")
+        srvRamSlider.value = c.ramMb || 4096
+        srvJvmPreset = c.jvmPreset || "aikar"
+        srvCustomJvmField.text = c.customJvmArgs || ""
+        srvEulaToggle.checked = (c.eulaAccepted !== undefined) ? Boolean(c.eulaAccepted) : true
+
+        var gmIdx = gamemodeValues.indexOf(String(copy["gamemode"] || "survival").toLowerCase())
+        gmCombo.currentIndex = gmIdx >= 0 ? gmIdx : 0
+        var diffIdx = difficultyValues.indexOf(String(copy["difficulty"] || "normal").toLowerCase())
+        diffCombo.currentIndex = diffIdx >= 0 ? diffIdx : 2
+        var ltIdx = levelTypeValues.indexOf(String(copy["level-type"] || "minecraft:normal").toLowerCase())
+        ltCombo.currentIndex = ltIdx >= 0 ? ltIdx : 0
+        var opIdx = opLevelValues.indexOf(String(copy["op-permission-level"] || "4"))
+        opLvlCombo.currentIndex = opIdx >= 0 ? opIdx : 3
+        var fnIdx = opLevelValues.indexOf(String(copy["function-permission-level"] || "2"))
+        fnLvlCombo.currentIndex = fnIdx >= 0 ? fnIdx : 1
+        var rcIdx = compressionValues.indexOf(String(copy["region-file-compression"] || "deflate").toLowerCase())
+        compCombo.currentIndex = rcIdx >= 0 ? rcIdx : 0
+
+        viewDistSlider.value = pInt("view-distance", 10, 3, 32)
+        simDistSlider.value = pInt("simulation-distance", 10, 3, 32)
+        spawnProtSlider.value = pInt("spawn-protection", 16, 0, 64)
+        entityRangeSlider.value = pInt("entity-broadcast-range-percentage", 100, 10, 1000)
+    }
+
+    function openSection(sec) {
+        activeSection = sec || "general"
+        allPropsFilter = ""
+        loadFromBackend()
+        if (activeSection === "players") blaze.refreshSelectedServerPlayers()
+        open()
+    }
+
+    function saveAll() {
+        var finalProps = Object.assign({}, propDraft)
+        finalProps["motd"] = motdEditorArea.text
+        finalProps["gamemode"] = gamemodeValues[gmCombo.currentIndex] || "survival"
+        finalProps["difficulty"] = difficultyValues[diffCombo.currentIndex] || "normal"
+        finalProps["level-type"] = levelTypeValues[ltCombo.currentIndex] || "minecraft:normal"
+        finalProps["op-permission-level"] = opLevelValues[opLvlCombo.currentIndex] || "4"
+        finalProps["function-permission-level"] = opLevelValues[fnLvlCombo.currentIndex] || "2"
+        finalProps["region-file-compression"] = compressionValues[compCombo.currentIndex] || "deflate"
+        finalProps["view-distance"] = String(Math.round(viewDistSlider.value))
+        finalProps["simulation-distance"] = String(Math.round(simDistSlider.value))
+        finalProps["spawn-protection"] = String(Math.round(spawnProtSlider.value))
+        finalProps["entity-broadcast-range-percentage"] = String(Math.round(entityRangeSlider.value))
+
+        blaze.saveSelectedServerAllProperties(finalProps, {
+            name: srvNameField.text,
+            ramMb: Math.round(srvRamSlider.value),
+            jvmPreset: srvJvmPreset,
+            customJvmArgs: srvCustomJvmField.text,
+            eulaAccepted: srvEulaToggle.checked
+        })
+        modal.close()
+    }
+
+    FileDialog {
+        id: serverIconPicker
+        title: "Choose Server Icon (Auto-scaled to 64x64 PNG)"
+        nameFilters: ["Images (*.png *.jpg *.jpeg *.webp *.bmp)", "All Files (*)"]
+        onAccepted: blaze.setSelectedServerIcon(selectedFile)
+    }
+
+    component SFieldBg: Rectangle {
+        property bool focused: false
+        color: blaze.themeBgFrame
+        Rectangle {
+            anchors.fill: parent; anchors.margins: blaze.themeFrameWidth
+            radius: blaze.themeRadiusControl
+            color: blaze.themeBgInput
+            border.color: parent.focused ? blaze.accentBright : blaze.themeBorder
+            border.width: 1
+        }
+    }
+
+    component SCheckRow: RowLayout {
+        id: crow
+        property string propKey: ""
+        property string label: ""
+        property string hint: ""
+        Layout.fillWidth: true
+        spacing: 10
+
+        ColumnLayout {
+            Layout.fillWidth: true
+            spacing: 1
+            Text { text: crow.label; color: blaze.themeTextPrimary; font.family: blaze.uiFontFamily; font.pixelSize: 12; font.weight: Font.Medium }
+            Text { visible: crow.hint.length > 0; text: crow.hint; color: blaze.themeTextMuted; font.family: blaze.uiFontFamily; font.pixelSize: 10; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+        }
+
+        Rectangle {
+            id: togPill
+            width: 44; height: 24; radius: 12
+            readonly property bool onVal: modal.pBool(crow.propKey, false)
+            color: onVal ? blaze.accentColor : "#1E2434"
+            border.color: onVal ? blaze.accentSoft : blaze.themeBorderStrong
+            border.width: 1
+            Rectangle {
+                width: 18; height: 18; radius: 9
+                y: 3
+                x: togPill.onVal ? 23 : 3
+                color: "#FFFFFF"
+                Behavior on x { NumberAnimation { duration: 110; easing.type: Easing.OutCubic } }
+            }
+            MouseArea {
+                anchors.fill: parent
+                cursorShape: Qt.PointingHandCursor
+                onClicked: modal.setProp(crow.propKey, togPill.onVal ? "false" : "true")
+            }
+        }
+    }
+
+    component STextProp: ColumnLayout {
+        id: stp
+        property string propKey: ""
+        property string label: ""
+        property string placeholder: ""
+        Layout.fillWidth: true
+        spacing: 4
+        Text { text: stp.label; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 9 }
+        TextField {
+            id: stpInput
+            Layout.fillWidth: true; implicitHeight: 36
+            text: modal.pStr(stp.propKey, "")
+            placeholderText: stp.placeholder
+            placeholderTextColor: "#5E6578"
+            color: blaze.themeTextPrimary
+            font.family: blaze.monoFontFamily; font.pixelSize: 12; leftPadding: 10
+            onTextEdited: modal.setProp(stp.propKey, text)
+            background: SFieldBg { focused: stpInput.activeFocus }
+        }
+    }
+
+    component SSlider: Slider {
+        id: ssl
+        background: Rectangle {
+            x: ssl.leftPadding; y: ssl.topPadding + ssl.availableHeight / 2 - 4
+            width: ssl.availableWidth; height: 8; color: blaze.themeBgFrame
+            Rectangle {
+                anchors.fill: parent; anchors.margins: blaze.themeFrameWidth; color: blaze.themeBgInput
+                Rectangle { width: ssl.visualPosition * parent.width; height: parent.height; color: blaze.accentColor }
+            }
+        }
+        handle: Rectangle {
+            x: ssl.leftPadding + ssl.visualPosition * (ssl.availableWidth - width)
+            y: ssl.topPadding + ssl.availableHeight / 2 - height / 2
+            implicitWidth: 14; implicitHeight: 20; color: blaze.themeBgFrame
+            Rectangle { anchors.fill: parent; anchors.margins: blaze.themeFrameWidth; color: blaze.themeTextPrimary; border.color: blaze.accentBright; border.width: 1; radius: blaze.themeRadiusControl }
+        }
+    }
+
+    Overlay.modal: Rectangle { color: "#C8050608" }
+    background: Rectangle {
+        color: blaze.themeBgFrame
+        Rectangle {
+            anchors.fill: parent; anchors.margins: blaze.themeFrameWidth
+            radius: blaze.themeRadiusCard
+            color: blaze.themeBgCard; border.color: blaze.themeBorderStrong; border.width: 1
+        }
+    }
+
+    contentItem: Item {
+        ColumnLayout {
+            anchors.fill: parent
+            anchors.margins: 18
+            spacing: 12
+
+            // Modal Top Header (matching InstanceDetailModal.qml)
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 12
+
+                Rectangle {
+                    width: 40; height: 40; color: blaze.themeBgFrame
+                    Rectangle {
+                        anchors.fill: parent; anchors.margins: 2; color: "#0C1018"
+                        Image {
+                            anchors.fill: parent
+                            source: blaze.selectedServerConfig.iconUrl || ""
+                            smooth: false
+                            fillMode: Image.PreserveAspectCrop
+                        }
+                    }
+                }
+
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 2
+                    Text {
+                        text: (blaze.selectedServerConfig.name || "Server") + " - Server Settings"
+                        color: blaze.themeTextPrimary
+                        font.family: blaze.pixelFontFamily
+                        font.pixelSize: 15
+                    }
+                    Text {
+                        text: (blaze.selectedServerConfig.platform || "") + " " + (blaze.selectedServerConfig.mcVersion || "") + "  |  Full server.properties & MOTD editor"
+                        color: blaze.themeTextMuted
+                        font.family: blaze.monoFontFamily
+                        font.pixelSize: 11
+                    }
+                }
+
+                TactileButton {
+                    text: ""; iconKind: "close"; variant: "ghost"; implicitWidth: 34; implicitHeight: 34
+                    onClicked: modal.close()
+                }
+            }
+
+            Rectangle { Layout.fillWidth: true; height: 1; color: blaze.themeBorderSubtle }
+
+            // Body: Left Category Sidebar + Right Scrollable Content
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                spacing: 16
+
+                // Left Categories (like InstanceDetailModal.qml)
+                ColumnLayout {
+                    Layout.preferredWidth: 196
+                    Layout.fillHeight: true
+                    spacing: 4
+
+                    Repeater {
+                        model: [
+                            { id: "general",     label: "General & MOTD" },
+                            { id: "gameplay",    label: "Gameplay & Rules" },
+                            { id: "world",       label: "World & Generation" },
+                            { id: "performance", label: "Performance & Chunks" },
+                            { id: "network",     label: "Network & Ports" },
+                            { id: "security",    label: "Security & Packs" },
+                            { id: "allprops",    label: "All server.properties" },
+                            { id: "jvm",         label: "JVM & Memory" },
+                            { id: "players",     label: "Players & Whitelist" }
+                        ]
+                        delegate: Rectangle {
+                            Layout.fillWidth: true
+                            implicitHeight: 36
+                            radius: blaze.themeRadiusControl
+                            readonly property bool isSel: modal.activeSection === modelData.id
+                            color: isSel ? blaze.accentTint : (catMouse.containsMouse ? blaze.themeBgCardHover : "transparent")
+                            border.color: isSel ? blaze.accentColor : "transparent"
+                            border.width: 1
+
+                            Rectangle {
+                                visible: parent.isSel
+                                width: 3; anchors.left: parent.left; anchors.top: parent.top; anchors.bottom: parent.bottom
+                                color: blaze.accentColor
+                            }
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                anchors.left: parent.left; anchors.leftMargin: 12
+                                text: modelData.label
+                                color: parent.isSel ? blaze.themeTextPrimary : blaze.themeTextSecondary
+                                font.family: blaze.uiFontFamily
+                                font.pixelSize: 12
+                                font.weight: parent.isSel ? Font.DemiBold : Font.Normal
+                            }
+                            MouseArea {
+                                id: catMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    modal.activeSection = modelData.id
+                                    if (modelData.id === "players") blaze.refreshSelectedServerPlayers()
+                                }
+                            }
+                        }
+                    }
+
+                    Item { Layout.fillHeight: true }
+                }
+
+                Rectangle { Layout.fillHeight: true; width: 1; color: blaze.themeBorderSubtle }
+
+                // Right Content ScrollView
+                ScrollView {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    clip: true
+                    contentWidth: availableWidth
+
+                    ColumnLayout {
+                        width: parent.width - 12
+                        spacing: 14
+
+                        // =====================================================
+                        // 1. GENERAL & RICH MOTD EDITOR
+                        // =====================================================
+                        ColumnLayout {
+                            visible: modal.activeSection === "general"
+                            Layout.fillWidth: true
+                            spacing: 14
+
+                            Text { text: "General & Rich MOTD"; color: blaze.themeTextPrimary; font.family: blaze.pixelFontFamily; font.pixelSize: 14 }
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 14
+
+                                // 64x64 Server Icon preview & buttons
+                                Rectangle {
+                                    width: 72; height: 72; color: blaze.themeBgFrame
+                                    Rectangle {
+                                        anchors.fill: parent; anchors.margins: 2; color: "#0B0E14"
+                                        Image {
+                                            anchors.fill: parent
+                                            source: blaze.selectedServerConfig.iconUrl || ""
+                                            smooth: false
+                                            fillMode: Image.PreserveAspectCrop
+                                        }
+                                    }
+                                }
+
+                                ColumnLayout {
+                                    Layout.fillWidth: true; spacing: 8
+                                    Text { text: "SERVER NAME"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 9 }
+                                    TextField {
+                                        id: srvNameField; Layout.fillWidth: true; implicitHeight: 36
+                                        color: blaze.themeTextPrimary; font.family: blaze.uiFontFamily; font.pixelSize: 13; leftPadding: 10
+                                        background: SFieldBg { focused: srvNameField.activeFocus }
+                                    }
+                                    RowLayout {
+                                        spacing: 8
+                                        TactileButton { text: "Change server-icon.png..."; variant: "ghost"; fontSize: 10; implicitHeight: 30; onClicked: serverIconPicker.open() }
+                                        TactileButton {
+                                            visible: Boolean(blaze.selectedServerConfig.hasCustomIcon)
+                                            text: "Reset Icon"; variant: "ghost"; fontSize: 10; implicitHeight: 30
+                                            onClicked: blaze.clearSelectedServerIcon()
+                                        }
+                                    }
+                                }
+                            }
+
+                            Rectangle { Layout.fillWidth: true; height: 1; color: blaze.themeBorderSubtle }
+
+                            // Live In-Game Minecraft Multiplayer Preview
+                            Text { text: "LIVE IN-GAME SERVER LIST PREVIEW"; color: blaze.accentSoft; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
+
+                            Rectangle {
+                                Layout.fillWidth: true
+                                implicitHeight: 84
+                                radius: 4
+                                color: "#121318"
+                                border.color: "#2E3445"
+                                border.width: 1
+
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.margins: 10
+                                    spacing: 12
+
+                                    Rectangle {
+                                        width: 64; height: 64; color: "#090B10"; border.color: "#2A2F3D"; border.width: 1
+                                        Image {
+                                            anchors.fill: parent; anchors.margins: 1
+                                            source: blaze.selectedServerConfig.iconUrl || ""
+                                            smooth: false
+                                            fillMode: Image.PreserveAspectCrop
+                                        }
+                                    }
+
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        Layout.fillHeight: true
+                                        spacing: 4
+
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            Text {
+                                                text: srvNameField.text.length > 0 ? srvNameField.text : "Minecraft Server"
+                                                color: "#FFFFFF"
+                                                font.family: blaze.pixelFontFamily
+                                                font.pixelSize: 13
+                                                Layout.fillWidth: true
+                                                elide: Text.ElideRight
+                                            }
+                                            Text {
+                                                text: (blaze.serverOnlinePlayers ? blaze.serverOnlinePlayers.length : 0) + "/" + modal.pStr("max-players", "20")
+                                                color: "#AAAAAA"
+                                                font.family: blaze.pixelFontFamily
+                                                font.pixelSize: 11
+                                            }
+                                            // Classic 5-bar green signal icon
+                                            Row {
+                                                spacing: 2
+                                                Layout.alignment: Qt.AlignBottom
+                                                Repeater {
+                                                    model: [4, 7, 10, 13, 16]
+                                                    delegate: Rectangle {
+                                                        width: 3; height: modelData
+                                                        anchors.bottom: parent ? parent.bottom : undefined
+                                                        color: "#55FF55"
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        Text {
+                                            Layout.fillWidth: true
+                                            textFormat: Text.RichText
+                                            text: modal.mcMotdToHtml(motdEditorArea.text)
+                                            font.family: blaze.pixelFontFamily
+                                            font.pixelSize: 12
+                                            wrapMode: Text.Wrap
+                                            maximumLineCount: 2
+                                            elide: Text.ElideRight
+                                        }
+                                    }
+                                }
+                            }
+
+                            // 16 Minecraft Color Palette Buttons
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 6
+                                Text { text: "MINECRAFT COLOR CODES (CLICK TO INSERT)"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 9 }
+                                Flow {
+                                    Layout.fillWidth: true
+                                    spacing: 5
+                                    Repeater {
+                                        model: modal.mcColors
+                                        delegate: Rectangle {
+                                            width: 34; height: 28; radius: 4
+                                            color: modelData.hex
+                                            border.color: clrMa.containsMouse ? "#FFFFFF" : "#3A4054"
+                                            border.width: clrMa.containsMouse ? 2 : 1
+                                            Text {
+                                                anchors.centerIn: parent
+                                                text: "\u00A7" + modelData.code
+                                                color: (modelData.code === "f" || modelData.code === "e" || modelData.code === "a" || modelData.code === "b" || modelData.code === "7") ? "#111111" : "#FFFFFF"
+                                                font.family: blaze.monoFontFamily
+                                                font.pixelSize: 10
+                                                font.weight: Font.Bold
+                                            }
+                                            MouseArea {
+                                                id: clrMa
+                                                anchors.fill: parent
+                                                hoverEnabled: true
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: modal.insertMotdToken("\u00A7" + modelData.code)
+                                            }
+                                            ToolTip.visible: clrMa.containsMouse
+                                            ToolTip.delay: 250
+                                            ToolTip.text: modelData.name + " (\u00A7" + modelData.code + ")"
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Text Formatting Toolbar
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 6
+                                TactileButton { text: "Bold"; variant: "ghost"; fontSize: 10; implicitHeight: 28; onClicked: modal.insertMotdToken("\u00A7l") }
+                                TactileButton { text: "Italic"; variant: "ghost"; fontSize: 10; implicitHeight: 28; onClicked: modal.insertMotdToken("\u00A7o") }
+                                TactileButton { text: "Underline"; variant: "ghost"; fontSize: 10; implicitHeight: 28; onClicked: modal.insertMotdToken("\u00A7n") }
+                                TactileButton { text: "Strike"; variant: "ghost"; fontSize: 10; implicitHeight: 28; onClicked: modal.insertMotdToken("\u00A7m") }
+                                TactileButton { text: "Obfuscate"; variant: "ghost"; fontSize: 10; implicitHeight: 28; onClicked: modal.insertMotdToken("\u00A7k") }
+                                TactileButton { text: "Reset"; variant: "ghost"; fontSize: 10; implicitHeight: 28; onClicked: modal.insertMotdToken("\u00A7r") }
+                                TactileButton { text: "Line 2 (\\n)"; variant: "ghost"; fontSize: 10; implicitHeight: 28; onClicked: modal.insertMotdToken("\n") }
+                                TactileButton {
+                                    text: "& -> \u00A7"
+                                    variant: "ghost"; fontSize: 10; implicitHeight: 28
+                                    onClicked: motdEditorArea.text = motdEditorArea.text.replace(/&([0-9a-fk-orA-FK-OR])/g, "\u00A7$1")
+                                }
+                            }
+
+                            // ASCII / Unicode Symbols Bar
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 5
+                                Text { text: "ASCII / UNICODE SYMBOLS (SUPPORTED IN MINECRAFT FONT)"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 9 }
+                                Flow {
+                                    Layout.fillWidth: true
+                                    spacing: 4
+                                    Repeater {
+                                        model: modal.asciiSymbols
+                                        delegate: Rectangle {
+                                            width: 28; height: 26; radius: 4
+                                            color: symMa.containsMouse ? blaze.themeBgCardHover : "#131722"
+                                            border.color: symMa.containsMouse ? blaze.accentSoft : blaze.themeBorder
+                                            border.width: 1
+                                            Text {
+                                                anchors.centerIn: parent
+                                                text: modelData
+                                                color: blaze.themeTextPrimary
+                                                font.family: blaze.monoFontFamily
+                                                font.pixelSize: 12
+                                            }
+                                            MouseArea {
+                                                id: symMa
+                                                anchors.fill: parent
+                                                hoverEnabled: true
+                                                cursorShape: Qt.PointingHandCursor
+                                                onClicked: modal.insertMotdToken(modelData)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Custom Raw MOTD Field supporting § / & / ASCII / \n directly
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 4
+                                Text { text: "CUSTOM MOTD TEXT (SUPPORTS \u00A7, &, \\n AND ASCII/UNICODE CODES)"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 9 }
+                                Rectangle {
+                                    Layout.fillWidth: true
+                                    implicitHeight: 84
+                                    color: blaze.themeBgFrame
+                                    Rectangle {
+                                        anchors.fill: parent; anchors.margins: blaze.themeFrameWidth; radius: blaze.themeRadiusControl
+                                        color: blaze.themeBgInput
+                                        border.color: motdEditorArea.activeFocus ? blaze.accentBright : blaze.themeBorder
+                                        border.width: 1
+                                    }
+                                    ScrollView {
+                                        anchors.fill: parent; anchors.margins: 6; clip: true
+                                        TextArea {
+                                            id: motdEditorArea
+                                            wrapMode: TextArea.Wrap
+                                            color: blaze.themeTextPrimary
+                                            font.family: blaze.monoFontFamily
+                                            font.pixelSize: 12
+                                            placeholderText: "Example: \u00A76\u00A7l\u2605 Blaze Survival \u2605\n\u00A77\u00BB Season 1 | Friendly SMP"
+                                            placeholderTextColor: "#5E6578"
+                                            background: null
+                                            onTextChanged: modal.setProp("motd", text)
+                                        }
+                                    }
+                                }
+                                Text {
+                                    text: "Blaze automatically encodes \u00A7 and Unicode symbols as \\uXXXX when saving server.properties so Minecraft displays colors accurately."
+                                    color: blaze.themeTextMuted
+                                    font.family: blaze.uiFontFamily
+                                    font.pixelSize: 10
+                                    wrapMode: Text.WordWrap
+                                    Layout.fillWidth: true
+                                }
+                            }
+                        }
+
+                        // =====================================================
+                        // 2. GAMEPLAY & RULES
+                        // =====================================================
+                        ColumnLayout {
+                            visible: modal.activeSection === "gameplay"
+                            Layout.fillWidth: true
+                            spacing: 12
+
+                            Text { text: "Gameplay & Rules"; color: blaze.themeTextPrimary; font.family: blaze.pixelFontFamily; font.pixelSize: 14 }
+
+                            RowLayout {
+                                Layout.fillWidth: true; spacing: 12
+                                OreComboBox { id: gmCombo; Layout.fillWidth: true; implicitHeight: 46; label: "GAMEMODE"; model: modal.gamemodeLabels }
+                                OreComboBox { id: diffCombo; Layout.fillWidth: true; implicitHeight: 46; label: "DIFFICULTY"; model: modal.difficultyLabels }
+                            }
+
+                            RowLayout {
+                                Layout.fillWidth: true; spacing: 12
+                                OreComboBox { id: opLvlCombo; Layout.fillWidth: true; implicitHeight: 46; label: "OP PERMISSION LEVEL"; model: modal.opLevelLabels }
+                                OreComboBox { id: fnLvlCombo; Layout.fillWidth: true; implicitHeight: 46; label: "FUNCTION PERMISSION LEVEL"; model: modal.opLevelLabels }
+                            }
+
+                            ColumnLayout {
+                                Layout.fillWidth: true; spacing: 4
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    Text { text: "SPAWN PROTECTION RADIUS"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 9; Layout.fillWidth: true }
+                                    Text {
+                                        text: Math.round(spawnProtSlider.value) === 0 ? "Off (0)" : (Math.round(spawnProtSlider.value) + " blocks")
+                                        color: blaze.accentSoft; font.family: blaze.monoFontFamily; font.pixelSize: 11; font.weight: Font.Bold
+                                    }
+                                }
+                                SSlider { id: spawnProtSlider; Layout.fillWidth: true; from: 0; to: 64; stepSize: 1; value: 16 }
+                            }
+
+                            STextProp { propKey: "player-idle-timeout"; label: "PLAYER IDLE TIMEOUT (MINUTES, 0 = DISABLED)"; placeholder: "0" }
+
+                            SCheckRow { propKey: "pvp"; label: "Enable PvP"; hint: "Allow players to damage each other." }
+                            SCheckRow { propKey: "force-gamemode"; label: "Force Gamemode on Join"; hint: "Reset every player to the default gamemode on login." }
+                            SCheckRow { propKey: "hardcore"; label: "Hardcore Mode"; hint: "Locks difficulty to Hard and switches dead players to Spectator." }
+                            SCheckRow { propKey: "allow-flight"; label: "Allow Flight"; hint: "Prevents modded jetpacks, elytra, or lag spikes from kicking players." }
+                            SCheckRow { propKey: "allow-nether"; label: "Allow Nether"; hint: "Enable Nether portals and dimension." }
+                            SCheckRow { propKey: "enable-command-block"; label: "Enable Command Blocks"; hint: "Allow command blocks to execute commands." }
+                            SCheckRow { propKey: "generate-structures"; label: "Generate Structures"; hint: "Villages, strongholds, temples, and monuments." }
+                            SCheckRow { propKey: "spawn-monsters"; label: "Spawn Monsters"; hint: "Enable hostile mob spawning." }
+                            SCheckRow { propKey: "spawn-animals"; label: "Spawn Animals"; hint: "Enable passive animal spawning." }
+                            SCheckRow { propKey: "spawn-npcs"; label: "Spawn Villagers / NPCs"; hint: "Enable villager spawning." }
+                            SCheckRow { propKey: "broadcast-console-to-ops"; label: "Broadcast Console to OPs"; hint: "Send console command outputs to online operators." }
+                            SCheckRow { propKey: "broadcast-rcon-to-ops"; label: "Broadcast RCON to OPs"; hint: "Send RCON command outputs to online operators." }
+                        }
+
+                        // =====================================================
+                        // 3. WORLD & GENERATION
+                        // =====================================================
+                        ColumnLayout {
+                            visible: modal.activeSection === "world"
+                            Layout.fillWidth: true
+                            spacing: 12
+
+                            Text { text: "World & Generation"; color: blaze.themeTextPrimary; font.family: blaze.pixelFontFamily; font.pixelSize: 14 }
+
+                            RowLayout {
+                                Layout.fillWidth: true; spacing: 12
+                                STextProp { propKey: "level-name"; label: "WORLD FOLDER NAME (level-name)"; placeholder: "world" }
+                                STextProp { propKey: "level-seed"; label: "WORLD SEED (level-seed)"; placeholder: "Random if blank" }
+                            }
+
+                            RowLayout {
+                                Layout.fillWidth: true; spacing: 12
+                                OreComboBox { id: ltCombo; Layout.fillWidth: true; implicitHeight: 46; label: "LEVEL TYPE"; model: modal.levelTypeLabels }
+                                OreComboBox { id: compCombo; Layout.fillWidth: true; implicitHeight: 46; label: "REGION FILE COMPRESSION"; model: modal.compressionLabels }
+                            }
+
+                            STextProp { propKey: "generator-settings"; label: "GENERATOR SETTINGS (JSON)"; placeholder: "{}" }
+                            STextProp { propKey: "max-world-size"; label: "MAX WORLD BORDER RADIUS (1 - 29999984)"; placeholder: "29999984" }
+                            RowLayout {
+                                Layout.fillWidth: true; spacing: 12
+                                STextProp { propKey: "initial-enabled-packs"; label: "INITIAL ENABLED DATAPACKS"; placeholder: "vanilla" }
+                                STextProp { propKey: "initial-disabled-packs"; label: "INITIAL DISABLED DATAPACKS"; placeholder: "" }
+                            }
+                        }
+
+                        // =====================================================
+                        // 4. PERFORMANCE & CHUNKS
+                        // =====================================================
+                        ColumnLayout {
+                            visible: modal.activeSection === "performance"
+                            Layout.fillWidth: true
+                            spacing: 12
+
+                            Text { text: "Performance & Chunks"; color: blaze.themeTextPrimary; font.family: blaze.pixelFontFamily; font.pixelSize: 14 }
+
+                            ColumnLayout {
+                                Layout.fillWidth: true; spacing: 4
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    Text { text: "VIEW DISTANCE (OFFICIAL MC RANGE 3-32)"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 9; Layout.fillWidth: true }
+                                    Text { text: Math.round(viewDistSlider.value) + " chunks"; color: blaze.accentSoft; font.family: blaze.monoFontFamily; font.pixelSize: 11; font.weight: Font.Bold }
+                                }
+                                SSlider { id: viewDistSlider; Layout.fillWidth: true; from: 3; to: 32; stepSize: 1; value: 10 }
+                            }
+
+                            ColumnLayout {
+                                Layout.fillWidth: true; spacing: 4
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    Text { text: "SIMULATION DISTANCE (OFFICIAL MC RANGE 3-32)"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 9; Layout.fillWidth: true }
+                                    Text { text: Math.round(simDistSlider.value) + " chunks"; color: blaze.accentSoft; font.family: blaze.monoFontFamily; font.pixelSize: 11; font.weight: Font.Bold }
+                                }
+                                SSlider { id: simDistSlider; Layout.fillWidth: true; from: 3; to: 32; stepSize: 1; value: 10 }
+                            }
+
+                            ColumnLayout {
+                                Layout.fillWidth: true; spacing: 4
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    Text { text: "ENTITY BROADCAST RANGE (10% - 1000%)"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 9; Layout.fillWidth: true }
+                                    Text { text: Math.round(entityRangeSlider.value) + "%"; color: blaze.accentSoft; font.family: blaze.monoFontFamily; font.pixelSize: 11; font.weight: Font.Bold }
+                                }
+                                SSlider { id: entityRangeSlider; Layout.fillWidth: true; from: 10; to: 1000; stepSize: 10; value: 100 }
+                            }
+
+                            RowLayout {
+                                Layout.fillWidth: true; spacing: 12
+                                STextProp { propKey: "max-tick-time"; label: "WATCHDOG MAX TICK TIME (MS, -1 = OFF)"; placeholder: "60000" }
+                                STextProp { propKey: "pause-when-empty-seconds"; label: "PAUSE WHEN EMPTY (SECONDS, 0 = OFF)"; placeholder: "60" }
+                            }
+                            RowLayout {
+                                Layout.fillWidth: true; spacing: 12
+                                STextProp { propKey: "network-compression-threshold"; label: "NETWORK COMPRESSION THRESHOLD (BYTES)"; placeholder: "256" }
+                                STextProp { propKey: "rate-limit"; label: "PACKET RATE LIMIT (0 = UNLIMITED)"; placeholder: "0" }
+                            }
+                            STextProp { propKey: "max-chained-neighbor-updates"; label: "MAX CHAINED NEIGHBOR UPDATES"; placeholder: "1000000" }
+                            STextProp { propKey: "bug-report-link"; label: "BUG REPORT LINK (OPTIONAL)"; placeholder: "" }
+
+                            SCheckRow { propKey: "sync-chunk-writes"; label: "Sync Chunk Writes"; hint: "Synchronous disk writes protect chunks against power loss (disabling boosts speed slightly)." }
+                            SCheckRow { propKey: "use-native-transport"; label: "Use Native Transport"; hint: "Linux epoll packet optimization." }
+                        }
+
+                        // =====================================================
+                        // 5. NETWORK, PORTS & QUERIES
+                        // =====================================================
+                        ColumnLayout {
+                            visible: modal.activeSection === "network"
+                            Layout.fillWidth: true
+                            spacing: 12
+
+                            Text { text: "Network, Ports & Remote Access"; color: blaze.themeTextPrimary; font.family: blaze.pixelFontFamily; font.pixelSize: 14 }
+
+                            RowLayout {
+                                Layout.fillWidth: true; spacing: 12
+                                STextProp { propKey: "server-ip"; label: "BIND IP ADDRESS (LEAVE EMPTY FOR ALL)"; placeholder: "0.0.0.0" }
+                                STextProp { propKey: "server-port"; label: "SERVER PORT"; placeholder: "25565" }
+                                STextProp { propKey: "max-players"; label: "MAX PLAYERS"; placeholder: "20" }
+                            }
+
+                            SCheckRow { propKey: "enable-status"; label: "Enable Status Ping"; hint: "Respond to multiplayer server list status pings." }
+                            SCheckRow { propKey: "hide-online-players"; label: "Hide Online Players List"; hint: "Do not send player names in status hover preview." }
+                            SCheckRow { propKey: "log-ips"; label: "Log Player IP Addresses"; hint: "Show connecting IPs in server logs." }
+                            SCheckRow { propKey: "accepts-transfers"; label: "Accept Server Transfers"; hint: "Allow incoming Minecraft 1.20.5+ transfer packets." }
+                            SCheckRow { propKey: "enable-jmx-monitoring"; label: "Enable JMX Monitoring"; hint: "Expose JVM tick-time MBean for profilers." }
+
+                            Rectangle { Layout.fillWidth: true; height: 1; color: blaze.themeBorderSubtle }
+
+                            SCheckRow { propKey: "enable-query"; label: "Enable GameSpy4 Query"; hint: "Expose UDP server query protocol." }
+                            STextProp { propKey: "query.port"; label: "QUERY PORT"; placeholder: "25565" }
+
+                            SCheckRow { propKey: "enable-rcon"; label: "Enable RCON Remote Console"; hint: "Allow authenticated remote console connections." }
+                            RowLayout {
+                                Layout.fillWidth: true; spacing: 12
+                                STextProp { propKey: "rcon.port"; label: "RCON PORT"; placeholder: "25575" }
+                                STextProp { propKey: "rcon.password"; label: "RCON PASSWORD"; placeholder: "Set a strong password if RCON is enabled" }
+                            }
+                        }
+
+                        // =====================================================
+                        // 6. SECURITY, WHITELIST & RESOURCE PACK
+                        // =====================================================
+                        ColumnLayout {
+                            visible: modal.activeSection === "security"
+                            Layout.fillWidth: true
+                            spacing: 12
+
+                            Text { text: "Security, EULA & Resource Packs"; color: blaze.themeTextPrimary; font.family: blaze.pixelFontFamily; font.pixelSize: 14 }
+
+                            SCheckRow { propKey: "online-mode"; label: "Online Mode (Mojang Authentication)"; hint: "Verify every connecting player against Mojang account servers." }
+                            SCheckRow { propKey: "white-list"; label: "Enable Whitelist"; hint: "Only allow players listed in whitelist.json to join." }
+                            SCheckRow { propKey: "enforce-whitelist"; label: "Enforce Whitelist Immediately"; hint: "Kick non-whitelisted players automatically when whitelist reloads." }
+                            SCheckRow { propKey: "enforce-secure-profile"; label: "Enforce Secure Chat Profile"; hint: "Require Mojang-signed public keys for player chat." }
+                            SCheckRow { propKey: "prevent-proxy-connections"; label: "Prevent Proxy / VPN Connections"; hint: "Kick players whose ISP/AS differs from Mojang authentication." }
+
+                            RowLayout {
+                                Layout.fillWidth: true; spacing: 10
+                                ColumnLayout {
+                                    Layout.fillWidth: true; spacing: 1
+                                    Text { text: "Accept Minecraft EULA (eula.txt)"; color: blaze.themeTextPrimary; font.family: blaze.uiFontFamily; font.pixelSize: 12; font.weight: Font.Medium }
+                                    Text { text: "Required by Mojang to start any Minecraft server."; color: blaze.themeTextMuted; font.family: blaze.uiFontFamily; font.pixelSize: 10 }
+                                }
+                                CheckBox { id: srvEulaToggle; checked: true }
+                            }
+
+                            Rectangle { Layout.fillWidth: true; height: 1; color: blaze.themeBorderSubtle }
+
+                            Text { text: "SERVER RESOURCE PACK & CHAT FILTER"; color: blaze.accentSoft; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
+                            STextProp { propKey: "resource-pack"; label: "RESOURCE PACK URL"; placeholder: "https://..." }
+                            RowLayout {
+                                Layout.fillWidth: true; spacing: 12
+                                STextProp { propKey: "resource-pack-id"; label: "RESOURCE PACK UUID"; placeholder: "Optional UUID" }
+                                STextProp { propKey: "resource-pack-sha1"; label: "RESOURCE PACK SHA-1"; placeholder: "Optional 40-char SHA-1" }
+                            }
+                            STextProp { propKey: "resource-pack-prompt"; label: "RESOURCE PACK PROMPT MESSAGE"; placeholder: "Optional message shown to joining players" }
+                            SCheckRow { propKey: "require-resource-pack"; label: "Require Resource Pack"; hint: "Disconnect players who decline the server resource pack." }
+                            RowLayout {
+                                Layout.fillWidth: true; spacing: 12
+                                STextProp { propKey: "text-filtering-config"; label: "TEXT FILTERING CONFIG"; placeholder: "" }
+                                STextProp { propKey: "text-filtering-version"; label: "TEXT FILTERING VERSION (0 or 1)"; placeholder: "0" }
+                            }
+                        }
+
+                        // =====================================================
+                        // 7. ALL SERVER.PROPERTIES (SEARCHABLE COMPLETE MAP)
+                        // =====================================================
+                        ColumnLayout {
+                            visible: modal.activeSection === "allprops"
+                            Layout.fillWidth: true
+                            spacing: 10
+
+                            Text { text: "All server.properties Keys"; color: blaze.themeTextPrimary; font.family: blaze.pixelFontFamily; font.pixelSize: 14 }
+                            Text {
+                                text: "Every standard Minecraft key plus any custom/Paper/modded keys present in server.properties."
+                                color: blaze.themeTextMuted; font.family: blaze.uiFontFamily; font.pixelSize: 11
+                            }
+
+                            TextField {
+                                id: allPropsSearchInput
+                                Layout.fillWidth: true; implicitHeight: 36
+                                placeholderText: "Search any server.properties key or value..."
+                                placeholderTextColor: "#5E6578"; color: blaze.themeTextPrimary; font.family: blaze.monoFontFamily; leftPadding: 10
+                                onTextChanged: modal.allPropsFilter = text
+                                background: SFieldBg { focused: allPropsSearchInput.activeFocus }
+                            }
+
+                            Repeater {
+                                model: modal.sortedFilteredPropKeys()
+                                delegate: RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 10
+                                    readonly property string pKey: modelData
+                                    Text {
+                                        Layout.preferredWidth: 250
+                                        text: pKey
+                                        color: blaze.accentSoft
+                                        font.family: blaze.monoFontFamily
+                                        font.pixelSize: 11
+                                        elide: Text.ElideRight
+                                    }
+                                    TextField {
+                                        id: rawPropField
+                                        Layout.fillWidth: true; implicitHeight: 32
+                                        text: modal.pStr(pKey, "")
+                                        color: blaze.themeTextPrimary
+                                        font.family: blaze.monoFontFamily; font.pixelSize: 11; leftPadding: 8
+                                        onTextEdited: modal.setProp(pKey, text)
+                                        background: SFieldBg { focused: rawPropField.activeFocus }
+                                    }
+                                }
+                            }
+                        }
+
+                        // =====================================================
+                        // 8. JVM & MEMORY
+                        // =====================================================
+                        ColumnLayout {
+                            visible: modal.activeSection === "jvm"
+                            Layout.fillWidth: true
+                            spacing: 12
+
+                            Text { text: "JVM Memory & GC Tuning"; color: blaze.themeTextPrimary; font.family: blaze.pixelFontFamily; font.pixelSize: 14 }
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Text { text: "ALLOCATED SERVER MEMORY"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 10; Layout.fillWidth: true }
+                                Text { text: Math.round(srvRamSlider.value) + " MB"; color: blaze.accentSoft; font.family: blaze.monoFontFamily; font.weight: Font.Bold }
+                            }
+                            SSlider { id: srvRamSlider; Layout.fillWidth: true; from: 1024; to: 16384; stepSize: 512; value: 4096 }
+
+                            Text { text: "GC FLAGS PRESET"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
+                            Flow {
+                                Layout.fillWidth: true; spacing: 6
+                                Repeater {
+                                    model: [
+                                        { id: "aikar", label: "Aikar's Flags (Recommended)" },
+                                        { id: "zgc", label: "Generational ZGC (Java 21+)" },
+                                        { id: "g1gc", label: "Default G1GC" },
+                                        { id: "custom", label: "Custom Only" }
+                                    ]
+                                    delegate: TactileButton {
+                                        text: modelData.label
+                                        variant: modal.srvJvmPreset === modelData.id ? "primary" : "ghost"
+                                        fontSize: 10; implicitHeight: 32
+                                        onClicked: modal.srvJvmPreset = modelData.id
+                                    }
+                                }
+                            }
+
+                            ColumnLayout {
+                                Layout.fillWidth: true; spacing: 5
+                                Text { text: "EXTRA / CUSTOM JVM ARGS"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
+                                TextField {
+                                    id: srvCustomJvmField; Layout.fillWidth: true; implicitHeight: 38
+                                    placeholderText: "Optional extra JVM arguments..."
+                                    placeholderTextColor: "#5E6578"; color: blaze.themeTextPrimary; font.family: blaze.monoFontFamily; leftPadding: 10
+                                    background: SFieldBg { focused: srvCustomJvmField.activeFocus }
+                                }
+                            }
+                        }
+
+                        // =====================================================
+                        // 9. PLAYERS & WHITELIST
+                        // =====================================================
+                        ColumnLayout {
+                            visible: modal.activeSection === "players"
+                            Layout.fillWidth: true
+                            spacing: 12
+
+                            Text { text: "Players, Operators & Whitelist"; color: blaze.themeTextPrimary; font.family: blaze.pixelFontFamily; font.pixelSize: 14 }
+
+                            RowLayout {
+                                Layout.fillWidth: true; spacing: 8
+                                TextField {
+                                    id: mpUserField; Layout.preferredWidth: 180; implicitHeight: 34
+                                    placeholderText: "Minecraft username..."
+                                    placeholderTextColor: "#5E6578"; color: blaze.themeTextPrimary; font.family: blaze.monoFontFamily; leftPadding: 8
+                                    background: SFieldBg { focused: mpUserField.activeFocus }
+                                }
+                                TextField {
+                                    id: mpReasonField; Layout.fillWidth: true; implicitHeight: 34
+                                    placeholderText: "Optional ban/kick reason..."
+                                    placeholderTextColor: "#5E6578"; color: blaze.themeTextPrimary; font.family: blaze.uiFontFamily; leftPadding: 8
+                                    background: SFieldBg { focused: mpReasonField.activeFocus }
+                                }
+                                TactileButton {
+                                    text: "+ Whitelist"; variant: "emerald"; fontSize: 9; implicitHeight: 34
+                                    enabledButton: mpUserField.text.trim().length > 0
+                                    onClicked: { blaze.serverPlayerAction("whitelist_add", mpUserField.text); mpUserField.text = "" }
+                                }
+                                TactileButton {
+                                    text: "+ OP"; variant: "primary"; fontSize: 9; implicitHeight: 34
+                                    enabledButton: mpUserField.text.trim().length > 0
+                                    onClicked: { blaze.serverPlayerAction("op", mpUserField.text); mpUserField.text = "" }
+                                }
+                                TactileButton {
+                                    text: "Ban"; variant: "danger"; fontSize: 9; implicitHeight: 34
+                                    enabledButton: mpUserField.text.trim().length > 0
+                                    onClicked: { blaze.serverPlayerAction("ban", mpUserField.text, mpReasonField.text); mpUserField.text = ""; mpReasonField.text = "" }
+                                }
+                            }
+
+                            // Online Now
+                            Text { text: "ONLINE NOW (" + (blaze.serverOnlinePlayers ? blaze.serverOnlinePlayers.length : 0) + ")"; color: "#5AF094"; font.family: blaze.pixelFontFamily; font.pixelSize: 9 }
+                            Text {
+                                visible: !blaze.serverOnlinePlayers || blaze.serverOnlinePlayers.length === 0
+                                text: blaze.serverRunning ? "No players connected." : "Server is currently stopped."
+                                color: blaze.themeTextMuted; font.family: blaze.uiFontFamily; font.pixelSize: 11
+                            }
+                            Repeater {
+                                model: blaze.serverOnlinePlayers
+                                delegate: RowLayout {
+                                    Layout.fillWidth: true; spacing: 8
+                                    Text { text: modelData; color: blaze.themeTextPrimary; font.family: blaze.monoFontFamily; font.pixelSize: 12; Layout.fillWidth: true }
+                                    TactileButton { text: "OP"; variant: "ghost"; fontSize: 9; implicitHeight: 26; onClicked: blaze.serverPlayerAction("op", modelData) }
+                                    TactileButton { text: "Kick"; variant: "ghost"; fontSize: 9; implicitHeight: 26; onClicked: blaze.serverPlayerAction("kick", modelData) }
+                                    TactileButton { text: "Ban"; variant: "danger"; fontSize: 9; implicitHeight: 26; onClicked: blaze.serverPlayerAction("ban", modelData) }
+                                }
+                            }
+
+                            Rectangle { Layout.fillWidth: true; height: 1; color: blaze.themeBorderSubtle }
+
+                            // Whitelist
+                            Text { text: "WHITELIST (" + ((blaze.serverPlayersState.whitelist || []).length) + ")"; color: blaze.accentSoft; font.family: blaze.pixelFontFamily; font.pixelSize: 9 }
+                            Repeater {
+                                model: blaze.serverPlayersState.whitelist || []
+                                delegate: RowLayout {
+                                    Layout.fillWidth: true; spacing: 8
+                                    Text { text: modelData.name; color: blaze.themeTextPrimary; font.family: blaze.monoFontFamily; font.pixelSize: 11; Layout.fillWidth: true }
+                                    TactileButton { text: "Remove"; variant: "ghost"; fontSize: 9; implicitHeight: 24; onClicked: blaze.serverPlayerAction("whitelist_remove", modelData.name) }
+                                }
+                            }
+
+                            // Operators
+                            Text { text: "OPERATORS (" + ((blaze.serverPlayersState.ops || []).length) + ")"; color: "#FFCA63"; font.family: blaze.pixelFontFamily; font.pixelSize: 9 }
+                            Repeater {
+                                model: blaze.serverPlayersState.ops || []
+                                delegate: RowLayout {
+                                    Layout.fillWidth: true; spacing: 8
+                                    Text { text: modelData.name + " (Lv " + (modelData.level || 4) + ")"; color: blaze.themeTextPrimary; font.family: blaze.monoFontFamily; font.pixelSize: 11; Layout.fillWidth: true }
+                                    TactileButton { text: "De-OP"; variant: "ghost"; fontSize: 9; implicitHeight: 24; onClicked: blaze.serverPlayerAction("deop", modelData.name) }
+                                }
+                            }
+
+                            // Banned
+                            Text { text: "BANNED (" + ((blaze.serverPlayersState.banned || []).length) + ")"; color: "#FF6E7A"; font.family: blaze.pixelFontFamily; font.pixelSize: 9 }
+                            Repeater {
+                                model: blaze.serverPlayersState.banned || []
+                                delegate: RowLayout {
+                                    Layout.fillWidth: true; spacing: 8
+                                    Text { text: modelData.name + " - " + (modelData.reason || "Banned"); color: "#FF9AA4"; font.family: blaze.monoFontFamily; font.pixelSize: 11; Layout.fillWidth: true; elide: Text.ElideRight }
+                                    TactileButton { text: "Pardon"; variant: "ghost"; fontSize: 9; implicitHeight: 24; onClicked: blaze.serverPlayerAction("pardon", modelData.name) }
+                                }
+                            }
+                        }
+
+                        Item { implicitHeight: 14 }
+                    }
+                }
+            }
+
+            Rectangle { Layout.fillWidth: true; height: 1; color: blaze.themeBorderSubtle }
+
+            // Modal Footer
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                Text {
+                    text: "Changes apply immediately to server.properties (restart running server to take effect)."
+                    color: blaze.themeTextMuted; font.family: blaze.uiFontFamily; font.pixelSize: 11; Layout.fillWidth: true
+                }
+                TactileButton { text: "Cancel"; variant: "ghost"; fontSize: 11; implicitHeight: 38; onClicked: modal.close() }
+                TactileButton { text: "Save All Settings"; variant: "primary"; fontSize: 11; implicitWidth: 180; implicitHeight: 38; onClicked: modal.saveAll() }
+            }
+        }
+    }
+}

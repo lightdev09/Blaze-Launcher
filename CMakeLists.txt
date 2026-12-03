@@ -176,6 +176,7 @@ qt_add_qml_module(BlazeLauncher
         qml/components/ModsBrowserView.qml
         qml/components/SkinsView.qml
         qml/components/ServersView.qml
+        qml/components/ServerSettingsModal.qml
         qml/components/WorldsView.qml
         qml/components/ConsoleView.qml
         qml/components/SettingsView.qml

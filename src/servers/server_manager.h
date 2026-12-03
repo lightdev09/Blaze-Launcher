@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <set>
 #include <string>
 #include <vector>
@@ -115,6 +116,21 @@ public:
 
     // Writes eula.txt and server.properties (merging with existing keys on disk)
     void WriteConfigFiles(const ServerInstance& srv) const;
+
+    // Official Minecraft Java Edition default server.properties map (all ~60 standard keys)
+    static std::map<std::string, std::string> DefaultServerProperties();
+
+    // Reads all keys from <server_dir>/server.properties merged with official defaults
+    // (unescapes \u00a7 -> § and \n for MOTD cleanly).
+    static std::map<std::string, std::string> ReadAllProperties(const std::filesystem::path& server_dir,
+                                                                const ServerInstance* fallback_srv = nullptr);
+
+    // Writes all provided key-value pairs into <server_dir>/server.properties while preserving
+    // comments and any extra modded/Paper keys (escapes § -> \u00a7 and newlines -> \n in MOTD).
+    static bool WriteAllProperties(const std::filesystem::path& server_dir,
+                                   const std::map<std::string, std::string>& props,
+                                   bool eula_accepted,
+                                   std::string& out_error);
 
     // Infer required Java major version & Mojang component for a given MC version
     static void InferJavaRequirement(const std::string& mc_version,
