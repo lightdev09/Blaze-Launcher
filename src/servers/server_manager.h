@@ -74,9 +74,14 @@ struct ServerPlayerEntry {
     bool bypasses_limit = false;  // ops.json only
     std::string ban_reason;       // banned-players.json only
     std::string ban_created;      // banned-players.json only
+    std::string last_seen;        // usercache.json expiresOn / seen timestamp
+    bool is_op = false;
+    bool is_whitelisted = false;
+    bool is_banned = false;
 };
 
 struct ServerPlayersState {
+    std::vector<ServerPlayerEntry> known_players; // Merged from usercache.json + ops + whitelist + bans
     std::vector<ServerPlayerEntry> ops;
     std::vector<ServerPlayerEntry> whitelist;
     std::vector<ServerPlayerEntry> banned;

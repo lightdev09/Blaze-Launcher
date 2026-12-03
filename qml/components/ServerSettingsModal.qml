@@ -12,11 +12,23 @@ Popup {
     focus: true
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
-    property string activeSection: "general" // "general", "gameplay", "world", "performance", "network", "security", "jvm", "players"
+    property string activeSection: "general" // "general", "gameplay", "world", "performance", "network", "security", "jvm", "players", "whitelists"
     property var propDraft: ({})
     property string srvJvmPreset: "aikar"
     property bool eulaAcceptedDraft: true
     property int propRev: 0
+    property string playerFilterText: ""
+
+    function filteredKnownPlayers() {
+        var list = (blaze.serverPlayersState && blaze.serverPlayersState.knownPlayers) ? blaze.serverPlayersState.knownPlayers : []
+        var q = playerFilterText.trim().toLowerCase()
+        if (!q.length) return list
+        var out = []
+        for (var i = 0; i < list.length; ++i) {
+            if (String(list[i].name || "").toLowerCase().indexOf(q) >= 0) out.push(list[i])
+        }
+        return out
+    }
 
     readonly property var gamemodeLabels: ["Survival", "Creative", "Adventure", "Spectator"]
     readonly property var gamemodeValues: ["survival", "creative", "adventure", "spectator"]
@@ -449,7 +461,8 @@ Popup {
                             { id: "network",     label: "Network & Ports" },
                             { id: "security",    label: "Security & Packs" },
                             { id: "jvm",         label: "JVM & Memory" },
-                            { id: "players",     label: "Players & Whitelist" }
+                            { id: "players",     label: "Players" },
+                            { id: "whitelists",  label: "Whitelists" }
                         ]
                         delegate: Rectangle {
                             Layout.fillWidth: true
@@ -480,7 +493,7 @@ Popup {
                                 cursorShape: Qt.PointingHandCursor
                                 onClicked: {
                                     modal.activeSection = modelData.id
-                                    if (modelData.id === "players") blaze.refreshSelectedServerPlayers()
+                                    if (modelData.id === "players" || modelData.id === "whitelists") blaze.refreshSelectedServerPlayers()
                                 }
                             }
                         }
@@ -1076,92 +1089,273 @@ Popup {
                         }
 
                         // =====================================================
-                        // 8. PLAYERS & WHITELIST
+                        // 8. PLAYERS (History from usercache.json + 3-dot Menu: Op / Ban / Whitelist)
                         // =====================================================
                         ColumnLayout {
                             visible: modal.activeSection === "players"
                             Layout.fillWidth: true
                             spacing: 12
 
-                            Text { text: "Players, Operators & Whitelist"; color: blaze.themeTextPrimary; font.family: blaze.pixelFontFamily; font.pixelSize: 14 }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Text { text: "Players"; color: blaze.themeTextPrimary; font.family: blaze.pixelFontFamily; font.pixelSize: 14; Layout.fillWidth: true }
+                                TactileButton { text: "Refresh"; variant: "ghost"; fontSize: 10; implicitHeight: 30; onClicked: blaze.refreshSelectedServerPlayers() }
+                            }
+
+                            Text {
+                                text: "Players who have joined this server before (loaded from usercache.json & live sessions)."
+                                color: blaze.themeTextMuted; font.family: blaze.uiFontFamily; font.pixelSize: 11
+                            }
+
+                            TextField {
+                                id: playerSearchField
+                                Layout.fillWidth: true; implicitHeight: 36
+                                placeholderText: "Search players by username..."
+                                placeholderTextColor: "#5E6578"; color: blaze.themeTextPrimary; font.family: blaze.monoFontFamily; leftPadding: 10
+                                onTextChanged: modal.playerFilterText = text
+                                background: SFieldBg { focused: playerSearchField.activeFocus }
+                            }
+
+                            Rectangle {
+                                visible: modal.filteredKnownPlayers().length === 0
+                                Layout.fillWidth: true
+                                implicitHeight: 96
+                                color: blaze.themeBgFrame
+                                Rectangle {
+                                    anchors.fill: parent; anchors.margins: blaze.themeFrameWidth; radius: blaze.themeRadiusCard
+                                    color: blaze.themeBgInput; border.color: blaze.themeBorder; border.width: 1
+                                }
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "No players have joined this server yet."
+                                    color: blaze.themeTextMuted; font.family: blaze.uiFontFamily; font.pixelSize: 12
+                                }
+                            }
+
+                            Repeater {
+                                model: modal.filteredKnownPlayers()
+                                delegate: Rectangle {
+                                    id: plRowCard
+                                    Layout.fillWidth: true
+                                    implicitHeight: 46
+                                    color: blaze.themeBgFrame
+                                    readonly property bool pOnline: Boolean(modelData.isOnline)
+                                    readonly property bool pOp: Boolean(modelData.isOp)
+                                    readonly property bool pWl: Boolean(modelData.isWhitelisted)
+                                    readonly property bool pBan: Boolean(modelData.isBanned)
+
+                                    Rectangle {
+                                        anchors.fill: parent; anchors.margins: blaze.themeFrameWidth
+                                        radius: blaze.themeRadiusControl
+                                        color: plRowCard.pBan ? "#1D1116" : blaze.themeBgInput
+                                        border.color: plRowCard.pOnline ? "#2A7A4B" : blaze.themeBorder
+                                        border.width: 1
+                                    }
+
+                                    RowLayout {
+                                        anchors.fill: parent; anchors.leftMargin: 12; anchors.rightMargin: 8; spacing: 8
+
+                                        Rectangle {
+                                            width: 8; height: 8; radius: blaze.isModernTheme ? 4 : 0
+                                            color: plRowCard.pOnline ? "#3BE382" : "#444C63"
+                                        }
+
+                                        Text {
+                                            text: modelData.name || ""
+                                            color: plRowCard.pBan ? "#FF9AA4" : blaze.themeTextPrimary
+                                            font.family: blaze.monoFontFamily; font.pixelSize: 12; font.weight: Font.Bold
+                                            Layout.fillWidth: true; elide: Text.ElideRight
+                                        }
+
+                                        Rectangle {
+                                            visible: plRowCard.pOnline
+                                            implicitWidth: 50; implicitHeight: 18; radius: blaze.themeRadiusSmall; color: "#122B1C"; border.color: "#29D66B"; border.width: 1
+                                            Text { anchors.centerIn: parent; text: "ONLINE"; color: "#5AF094"; font.family: blaze.pixelFontFamily; font.pixelSize: 8 }
+                                        }
+                                        Rectangle {
+                                            visible: plRowCard.pOp
+                                            implicitWidth: 32; implicitHeight: 18; radius: blaze.themeRadiusSmall; color: "#2D220E"; border.color: "#D99B2B"; border.width: 1
+                                            Text { anchors.centerIn: parent; text: "OP"; color: "#FFCA63"; font.family: blaze.pixelFontFamily; font.pixelSize: 8 }
+                                        }
+                                        Rectangle {
+                                            visible: plRowCard.pWl
+                                            implicitWidth: 68; implicitHeight: 18; radius: blaze.themeRadiusSmall; color: blaze.accentTint; border.color: blaze.accentBorderMuted; border.width: 1
+                                            Text { anchors.centerIn: parent; text: "WHITELIST"; color: blaze.accentSoft; font.family: blaze.pixelFontFamily; font.pixelSize: 8 }
+                                        }
+                                        Rectangle {
+                                            visible: plRowCard.pBan
+                                            implicitWidth: 52; implicitHeight: 18; radius: blaze.themeRadiusSmall; color: "#321319"; border.color: "#E05263"; border.width: 1
+                                            Text { anchors.centerIn: parent; text: "BANNED"; color: "#FF7C88"; font.family: blaze.pixelFontFamily; font.pixelSize: 8 }
+                                        }
+
+                                        // 3-dot Menu with exact 3 options: Op, Ban, Add/Remove from Whitelist
+                                        Item {
+                                            implicitWidth: 32; implicitHeight: 30
+                                            TactileButton {
+                                                id: plDotsBtn
+                                                anchors.fill: parent
+                                                text: ""; iconKind: "dots"; variant: "ghost"; implicitHeight: 30
+                                                onClicked: plMenuPopup.open()
+                                            }
+                                            Popup {
+                                                id: plMenuPopup
+                                                x: plDotsBtn.width - width
+                                                y: plDotsBtn.height + 4
+                                                width: 210
+                                                padding: 6
+                                                closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+                                                background: Rectangle {
+                                                    color: blaze.themeBgFrame
+                                                    Rectangle {
+                                                        anchors.fill: parent; anchors.margins: blaze.themeFrameWidth
+                                                        radius: blaze.themeRadiusCard
+                                                        color: blaze.themeBgPopup; border.color: blaze.themeBorderStrong; border.width: 1
+                                                    }
+                                                }
+                                                contentItem: Item {
+                                                    implicitWidth: 198
+                                                    implicitHeight: plMenuCol.implicitHeight
+                                                    ColumnLayout {
+                                                        id: plMenuCol
+                                                        anchors.fill: parent; spacing: 2
+
+                                                        // Option 1: Op / Remove Op
+                                                        Rectangle {
+                                                            Layout.fillWidth: true; implicitHeight: 32; radius: blaze.themeRadiusControl
+                                                            color: opOptMa.containsMouse ? blaze.themeBgCardHover : "transparent"
+                                                            Text {
+                                                                anchors.verticalCenter: parent.verticalCenter; anchors.left: parent.left; anchors.leftMargin: 10
+                                                                text: plRowCard.pOp ? "Remove Op" : "Op"
+                                                                color: blaze.themeTextPrimary; font.family: blaze.pixelFontFamily; font.pixelSize: 10
+                                                            }
+                                                            MouseArea {
+                                                                id: opOptMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                                                onClicked: {
+                                                                    plMenuPopup.close()
+                                                                    blaze.serverPlayerAction(plRowCard.pOp ? "deop" : "op", modelData.name)
+                                                                }
+                                                            }
+                                                        }
+
+                                                        // Option 2: Ban / Unban
+                                                        Rectangle {
+                                                            Layout.fillWidth: true; implicitHeight: 32; radius: blaze.themeRadiusControl
+                                                            color: banOptMa.containsMouse ? "#35171D" : "transparent"
+                                                            Text {
+                                                                anchors.verticalCenter: parent.verticalCenter; anchors.left: parent.left; anchors.leftMargin: 10
+                                                                text: plRowCard.pBan ? "Unban" : "Ban"
+                                                                color: plRowCard.pBan ? "#6CF5A8" : "#FF7C88"; font.family: blaze.pixelFontFamily; font.pixelSize: 10
+                                                            }
+                                                            MouseArea {
+                                                                id: banOptMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                                                onClicked: {
+                                                                    plMenuPopup.close()
+                                                                    blaze.serverPlayerAction(plRowCard.pBan ? "pardon" : "ban", modelData.name)
+                                                                }
+                                                            }
+                                                        }
+
+                                                        // Option 3: Add / Remove from Whitelist
+                                                        Rectangle {
+                                                            Layout.fillWidth: true; implicitHeight: 32; radius: blaze.themeRadiusControl
+                                                            color: wlOptMa.containsMouse ? blaze.themeBgCardHover : "transparent"
+                                                            Text {
+                                                                anchors.verticalCenter: parent.verticalCenter; anchors.left: parent.left; anchors.leftMargin: 10
+                                                                text: plRowCard.pWl ? "Remove from Whitelist" : "Add to Whitelist"
+                                                                color: blaze.themeTextPrimary; font.family: blaze.pixelFontFamily; font.pixelSize: 10
+                                                            }
+                                                            MouseArea {
+                                                                id: wlOptMa; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                                                onClicked: {
+                                                                    plMenuPopup.close()
+                                                                    blaze.serverPlayerAction(plRowCard.pWl ? "whitelist_remove" : "whitelist_add", modelData.name)
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // =====================================================
+                        // 9. WHITELISTS (Dedicated Tab)
+                        // =====================================================
+                        ColumnLayout {
+                            visible: modal.activeSection === "whitelists"
+                            Layout.fillWidth: true
+                            spacing: 12
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Text { text: "Whitelists"; color: blaze.themeTextPrimary; font.family: blaze.pixelFontFamily; font.pixelSize: 14; Layout.fillWidth: true }
+                                TactileButton { text: "Refresh"; variant: "ghost"; fontSize: 10; implicitHeight: 30; onClicked: blaze.refreshSelectedServerPlayers() }
+                            }
+
+                            SCheckRow { propKey: "white-list"; label: "Enable Whitelist"; hint: "Restrict server access strictly to whitelisted players." }
+                            SCheckRow { propKey: "enforce-whitelist"; label: "Enforce Whitelist Immediately"; hint: "Kick players who are removed from the whitelist while online." }
+
+                            Rectangle { Layout.fillWidth: true; height: 1; color: blaze.themeBorderSubtle }
 
                             RowLayout {
                                 Layout.fillWidth: true; spacing: 8
                                 TextField {
-                                    id: mpUserField; Layout.preferredWidth: 180; implicitHeight: 34
-                                    placeholderText: "Minecraft username..."
-                                    placeholderTextColor: "#5E6578"; color: blaze.themeTextPrimary; font.family: blaze.monoFontFamily; leftPadding: 8
-                                    background: SFieldBg { focused: mpUserField.activeFocus }
-                                }
-                                TextField {
-                                    id: mpReasonField; Layout.fillWidth: true; implicitHeight: 34
-                                    placeholderText: "Optional ban/kick reason..."
-                                    placeholderTextColor: "#5E6578"; color: blaze.themeTextPrimary; font.family: blaze.uiFontFamily; leftPadding: 8
-                                    background: SFieldBg { focused: mpReasonField.activeFocus }
-                                }
-                                TactileButton {
-                                    text: "+ Whitelist"; variant: "emerald"; fontSize: 9; implicitHeight: 34
-                                    enabledButton: mpUserField.text.trim().length > 0
-                                    onClicked: { blaze.serverPlayerAction("whitelist_add", mpUserField.text); mpUserField.text = "" }
+                                    id: wlAddUserField
+                                    Layout.fillWidth: true; implicitHeight: 36
+                                    placeholderText: "Enter Minecraft username to whitelist..."
+                                    placeholderTextColor: "#5E6578"; color: blaze.themeTextPrimary; font.family: blaze.monoFontFamily; leftPadding: 10
+                                    onAccepted: {
+                                        if (text.trim().length > 0) {
+                                            blaze.serverPlayerAction("whitelist_add", text)
+                                            text = ""
+                                        }
+                                    }
+                                    background: SFieldBg { focused: wlAddUserField.activeFocus }
                                 }
                                 TactileButton {
-                                    text: "+ OP"; variant: "primary"; fontSize: 9; implicitHeight: 34
-                                    enabledButton: mpUserField.text.trim().length > 0
-                                    onClicked: { blaze.serverPlayerAction("op", mpUserField.text); mpUserField.text = "" }
-                                }
-                                TactileButton {
-                                    text: "Ban"; variant: "danger"; fontSize: 9; implicitHeight: 34
-                                    enabledButton: mpUserField.text.trim().length > 0
-                                    onClicked: { blaze.serverPlayerAction("ban", mpUserField.text, mpReasonField.text); mpUserField.text = ""; mpReasonField.text = "" }
+                                    text: "+ Add to Whitelist"; variant: "emerald"; fontSize: 10; implicitHeight: 36
+                                    enabledButton: wlAddUserField.text.trim().length > 0
+                                    onClicked: { blaze.serverPlayerAction("whitelist_add", wlAddUserField.text); wlAddUserField.text = "" }
                                 }
                             }
 
-                            Text { text: "ONLINE NOW (" + (blaze.serverOnlinePlayers ? blaze.serverOnlinePlayers.length : 0) + ")"; color: "#5AF094"; font.family: blaze.pixelFontFamily; font.pixelSize: 9 }
                             Text {
-                                visible: !blaze.serverOnlinePlayers || blaze.serverOnlinePlayers.length === 0
-                                text: blaze.serverRunning ? "No players connected." : "Server is currently stopped."
-                                color: blaze.themeTextMuted; font.family: blaze.uiFontFamily; font.pixelSize: 11
+                                text: "WHITELISTED PLAYERS (" + ((blaze.serverPlayersState.whitelist || []).length) + ")"
+                                color: blaze.accentSoft; font.family: blaze.pixelFontFamily; font.pixelSize: 9
                             }
-                            Repeater {
-                                model: blaze.serverOnlinePlayers
-                                delegate: RowLayout {
-                                    Layout.fillWidth: true; spacing: 8
-                                    Text { text: modelData; color: blaze.themeTextPrimary; font.family: blaze.monoFontFamily; font.pixelSize: 12; Layout.fillWidth: true }
-                                    TactileButton { text: "OP"; variant: "ghost"; fontSize: 9; implicitHeight: 26; onClicked: blaze.serverPlayerAction("op", modelData) }
-                                    TactileButton { text: "Kick"; variant: "ghost"; fontSize: 9; implicitHeight: 26; onClicked: blaze.serverPlayerAction("kick", modelData) }
-                                    TactileButton { text: "Ban"; variant: "danger"; fontSize: 9; implicitHeight: 26; onClicked: blaze.serverPlayerAction("ban", modelData) }
+
+                            Rectangle {
+                                visible: (blaze.serverPlayersState.whitelist || []).length === 0
+                                Layout.fillWidth: true; implicitHeight: 72
+                                color: blaze.themeBgFrame
+                                Rectangle {
+                                    anchors.fill: parent; anchors.margins: blaze.themeFrameWidth; radius: blaze.themeRadiusCard
+                                    color: blaze.themeBgInput; border.color: blaze.themeBorder; border.width: 1
+                                }
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "No players in whitelist.json yet."
+                                    color: blaze.themeTextMuted; font.family: blaze.uiFontFamily; font.pixelSize: 12
                                 }
                             }
 
-                            Rectangle { Layout.fillWidth: true; height: 1; color: blaze.themeBorderSubtle }
-
-                            Text { text: "WHITELIST (" + ((blaze.serverPlayersState.whitelist || []).length) + ")"; color: blaze.accentSoft; font.family: blaze.pixelFontFamily; font.pixelSize: 9 }
                             Repeater {
                                 model: blaze.serverPlayersState.whitelist || []
-                                delegate: RowLayout {
-                                    Layout.fillWidth: true; spacing: 8
-                                    Text { text: modelData.name; color: blaze.themeTextPrimary; font.family: blaze.monoFontFamily; font.pixelSize: 11; Layout.fillWidth: true }
-                                    TactileButton { text: "Remove"; variant: "ghost"; fontSize: 9; implicitHeight: 24; onClicked: blaze.serverPlayerAction("whitelist_remove", modelData.name) }
-                                }
-                            }
-
-                            Text { text: "OPERATORS (" + ((blaze.serverPlayersState.ops || []).length) + ")"; color: "#FFCA63"; font.family: blaze.pixelFontFamily; font.pixelSize: 9 }
-                            Repeater {
-                                model: blaze.serverPlayersState.ops || []
-                                delegate: RowLayout {
-                                    Layout.fillWidth: true; spacing: 8
-                                    Text { text: modelData.name + " (Lv " + (modelData.level || 4) + ")"; color: blaze.themeTextPrimary; font.family: blaze.monoFontFamily; font.pixelSize: 11; Layout.fillWidth: true }
-                                    TactileButton { text: "De-OP"; variant: "ghost"; fontSize: 9; implicitHeight: 24; onClicked: blaze.serverPlayerAction("deop", modelData.name) }
-                                }
-                            }
-
-                            Text { text: "BANNED (" + ((blaze.serverPlayersState.banned || []).length) + ")"; color: "#FF6E7A"; font.family: blaze.pixelFontFamily; font.pixelSize: 9 }
-                            Repeater {
-                                model: blaze.serverPlayersState.banned || []
-                                delegate: RowLayout {
-                                    Layout.fillWidth: true; spacing: 8
-                                    Text { text: modelData.name + " - " + (modelData.reason || "Banned"); color: "#FF9AA4"; font.family: blaze.monoFontFamily; font.pixelSize: 11; Layout.fillWidth: true; elide: Text.ElideRight }
-                                    TactileButton { text: "Pardon"; variant: "ghost"; fontSize: 9; implicitHeight: 24; onClicked: blaze.serverPlayerAction("pardon", modelData.name) }
+                                delegate: Rectangle {
+                                    Layout.fillWidth: true; implicitHeight: 42
+                                    color: blaze.themeBgFrame
+                                    Rectangle {
+                                        anchors.fill: parent; anchors.margins: blaze.themeFrameWidth; radius: blaze.themeRadiusControl
+                                        color: blaze.themeBgInput; border.color: blaze.themeBorder; border.width: 1
+                                    }
+                                    RowLayout {
+                                        anchors.fill: parent; anchors.leftMargin: 12; anchors.rightMargin: 8; spacing: 8
+                                        Text { text: modelData.name || ""; color: blaze.themeTextPrimary; font.family: blaze.monoFontFamily; font.pixelSize: 12; Layout.fillWidth: true; elide: Text.ElideRight }
+                                        TactileButton { text: "Remove"; variant: "ghost"; fontSize: 9; implicitHeight: 26; onClicked: blaze.serverPlayerAction("whitelist_remove", modelData.name) }
+                                    }
                                 }
                             }
                         }

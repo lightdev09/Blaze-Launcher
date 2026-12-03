@@ -1796,6 +1796,25 @@ ClientCrashModDetection ServerManager::DetectClientOnlyCrashMod(
 ServerPlayersState ServerManager::LoadPlayersState(const std::filesystem::path& server_dir) {
     ServerPlayersState st;
 
+    std::map<std::string, ServerPlayerEntry> known_by_lower;
+    auto upsert_known = [&](const std::string& name, const std::string& uuid) -> ServerPlayerEntry& {
+        std::string key = Lower(name);
+        auto& entry = known_by_lower[key];
+        if (entry.name.empty()) entry.name = name;
+        if (entry.uuid.empty() && !uuid.empty()) entry.uuid = uuid;
+        return entry;
+    };
+
+    // 1. Players who have joined before (usercache.json written automatically by Minecraft server)
+    for (const auto& it : ReadJsonArrayFile(server_dir / "usercache.json")) {
+        if (!it.is_object()) continue;
+        std::string name = it.value("name", "");
+        std::string uuid = it.value("uuid", "");
+        if (name.empty()) continue;
+        auto& k = upsert_known(name, uuid);
+        k.last_seen = it.value("expiresOn", "");
+    }
+
     for (const auto& it : ReadJsonArrayFile(server_dir / "ops.json")) {
         if (!it.is_object()) continue;
         ServerPlayerEntry e;
@@ -1803,7 +1822,13 @@ ServerPlayersState ServerManager::LoadPlayersState(const std::filesystem::path& 
         e.name = it.value("name", "");
         e.op_level = it.value("level", 4);
         e.bypasses_limit = it.value("bypassesPlayerLimit", false);
-        if (!e.name.empty()) st.ops.push_back(std::move(e));
+        e.is_op = true;
+        if (!e.name.empty()) {
+            auto& k = upsert_known(e.name, e.uuid);
+            k.is_op = true;
+            k.op_level = e.op_level;
+            st.ops.push_back(std::move(e));
+        }
     }
 
     for (const auto& it : ReadJsonArrayFile(server_dir / "whitelist.json")) {
@@ -1811,7 +1836,12 @@ ServerPlayersState ServerManager::LoadPlayersState(const std::filesystem::path& 
         ServerPlayerEntry e;
         e.uuid = it.value("uuid", "");
         e.name = it.value("name", "");
-        if (!e.name.empty()) st.whitelist.push_back(std::move(e));
+        e.is_whitelisted = true;
+        if (!e.name.empty()) {
+            auto& k = upsert_known(e.name, e.uuid);
+            k.is_whitelisted = true;
+            st.whitelist.push_back(std::move(e));
+        }
     }
 
     for (const auto& it : ReadJsonArrayFile(server_dir / "banned-players.json")) {
@@ -1821,8 +1851,21 @@ ServerPlayersState ServerManager::LoadPlayersState(const std::filesystem::path& 
         e.name = it.value("name", "");
         e.ban_created = it.value("created", "");
         e.ban_reason = it.value("reason", "Banned by an operator.");
-        if (!e.name.empty()) st.banned.push_back(std::move(e));
+        e.is_banned = true;
+        if (!e.name.empty()) {
+            auto& k = upsert_known(e.name, e.uuid);
+            k.is_banned = true;
+            k.ban_reason = e.ban_reason;
+            st.banned.push_back(std::move(e));
+        }
     }
+
+    for (auto& [_, entry] : known_by_lower) {
+        st.known_players.push_back(std::move(entry));
+    }
+    std::sort(st.known_players.begin(), st.known_players.end(), [](const ServerPlayerEntry& a, const ServerPlayerEntry& b) {
+        return Lower(a.name) < Lower(b.name);
+    });
 
     return st;
 }

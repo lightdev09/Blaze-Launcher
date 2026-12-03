@@ -270,6 +270,10 @@ class BlazeBackend : public QObject {
     Q_PROPERTY(QVariantList serverSnapshots READ serverSnapshots NOTIFY serverSnapshotsChanged)
     Q_PROPERTY(QString serverSnapshotsStorageLabel READ serverSnapshotsStorageLabel NOTIFY serverSnapshotsChanged)
     Q_PROPERTY(bool serverSnapshotsBusy READ serverSnapshotsBusy NOTIFY serverSnapshotsChanged)
+    Q_PROPERTY(QVariantList serverHubResults READ serverHubResults NOTIFY serverHubChanged)
+    Q_PROPERTY(bool serverHubBusy READ serverHubBusy NOTIFY serverHubChanged)
+    Q_PROPERTY(int serverHubTotalHits READ serverHubTotalHits NOTIFY serverHubChanged)
+    Q_PROPERTY(QString serverHubInstallingId READ serverHubInstallingId NOTIFY serverHubChanged)
 
 public:
     explicit BlazeBackend(PlayerHeadProvider* head_provider, QObject* parent = nullptr);
@@ -507,6 +511,10 @@ public:
     QVariantList serverSnapshots() const { return server_snapshots_; }
     QString serverSnapshotsStorageLabel() const { return server_snapshots_storage_label_; }
     bool serverSnapshotsBusy() const { return server_snapshots_busy_; }
+    QVariantList serverHubResults() const { return server_hub_results_; }
+    bool serverHubBusy() const { return server_hub_busy_; }
+    int serverHubTotalHits() const { return server_hub_total_hits_; }
+    QString serverHubInstallingId() const { return server_hub_installing_id_; }
 
     QVariantMap crashDiagnosis() const { return crash_diagnosis_; }
     bool crashAnalysisBusy() const { return crash_analysis_busy_; }
@@ -884,6 +892,14 @@ public:
     Q_INVOKABLE void createServerSnapshot(const QString& label);
     Q_INVOKABLE void rollbackServerSnapshot(const QString& snapshotId);
     Q_INVOKABLE void deleteServerSnapshot(const QString& snapshotId);
+    Q_INVOKABLE QVariantMap computeServerSnapshotDiff(const QString& snapshotId) const;
+    Q_INVOKABLE void searchServerHub(const QString& query,
+                                     const QString& sortBy = QStringLiteral("downloads"),
+                                     int page = 1);
+    Q_INVOKABLE void installServerHubProject(const QString& projectId,
+                                             const QString& title,
+                                             const QString& slug,
+                                             const QString& iconUrl = QString());
 
 signals:
     void stateChanged();
@@ -918,6 +934,7 @@ signals:
     void serverContentChanged();
     void serverAnalysisChanged();
     void serverSnapshotsChanged();
+    void serverHubChanged();
     void requestAuthModal();
     void requestMinimizeWindow();
     void requestRefocusWindow();
@@ -1056,12 +1073,18 @@ private:
     QVariantList server_snapshots_;
     QString server_snapshots_storage_label_;
     bool server_snapshots_busy_ = false;
+    QVariantList server_hub_results_;
+    bool server_hub_busy_ = false;
+    int server_hub_total_hits_ = 0;
+    QString server_hub_installing_id_;
     int server_icon_rev_ = 1;
     bool server_ready_for_players_ = false;
     int64_t server_started_epoch_sec_ = 0;
     QTimer server_stats_timer_;
     std::thread server_aux_thread_;
     std::thread server_snap_thread_;
+    std::thread server_hub_thread_;
+    std::thread server_hub_install_thread_;
     std::vector<std::string> server_session_logs_;
     std::mutex server_session_logs_mutex_;
     QString active_skin_path_;
