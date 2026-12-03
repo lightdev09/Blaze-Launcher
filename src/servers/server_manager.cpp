@@ -467,6 +467,10 @@ void ServerManager::Load() {
                 s.source_instance_id = it.value("source_instance_id", "");
                 s.ram_mb = std::clamp(it.value("ram_mb", 4096), 1024, 32768);
                 s.port = std::clamp(it.value("port", 25565), 1024, 65535);
+                s.ram_allocation_mode = it.value("ram_allocation_mode", "progressive");
+                if (s.ram_allocation_mode != "all_in" && s.ram_allocation_mode != "progressive") {
+                    s.ram_allocation_mode = "progressive";
+                }
                 s.jvm_preset = it.value("jvm_preset", "aikar");
                 s.custom_jvm_args = it.value("custom_jvm_args", "");
 
@@ -521,6 +525,7 @@ void ServerManager::Save() const {
             {"source_instance_id", s.source_instance_id},
             {"ram_mb", s.ram_mb},
             {"port", s.port},
+            {"ram_allocation_mode", s.ram_allocation_mode},
             {"jvm_preset", s.jvm_preset},
             {"custom_jvm_args", s.custom_jvm_args},
             {"motd", s.motd},
@@ -1011,8 +1016,9 @@ void ServerManager::InferJavaRequirement(const std::string& mc_version,
 std::vector<std::string> ServerManager::BuildJvmArgs(const ServerInstance& srv, int java_major) {
     std::vector<std::string> args;
     const int ram = std::clamp(srv.ram_mb, 1024, 32768);
-    // Start with a modest initial heap and grow dynamically on demand up to -Xmx<ram>M
-    const int init_ram = std::min(512, ram);
+    const bool all_in = (Lower(srv.ram_allocation_mode) == "all_in");
+    // Progressive: start at 512 MB and grow on demand up to -Xmx; All-in: reserve full -Xms = -Xmx at startup
+    const int init_ram = all_in ? ram : std::min(512, ram);
     const std::string preset = Lower(srv.jvm_preset);
 
     if (preset == "aikar") {
@@ -1038,7 +1044,9 @@ std::vector<std::string> ServerManager::BuildJvmArgs(const ServerInstance& srv, 
             "-XX:+PerfDisableSharedMem",
             "-XX:MaxTenuringThreshold=1"
         };
-        if (java_major >= 12) {
+        if (all_in) {
+            args.push_back("-XX:+AlwaysPreTouch");
+        } else if (java_major >= 12) {
             args.push_back("-XX:G1PeriodicGCInterval=60000");
         }
     } else if (preset == "zgc") {
@@ -1055,9 +1063,15 @@ std::vector<std::string> ServerManager::BuildJvmArgs(const ServerInstance& srv, 
         } else {
             args.push_back("-XX:+UseG1GC");
         }
+        if (all_in) {
+            args.push_back("-XX:+AlwaysPreTouch");
+        }
     } else if (preset == "custom") {
         args.push_back("-Xms" + std::to_string(init_ram) + "M");
         args.push_back("-Xmx" + std::to_string(ram) + "M");
+        if (all_in) {
+            args.push_back("-XX:+AlwaysPreTouch");
+        }
     } else {
         // Default G1GC
         args = {
@@ -1065,7 +1079,9 @@ std::vector<std::string> ServerManager::BuildJvmArgs(const ServerInstance& srv, 
             "-Xmx" + std::to_string(ram) + "M",
             "-XX:+UseG1GC"
         };
-        if (java_major >= 12) {
+        if (all_in) {
+            args.push_back("-XX:+AlwaysPreTouch");
+        } else if (java_major >= 12) {
             args.push_back("-XX:G1PeriodicGCInterval=60000");
         }
     }

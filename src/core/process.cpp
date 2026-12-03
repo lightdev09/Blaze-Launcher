@@ -71,7 +71,8 @@ bool ProcessRunner::Start(const std::filesystem::path& executable,
                           const std::filesystem::path& working_dir,
                           LogCallback on_log,
                           ExitCallback on_exit,
-                          std::string& out_error) {
+                          std::string& out_error,
+                          bool kill_on_parent_exit) {
     if (running_.load()) {
         out_error = "Process is already running";
         return false;
@@ -115,13 +116,15 @@ bool ProcessRunner::Start(const std::filesystem::path& executable,
     std::wstring cmd_line = BuildCommandLine(executable, args);
     std::wstring work_dir = working_dir.wstring();
 
+    DWORD create_flags = CREATE_NO_WINDOW | (kill_on_parent_exit ? CREATE_SUSPENDED : 0);
+
     BOOL ok = CreateProcessW(
         executable.wstring().c_str(),
         cmd_line.data(),
         nullptr,
         nullptr,
         TRUE,
-        CREATE_NO_WINDOW,
+        create_flags,
         nullptr,
         work_dir.empty() ? nullptr : work_dir.c_str(),
         &si,
@@ -137,14 +140,31 @@ bool ProcessRunner::Start(const std::filesystem::path& executable,
         return false;
     }
 
+    HANDLE job_handle = nullptr;
+    if (kill_on_parent_exit) {
+        job_handle = CreateJobObjectW(nullptr, nullptr);
+        if (job_handle) {
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION jeli{};
+            jeli.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            SetInformationJobObject(job_handle, JobObjectExtendedLimitInformation, &jeli, sizeof(jeli));
+            if (!AssignProcessToJobObject(job_handle, pi.hProcess)) {
+                CloseHandle(job_handle);
+                job_handle = nullptr;
+            }
+        }
+        ResumeThread(pi.hThread);
+    }
+
     CloseHandle(pi.hThread);
     {
         std::lock_guard<std::mutex> lock(handle_mutex_);
         process_handle_ = pi.hProcess;
         stdin_write_handle_ = stdin_write;
+        job_handle_ = job_handle;
         prev_proc_time_100ns_ = 0;
         prev_sample_steady_ms_ = 0;
     }
+    pid_.store(static_cast<uint32_t>(pi.dwProcessId));
     running_.store(true);
 
     reader_thread_ = std::thread([this, stdout_read, proc_handle = pi.hProcess, on_log = std::move(on_log), on_exit = std::move(on_exit)]() {
@@ -189,15 +209,21 @@ bool ProcessRunner::Start(const std::filesystem::path& executable,
                 CloseHandle(static_cast<HANDLE>(stdin_write_handle_));
                 stdin_write_handle_ = nullptr;
             }
+            if (job_handle_) {
+                CloseHandle(static_cast<HANDLE>(job_handle_));
+                job_handle_ = nullptr;
+            }
             CloseHandle(proc_handle);
             process_handle_ = nullptr;
         }
+        pid_.store(0);
         running_.store(false);
         if (on_exit) on_exit(static_cast<int>(exit_code));
     });
 
     return true;
 #else
+    (void)kill_on_parent_exit;
     out_error = "ProcessRunner not implemented on this platform yet";
     return false;
 #endif
@@ -276,6 +302,39 @@ void ProcessRunner::Stop() {
     if (process_handle_) {
         TerminateProcess(static_cast<HANDLE>(process_handle_), 1);
     }
+    if (job_handle_) {
+        CloseHandle(static_cast<HANDLE>(job_handle_));
+        job_handle_ = nullptr;
+    }
+#endif
+}
+
+bool TerminateStaleJavaProcess(uint32_t pid) {
+    if (pid == 0) return false;
+#ifdef _WIN32
+    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE | SYNCHRONIZE, FALSE, pid);
+    if (!h) return false;
+    wchar_t img[MAX_PATH * 2]{};
+    DWORD sz = static_cast<DWORD>(std::size(img));
+    bool is_java = false;
+    if (QueryFullProcessImageNameW(h, 0, img, &sz) && sz > 0) {
+        std::wstring p(img, sz);
+        for (wchar_t& c : p) c = static_cast<wchar_t>(towlower(c));
+        if (p.size() >= 8 && (p.rfind(L"\\java.exe") == p.size() - 9 || p.rfind(L"\\javaw.exe") == p.size() - 10)) {
+            is_java = true;
+        }
+    }
+    bool killed = false;
+    if (is_java) {
+        if (TerminateProcess(h, 1)) {
+            WaitForSingleObject(h, 3000);
+            killed = true;
+        }
+    }
+    CloseHandle(h);
+    return killed;
+#else
+    return false;
 #endif
 }
 

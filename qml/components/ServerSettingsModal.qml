@@ -15,6 +15,7 @@ Popup {
     property string activeSection: "general" // "general", "gameplay", "world", "performance", "network", "security", "jvm", "players", "whitelists", "snapshots"
     property var propDraft: ({})
     property string srvJvmPreset: "aikar"
+    property string srvRamAllocMode: "progressive"
     property bool eulaAcceptedDraft: true
     property int propRev: 0
     property string playerFilterText: ""
@@ -200,6 +201,7 @@ Popup {
         srvNameField.text = c.name || ""
         motdEditorArea.text = copy["motd"] !== undefined ? copy["motd"] : (c.motd || "")
         srvRamSlider.value = c.ramMb || 4096
+        srvRamAllocMode = c.ramAllocationMode || "progressive"
         srvJvmPreset = c.jvmPreset || "aikar"
         srvCustomJvmField.text = c.customJvmArgs || ""
         eulaAcceptedDraft = (c.eulaAccepted !== undefined) ? Boolean(c.eulaAccepted) : true
@@ -258,6 +260,7 @@ Popup {
         blaze.saveSelectedServerAllProperties(finalProps, {
             name: srvNameField.text,
             ramMb: Math.round(srvRamSlider.value),
+            ramAllocationMode: srvRamAllocMode,
             jvmPreset: srvJvmPreset,
             customJvmArgs: srvCustomJvmField.text,
             eulaAccepted: eulaAcceptedDraft
@@ -1098,10 +1101,45 @@ Popup {
 
                             RowLayout {
                                 Layout.fillWidth: true
-                                Text { text: "ALLOCATED SERVER MEMORY"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 10; Layout.fillWidth: true }
+                                Text { text: "ALLOCATED SERVER MEMORY (MAX)"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 10; Layout.fillWidth: true }
                                 Text { text: Math.round(srvRamSlider.value) + " MB"; color: blaze.accentSoft; font.family: blaze.monoFontFamily; font.weight: Font.Bold }
                             }
                             SSlider { id: srvRamSlider; Layout.fillWidth: true; from: 1024; to: 16384; stepSize: 512; value: 4096 }
+
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 6
+                                Text { text: "RAM ALLOCATION MODE"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 8
+                                    TactileButton {
+                                        text: "Progressive (On Demand)"
+                                        variant: modal.srvRamAllocMode === "progressive" ? "primary" : "ghost"
+                                        fontSize: 10
+                                        implicitHeight: 32
+                                        onClicked: modal.srvRamAllocMode = "progressive"
+                                    }
+                                    TactileButton {
+                                        text: "All at Once (Pre-Allocate)"
+                                        variant: modal.srvRamAllocMode === "all_in" ? "primary" : "ghost"
+                                        fontSize: 10
+                                        implicitHeight: 32
+                                        onClicked: modal.srvRamAllocMode = "all_in"
+                                    }
+                                    Item { Layout.fillWidth: true }
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.WordWrap
+                                    text: modal.srvRamAllocMode === "all_in"
+                                          ? ("Pre-allocates the full " + Math.round(srvRamSlider.value) + " MB at startup (-Xms = -Xmx + AlwaysPreTouch) to minimize GC spikes.")
+                                          : ("Starts at 512 MB (-Xms512M) and grows dynamically up to " + Math.round(srvRamSlider.value) + " MB (-Xmx) only as the server needs it.")
+                                    color: blaze.themeTextMuted
+                                    font.family: blaze.uiFontFamily
+                                    font.pixelSize: 11
+                                }
+                            }
 
                             Text { text: "GC FLAGS PRESET"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
                             Flow {
