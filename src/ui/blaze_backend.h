@@ -892,6 +892,7 @@ public:
                                         const QString& reason = QString());
     Q_INVOKABLE void refreshSelectedServerContent();
     Q_INVOKABLE void toggleServerContentItem(const QString& fileName);
+    Q_INVOKABLE void toggleServerContentPin(const QString& fileName);
     Q_INVOKABLE void deleteServerContentItem(const QString& fileName);
     Q_INVOKABLE void importServerContentFile(const QString& fileUrlOrPath);
     Q_INVOKABLE void refreshServerSnapshots();
@@ -906,7 +907,8 @@ public:
     Q_INVOKABLE void installServerHubProject(const QString& projectId,
                                              const QString& title,
                                              const QString& slug,
-                                             const QString& iconUrl = QString());
+                                             const QString& iconUrl = QString(),
+                                             const QString& author = QString());
 
 signals:
     void stateChanged();

@@ -6870,20 +6870,119 @@ void BlazeBackend::serverPlayerAction(const QString& action,
 void BlazeBackend::refreshSelectedServerContent() {
     QVariantList out;
     if (const auto* srv = servers_.SelectedServer()) {
+        const auto srv_dir = servers_.ServerDir(*srv);
         std::string cat = servers::ServerManager::IsPluginPlatform(srv->platform) ? "plugins" : "mods";
-        auto items = instances::InstanceContent::ListItems(servers_.ServerDir(*srv), cat);
+        auto items = instances::InstanceContent::ListItems(srv_dir, cat);
+
+        auto strip_disabled_low = [](std::string s) {
+            for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            if (s.size() > 9 && s.substr(s.size() - 9) == ".disabled") s.resize(s.size() - 9);
+            return s;
+        };
+
+        auto manifest = mods::ModPlatform::LoadContentManifest(srv_dir);
+        std::unordered_map<std::string, const mods::InstalledContentMeta*> meta_by_file;
+        for (const auto& entry : manifest) {
+            if (!entry.file_name.empty()) {
+                meta_by_file[strip_disabled_low(entry.file_name)] = &entry;
+            }
+        }
+
+        struct RowPair {
+            bool pinned = false;
+            std::string sort_key;
+            QVariantMap map;
+        };
+        std::vector<RowPair> rows;
+        rows.reserve(items.size());
+
         for (const auto& it : items) {
             QVariantMap m;
             m["fileName"] = QString::fromStdString(it.file_name);
             m["displayName"] = QString::fromStdString(it.display_name);
             m["enabled"] = it.enabled;
             m["sizeKb"] = static_cast<int>((it.size_bytes + 1023ULL) / 1024ULL);
+            m["sizeLabel"] = FormatBytesCompact(it.size_bytes);
             m["category"] = QString::fromStdString(cat);
-            out.append(m);
+
+            std::string base_low = strip_disabled_low(it.display_name.empty() ? it.file_name : it.display_name);
+            const mods::InstalledContentMeta* meta = nullptr;
+            auto mit = meta_by_file.find(base_low);
+            if (mit != meta_by_file.end()) meta = mit->second;
+
+            std::string title_s = (meta && !meta->title.empty()) ? meta->title : "";
+            std::string author_s = (meta && !meta->author.empty()) ? meta->author : "";
+            std::string icon_s = (meta && !meta->icon_url.empty()) ? meta->icon_url : "";
+            std::string ver_s = (meta && !meta->version_number.empty()) ? meta->version_number : "";
+            std::string vid_s = (meta && !meta->version_id.empty()) ? meta->version_id : "";
+            std::string pid_s = (meta && !meta->project_id.empty()) ? meta->project_id : "";
+            std::string slug_s = (meta && !meta->slug.empty()) ? meta->slug : "";
+            std::string plat_s = (meta && !meta->platform.empty()) ? meta->platform : "";
+            bool is_pinned = meta ? meta->pinned : false;
+
+            m["projectTitle"] = QString::fromStdString(title_s);
+            m["author"] = QString::fromStdString(author_s);
+            m["iconUrl"] = QString::fromStdString(icon_s);
+            m["iconKey"] = EncodeModIconKey(icon_s, false);
+            m["installedVersion"] = QString::fromStdString(ver_s);
+            m["versionId"] = QString::fromStdString(vid_s);
+            m["projectId"] = QString::fromStdString(pid_s);
+            m["slug"] = QString::fromStdString(slug_s);
+            m["platform"] = QString::fromStdString(plat_s);
+            m["pinned"] = is_pinned;
+
+            std::string sk = title_s.empty() ? it.display_name : title_s;
+            for (char& c : sk) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            rows.push_back({is_pinned, std::move(sk), std::move(m)});
         }
+
+        std::sort(rows.begin(), rows.end(), [](const RowPair& a, const RowPair& b) {
+            if (a.pinned != b.pinned) return a.pinned > b.pinned;
+            return a.sort_key < b.sort_key;
+        });
+
+        for (auto& r : rows) out.append(std::move(r.map));
     }
     server_content_items_ = out;
     emit serverContentChanged();
+}
+
+void BlazeBackend::toggleServerContentPin(const QString& fileName) {
+    const auto* srv = servers_.SelectedServer();
+    if (!srv || fileName.trimmed().isEmpty()) return;
+    const auto srv_dir = servers_.ServerDir(*srv);
+    std::string cat = servers::ServerManager::IsPluginPlatform(srv->platform) ? "plugins" : "mods";
+
+    auto strip_disabled = [](std::string s) {
+        std::string low = s;
+        for (char& c : low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (low.size() > 9 && low.substr(low.size() - 9) == ".disabled") s.resize(s.size() - 9);
+        return s;
+    };
+    std::string target_base = strip_disabled(fileName.trimmed().toStdString());
+    std::string target_low = target_base;
+    for (char& c : target_low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+
+    auto manifest = mods::ModPlatform::LoadContentManifest(srv_dir);
+    bool found = false;
+    for (auto& m : manifest) {
+        std::string bl = strip_disabled(m.file_name);
+        for (char& c : bl) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (bl == target_low) {
+            m.pinned = !m.pinned;
+            found = true;
+            break;
+        }
+    }
+    if (!found) {
+        mods::InstalledContentMeta meta;
+        meta.category = cat;
+        meta.file_name = target_base;
+        meta.pinned = true;
+        manifest.push_back(std::move(meta));
+    }
+    mods::ModPlatform::SaveContentManifest(srv_dir, manifest);
+    refreshSelectedServerContent();
 }
 
 void BlazeBackend::toggleServerContentItem(const QString& fileName) {
@@ -6918,6 +7017,22 @@ void BlazeBackend::deleteServerContentItem(const QString& fileName) {
         error_banner_ = QString::fromStdString(err);
         emit stateChanged();
         return;
+    }
+    {
+        auto srv_dir = servers_.ServerDir(*srv);
+        std::string target_low = fileName.toStdString();
+        for (char& c : target_low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (target_low.size() > 9 && target_low.substr(target_low.size() - 9) == ".disabled") {
+            target_low.resize(target_low.size() - 9);
+        }
+        auto manifest = mods::ModPlatform::LoadContentManifest(srv_dir);
+        manifest.erase(std::remove_if(manifest.begin(), manifest.end(), [&](const mods::InstalledContentMeta& m) {
+            std::string fn = m.file_name;
+            for (char& c : fn) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            if (fn.size() > 9 && fn.substr(fn.size() - 9) == ".disabled") fn.resize(fn.size() - 9);
+            return fn == target_low;
+        }), manifest.end());
+        mods::ModPlatform::SaveContentManifest(srv_dir, manifest);
     }
     refreshSelectedServerContent();
 }
@@ -7263,7 +7378,9 @@ void BlazeBackend::searchServerHub(const QString& query, const QString& sortBy, 
                         row["title"] = QString::fromStdString(jstr(h, "title", slug.empty() ? "Untitled" : slug));
                         row["author"] = QString::fromStdString(jstr(h, "author"));
                         row["summary"] = QString::fromStdString(jstr(h, "description"));
-                        row["iconUrl"] = QString::fromStdString(jstr(h, "icon_url"));
+                        std::string icon_url = jstr(h, "icon_url");
+                        row["iconUrl"] = QString::fromStdString(icon_url);
+                        row["iconKey"] = EncodeModIconKey(icon_url, false);
                         uint64_t dl = 0;
                         if (h.contains("downloads") && h["downloads"].is_number_unsigned()) {
                             dl = h["downloads"].get<uint64_t>();
@@ -7293,7 +7410,8 @@ void BlazeBackend::searchServerHub(const QString& query, const QString& sortBy, 
 void BlazeBackend::installServerHubProject(const QString& projectId,
                                            const QString& title,
                                            const QString& slug,
-                                           const QString& iconUrl) {
+                                           const QString& iconUrl,
+                                           const QString& author) {
     if (!server_hub_installing_id_.isEmpty()) return;
     const auto* srv = servers_.SelectedServer();
     if (!srv || projectId.trimmed().isEmpty()) return;
@@ -7309,11 +7427,12 @@ void BlazeBackend::installServerHubProject(const QString& projectId,
     std::string title_s = title.toStdString();
     std::string slug_s = slug.toStdString();
     std::string icon_s = iconUrl.toStdString();
+    std::string author_s = author.toStdString();
 
     server_hub_installing_id_ = projectId;
     emit serverHubChanged();
 
-    server_hub_install_thread_ = std::thread([this, srv_dir, plat_low, mc_ver, is_plugin, is_modded, pid, title_s, slug_s, icon_s]() {
+    server_hub_install_thread_ = std::thread([this, srv_dir, plat_low, mc_ver, is_plugin, is_modded, pid, title_s, slug_s, icon_s, author_s]() {
         nlohmann::json loaders = nlohmann::json::array();
         if (is_plugin) {
             if (plat_low == "purpur") loaders = {"purpur", "paper", "spigot", "bukkit"};
@@ -7396,6 +7515,7 @@ void BlazeBackend::installServerHubProject(const QString& projectId,
                 meta.project_id = pid;
                 meta.slug = slug_s;
                 meta.title = title_s;
+                meta.author = author_s;
                 meta.icon_url = icon_s;
                 meta.version_id = ver_id;
                 meta.version_number = ver_num;
