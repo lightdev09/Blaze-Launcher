@@ -130,6 +130,7 @@ BlazeBackend::~BlazeBackend() {
     if (server_snap_thread_.joinable()) server_snap_thread_.join();
     if (server_hub_thread_.joinable()) server_hub_thread_.join();
     if (server_hub_install_thread_.joinable()) server_hub_install_thread_.join();
+    if (server_content_sync_thread_.joinable()) server_content_sync_thread_.join();
     if (worlds_thread_.joinable()) worlds_thread_.join();
     if (worlds_scan_thread_.joinable()) worlds_scan_thread_.join();
     if (screenshots_thread_.joinable()) screenshots_thread_.join();
@@ -5801,6 +5802,7 @@ void BlazeBackend::selectServer(const QString& id) {
     emit serversChanged();
     refreshSelectedServerPlayers();
     refreshSelectedServerContent();
+    syncSelectedServerContent();
     refreshServerSnapshots();
     if (snapshot_target_is_server_) {
         refreshInstanceSnapshots();
@@ -6870,6 +6872,63 @@ void BlazeBackend::refreshSelectedServerContent() {
             return s;
         };
 
+        // One-time migration/merge from legacy shared servers/blaze-content.json -> per-server <srv_dir>/blaze-content.json
+        std::error_code ec;
+        auto local_mf = srv_dir / "blaze-content.json";
+        auto legacy_mf = srv_dir.parent_path() / "blaze-content.json";
+        if (std::filesystem::exists(legacy_mf, ec)) {
+            try {
+                auto existing = mods::ModPlatform::LoadContentManifest(srv_dir);
+                std::set<std::string> existing_bases;
+                for (const auto& em : existing) {
+                    if (!em.file_name.empty()) existing_bases.insert(strip_disabled_low(em.file_name));
+                }
+                std::set<std::string> disk_bases;
+                for (const auto& di : items) {
+                    disk_bases.insert(strip_disabled_low(di.display_name.empty() ? di.file_name : di.display_name));
+                }
+                bool need_legacy = false;
+                for (const auto& db : disk_bases) {
+                    if (existing_bases.count(db) == 0) { need_legacy = true; break; }
+                }
+                if (need_legacy) {
+                    std::ifstream lifs(legacy_mf, std::ios::binary);
+                    if (lifs) {
+                        auto lj = nlohmann::json::parse(lifs);
+                        if (lj.contains("items") && lj["items"].is_array()) {
+                            bool added_any = false;
+                            for (const auto& it : lj["items"]) {
+                                if (!it.is_object()) continue;
+                                std::string fn = it.value("file_name", "");
+                                std::string base = strip_disabled_low(fn);
+                                if (base.empty() || disk_bases.count(base) == 0 || existing_bases.count(base) > 0) continue;
+                                mods::InstalledContentMeta m;
+                                m.category = it.value("category", cat);
+                                m.platform = it.value("platform", "modrinth");
+                                m.project_id = it.value("project_id", "");
+                                m.slug = it.value("slug", "");
+                                m.title = it.value("title", "");
+                                m.author = it.value("author", "");
+                                m.icon_url = it.value("icon_url", "");
+                                m.version_id = it.value("version_id", "");
+                                m.version_number = it.value("version_number", "");
+                                m.file_name = fn;
+                                m.sha1 = it.value("sha1", "");
+                                m.installed_loader = it.value("installed_loader", "");
+                                m.pinned = it.value("pinned", false);
+                                existing.push_back(std::move(m));
+                                existing_bases.insert(base);
+                                added_any = true;
+                            }
+                            if (added_any) {
+                                mods::ModPlatform::SaveContentManifest(srv_dir, existing);
+                            }
+                        }
+                    }
+                }
+            } catch (...) {}
+        }
+
         auto manifest = mods::ModPlatform::LoadContentManifest(srv_dir);
         std::unordered_map<std::string, const mods::InstalledContentMeta*> meta_by_file;
         for (const auto& entry : manifest) {
@@ -6910,6 +6969,18 @@ void BlazeBackend::refreshSelectedServerContent() {
             std::string plat_s = (meta && !meta->platform.empty()) ? meta->platform : "";
             bool is_pinned = meta ? meta->pinned : false;
 
+            bool has_upd = false;
+            std::string lat_ver;
+            std::string lat_vid;
+            if (!pid_s.empty()) {
+                auto uit = server_updates_by_key_.find(srv->id + "|" + pid_s);
+                if (uit != server_updates_by_key_.end()) {
+                    has_upd = uit->second.has_update && !is_pinned;
+                    lat_ver = uit->second.latest_version_number;
+                    lat_vid = uit->second.latest_version_id;
+                }
+            }
+
             m["projectTitle"] = QString::fromStdString(title_s);
             m["author"] = QString::fromStdString(author_s);
             m["iconUrl"] = QString::fromStdString(icon_s);
@@ -6920,6 +6991,9 @@ void BlazeBackend::refreshSelectedServerContent() {
             m["slug"] = QString::fromStdString(slug_s);
             m["platform"] = QString::fromStdString(plat_s);
             m["pinned"] = is_pinned;
+            m["hasUpdate"] = has_upd;
+            m["latestVersion"] = QString::fromStdString(lat_ver);
+            m["latestVersionId"] = QString::fromStdString(lat_vid);
 
             std::string sk = title_s.empty() ? it.display_name : title_s;
             for (char& c : sk) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -7026,6 +7100,423 @@ void BlazeBackend::deleteServerContentItem(const QString& fileName) {
         mods::ModPlatform::SaveContentManifest(srv_dir, manifest);
     }
     refreshSelectedServerContent();
+}
+
+void BlazeBackend::bulkSetServerContentEnabled(const QStringList& fileNames, bool enabled) {
+    if (server_running_ || server_busy_) {
+        error_banner_ = QStringLiteral("Stop the server before enabling or disabling mods/plugins.");
+        emit stateChanged();
+        return;
+    }
+    const auto* srv = servers_.SelectedServer();
+    if (!srv || fileNames.isEmpty()) return;
+
+    const auto srv_dir = servers_.ServerDir(*srv);
+    const std::string cat = servers::ServerManager::IsPluginPlatform(srv->platform) ? "plugins" : "mods";
+    auto items = instances::InstanceContent::ListItems(srv_dir, cat);
+
+    auto strip_dis_low = [](std::string s) {
+        for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (s.size() > 9 && s.substr(s.size() - 9) == ".disabled") s.resize(s.size() - 9);
+        return s;
+    };
+    std::set<std::string> wanted;
+    for (const QString& fn : fileNames) {
+        std::string s = strip_dis_low(fn.trimmed().toStdString());
+        if (!s.empty()) wanted.insert(std::move(s));
+    }
+
+    int changed = 0;
+    for (const auto& it : items) {
+        if (wanted.count(strip_dis_low(it.file_name)) == 0) continue;
+        if (it.enabled == enabled) continue;
+        std::string err;
+        if (instances::InstanceContent::ToggleItem(srv_dir, cat, it.file_name, err)) {
+            ++changed;
+        }
+    }
+    if (changed > 0) {
+        notice_banner_ = QString("%1 %2 server %3.")
+                             .arg(enabled ? "Enabled" : "Disabled")
+                             .arg(changed)
+                             .arg(cat == "plugins" ? (changed == 1 ? "plugin" : "plugins") : (changed == 1 ? "mod" : "mods"));
+        error_banner_.clear();
+        refreshSelectedServerContent();
+        emit stateChanged();
+    }
+}
+
+void BlazeBackend::bulkDeleteServerContent(const QStringList& fileNames) {
+    if (server_running_ || server_busy_) {
+        error_banner_ = QStringLiteral("Stop the server before deleting mods/plugins.");
+        emit stateChanged();
+        return;
+    }
+    const auto* srv = servers_.SelectedServer();
+    if (!srv || fileNames.isEmpty()) return;
+
+    const auto srv_dir = servers_.ServerDir(*srv);
+    const std::string cat = servers::ServerManager::IsPluginPlatform(srv->platform) ? "plugins" : "mods";
+    auto items = instances::InstanceContent::ListItems(srv_dir, cat);
+
+    auto strip_dis_low = [](std::string s) {
+        for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (s.size() > 9 && s.substr(s.size() - 9) == ".disabled") s.resize(s.size() - 9);
+        return s;
+    };
+    std::set<std::string> wanted;
+    for (const QString& fn : fileNames) {
+        std::string s = strip_dis_low(fn.trimmed().toStdString());
+        if (!s.empty()) wanted.insert(std::move(s));
+    }
+
+    std::vector<std::string> to_delete;
+    for (const auto& it : items) {
+        if (wanted.count(strip_dis_low(it.file_name)) > 0) {
+            to_delete.push_back(it.file_name);
+        }
+    }
+    if (to_delete.empty()) return;
+
+    TryAutoSnapshotServer(*srv, "Before bulk removing " + std::to_string(to_delete.size()) + " " + cat, "auto_bulk");
+
+    int removed = 0;
+    for (const auto& fn : to_delete) {
+        std::string err;
+        if (instances::InstanceContent::DeleteItem(srv_dir, cat, fn, err)) {
+            ++removed;
+        }
+    }
+    {
+        auto manifest = mods::ModPlatform::LoadContentManifest(srv_dir);
+        manifest.erase(std::remove_if(manifest.begin(), manifest.end(), [&](const mods::InstalledContentMeta& m) {
+            return wanted.count(strip_dis_low(m.file_name)) > 0;
+        }), manifest.end());
+        mods::ModPlatform::SaveContentManifest(srv_dir, manifest);
+    }
+
+    if (removed > 0) {
+        notice_banner_ = QString("Removed %1 server %2.")
+                             .arg(removed)
+                             .arg(cat == "plugins" ? (removed == 1 ? "plugin" : "plugins") : (removed == 1 ? "mod" : "mods"));
+        error_banner_.clear();
+    }
+    refreshSelectedServerContent();
+    emit stateChanged();
+}
+
+void BlazeBackend::syncSelectedServerContent() {
+    const auto* srv = servers_.SelectedServer();
+    if (!srv || server_content_syncing_) return;
+    if (server_content_sync_thread_.joinable()) server_content_sync_thread_.join();
+
+    const std::string srv_id = srv->id;
+    const auto srv_dir = servers_.ServerDir(*srv);
+    std::string plat_low = srv->platform;
+    for (char& c : plat_low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    const std::string mc_ver = srv->mc_version;
+    const bool is_plugin = servers::ServerManager::IsPluginPlatform(srv->platform);
+    const bool is_modded = servers::ServerManager::IsModdedPlatform(srv->platform);
+
+    server_content_syncing_ = true;
+    emit serverContentChanged();
+
+    server_content_sync_thread_ = std::thread([this, srv_id, srv_dir, plat_low, mc_ver, is_plugin, is_modded]() {
+        auto jstr = [](const nlohmann::json& obj, const char* key) -> std::string {
+            auto it = obj.find(key);
+            if (it != obj.end() && it->is_string()) return it->get<std::string>();
+            return {};
+        };
+
+        auto manifest = mods::ModPlatform::LoadContentManifest(srv_dir);
+        bool manifest_dirty = false;
+
+        // 1. Backfill missing icon_url / title / slug / author for Hub-tracked Modrinth entries only
+        std::vector<std::string> ids_need_meta;
+        for (const auto& m : manifest) {
+            if (m.platform == "modrinth" && !m.project_id.empty() &&
+                (m.icon_url.empty() || m.title.empty() || m.slug.empty() || m.author.empty())) {
+                ids_need_meta.push_back(m.project_id);
+            }
+        }
+        if (!ids_need_meta.empty()) {
+            nlohmann::json id_arr = nlohmann::json::array();
+            for (const auto& id : ids_need_meta) id_arr.push_back(id);
+            auto presp = http::Client::Get(
+                "https://api.modrinth.com/v2/projects?ids=" + http::Client::UrlEncode(id_arr.dump()),
+                {{"Accept", "application/json"}});
+            if (presp.Ok()) {
+                try {
+                    auto arr = nlohmann::json::parse(presp.body);
+                    if (arr.is_array()) {
+                        std::unordered_map<std::string, nlohmann::json> by_id;
+                        for (const auto& p : arr) {
+                            if (p.is_object()) {
+                                std::string id = jstr(p, "id");
+                                if (!id.empty()) by_id[id] = p;
+                            }
+                        }
+                        for (auto& m : manifest) {
+                            auto it = by_id.find(m.project_id);
+                            if (it == by_id.end()) continue;
+                            const auto& p = it->second;
+                            if (m.title.empty()) { std::string t = jstr(p, "title"); if (!t.empty()) { m.title = t; manifest_dirty = true; } }
+                            if (m.slug.empty()) { std::string sl = jstr(p, "slug"); if (!sl.empty()) { m.slug = sl; manifest_dirty = true; } }
+                            if (m.icon_url.empty()) { std::string ic = jstr(p, "icon_url"); if (!ic.empty()) { m.icon_url = ic; manifest_dirty = true; } }
+                            if (m.author.empty()) {
+                                std::string tid = jstr(p, "team");
+                                if (!tid.empty()) {
+                                    auto tresp = http::Client::Get(
+                                        "https://api.modrinth.com/v2/team/" + http::Client::UrlEncode(tid) + "/members",
+                                        {{"Accept", "application/json"}});
+                                    if (tresp.Ok()) {
+                                        try {
+                                            auto tarr = nlohmann::json::parse(tresp.body);
+                                            if (tarr.is_array() && !tarr.empty()) {
+                                                std::string chosen_user;
+                                                for (const auto& mem : tarr) {
+                                                    if (!mem.is_object() || !mem.contains("user") || !mem["user"].is_object()) continue;
+                                                    std::string uname = jstr(mem["user"], "username");
+                                                    if (chosen_user.empty()) chosen_user = uname;
+                                                    if (ToLowerAscii(jstr(mem, "role")) == "owner" && !uname.empty()) {
+                                                        chosen_user = uname;
+                                                        break;
+                                                    }
+                                                }
+                                                if (!chosen_user.empty()) {
+                                                    m.author = chosen_user;
+                                                    manifest_dirty = true;
+                                                }
+                                            }
+                                        } catch (...) {}
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } catch (...) {}
+            }
+        }
+        if (manifest_dirty) {
+            mods::ModPlatform::SaveContentManifest(srv_dir, manifest);
+        }
+
+        // 2. Check for updates for all tracked Modrinth plugins/mods
+        nlohmann::json loaders = nlohmann::json::array();
+        if (is_plugin) {
+            if (plat_low == "purpur") loaders = {"purpur", "paper", "spigot", "bukkit"};
+            else loaders = {"paper", "spigot", "bukkit"};
+        } else if (is_modded) {
+            loaders = {plat_low};
+        } else {
+            loaders = {"datapack"};
+        }
+        nlohmann::json gvers = nlohmann::json::array({mc_ver});
+
+        std::unordered_map<std::string, ServerUpdateInfo> found_updates;
+        for (const auto& m : manifest) {
+            if (m.platform != "modrinth" || m.project_id.empty()) continue;
+            std::string url = "https://api.modrinth.com/v2/project/" + http::Client::UrlEncode(m.project_id) +
+                              "/version?loaders=" + http::Client::UrlEncode(loaders.dump()) +
+                              "&game_versions=" + http::Client::UrlEncode(gvers.dump());
+            auto resp = http::Client::Get(url, {{"Accept", "application/json"}});
+            std::string latest_vid, latest_vnum;
+            auto parse_top = [&](const std::string& body) -> bool {
+                try {
+                    auto arr = nlohmann::json::parse(body);
+                    if (!arr.is_array() || arr.empty() || !arr[0].is_object()) return false;
+                    latest_vid = jstr(arr[0], "id");
+                    latest_vnum = jstr(arr[0], "version_number");
+                    return !latest_vid.empty();
+                } catch (...) {
+                    return false;
+                }
+            };
+            bool ok = resp.Ok() && parse_top(resp.body);
+            if (!ok && is_plugin) {
+                std::string fb = "https://api.modrinth.com/v2/project/" + http::Client::UrlEncode(m.project_id) +
+                                 "/version?loaders=" + http::Client::UrlEncode(loaders.dump());
+                auto fresp = http::Client::Get(fb, {{"Accept", "application/json"}});
+                ok = fresp.Ok() && parse_top(fresp.body);
+            }
+            if (ok) {
+                ServerUpdateInfo info;
+                info.latest_version_id = latest_vid;
+                info.latest_version_number = latest_vnum;
+                info.has_update = (!m.version_id.empty() && latest_vid != m.version_id);
+                found_updates[srv_id + "|" + m.project_id] = std::move(info);
+            }
+        }
+
+        QMetaObject::invokeMethod(this, [this, srv_id, found_updates = std::move(found_updates)]() mutable {
+            server_content_syncing_ = false;
+            for (auto& [k, v] : found_updates) {
+                server_updates_by_key_[k] = std::move(v);
+            }
+            if (const auto* cur = servers_.SelectedServer(); cur && cur->id == srv_id) {
+                refreshSelectedServerContent();
+            } else {
+                emit serverContentChanged();
+            }
+        }, Qt::QueuedConnection);
+    });
+}
+
+void BlazeBackend::bulkUpdateServerContent(const QStringList& fileNames) {
+    if (server_running_ || server_busy_ || server_content_updating_ || !server_hub_installing_id_.isEmpty()) return;
+    const auto* srv = servers_.SelectedServer();
+    if (!srv) return;
+    if (server_hub_install_thread_.joinable()) server_hub_install_thread_.join();
+
+    const std::string srv_id = srv->id;
+    const auto srv_dir = servers_.ServerDir(*srv);
+    std::string plat_low = srv->platform;
+    for (char& c : plat_low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    const std::string mc_ver = srv->mc_version;
+    const bool is_plugin = servers::ServerManager::IsPluginPlatform(srv->platform);
+    const bool is_modded = servers::ServerManager::IsModdedPlatform(srv->platform);
+    const std::string cat = is_plugin ? "plugins" : (is_modded ? "mods" : "datapacks");
+
+    auto strip_dis_low = [](std::string s) {
+        for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (s.size() > 9 && s.substr(s.size() - 9) == ".disabled") s.resize(s.size() - 9);
+        return s;
+    };
+    std::set<std::string> filter_set;
+    for (const QString& fn : fileNames) {
+        std::string s = strip_dis_low(fn.trimmed().toStdString());
+        if (!s.empty()) filter_set.insert(std::move(s));
+    }
+
+    struct UpdateJob {
+        mods::InstalledContentMeta meta;
+        std::string target_version_id;
+    };
+    std::vector<UpdateJob> jobs;
+    auto manifest = mods::ModPlatform::LoadContentManifest(srv_dir);
+    for (const auto& m : manifest) {
+        if (m.platform != "modrinth" || m.project_id.empty() || m.pinned) continue;
+        if (!filter_set.empty() && filter_set.count(strip_dis_low(m.file_name)) == 0) continue;
+        auto uit = server_updates_by_key_.find(srv_id + "|" + m.project_id);
+        if (uit != server_updates_by_key_.end() && uit->second.has_update && !uit->second.latest_version_id.empty()) {
+            jobs.push_back({m, uit->second.latest_version_id});
+        }
+    }
+    if (jobs.empty()) return;
+
+    bool snap_auto = false;
+    int snap_max_auto = 15;
+    bool snap_backup_jars = true;
+    EffectiveSnapshotSettingsForServer(*srv, snap_auto, snap_max_auto, snap_backup_jars);
+    const std::string snap_ignore = EffectiveSnapshotIgnorePatternsForServer(*srv);
+    const std::string snap_storage = instances_.Config().server_snapshot_storage_mode;
+    const instances::SnapshotRuntimeState snap_rt{
+        srv->mc_version, srv->platform, srv->loader_version, srv->custom_jvm_args};
+
+    server_content_updating_ = true;
+    emit serverHubChanged();
+
+    server_hub_install_thread_ = std::thread([this, srv_id, srv_dir, plat_low, is_plugin, is_modded, cat,
+                                              jobs = std::move(jobs), snap_auto, snap_max_auto, snap_backup_jars,
+                                              snap_ignore, snap_storage, snap_rt]() {
+        if (snap_auto) {
+            instances::SnapshotMeta sm;
+            std::string serr;
+            instances::SnapshotManager::CreateSnapshot(
+                srv_dir, snap_rt,
+                "Before updating " + std::to_string(jobs.size()) + " server " + cat,
+                "auto_update", true, snap_backup_jars, snap_storage, snap_max_auto, snap_ignore, sm, serr);
+        }
+
+        auto jstr = [](const nlohmann::json& obj, const char* key) -> std::string {
+            auto it = obj.find(key);
+            if (it != obj.end() && it->is_string()) return it->get<std::string>();
+            return {};
+        };
+
+        std::filesystem::path target_dir = is_plugin ? (srv_dir / "plugins")
+                                                     : (is_modded ? (srv_dir / "mods") : (srv_dir / "world" / "datapacks"));
+        std::error_code ec;
+        std::filesystem::create_directories(target_dir, ec);
+
+        auto mf = mods::ModPlatform::LoadContentManifest(srv_dir);
+        std::vector<std::string> updated_pids;
+        int updated_count = 0;
+
+        for (const auto& job : jobs) {
+            auto vresp = http::Client::Get(
+                "https://api.modrinth.com/v2/version/" + http::Client::UrlEncode(job.target_version_id),
+                {{"Accept", "application/json"}});
+            if (!vresp.Ok()) continue;
+            try {
+                auto v = nlohmann::json::parse(vresp.body);
+                if (!v.is_object() || !v.contains("files") || !v["files"].is_array() || v["files"].empty()) continue;
+                const nlohmann::json* chosen = &v["files"][0];
+                for (const auto& f : v["files"]) {
+                    if (f.is_object() && f.contains("primary") && f["primary"].is_boolean() && f["primary"].get<bool>()) {
+                        chosen = &f;
+                        break;
+                    }
+                }
+                std::string dl_url = jstr(*chosen, "url");
+                std::string new_fn = jstr(*chosen, "filename");
+                std::string new_vnum = jstr(v, "version_number");
+                std::string new_sha1 = (chosen->contains("hashes") && (*chosen)["hashes"].is_object())
+                                           ? jstr((*chosen)["hashes"], "sha1") : "";
+                if (dl_url.empty() || new_fn.empty()) continue;
+
+                // Preserve disabled state if the old file was disabled
+                bool was_disabled = !std::filesystem::exists(target_dir / job.meta.file_name, ec) &&
+                                    std::filesystem::exists(target_dir / (job.meta.file_name + ".disabled"), ec);
+                std::string dl_err;
+                auto dst = target_dir / (was_disabled ? (new_fn + ".disabled") : new_fn);
+                if (!http::Client::DownloadFile(dl_url, dst, dl_err)) continue;
+
+                if (ToLowerAscii(job.meta.file_name) != ToLowerAscii(new_fn)) {
+                    std::filesystem::remove(target_dir / job.meta.file_name, ec);
+                    std::filesystem::remove(target_dir / (job.meta.file_name + ".disabled"), ec);
+                }
+                for (auto& m : mf) {
+                    if (m.project_id == job.meta.project_id) {
+                        m.version_id = job.target_version_id;
+                        m.version_number = new_vnum;
+                        m.file_name = new_fn;
+                        m.sha1 = new_sha1;
+                        m.installed_loader = plat_low;
+                        break;
+                    }
+                }
+                updated_pids.push_back(job.meta.project_id);
+                ++updated_count;
+            } catch (...) {}
+        }
+
+        if (updated_count > 0) {
+            mods::ModPlatform::SaveContentManifest(srv_dir, mf);
+        }
+
+        QMetaObject::invokeMethod(this, [this, srv_id, cat, updated_count, updated_pids]() {
+            server_content_updating_ = false;
+            for (const auto& pid : updated_pids) {
+                server_updates_by_key_.erase(srv_id + "|" + pid);
+            }
+            if (updated_count > 0) {
+                notice_banner_ = QString("Updated %1 server %2.")
+                                     .arg(updated_count)
+                                     .arg(cat == "plugins" ? (updated_count == 1 ? "plugin" : "plugins") : (updated_count == 1 ? "mod" : "mods"));
+                AppendServerLog("[SERVER] " + notice_banner_.toStdString());
+                refreshSelectedServerContent();
+                refreshServerSnapshots();
+                if (snapshot_target_is_server_) refreshInstanceSnapshots();
+            }
+            emit serverHubChanged();
+            emit stateChanged();
+        }, Qt::QueuedConnection);
+    });
+}
+
+void BlazeBackend::updateAllServerContent() {
+    bulkUpdateServerContent(QStringList{});
 }
 
 void BlazeBackend::importServerContentFile(const QString& fileUrlOrPath) {
@@ -7402,12 +7893,14 @@ void BlazeBackend::installServerHubProject(const QString& projectId,
                                            const QString& title,
                                            const QString& slug,
                                            const QString& iconUrl,
-                                           const QString& author) {
-    if (!server_hub_installing_id_.isEmpty()) return;
+                                           const QString& author,
+                                           const QString& specificVersionId) {
+    if (!server_hub_installing_id_.isEmpty() || server_content_updating_) return;
     const auto* srv = servers_.SelectedServer();
     if (!srv || projectId.trimmed().isEmpty()) return;
     if (server_hub_install_thread_.joinable()) server_hub_install_thread_.join();
 
+    const std::string srv_id = srv->id;
     auto srv_dir = servers_.ServerDir(*srv);
     std::string plat_low = srv->platform;
     for (char& c : plat_low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -7419,6 +7912,7 @@ void BlazeBackend::installServerHubProject(const QString& projectId,
     std::string slug_s = slug.toStdString();
     std::string icon_s = iconUrl.toStdString();
     std::string author_s = author.toStdString();
+    std::string spec_vid = specificVersionId.trimmed().toStdString();
 
     bool snap_auto = false;
     int snap_max_auto = 15;
@@ -7432,7 +7926,7 @@ void BlazeBackend::installServerHubProject(const QString& projectId,
     server_hub_installing_id_ = projectId;
     emit serverHubChanged();
 
-    server_hub_install_thread_ = std::thread([this, srv_dir, plat_low, mc_ver, is_plugin, is_modded, pid, title_s, slug_s, icon_s, author_s,
+    server_hub_install_thread_ = std::thread([this, srv_id, srv_dir, plat_low, mc_ver, is_plugin, is_modded, pid, title_s, slug_s, icon_s, author_s, spec_vid,
                                               snap_auto, snap_max_auto, snap_backup_jars, snap_ignore, snap_storage, snap_rt]() {
         nlohmann::json loaders = nlohmann::json::array();
         if (is_plugin) {
@@ -7444,54 +7938,68 @@ void BlazeBackend::installServerHubProject(const QString& projectId,
             loaders = {"datapack"};
         }
 
-        nlohmann::json gvers = nlohmann::json::array({mc_ver});
-        std::string vurl = "https://api.modrinth.com/v2/project/" + http::Client::UrlEncode(pid) +
-                           "/version?loaders=" + http::Client::UrlEncode(loaders.dump()) +
-                           "&game_versions=" + http::Client::UrlEncode(gvers.dump());
-        auto resp = http::Client::Get(vurl);
         std::string dl_url, file_name, ver_id, ver_num, sha1;
         std::string err;
 
+        auto pick_from_version_obj = [&](const nlohmann::json& v) -> bool {
+            auto jstr = [](const nlohmann::json& obj, const char* key) -> std::string {
+                auto it = obj.find(key);
+                if (it != obj.end() && it->is_string()) return it->get<std::string>();
+                return {};
+            };
+            if (!v.is_object()) return false;
+            ver_id = jstr(v, "id");
+            ver_num = jstr(v, "version_number");
+            if (!v.contains("files") || !v["files"].is_array() || v["files"].empty()) return false;
+            const nlohmann::json* chosen = &v["files"][0];
+            for (const auto& f : v["files"]) {
+                if (f.is_object() && f.contains("primary") && f["primary"].is_boolean() && f["primary"].get<bool>()) {
+                    chosen = &f;
+                    break;
+                }
+            }
+            if (!chosen->is_object()) return false;
+            dl_url = jstr(*chosen, "url");
+            file_name = jstr(*chosen, "filename");
+            if (chosen->contains("hashes") && (*chosen)["hashes"].is_object()) {
+                sha1 = jstr((*chosen)["hashes"], "sha1");
+            }
+            return !dl_url.empty() && !file_name.empty();
+        };
+
         auto pick_version = [&](const std::string& body) -> bool {
             try {
-                auto jstr = [](const nlohmann::json& obj, const char* key) -> std::string {
-                    auto it = obj.find(key);
-                    if (it != obj.end() && it->is_string()) return it->get<std::string>();
-                    return {};
-                };
                 auto arr = nlohmann::json::parse(body);
                 if (!arr.is_array() || arr.empty()) return false;
-                const auto& v = arr[0];
-                if (!v.is_object()) return false;
-                ver_id = jstr(v, "id");
-                ver_num = jstr(v, "version_number");
-                if (!v.contains("files") || !v["files"].is_array() || v["files"].empty()) return false;
-                const nlohmann::json* chosen = &v["files"][0];
-                for (const auto& f : v["files"]) {
-                    if (f.is_object() && f.contains("primary") && f["primary"].is_boolean() && f["primary"].get<bool>()) {
-                        chosen = &f;
-                        break;
-                    }
-                }
-                if (!chosen->is_object()) return false;
-                dl_url = jstr(*chosen, "url");
-                file_name = jstr(*chosen, "filename");
-                if (chosen->contains("hashes") && (*chosen)["hashes"].is_object()) {
-                    sha1 = jstr((*chosen)["hashes"], "sha1");
-                }
-                return !dl_url.empty() && !file_name.empty();
+                return pick_from_version_obj(arr[0]);
             } catch (...) {
                 return false;
             }
         };
 
-        bool found = resp.Ok() && pick_version(resp.body);
-        if (!found) {
-            // Fallback: try compatible loader without strict MC patch pin (many Paper/Spigot plugins support newer patches)
-            std::string fallback_url = "https://api.modrinth.com/v2/project/" + http::Client::UrlEncode(pid) +
-                                       "/version?loaders=" + http::Client::UrlEncode(loaders.dump());
-            auto fresp = http::Client::Get(fallback_url);
-            found = fresp.Ok() && pick_version(fresp.body);
+        bool found = false;
+        if (!spec_vid.empty()) {
+            auto sresp = http::Client::Get(
+                "https://api.modrinth.com/v2/version/" + http::Client::UrlEncode(spec_vid),
+                {{"Accept", "application/json"}});
+            if (sresp.Ok()) {
+                try {
+                    found = pick_from_version_obj(nlohmann::json::parse(sresp.body));
+                } catch (...) {}
+            }
+        } else {
+            nlohmann::json gvers = nlohmann::json::array({mc_ver});
+            std::string vurl = "https://api.modrinth.com/v2/project/" + http::Client::UrlEncode(pid) +
+                               "/version?loaders=" + http::Client::UrlEncode(loaders.dump()) +
+                               "&game_versions=" + http::Client::UrlEncode(gvers.dump());
+            auto resp = http::Client::Get(vurl, {{"Accept", "application/json"}});
+            found = resp.Ok() && pick_version(resp.body);
+            if (!found) {
+                std::string fallback_url = "https://api.modrinth.com/v2/project/" + http::Client::UrlEncode(pid) +
+                                           "/version?loaders=" + http::Client::UrlEncode(loaders.dump());
+                auto fresp = http::Client::Get(fallback_url, {{"Accept", "application/json"}});
+                found = fresp.Ok() && pick_version(fresp.body);
+            }
         }
 
         bool ok = false;
@@ -7511,35 +8019,58 @@ void BlazeBackend::installServerHubProject(const QString& projectId,
                                                          : (is_modded ? (srv_dir / "mods") : (srv_dir / "world" / "datapacks"));
             std::error_code ec;
             std::filesystem::create_directories(target_dir, ec);
+
+            // Detect any previous file & pinned status for this project (for clean updates)
+            auto prev_manifest = mods::ModPlatform::LoadContentManifest(srv_dir);
+            bool prev_pinned = false;
+            std::string prev_fn;
+            std::string prev_author;
+            std::string prev_icon;
+            std::string prev_slug;
+            for (const auto& pm : prev_manifest) {
+                if (pm.category == cat && pm.project_id == pid) {
+                    prev_pinned = pm.pinned;
+                    prev_fn = pm.file_name;
+                    prev_author = pm.author;
+                    prev_icon = pm.icon_url;
+                    prev_slug = pm.slug;
+                    break;
+                }
+            }
+
             auto dst = target_dir / file_name;
             ok = http::Client::DownloadFile(dl_url, dst, err);
             if (ok) {
-                auto manifest = mods::ModPlatform::LoadContentManifest(srv_dir);
-                manifest.erase(std::remove_if(manifest.begin(), manifest.end(), [&](const mods::InstalledContentMeta& m) {
-                    return m.category == cat && (m.project_id == pid || m.file_name == file_name);
-                }), manifest.end());
+                if (!prev_fn.empty() && ToLowerAscii(prev_fn) != ToLowerAscii(file_name)) {
+                    std::filesystem::remove(target_dir / prev_fn, ec);
+                    std::filesystem::remove(target_dir / (prev_fn + ".disabled"), ec);
+                }
+                prev_manifest.erase(std::remove_if(prev_manifest.begin(), prev_manifest.end(), [&](const mods::InstalledContentMeta& m) {
+                    return m.category == cat && (m.project_id == pid || ToLowerAscii(m.file_name) == ToLowerAscii(file_name));
+                }), prev_manifest.end());
                 mods::InstalledContentMeta meta;
                 meta.category = cat;
                 meta.platform = "modrinth";
                 meta.project_id = pid;
-                meta.slug = slug_s;
+                meta.slug = slug_s.empty() ? prev_slug : slug_s;
                 meta.title = title_s;
-                meta.author = author_s;
-                meta.icon_url = icon_s;
+                meta.author = author_s.empty() ? prev_author : author_s;
+                meta.icon_url = icon_s.empty() ? prev_icon : icon_s;
                 meta.version_id = ver_id;
                 meta.version_number = ver_num;
                 meta.file_name = file_name;
                 meta.sha1 = sha1;
                 meta.installed_loader = plat_low;
-                manifest.push_back(std::move(meta));
-                mods::ModPlatform::SaveContentManifest(srv_dir, manifest);
+                meta.pinned = prev_pinned;
+                prev_manifest.push_back(std::move(meta));
+                mods::ModPlatform::SaveContentManifest(srv_dir, prev_manifest);
             }
         }
 
-        QMetaObject::invokeMethod(this, [this, ok, err, pid, title_s, file_name]() {
+        QMetaObject::invokeMethod(this, [this, srv_id, ok, err, pid, title_s, file_name]() {
             server_hub_installing_id_.clear();
             if (ok) {
-                // Mark installed in current search results immediately
+                server_updates_by_key_.erase(srv_id + "|" + pid);
                 for (int i = 0; i < server_hub_results_.size(); ++i) {
                     QVariantMap m = server_hub_results_[i].toMap();
                     if (m.value("projectId").toString().toStdString() == pid) {

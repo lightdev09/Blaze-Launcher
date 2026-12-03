@@ -7,12 +7,21 @@ Rectangle {
     id: root
     color: blaze.themeBgPage
 
+    signal requestOpenProject(string platform, string projectId, string title, string iconKey, string projectType)
+
     // Two-level navigation inheriting HomeDashboardView -> HomeView -> InstanceContentBrowserView
     property bool viewingServerDetail: false
     property bool browsingServerHub: false
     property string activePane: "console" // "console", "content", "files", "logs", "snapshots"
     property bool confirmingHeroDelete: false
     property string contentSearch: ""
+
+    // Bulk selection state for Plugins / Mods tab (matching HomeView.qml)
+    property bool contentSelectionMode: false
+    property var contentSelectedMap: ({})
+    property int contentSelectedCount: 0
+    property int contentSelectedUpdatableCount: 0
+    property bool confirmingBulkRemove: false
 
     // In-App Modrinth Server Hub Browser state
     property string hubQuery: ""
@@ -41,6 +50,7 @@ Rectangle {
     function openServerDetail(serverId) {
         confirmingHeroDelete = false
         browsingServerHub = false
+        exitContentSelectionMode()
         blaze.selectServer(serverId)
         viewingServerDetail = true
         activePane = "console"
@@ -180,6 +190,112 @@ Rectangle {
         return out
     }
 
+    function serverContentHubType() {
+        if (blaze.selectedServerConfig && blaze.selectedServerConfig.isPlugin) return "plugin"
+        if (blaze.selectedServerConfig && blaze.selectedServerConfig.isModded) return "mod"
+        return "datapack"
+    }
+
+    function serverUpdatableCount() {
+        var list = blaze.serverContentItems || []
+        var cnt = 0
+        for (var i = 0; i < list.length; ++i) {
+            var it = list[i]
+            if (Boolean(it.hasUpdate) && !Boolean(it.pinned) && (it.projectId || "").length > 0) {
+                ++cnt
+            }
+        }
+        return cnt
+    }
+
+    function recomputeContentSelectionCounts() {
+        var list = blaze.serverContentItems || []
+        var validKeys = {}
+        for (var i = 0; i < list.length; ++i) {
+            validKeys[String(list[i].fileName || "")] = list[i]
+        }
+        var cleaned = {}
+        var cnt = 0
+        var updCnt = 0
+        var keys = Object.keys(contentSelectedMap || {})
+        for (var k = 0; k < keys.length; ++k) {
+            var fn = keys[k]
+            if (contentSelectedMap[fn] && validKeys[fn]) {
+                cleaned[fn] = true
+                ++cnt
+                var row = validKeys[fn]
+                if (Boolean(row.hasUpdate) && !Boolean(row.pinned) && (row.projectId || "").length > 0) {
+                    ++updCnt
+                }
+            }
+        }
+        contentSelectedMap = cleaned
+        contentSelectedCount = cnt
+        contentSelectedUpdatableCount = updCnt
+        if (cnt === 0) confirmingBulkRemove = false
+    }
+
+    function toggleContentSelected(fileName) {
+        if (!fileName || !fileName.length) return
+        var m = Object.assign({}, contentSelectedMap || {})
+        if (m[fileName]) delete m[fileName]
+        else m[fileName] = true
+        contentSelectedMap = m
+        confirmingBulkRemove = false
+        recomputeContentSelectionCounts()
+    }
+
+    function clearContentSelection() {
+        contentSelectedMap = ({})
+        contentSelectedCount = 0
+        contentSelectedUpdatableCount = 0
+        confirmingBulkRemove = false
+    }
+
+    function exitContentSelectionMode() {
+        clearContentSelection()
+        contentSelectionMode = false
+    }
+
+    function toggleSelectAllContent() {
+        var vis = filteredServerContent()
+        if (vis.length === 0) return
+        var allVisSelected = true
+        for (var i = 0; i < vis.length; ++i) {
+            if (!contentSelectedMap[vis[i].fileName]) {
+                allVisSelected = false
+                break
+            }
+        }
+        var m = Object.assign({}, contentSelectedMap || {})
+        if (allVisSelected) {
+            for (var j = 0; j < vis.length; ++j) delete m[vis[j].fileName]
+        } else {
+            for (var j2 = 0; j2 < vis.length; ++j2) m[vis[j2].fileName] = true
+        }
+        contentSelectedMap = m
+        confirmingBulkRemove = false
+        recomputeContentSelectionCounts()
+    }
+
+    function allVisibleContentSelected() {
+        var vis = filteredServerContent()
+        if (vis.length === 0) return false
+        for (var i = 0; i < vis.length; ++i) {
+            if (!contentSelectedMap[vis[i].fileName]) return false
+        }
+        return true
+    }
+
+    function selectedContentFilesList() {
+        var out = []
+        var keys = Object.keys(contentSelectedMap || {})
+        for (var i = 0; i < keys.length; ++i) {
+            if (contentSelectedMap[keys[i]]) out.push(keys[i])
+        }
+        return out
+    }
+
     function formatFileSize(bytes) {
         var b = Number(bytes || 0)
         if (b >= 1048576) return (b / 1048576).toFixed(1) + " MB"
@@ -193,6 +309,12 @@ Rectangle {
             if (!blaze.selectedServerConfig || !blaze.selectedServerConfig.id) {
                 root.viewingServerDetail = false
                 root.browsingServerHub = false
+                root.exitContentSelectionMode()
+            }
+        }
+        function onServerContentChanged() {
+            if (root.contentSelectionMode) {
+                root.recomputeContentSelectionCounts()
             }
         }
     }
@@ -256,6 +378,73 @@ Rectangle {
             leftPadding: chk.indicator.width + 8
             verticalAlignment: Text.AlignVCenter
         }
+    }
+
+    component SrvPackCheckBox: Rectangle {
+        id: pcb
+        property bool checked: false
+        property bool partial: false
+        property string tipText: ""
+        signal toggled()
+
+        implicitWidth: 20
+        implicitHeight: 20
+        color: blaze.themeBgFrame
+
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: blaze.themeFrameWidth
+            radius: blaze.themeRadiusControl
+            color: (pcb.checked || pcb.partial)
+                   ? blaze.accentColor
+                   : (pcbMouse.containsMouse ? "#1F2536" : blaze.themeBgCardAlt)
+            border.width: 1
+            border.color: (pcb.checked || pcb.partial)
+                          ? blaze.accentSoft
+                          : (pcbMouse.containsMouse ? "#495470" : blaze.themeBorderStrong)
+            Behavior on color { ColorAnimation { duration: 100 } }
+            Behavior on border.color { ColorAnimation { duration: 100 } }
+
+            Canvas {
+                visible: pcb.checked || pcb.partial
+                anchors.centerIn: parent
+                width: 10
+                height: 8
+                property bool isChk: pcb.checked
+                property bool isPart: pcb.partial
+                onIsChkChanged: requestPaint()
+                onIsPartChanged: requestPaint()
+                onPaint: {
+                    var ctx = getContext("2d")
+                    ctx.clearRect(0, 0, width, height)
+                    ctx.fillStyle = "#FFFFFF"
+                    if (isChk) {
+                        ctx.fillRect(0, 4, 2, 2)
+                        ctx.fillRect(2, 6, 2, 2)
+                        ctx.fillRect(4, 4, 2, 2)
+                        ctx.fillRect(6, 2, 2, 2)
+                        ctx.fillRect(8, 0, 2, 2)
+                    } else if (isPart) {
+                        ctx.fillRect(1, 3, 8, 2)
+                    }
+                }
+            }
+        }
+
+        MouseArea {
+            id: pcbMouse
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: function(mouse) {
+                mouse.accepted = true
+                pcb.toggled()
+            }
+        }
+
+        ToolTip.visible: pcb.tipText.length > 0 && pcbMouse.containsMouse
+        ToolTip.delay: 250
+        ToolTip.text: pcb.tipText
     }
 
     component OreSlider: Slider {
@@ -350,7 +539,11 @@ Rectangle {
             onClicked: {
                 if (root.activePane === stp.tabId) return
                 root.editingFileRelPath = ""
-                if (stp.tabId === "content") blaze.refreshSelectedServerContent()
+                if (root.activePane === "content") root.exitContentSelectionMode()
+                if (stp.tabId === "content") {
+                    blaze.refreshSelectedServerContent()
+                    blaze.syncSelectedServerContent()
+                }
                 else if (stp.tabId === "files") root.refreshFilesTab()
                 else if (stp.tabId === "logs") root.refreshLogsTab()
                 else if (stp.tabId === "snapshots") blaze.setSnapshotTargetMode(true)
@@ -1122,6 +1315,22 @@ Rectangle {
                 }
 
                 TactileButton {
+                    readonly property int updCount: root.serverUpdatableCount()
+                    visible: updCount > 0
+                    text: blaze.serverContentUpdating ? "Updating..." : ("Update All (" + updCount + ")")
+                    variant: "amber"
+                    fontSize: 11
+                    enabledButton: !blaze.serverRunning && !blaze.serverBusy && !blaze.serverContentUpdating && blaze.serverHubInstallingId.length === 0
+                    implicitHeight: 38
+                    ToolTip.visible: isHovered
+                    ToolTip.delay: 200
+                    ToolTip.text: (blaze.serverRunning || blaze.serverBusy)
+                                  ? "Stop server before updating"
+                                  : ("Update all " + updCount + " outdated " + (blaze.selectedServerConfig.isPlugin ? "plugins" : "mods") + " in one click")
+                    onClicked: blaze.updateAllServerContent()
+                }
+
+                TactileButton {
                     text: "Browse Hub"
                     iconKind: "plus"
                     variant: "primary"
@@ -1188,6 +1397,15 @@ Rectangle {
                                 spacing: 2
 
                                 MenuRowItem {
+                                    visible: (blaze.serverContentItems || []).length > 0
+                                    label: root.contentSelectionMode ? "Exit selection mode" : "Select items"
+                                    onTriggered: {
+                                        srvContentMorePopup.close()
+                                        if (root.contentSelectionMode) root.exitContentSelectionMode()
+                                        else root.contentSelectionMode = true
+                                    }
+                                }
+                                MenuRowItem {
                                     label: "Add local .jar..."
                                     onTriggered: {
                                         srvContentMorePopup.close()
@@ -1214,10 +1432,120 @@ Rectangle {
                                     onTriggered: {
                                         srvContentMorePopup.close()
                                         blaze.refreshSelectedServerContent()
+                                        blaze.syncSelectedServerContent()
                                     }
                                 }
                             }
                         }
+                    }
+                }
+            }
+
+            // Bulk Multi-Select Actions Bar (visible when "Select items" is active from the three-dots menu)
+            Rectangle {
+                visible: root.contentSelectionMode
+                Layout.fillWidth: true
+                implicitHeight: 46
+                color: blaze.themeBgFrame
+
+                Rectangle {
+                    anchors.fill: parent
+                    anchors.margins: blaze.themeFrameWidth
+                    radius: blaze.themeRadiusControl
+                    color: blaze.accentTint
+                    border.color: blaze.accentBorderMuted
+                    border.width: 1
+
+                    Rectangle {
+                        anchors.left: parent.left
+                        anchors.top: parent.top
+                        anchors.bottom: parent.bottom
+                        width: 3
+                        color: blaze.accentBright
+                    }
+                }
+
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: 16
+                    anchors.rightMargin: 12
+                    spacing: 8
+
+                    Text {
+                        text: root.contentSelectedCount + " SELECTED"
+                        color: "#FFFFFF"
+                        font.family: blaze.pixelFontFamily
+                        font.pixelSize: 10
+                    }
+
+                    TactileButton {
+                        visible: root.filteredServerContent().length > 0
+                        text: root.allVisibleContentSelected() ? "Deselect All" : "Select All"
+                        variant: "link"
+                        fontSize: 10
+                        onClicked: root.toggleSelectAllContent()
+                    }
+
+                    Item { Layout.fillWidth: true }
+
+                    TactileButton {
+                        text: "Enable"
+                        variant: "emerald"
+                        fontSize: 10
+                        enabledButton: root.contentSelectedCount > 0 && !blaze.serverRunning && !blaze.serverBusy && !blaze.serverContentUpdating
+                        implicitHeight: 30
+                        onClicked: blaze.bulkSetServerContentEnabled(root.selectedContentFilesList(), true)
+                    }
+
+                    TactileButton {
+                        text: "Disable"
+                        variant: "ghost"
+                        fontSize: 10
+                        enabledButton: root.contentSelectedCount > 0 && !blaze.serverRunning && !blaze.serverBusy && !blaze.serverContentUpdating
+                        implicitHeight: 30
+                        onClicked: blaze.bulkSetServerContentEnabled(root.selectedContentFilesList(), false)
+                    }
+
+                    TactileButton {
+                        visible: root.contentSelectedUpdatableCount > 0
+                        text: "Update (" + root.contentSelectedUpdatableCount + ")"
+                        variant: "amber"
+                        fontSize: 10
+                        enabledButton: !blaze.serverRunning && !blaze.serverBusy && !blaze.serverContentUpdating && blaze.serverHubInstallingId.length === 0
+                        implicitHeight: 30
+                        onClicked: blaze.bulkUpdateServerContent(root.selectedContentFilesList())
+                    }
+
+                    TactileButton {
+                        visible: !root.confirmingBulkRemove
+                        text: "Remove"
+                        variant: "danger"
+                        fontSize: 10
+                        enabledButton: root.contentSelectedCount > 0 && !blaze.serverRunning && !blaze.serverBusy && !blaze.serverContentUpdating
+                        implicitHeight: 30
+                        onClicked: root.confirmingBulkRemove = true
+                    }
+
+                    TactileButton {
+                        visible: root.confirmingBulkRemove
+                        text: "Confirm Remove (" + root.contentSelectedCount + ")?"
+                        variant: "danger"
+                        fontSize: 10
+                        enabledButton: !blaze.serverRunning && !blaze.serverBusy && !blaze.serverContentUpdating
+                        implicitHeight: 30
+                        onClicked: {
+                            var files = root.selectedContentFilesList()
+                            root.clearContentSelection()
+                            blaze.bulkDeleteServerContent(files)
+                        }
+                    }
+
+                    TactileButton {
+                        text: "Done"
+                        variant: "ghost"
+                        fontSize: 10
+                        implicitHeight: 30
+                        onClicked: root.exitContentSelectionMode()
                     }
                 }
             }
@@ -1274,16 +1602,45 @@ Rectangle {
                                                             ? modelData.projectTitle
                                                             : (modelData.displayName || modelData.fileName || "")
                         readonly property string itemIconKey: modelData.iconKey || ""
+                        readonly property bool hasModrinthMeta: Boolean(modelData.projectId && modelData.projectId.length > 0)
+                        readonly property bool isOutdated: Boolean(modelData.hasUpdate) && !Boolean(modelData.pinned) && hasModrinthMeta
+                        readonly property bool isRowSelected: root.contentSelectionMode && Boolean(root.contentSelectedMap[modelData.fileName])
 
                         HoverHandler { id: srvRowHover }
+
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: (root.contentSelectionMode || srvPackRow.hasModrinthMeta) ? Qt.PointingHandCursor : Qt.ArrowCursor
+                            onClicked: {
+                                if (root.contentSelectionMode) {
+                                    root.toggleContentSelected(modelData.fileName)
+                                    return
+                                }
+                                if (srvPackRow.hasModrinthMeta) {
+                                    root.requestOpenProject(
+                                        (modelData.platform && modelData.platform.length > 0) ? modelData.platform : "modrinth",
+                                        modelData.projectId,
+                                        srvPackRow.itemTitle,
+                                        srvPackRow.itemIconKey,
+                                        root.serverContentHubType()
+                                    )
+                                }
+                            }
+                        }
 
                         Rectangle {
                             anchors.fill: parent
                             anchors.margins: blaze.themeFrameWidth
                             radius: blaze.themeRadiusCard
-                            color: srvRowHover.hovered ? blaze.themeBgCardHover : blaze.themeBgCard
+                            color: srvPackRow.isRowSelected
+                                   ? blaze.accentTint
+                                   : (srvRowHover.hovered ? blaze.themeBgCardHover : blaze.themeBgCard)
                             border.width: 1
-                            border.color: srvRowHover.hovered ? blaze.themeBorderStrong : blaze.themeBorderSubtle
+                            border.color: srvPackRow.isRowSelected
+                                          ? blaze.accentBright
+                                          : (srvPackRow.isOutdated && blaze.isVolcanicTheme
+                                             ? "#B87822"
+                                             : (srvRowHover.hovered ? blaze.themeBorderStrong : blaze.themeBorderSubtle))
                             Behavior on color { ColorAnimation { duration: 110 } }
                             Behavior on border.color { ColorAnimation { duration: 120 } }
                         }
@@ -1293,6 +1650,13 @@ Rectangle {
                             anchors.leftMargin: 12
                             anchors.rightMargin: 12
                             spacing: 12
+
+                            SrvPackCheckBox {
+                                visible: root.contentSelectionMode
+                                Layout.alignment: Qt.AlignVCenter
+                                checked: srvPackRow.isRowSelected
+                                onToggled: root.toggleContentSelected(modelData.fileName)
+                            }
 
                             // Left: 42x42 Icon Thumbnail via image://modicon/ (supports WebP/PNG/JPG!)
                             Rectangle {
@@ -1425,7 +1789,7 @@ Rectangle {
                                     text: (modelData.installedVersion && modelData.installedVersion.length > 0)
                                           ? modelData.installedVersion
                                           : (modelData.sizeLabel || ((modelData.sizeKb || 0) + " KB"))
-                                    color: blaze.themeTextSecondary
+                                    color: srvPackRow.isOutdated ? "#FFBE5C" : blaze.themeTextSecondary
                                     font.family: blaze.monoFontFamily
                                     font.pixelSize: 11
                                     font.weight: Font.Medium
@@ -1441,6 +1805,29 @@ Rectangle {
                                     elide: Text.ElideMiddle
                                     Layout.fillWidth: true
                                 }
+                            }
+
+                            // Per-row Amber Update Button (matches HomeView.qml)
+                            TactileButton {
+                                visible: srvPackRow.isOutdated
+                                text: (blaze.serverHubInstallingId === modelData.projectId || blaze.serverContentUpdating) ? "Updating" : "Update"
+                                variant: "amber"
+                                fontSize: 11
+                                enabledButton: !blaze.serverRunning && !blaze.serverBusy && !blaze.serverContentUpdating && blaze.serverHubInstallingId.length === 0
+                                implicitHeight: 32
+                                ToolTip.visible: isHovered
+                                ToolTip.delay: 200
+                                ToolTip.text: (blaze.serverRunning || blaze.serverBusy)
+                                              ? "Stop server before updating"
+                                              : ("Update from " + (modelData.installedVersion || "current") + " to " + (modelData.latestVersion || "latest"))
+                                onClicked: blaze.installServerHubProject(
+                                    modelData.projectId,
+                                    srvPackRow.itemTitle,
+                                    modelData.slug || "",
+                                    modelData.iconUrl || "",
+                                    modelData.author || "",
+                                    modelData.latestVersionId || ""
+                                )
                             }
 
                             // Right: Exact Theme-Adaptive Toggle Switch (Volcanic square beveled / Classic flat / Modern pill)
@@ -2142,6 +2529,7 @@ Rectangle {
                 onClicked: {
                     root.browsingServerHub = false
                     blaze.refreshSelectedServerContent()
+                    blaze.syncSelectedServerContent()
                 }
             }
 
@@ -2326,16 +2714,35 @@ Rectangle {
                 ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
                 delegate: Rectangle {
+                    id: hubCard
                     width: Math.max(200, srvHubListView.width - 14)
                     height: 82
                     color: blaze.themeBgFrame
                     radius: blaze.themeRadiusCard
 
+                    HoverHandler { id: hubCardHover }
+
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            root.requestOpenProject(
+                                "modrinth",
+                                modelData.projectId || "",
+                                modelData.title || modelData.slug || "",
+                                modelData.iconKey || "",
+                                root.serverContentHubType()
+                            )
+                        }
+                    }
+
                     Rectangle {
                         anchors.fill: parent; anchors.margins: blaze.themeFrameWidth
                         radius: blaze.themeRadiusCard
-                        color: blaze.themeBgInput
-                        border.color: blaze.themeBorder; border.width: 1
+                        color: hubCardHover.hovered ? blaze.themeBgCardHover : blaze.themeBgInput
+                        border.color: hubCardHover.hovered ? blaze.themeBorderStrong : blaze.themeBorder; border.width: 1
+                        Behavior on color { ColorAnimation { duration: 110 } }
+                        Behavior on border.color { ColorAnimation { duration: 120 } }
                     }
 
                     RowLayout {
