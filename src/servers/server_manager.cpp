@@ -1362,41 +1362,55 @@ bool ServerManager::EnsureServerJar(const ServerInstance& srv,
         return http::Client::DownloadFile(jar_url, jar_path, out_error, nullptr, &cancel_flag);
     }
 
-    // 3. PAPER SERVER (PaperMC API v2)
+    // 3. PAPER SERVER (PaperMC Fill API v3)
     if (plat == "paper") {
         if (on_status) on_status("Querying PaperMC builds for Minecraft " + srv.mc_version + "...");
         auto b_resp = http::Client::Get(
-            "https://api.papermc.io/v2/projects/paper/versions/" + http::Client::UrlEncode(srv.mc_version) + "/builds");
+            "https://fill.papermc.io/v3/projects/paper/versions/" + http::Client::UrlEncode(srv.mc_version) + "/builds",
+            {{"Accept", "application/json"}});
         if (!b_resp.Ok()) {
             out_error = "PaperMC does not have builds for Minecraft " + srv.mc_version +
-                        " yet (Paper usually supports stable releases once ported; try Vanilla or Fabric for brand-new drops).";
+                        " yet (HTTP " + std::to_string(b_resp.status_code) + ").";
             return false;
         }
 
         int build_num = 0;
-        std::string dl_name;
+        std::string jar_url;
         try {
             auto bj = json::parse(b_resp.body);
-            if (bj.contains("builds") && bj["builds"].is_array() && !bj["builds"].empty()) {
-                const auto& latest = bj["builds"].back();
-                build_num = latest.value("build", 0);
-                if (latest.contains("downloads") && latest["downloads"].contains("application")) {
-                    dl_name = latest["downloads"]["application"].value("name", "");
+            if (bj.is_array() && !bj.empty()) {
+                const json* chosen = nullptr;
+                // Prefer the latest STABLE build that has a server:default download URL
+                for (const auto& b : bj) {
+                    if (!b.is_object()) continue;
+                    if (!b.contains("downloads") || !b["downloads"].is_object()) continue;
+                    const auto& dls = b["downloads"];
+                    if (!dls.contains("server:default") || !dls["server:default"].is_object()) continue;
+                    const auto& sd = dls["server:default"];
+                    if (!sd.contains("url") || !sd["url"].is_string() || sd["url"].get<std::string>().empty()) continue;
+                    std::string ch = b.contains("channel") && b["channel"].is_string() ? Lower(b["channel"].get<std::string>()) : "";
+                    if (!chosen) chosen = &b;
+                    if (ch == "stable" || ch == "default") {
+                        chosen = &b;
+                        break;
+                    }
+                }
+                if (chosen) {
+                    build_num = chosen->value("id", 0);
+                    jar_url = (*chosen)["downloads"]["server:default"].value("url", "");
                 }
             }
         } catch (...) {}
 
-        if (build_num <= 0 || dl_name.empty()) {
-            out_error = "No downloadable PaperMC build found for " + srv.mc_version + ".";
+        if (jar_url.empty()) {
+            out_error = "No downloadable PaperMC build found for Minecraft " + srv.mc_version + ".";
             return false;
         }
 
-        std::string jar_url = "https://api.papermc.io/v2/projects/paper/versions/" +
-                              http::Client::UrlEncode(srv.mc_version) + "/builds/" +
-                              std::to_string(build_num) + "/downloads/" +
-                              http::Client::UrlEncode(dl_name);
-
-        if (on_status) on_status("Downloading Paper build #" + std::to_string(build_num) + "...");
+        if (on_status) {
+            on_status(build_num > 0 ? ("Downloading Paper build #" + std::to_string(build_num) + "...")
+                                    : ("Downloading Paper server JAR for " + srv.mc_version + "..."));
+        }
         return http::Client::DownloadFile(jar_url, jar_path, out_error, nullptr, &cancel_flag);
     }
 
@@ -1413,6 +1427,315 @@ bool ServerManager::EnsureServerJar(const ServerInstance& srv,
     }
 
     out_error = "Unknown server platform: " + srv.platform;
+    return false;
+}
+
+bool ServerManager::FetchAvailablePlatformVersions(const std::string& platform,
+                                                   const mojang::VersionManifest& manifest,
+                                                   bool include_snapshots,
+                                                   std::vector<std::string>& out_versions,
+                                                   std::string& out_error) {
+    out_versions.clear();
+    out_error.clear();
+
+    const std::string plat = Lower(Trim(platform));
+
+    auto is_prerelease_like = [](const std::string& v) {
+        std::string lv = Lower(v);
+        return lv.find("-pre") != std::string::npos ||
+               lv.find("-rc") != std::string::npos ||
+               lv.find("snapshot") != std::string::npos ||
+               lv.find("experimental") != std::string::npos ||
+               lv.find("combat") != std::string::npos ||
+               lv.find("craftmine") != std::string::npos ||
+               (lv.size() >= 6 && std::isdigit(static_cast<unsigned char>(lv[0])) &&
+                std::isdigit(static_cast<unsigned char>(lv[1])) && lv[2] == 'w');
+    };
+
+    // Parse dotted numeric prefix (e.g. "26.3" -> {26,3}, "1.21.11-rc3" -> {1,21,11}) for newest-first sorting
+    auto parse_mc_tuple = [](const std::string& v, bool& out_has_suffix) {
+        std::vector<int> nums;
+        out_has_suffix = false;
+        size_t i = 0;
+        while (i < v.size()) {
+            if (std::isdigit(static_cast<unsigned char>(v[i]))) {
+                int val = 0;
+                while (i < v.size() && std::isdigit(static_cast<unsigned char>(v[i]))) {
+                    val = val * 10 + (v[i] - '0');
+                    ++i;
+                }
+                nums.push_back(val);
+                if (i < v.size() && v[i] == '.') {
+                    ++i;
+                } else {
+                    if (i < v.size()) out_has_suffix = true;
+                    break;
+                }
+            } else {
+                out_has_suffix = true;
+                break;
+            }
+        }
+        return nums;
+    };
+
+    auto version_newer_first = [&](const std::string& a, const std::string& b) {
+        bool sa = false, sb = false;
+        auto na = parse_mc_tuple(a, sa);
+        auto nb = parse_mc_tuple(b, sb);
+        size_t n = std::max(na.size(), nb.size());
+        for (size_t i = 0; i < n; ++i) {
+            int va = i < na.size() ? na[i] : 0;
+            int vb = i < nb.size() ? nb[i] : 0;
+            if (va != vb) return va > vb;
+        }
+        // Release (no suffix) ranks newer than pre/rc of same numeric version
+        if (sa != sb) return !sa;
+        return a > b;
+    };
+
+    auto finalize_list = [&](std::vector<std::string>& raw, bool already_ordered) {
+        std::unordered_set<std::string> seen;
+        std::vector<std::string> dedup;
+        dedup.reserve(raw.size());
+        for (auto& v : raw) {
+            v = Trim(v);
+            if (v.empty()) continue;
+            if (!include_snapshots && is_prerelease_like(v)) continue;
+            if (seen.insert(v).second) dedup.push_back(std::move(v));
+        }
+        if (!already_ordered) {
+            std::sort(dedup.begin(), dedup.end(), version_newer_first);
+        }
+        out_versions = std::move(dedup);
+    };
+
+    // 1. VANILLA (Mojang manifest — already newest-first)
+    if (plat.empty() || plat == "vanilla") {
+        std::vector<std::string> raw;
+        for (const auto& v : manifest.versions) {
+            if (v.type == "release" || (include_snapshots && v.type == "snapshot")) {
+                raw.push_back(v.id);
+                if (raw.size() >= 120) break;
+            }
+        }
+        out_versions = std::move(raw);
+        if (out_versions.empty()) {
+            out_error = "Minecraft version manifest is not loaded yet.";
+            return false;
+        }
+        return true;
+    }
+
+    // 2. PAPER (PaperMC Fill v3 API)
+    if (plat == "paper") {
+        auto resp = http::Client::Get("https://fill.papermc.io/v3/projects/paper",
+                                      {{"Accept", "application/json"}});
+        if (!resp.Ok()) {
+            out_error = !resp.error.empty()
+                            ? resp.error
+                            : ("Could not fetch PaperMC versions (HTTP " + std::to_string(resp.status_code) + ").");
+            return false;
+        }
+        std::vector<std::string> raw;
+        try {
+            auto j = json::parse(resp.body);
+            if (j.contains("versions") && j["versions"].is_object()) {
+                for (auto& [grp, arr] : j["versions"].items()) {
+                    if (!arr.is_array()) continue;
+                    for (const auto& v : arr) {
+                        if (v.is_string()) raw.push_back(v.get<std::string>());
+                    }
+                }
+            }
+        } catch (const std::exception& e) {
+            out_error = std::string("Invalid PaperMC version list: ") + e.what();
+            return false;
+        }
+        finalize_list(raw, false);
+        if (out_versions.empty()) {
+            out_error = "PaperMC returned no available Minecraft versions.";
+            return false;
+        }
+        return true;
+    }
+
+    // 3. PURPUR (PurpurMC API v2)
+    if (plat == "purpur") {
+        auto resp = http::Client::Get("https://api.purpurmc.org/v2/purpur",
+                                      {{"Accept", "application/json"}});
+        if (!resp.Ok()) {
+            out_error = !resp.error.empty()
+                            ? resp.error
+                            : ("Could not fetch Purpur versions (HTTP " + std::to_string(resp.status_code) + ").");
+            return false;
+        }
+        std::vector<std::string> raw;
+        try {
+            auto j = json::parse(resp.body);
+            if (j.contains("versions") && j["versions"].is_array()) {
+                for (const auto& v : j["versions"]) {
+                    if (v.is_string()) raw.push_back(v.get<std::string>());
+                }
+            }
+        } catch (const std::exception& e) {
+            out_error = std::string("Invalid Purpur version list: ") + e.what();
+            return false;
+        }
+        finalize_list(raw, false);
+        if (out_versions.empty()) {
+            out_error = "Purpur returned no available Minecraft versions.";
+            return false;
+        }
+        return true;
+    }
+
+    // 4. FABRIC / QUILT (Official Meta APIs — already newest-first)
+    if (plat == "fabric" || plat == "quilt") {
+        const std::string url = (plat == "quilt")
+                                    ? "https://meta.quiltmc.org/v3/versions/game"
+                                    : "https://meta.fabricmc.net/v2/versions/game";
+        auto resp = http::Client::Get(url, {{"Accept", "application/json"}});
+        if (!resp.Ok()) {
+            out_error = !resp.error.empty()
+                            ? resp.error
+                            : ("Could not fetch " + platform + " game versions (HTTP " + std::to_string(resp.status_code) + ").");
+            return false;
+        }
+        std::vector<std::string> raw;
+        try {
+            auto arr = json::parse(resp.body);
+            if (arr.is_array()) {
+                for (const auto& entry : arr) {
+                    if (!entry.is_object()) continue;
+                    std::string ver = (entry.contains("version") && entry["version"].is_string())
+                                          ? entry["version"].get<std::string>()
+                                          : "";
+                    bool stable = entry.value("stable", false);
+                    if (ver.empty()) continue;
+                    if (!include_snapshots && !stable) continue;
+                    raw.push_back(std::move(ver));
+                }
+            }
+        } catch (const std::exception& e) {
+            out_error = std::string("Invalid ") + platform + " version list: " + e.what();
+            return false;
+        }
+        finalize_list(raw, true);
+        if (out_versions.empty()) {
+            out_error = platform + " returned no available Minecraft versions.";
+            return false;
+        }
+        return true;
+    }
+
+    // 5. FORGE (Official promotions_slim.json)
+    if (plat == "forge") {
+        auto resp = http::Client::Get(
+            "https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json",
+            {{"Accept", "application/json"}});
+        if (!resp.Ok()) {
+            out_error = !resp.error.empty()
+                            ? resp.error
+                            : ("Could not fetch Forge versions (HTTP " + std::to_string(resp.status_code) + ").");
+            return false;
+        }
+        std::vector<std::string> raw;
+        try {
+            auto j = json::parse(resp.body);
+            if (j.contains("promos") && j["promos"].is_object()) {
+                for (auto& [key, val] : j["promos"].items()) {
+                    if (!val.is_string() || val.get<std::string>().empty()) continue;
+                    std::string mc;
+                    if (key.size() > 7 && key.substr(key.size() - 7) == "-latest") {
+                        mc = key.substr(0, key.size() - 7);
+                    } else if (key.size() > 12 && key.substr(key.size() - 12) == "-recommended") {
+                        mc = key.substr(0, key.size() - 12);
+                    }
+                    if (!mc.empty()) raw.push_back(std::move(mc));
+                }
+            }
+        } catch (const std::exception& e) {
+            out_error = std::string("Invalid Forge promotions JSON: ") + e.what();
+            return false;
+        }
+        finalize_list(raw, false);
+        if (out_versions.empty()) {
+            out_error = "Forge returned no available Minecraft versions.";
+            return false;
+        }
+        return true;
+    }
+
+    // 6. NEOFORGE (Official NeoForged Maven API)
+    if (plat == "neoforge") {
+        auto resp = http::Client::Get(
+            "https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/neoforge",
+            {{"Accept", "application/json"}});
+        if (!resp.Ok()) {
+            out_error = !resp.error.empty()
+                            ? resp.error
+                            : ("Could not fetch NeoForge versions (HTTP " + std::to_string(resp.status_code) + ").");
+            return false;
+        }
+        std::vector<std::string> raw;
+        try {
+            auto j = json::parse(resp.body);
+            if (j.contains("versions") && j["versions"].is_array()) {
+                for (const auto& entry : j["versions"]) {
+                    if (!entry.is_string()) continue;
+                    std::string v = entry.get<std::string>();
+                    // Split first 3 numeric segments: e.g. "21.4.123" -> 1.21.4, "21.0.14" -> 1.21, "26.1.0.5" -> 26.1, "26.1.1.3" -> 26.1.1
+                    std::vector<int> segs;
+                    size_t pos = 0;
+                    bool ok = true;
+                    for (int k = 0; k < 3 && pos < v.size(); ++k) {
+                        if (!std::isdigit(static_cast<unsigned char>(v[pos]))) { ok = false; break; }
+                        int num = 0;
+                        while (pos < v.size() && std::isdigit(static_cast<unsigned char>(v[pos]))) {
+                            num = num * 10 + (v[pos] - '0');
+                            ++pos;
+                        }
+                        segs.push_back(num);
+                        if (pos < v.size() && v[pos] == '.') ++pos;
+                        else break;
+                    }
+                    if (!ok || segs.size() < 2 || segs[0] == 0) continue; // skip 0.25w14craftmine etc.
+                    if (segs[0] >= 26) {
+                        if (segs.size() >= 3 && segs[2] > 0) {
+                            raw.push_back(std::to_string(segs[0]) + "." + std::to_string(segs[1]) + "." + std::to_string(segs[2]));
+                        } else {
+                            raw.push_back(std::to_string(segs[0]) + "." + std::to_string(segs[1]));
+                        }
+                    } else if (segs[0] >= 20) {
+                        if (segs[1] == 0) {
+                            raw.push_back("1." + std::to_string(segs[0]));
+                        } else {
+                            raw.push_back("1." + std::to_string(segs[0]) + "." + std::to_string(segs[1]));
+                        }
+                    }
+                }
+            }
+        } catch (const std::exception& e) {
+            out_error = std::string("Invalid NeoForge version list: ") + e.what();
+            return false;
+        }
+        // NeoForge also publishes legacy 1.20.1 builds under net/neoforged/forge
+        auto resp1201 = http::Client::Get(
+            "https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/forge",
+            {{"Accept", "application/json"}});
+        if (resp1201.Ok() && resp1201.body.find("1.20.1-") != std::string::npos) {
+            raw.push_back("1.20.1");
+        }
+        finalize_list(raw, false);
+        if (out_versions.empty()) {
+            out_error = "NeoForge returned no available Minecraft versions.";
+            return false;
+        }
+        return true;
+    }
+
+    out_error = "Unknown server platform: " + platform;
     return false;
 }
 

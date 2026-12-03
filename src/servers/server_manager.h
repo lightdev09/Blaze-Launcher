@@ -176,6 +176,15 @@ public:
                                 std::string& out_java_component,
                                 std::string& out_error);
 
+    // Fetches the exact Minecraft versions that have available server builds for the given platform
+    // (Paper via Fill v3, Purpur v2, Vanilla Mojang manifest, Fabric Meta v2, Quilt Meta v3,
+    // Forge promotions_slim, NeoForge Maven), sorted newest-first.
+    static bool FetchAvailablePlatformVersions(const std::string& platform,
+                                               const mojang::VersionManifest& manifest,
+                                               bool include_snapshots,
+                                               std::vector<std::string>& out_versions,
+                                               std::string& out_error);
+
     // 3-layer client-to-server mod analyzer:
     //   1) Modrinth batch server_side metadata (when allow_network = true)
     //   2) Direct in-JAR fabric.mod.json / quilt.mod.json / neoforge.mods.toml / mods.toml inspection

@@ -2855,6 +2855,8 @@ Rectangle {
 
         property string createMode: "blank" // "blank", "instance", "sync"
         readonly property var platformList: ["Paper", "Purpur", "Vanilla", "Fabric", "Quilt", "Forge", "NeoForge"]
+        property string selectedBlankPlatform: "Paper"
+        property string preferredBlankVersion: ""
         property string chosenInstId: ""
         property string modFilterText: ""
         property var checkedMap: ({})
@@ -2866,8 +2868,20 @@ Rectangle {
             newSrvPort.text = "25565"
             newSrvRam.value = 4096
             newSrvEula.checked = true
+            selectedBlankPlatform = "Paper"
+            preferredBlankVersion = ""
             newSrvPlatCombo.currentIndex = 0
-            var idx = blaze.versionOptions.indexOf("1.21.4")
+            newSrvVer.currentIndex = 0
+            blaze.fetchServerPlatformVersions("Paper")
+        }
+
+        function syncBlankVersionSelection() {
+            var list = blaze.serverPlatformVersions || []
+            if (blaze.serverPlatformVersionsBusy || list.length === 0) {
+                newSrvVer.currentIndex = 0
+                return
+            }
+            var idx = preferredBlankVersion.length > 0 ? list.indexOf(preferredBlankVersion) : -1
             newSrvVer.currentIndex = idx >= 0 ? idx : 0
         }
 
@@ -2966,6 +2980,7 @@ Rectangle {
         Connections {
             target: blaze
             function onServerAnalysisChanged() { if (!blaze.serverAnalysisBusy) createSrvModal.rebuildCheckedMap() }
+            function onServerPlatformVersionsChanged() { createSrvModal.syncBlankVersionSelection() }
         }
 
         Overlay.modal: Rectangle { color: "#C8050608" }
@@ -3024,11 +3039,27 @@ Rectangle {
                     OreComboBox {
                         id: newSrvPlatCombo; Layout.fillWidth: true; implicitHeight: 46
                         label: "PLATFORM"; model: createSrvModal.platformList
+                        onActivated: function(idx) {
+                            var plat = createSrvModal.platformList[idx] || "Paper"
+                            createSrvModal.selectedBlankPlatform = plat
+                            var curList = blaze.serverPlatformVersions || []
+                            createSrvModal.preferredBlankVersion = (!blaze.serverPlatformVersionsBusy && newSrvVer.currentIndex >= 0 && newSrvVer.currentIndex < curList.length)
+                                                                   ? curList[newSrvVer.currentIndex]
+                                                                   : ""
+                            blaze.fetchServerPlatformVersions(plat)
+                        }
                     }
 
                     RowLayout {
                         Layout.fillWidth: true; spacing: 10
-                        OreComboBox { id: newSrvVer; Layout.fillWidth: true; implicitHeight: 46; label: "MINECRAFT VERSION"; model: blaze.versionOptions }
+                        OreComboBox {
+                            id: newSrvVer; Layout.fillWidth: true; implicitHeight: 46
+                            label: "MINECRAFT VERSION"
+                            enabled: !blaze.serverPlatformVersionsBusy && (blaze.serverPlatformVersions || []).length > 0
+                            model: blaze.serverPlatformVersionsBusy
+                                   ? ["Loading available versions..."]
+                                   : ((blaze.serverPlatformVersions || []).length > 0 ? blaze.serverPlatformVersions : ["No builds available"])
+                        }
                         ColumnLayout {
                             Layout.preferredWidth: 128; spacing: 4
                             Text { text: "PORT"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
@@ -3036,6 +3067,22 @@ Rectangle {
                                 id: newSrvPort; Layout.fillWidth: true; implicitHeight: 36; text: "25565"; color: blaze.themeTextPrimary; font.family: blaze.monoFontFamily; leftPadding: 10
                                 background: OreFieldBg { focused: newSrvPort.activeFocus }
                             }
+                        }
+                    }
+
+                    RowLayout {
+                        visible: !blaze.serverPlatformVersionsBusy && blaze.serverPlatformVersionsError.length > 0
+                        Layout.fillWidth: true; spacing: 8
+                        Text {
+                            Layout.fillWidth: true
+                            text: blaze.serverPlatformVersionsError
+                            color: blaze.themeDangerFg
+                            font.family: blaze.monoFontFamily; font.pixelSize: 10
+                            wrapMode: Text.WordWrap
+                        }
+                        TactileButton {
+                            text: "Retry"; variant: "ghost"; fontSize: 9; implicitHeight: 28
+                            onClicked: blaze.fetchServerPlatformVersions(createSrvModal.selectedBlankPlatform)
                         }
                     }
 
@@ -3055,12 +3102,17 @@ Rectangle {
                         Layout.fillWidth: true; Item { Layout.fillWidth: true }
                         TactileButton { text: "Cancel"; variant: "ghost"; fontSize: 11; onClicked: createSrvModal.close() }
                         TactileButton {
-                            text: "Create Server"; variant: "emerald"; fontSize: 11; enabledButton: newSrvEula.checked; implicitWidth: 164
+                            text: "Create Server"; variant: "emerald"; fontSize: 11; implicitWidth: 164
+                            enabledButton: newSrvEula.checked && !blaze.serverPlatformVersionsBusy &&
+                                           (blaze.serverPlatformVersions || []).length > 0 &&
+                                           newSrvVer.currentIndex >= 0 && newSrvVer.currentIndex < (blaze.serverPlatformVersions || []).length
                             onClicked: {
+                                var chosenVer = (blaze.serverPlatformVersions || [])[newSrvVer.currentIndex] || ""
+                                if (!chosenVer.length) return
                                 blaze.createServer(
                                     newSrvName.text,
                                     createSrvModal.platformList[newSrvPlatCombo.currentIndex] || "Paper",
-                                    newSrvVer.currentText,
+                                    chosenVer,
                                     Math.round(newSrvRam.value),
                                     parseInt(newSrvPort.text) || 25565,
                                     newSrvEula.checked)
