@@ -982,147 +982,139 @@ Rectangle {
                         }
                     }
 
-                    // Top-Right: [ Settings ] + [ ... ] (Mockup #2 + HomeView.qml)
-                    ColumnLayout {
-                        Layout.alignment: Qt.AlignTop
+                    // Right: Single-line [ Settings ] [ Start / Stop ] [ ... ]
+                    RowLayout {
+                        Layout.alignment: Qt.AlignVCenter
                         spacing: 8
 
-                        RowLayout {
-                            Layout.alignment: Qt.AlignRight
-                            spacing: 6
-
-                            TactileButton {
-                                text: "Settings"
-                                iconKind: "gear"
-                                variant: "ghost"
-                                fontSize: 11
-                                implicitHeight: 36
-                                onClicked: serverSettingsModal.openSection("general")
-                            }
-
-                            Item {
-                                implicitWidth: 36; implicitHeight: 36
-                                TactileButton {
-                                    id: srvDotsBtn
-                                    anchors.fill: parent
-                                    text: ""
-                                    iconKind: "dots"
-                                    variant: "ghost"
-                                    implicitHeight: 36
-                                    onClicked: {
-                                        root.confirmingHeroDelete = false
-                                        srvMorePopup.open()
-                                    }
-                                }
-                                Popup {
-                                    id: srvMorePopup
-                                    x: srvDotsBtn.width - width
-                                    y: srvDotsBtn.height + 4
-                                    width: 244
-                                    padding: 6
-                                    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-                                    background: Rectangle {
-                                        color: blaze.themeBgFrame
-                                        Rectangle {
-                                            anchors.fill: parent; anchors.margins: blaze.themeFrameWidth
-                                            radius: blaze.themeRadiusCard
-                                            color: blaze.themeBgPopup
-                                            border.color: blaze.themeBorderStrong; border.width: 1
-                                        }
-                                    }
-                                    contentItem: Item {
-                                        implicitWidth: 232
-                                        implicitHeight: moreMenuCol.implicitHeight
-                                        ColumnLayout {
-                                            id: moreMenuCol
-                                            anchors.fill: parent
-                                            spacing: 2
-
-                                            MenuRowItem {
-                                                label: "Players..."
-                                                onTriggered: { srvMorePopup.close(); serverSettingsModal.openSection("players") }
-                                            }
-                                            MenuRowItem {
-                                                label: "Whitelists..."
-                                                onTriggered: { srvMorePopup.close(); serverSettingsModal.openSection("whitelists") }
-                                            }
-                                            MenuRowItem {
-                                                label: "Open Server Folder"
-                                                onTriggered: { srvMorePopup.close(); blaze.openServerSubfolder("") }
-                                            }
-                                            MenuRowItem {
-                                                visible: Boolean(blaze.selectedServerConfig.sourceInstanceId)
-                                                label: "Sync from Linked Instance..."
-                                                onTriggered: {
-                                                    srvMorePopup.close()
-                                                    if (!blaze.serverRunning && !blaze.serverBusy) createSrvModal.openForSync()
-                                                }
-                                            }
-                                            MenuRowItem {
-                                                label: "Change Server Icon..."
-                                                onTriggered: { srvMorePopup.close(); quickServerIconPicker.open() }
-                                            }
-                                            Rectangle { Layout.fillWidth: true; height: 1; color: blaze.themeBorderSubtle }
-                                            MenuRowItem {
-                                                visible: !root.confirmingHeroDelete
-                                                label: "Delete Server"
-                                                danger: true
-                                                onTriggered: {
-                                                    if (!blaze.serverRunning && !blaze.serverBusy) root.confirmingHeroDelete = true
-                                                }
-                                            }
-                                            RowLayout {
-                                                visible: root.confirmingHeroDelete
-                                                Layout.fillWidth: true; spacing: 6
-                                                TactileButton {
-                                                    Layout.fillWidth: true; text: "Confirm Delete"; variant: "danger"; fontSize: 10; implicitHeight: 30
-                                                    onClicked: {
-                                                        root.confirmingHeroDelete = false
-                                                        srvMorePopup.close()
-                                                        blaze.deleteSelectedServer()
-                                                        root.viewingServerDetail = false
-                                                    }
-                                                }
-                                                TactileButton {
-                                                    text: "Cancel"; variant: "ghost"; fontSize: 10; implicitHeight: 30
-                                                    onClicked: root.confirmingHeroDelete = false
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                        TactileButton {
+                            text: "Settings"
+                            iconKind: "gear"
+                            variant: "ghost"
+                            fontSize: 11
+                            implicitHeight: 38
+                            onClicked: serverSettingsModal.openSection("general")
                         }
 
-                        // Primary Start / Stop CTA (like Play button in HomeView.qml)
-                        RowLayout {
-                            Layout.alignment: Qt.AlignRight
-                            spacing: 6
+                        TactileButton {
+                            visible: !blaze.serverRunning && !blaze.serverBusy
+                            text: "Start Server"
+                            showPlayTriangle: true
+                            variant: "emerald"
+                            fontSize: 11
+                            implicitHeight: 38
+                            implicitWidth: 146
+                            onClicked: blaze.startSelectedServer()
+                        }
+
+                        TactileButton {
+                            visible: blaze.serverRunning
+                            text: "Stop & Save"
+                            variant: "danger"
+                            fontSize: 11
+                            implicitHeight: 38
+                            onClicked: blaze.stopServerGracefully()
+                        }
+
+                        TactileButton {
+                            visible: blaze.serverRunning || blaze.serverBusy
+                            text: blaze.serverBusy ? "Cancel" : "Kill"
+                            variant: "ghost"
+                            fontSize: 11
+                            implicitHeight: 38
+                            onClicked: blaze.killServer()
+                        }
+
+                        Item {
+                            implicitWidth: 38; implicitHeight: 38
                             TactileButton {
-                                visible: !blaze.serverRunning && !blaze.serverBusy
-                                text: "Start Server"
-                                showPlayTriangle: true
-                                variant: "emerald"
-                                fontSize: 11
-                                implicitHeight: 38
-                                implicitWidth: 146
-                                onClicked: blaze.startSelectedServer()
-                            }
-                            TactileButton {
-                                visible: blaze.serverRunning
-                                text: "Stop & Save"
-                                variant: "danger"
-                                fontSize: 11
-                                implicitHeight: 38
-                                onClicked: blaze.stopServerGracefully()
-                            }
-                            TactileButton {
-                                visible: blaze.serverRunning || blaze.serverBusy
-                                text: blaze.serverBusy ? "Cancel" : "Kill"
+                                id: srvDotsBtn
+                                anchors.fill: parent
+                                text: ""
+                                iconKind: "dots"
                                 variant: "ghost"
-                                fontSize: 11
                                 implicitHeight: 38
-                                onClicked: blaze.killServer()
+                                onClicked: {
+                                    root.confirmingHeroDelete = false
+                                    srvMorePopup.open()
+                                }
+                            }
+                            Popup {
+                                id: srvMorePopup
+                                x: srvDotsBtn.width - width
+                                y: srvDotsBtn.height + 4
+                                width: 244
+                                padding: 6
+                                closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+                                background: Rectangle {
+                                    color: blaze.themeBgFrame
+                                    Rectangle {
+                                        anchors.fill: parent; anchors.margins: blaze.themeFrameWidth
+                                        radius: blaze.themeRadiusCard
+                                        color: blaze.themeBgPopup
+                                        border.color: blaze.themeBorderStrong; border.width: 1
+                                    }
+                                }
+                                contentItem: Item {
+                                    implicitWidth: 232
+                                    implicitHeight: moreMenuCol.implicitHeight
+                                    ColumnLayout {
+                                        id: moreMenuCol
+                                        anchors.fill: parent
+                                        spacing: 2
+
+                                        MenuRowItem {
+                                            label: "Players..."
+                                            onTriggered: { srvMorePopup.close(); serverSettingsModal.openSection("players") }
+                                        }
+                                        MenuRowItem {
+                                            label: "Whitelists..."
+                                            onTriggered: { srvMorePopup.close(); serverSettingsModal.openSection("whitelists") }
+                                        }
+                                        MenuRowItem {
+                                            label: "Open Server Folder"
+                                            onTriggered: { srvMorePopup.close(); blaze.openServerSubfolder("") }
+                                        }
+                                        MenuRowItem {
+                                            visible: Boolean(blaze.selectedServerConfig.sourceInstanceId)
+                                            label: "Sync from Linked Instance..."
+                                            onTriggered: {
+                                                srvMorePopup.close()
+                                                if (!blaze.serverRunning && !blaze.serverBusy) createSrvModal.openForSync()
+                                            }
+                                        }
+                                        MenuRowItem {
+                                            label: "Change Server Icon..."
+                                            onTriggered: { srvMorePopup.close(); quickServerIconPicker.open() }
+                                        }
+                                        Rectangle { Layout.fillWidth: true; height: 1; color: blaze.themeBorderSubtle }
+                                        MenuRowItem {
+                                            visible: !root.confirmingHeroDelete
+                                            label: "Delete Server"
+                                            danger: true
+                                            onTriggered: {
+                                                if (!blaze.serverRunning && !blaze.serverBusy) root.confirmingHeroDelete = true
+                                            }
+                                        }
+                                        RowLayout {
+                                            visible: root.confirmingHeroDelete
+                                            Layout.fillWidth: true; spacing: 6
+                                            TactileButton {
+                                                Layout.fillWidth: true; text: "Confirm Delete"; variant: "danger"; fontSize: 10; implicitHeight: 30
+                                                onClicked: {
+                                                    root.confirmingHeroDelete = false
+                                                    srvMorePopup.close()
+                                                    blaze.deleteSelectedServer()
+                                                    root.viewingServerDetail = false
+                                                }
+                                            }
+                                            TactileButton {
+                                                text: "Cancel"; variant: "ghost"; fontSize: 10; implicitHeight: 30
+                                                onClicked: root.confirmingHeroDelete = false
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
