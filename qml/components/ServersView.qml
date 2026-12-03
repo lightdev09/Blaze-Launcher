@@ -170,7 +170,9 @@ Rectangle {
         var out = []
         for (var i = 0; i < list.length; ++i) {
             var it = list[i]
-            if (String(it.displayName || "").toLowerCase().indexOf(q) >= 0 ||
+            if (String(it.projectTitle || "").toLowerCase().indexOf(q) >= 0 ||
+                String(it.author || "").toLowerCase().indexOf(q) >= 0 ||
+                String(it.displayName || "").toLowerCase().indexOf(q) >= 0 ||
                 String(it.fileName || "").toLowerCase().indexOf(q) >= 0) {
                 out.push(it)
             }
@@ -1086,7 +1088,7 @@ Rectangle {
         }
 
         // =====================================================================
-        // TAB 2: Plugins / Mods Manager
+        // TAB 2: Plugins / Mods Manager (Inherits HomeView.qml Mods UI 1:1!)
         // =====================================================================
         ColumnLayout {
             visible: root.activePane === "content"
@@ -1094,20 +1096,36 @@ Rectangle {
             Layout.fillHeight: true
             spacing: 10
 
+            // Top Toolbar: [ Search installed plugins/mods... ]  [ + Browse Hub ]  [ ... ]
             RowLayout {
-                Layout.fillWidth: true; spacing: 8
+                Layout.fillWidth: true
+                spacing: 8
+
                 TextField {
                     id: contentFilterField
-                    Layout.fillWidth: true; implicitHeight: 38
-                    placeholderText: "Filter installed server " + (blaze.selectedServerConfig.isPlugin ? "plugins" : "mods") + "..."
-                    placeholderTextColor: "#5E6578"; color: blaze.themeTextPrimary; font.family: blaze.uiFontFamily; leftPadding: 12
+                    visible: (blaze.serverContentItems || []).length > 0
+                    Layout.fillWidth: true
+                    implicitHeight: 38
+                    placeholderText: "Search installed " + (blaze.selectedServerConfig.isPlugin ? "plugins" : "mods") + "..."
+                    placeholderTextColor: blaze.themeTextDim
+                    color: blaze.themeTextPrimary
+                    font.family: blaze.monoFontFamily
+                    font.pixelSize: 12
+                    leftPadding: 14
                     onTextChanged: root.contentSearch = text
                     background: OreFieldBg { focused: contentFilterField.activeFocus }
                 }
+
+                Item {
+                    visible: (blaze.serverContentItems || []).length === 0
+                    Layout.fillWidth: true
+                }
+
                 TactileButton {
-                    text: "+ Add"
+                    text: "Browse Hub"
+                    iconKind: "plus"
                     variant: "primary"
-                    fontSize: 10
+                    fontSize: 11
                     implicitHeight: 38
                     ToolTip.visible: isHovered
                     ToolTip.delay: 250
@@ -1116,62 +1134,504 @@ Rectangle {
                                   : "Browse and install Modrinth Server Mods inside Blaze Launcher"
                     onClicked: root.openServerHubBrowser()
                 }
-                TactileButton { text: "+ Add JAR"; variant: "ghost"; fontSize: 10; implicitHeight: 38; onClicked: serverJarPicker.open() }
-                TactileButton {
-                    visible: Boolean(blaze.selectedServerConfig.sourceInstanceId)
-                    text: "Sync from Instance"; variant: "emerald"; fontSize: 10; implicitHeight: 38
-                    enabledButton: !blaze.serverRunning && !blaze.serverBusy
-                    onClicked: createSrvModal.openForSync()
+
+                Item {
+                    implicitWidth: 38
+                    implicitHeight: 38
+
+                    TactileButton {
+                        id: srvContentMoreBtn
+                        anchors.fill: parent
+                        text: ""
+                        iconKind: "dots"
+                        variant: "ghost"
+                        implicitHeight: 38
+                        ToolTip.visible: isHovered
+                        ToolTip.delay: 250
+                        ToolTip.text: "More options"
+                        onClicked: srvContentMorePopup.open()
+                    }
+
+                    Popup {
+                        id: srvContentMorePopup
+                        x: srvContentMoreBtn.width - width
+                        y: srvContentMoreBtn.height + 4
+                        width: 224
+                        padding: 6
+                        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+                        enter: Transition {
+                            ParallelAnimation {
+                                NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 115; easing.type: Easing.OutCubic }
+                                NumberAnimation { property: "scale"; from: 0.96; to: 1.0; duration: 125; easing.type: Easing.OutCubic }
+                            }
+                        }
+                        exit: Transition {
+                            NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 85; easing.type: Easing.InQuad }
+                        }
+                        background: Rectangle {
+                            color: blaze.themeBgFrame
+                            Rectangle {
+                                anchors.fill: parent
+                                anchors.margins: blaze.themeFrameWidth
+                                radius: blaze.themeRadiusCard
+                                color: blaze.themeBgPopup
+                                border.color: blaze.themeBorderStrong
+                                border.width: 1
+                            }
+                        }
+                        contentItem: Item {
+                            implicitWidth: 212
+                            implicitHeight: srvContentMoreCol.implicitHeight
+                            ColumnLayout {
+                                id: srvContentMoreCol
+                                anchors.fill: parent
+                                spacing: 2
+
+                                MenuRowItem {
+                                    label: "Add local .jar..."
+                                    onTriggered: {
+                                        srvContentMorePopup.close()
+                                        serverJarPicker.open()
+                                    }
+                                }
+                                MenuRowItem {
+                                    visible: Boolean(blaze.selectedServerConfig.sourceInstanceId)
+                                    label: "Sync from linked instance..."
+                                    onTriggered: {
+                                        srvContentMorePopup.close()
+                                        if (!blaze.serverRunning && !blaze.serverBusy) createSrvModal.openForSync()
+                                    }
+                                }
+                                MenuRowItem {
+                                    label: "Open " + (blaze.selectedServerConfig.isPlugin ? "plugins" : "mods") + " folder"
+                                    onTriggered: {
+                                        srvContentMorePopup.close()
+                                        blaze.openServerSubfolder(blaze.selectedServerConfig.isPlugin ? "plugins" : "mods")
+                                    }
+                                }
+                                MenuRowItem {
+                                    label: "Refresh list"
+                                    onTriggered: {
+                                        srvContentMorePopup.close()
+                                        blaze.refreshSelectedServerContent()
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
-                TactileButton {
-                    text: "Open Folder"; variant: "ghost"; fontSize: 10; implicitHeight: 38
-                    onClicked: blaze.openServerSubfolder(blaze.selectedServerConfig.isPlugin ? "plugins" : "mods")
-                }
-                TactileButton { text: "Refresh"; variant: "ghost"; fontSize: 10; implicitHeight: 38; onClicked: blaze.refreshSelectedServerContent() }
             }
 
+            // Sharp OreUI Drop Zone + Virtualized Items ListView (Exact HomeView.qml Mods Tab!)
             Rectangle {
-                Layout.fillWidth: true; Layout.fillHeight: true
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                Layout.minimumHeight: 220
                 color: blaze.themeBgFrame
+
                 Rectangle {
-                    anchors.fill: parent; anchors.margins: blaze.themeFrameWidth; radius: blaze.themeRadiusCard
-                    color: blaze.themeBgCard; border.color: blaze.themeBorder; border.width: 1
+                    anchors.fill: parent
+                    anchors.margins: blaze.themeFrameWidth
+                    radius: blaze.themeRadiusCard
+                    color: srvContentDropArea.containsDrag ? blaze.accentTint : blaze.themeBgCard
+                    border.width: 1
+                    border.color: srvContentDropArea.containsDrag ? blaze.accentBright : blaze.themeBorder
+                    Behavior on color { ColorAnimation { duration: 120 } }
+                    Behavior on border.color { ColorAnimation { duration: 120 } }
                 }
-                Text {
-                    visible: root.filteredServerContent().length === 0
-                    anchors.centerIn: parent
-                    text: "No server " + (blaze.selectedServerConfig.isPlugin ? "plugins" : "mods") + " found. Click '+ Add' to browse Modrinth or '+ Add JAR' to import locally."
-                    color: blaze.themeTextMuted; font.family: blaze.uiFontFamily; font.pixelSize: 13
+
+                DropArea {
+                    id: srvContentDropArea
+                    anchors.fill: parent
+                    onDropped: function(drop) {
+                        if (drop.hasUrls) {
+                            for (var i = 0; i < drop.urls.length; ++i) {
+                                blaze.importServerContentFile(drop.urls[i].toString())
+                            }
+                        }
+                    }
                 }
+
                 ListView {
                     id: srvContentList
-                    anchors.fill: parent; anchors.margins: 12; clip: true; spacing: 6
+                    visible: root.filteredServerContent().length > 0
+                    anchors.fill: parent
+                    anchors.margins: 12
+                    spacing: 8
+                    clip: true
+                    cacheBuffer: 260
+                    boundsBehavior: Flickable.StopAtBounds
                     model: root.filteredServerContent()
                     ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
                     delegate: Rectangle {
-                        width: srvContentList.width; height: 48; radius: 5
-                        color: modelData.enabled ? "#111622" : "#101218"
-                        border.color: modelData.enabled ? "#253048" : "#1D202B"; border.width: 1
-                        opacity: modelData.enabled ? 1.0 : 0.65
+                        id: srvPackRow
+                        width: srvContentList.width - (srvContentList.ScrollBar.vertical.visible ? 10 : 0)
+                        height: 62
+                        color: blaze.themeBgFrame
+
+                        readonly property string itemTitle: (modelData.projectTitle && modelData.projectTitle.length > 0)
+                                                            ? modelData.projectTitle
+                                                            : (modelData.displayName || modelData.fileName || "")
+                        readonly property string itemIconKey: modelData.iconKey || ""
+
+                        HoverHandler { id: srvRowHover }
+
+                        Rectangle {
+                            anchors.fill: parent
+                            anchors.margins: blaze.themeFrameWidth
+                            radius: blaze.themeRadiusCard
+                            color: srvRowHover.hovered ? blaze.themeBgCardHover : blaze.themeBgCard
+                            border.width: 1
+                            border.color: srvRowHover.hovered ? blaze.themeBorderStrong : blaze.themeBorderSubtle
+                            Behavior on color { ColorAnimation { duration: 110 } }
+                            Behavior on border.color { ColorAnimation { duration: 120 } }
+                        }
+
                         RowLayout {
-                            anchors.fill: parent; anchors.leftMargin: 12; anchors.rightMargin: 10; spacing: 10
+                            anchors.fill: parent
+                            anchors.leftMargin: 12
+                            anchors.rightMargin: 12
+                            spacing: 12
+
+                            // Left: 42x42 Icon Thumbnail via image://modicon/ (supports WebP/PNG/JPG!)
+                            Rectangle {
+                                Layout.preferredWidth: 42
+                                Layout.preferredHeight: 42
+                                Layout.alignment: Qt.AlignVCenter
+                                color: blaze.themeBgFrame
+                                opacity: modelData.enabled ? 1.0 : 0.55
+                                Behavior on opacity { NumberAnimation { duration: 160 } }
+
+                                Rectangle {
+                                    anchors.fill: parent
+                                    anchors.margins: blaze.themeFrameWidth
+                                    radius: blaze.themeRadiusCard
+                                    color: blaze.themeBgPopup
+                                    border.color: modelData.enabled ? blaze.themeBorderStrong : "#242836"
+                                    border.width: 1
+                                    clip: true
+
+                                    Image {
+                                        id: srvRowIcon
+                                        anchors.fill: parent
+                                        source: srvPackRow.itemIconKey.length > 0 ? ("image://modicon/" + srvPackRow.itemIconKey) : ""
+                                        sourceSize: Qt.size(72, 72)
+                                        cache: false
+                                        asynchronous: true
+                                        smooth: true
+                                        fillMode: Image.PreserveAspectCrop
+                                        visible: status === Image.Ready
+                                    }
+
+                                    Text {
+                                        visible: srvRowIcon.status !== Image.Ready
+                                        anchors.centerIn: parent
+                                        text: srvPackRow.itemTitle.substring(0, 2).toUpperCase()
+                                        color: blaze.accentSoft
+                                        font.family: blaze.pixelFontFamily
+                                        font.pixelSize: 12
+                                    }
+                                }
+                            }
+
+                            // Center-Left: Title + by Author / Local file + PINNED / DISABLED badges
                             ColumnLayout {
-                                Layout.fillWidth: true; spacing: 2
-                                Text { text: modelData.displayName || modelData.fileName; color: blaze.themeTextPrimary; font.family: blaze.uiFontFamily; font.pixelSize: 12; font.weight: Font.Medium; elide: Text.ElideRight; Layout.fillWidth: true }
-                                Text { text: (modelData.sizeKb || 0) + " KB  |  " + (modelData.enabled ? "Enabled" : "Disabled"); color: blaze.themeTextMuted; font.family: blaze.monoFontFamily; font.pixelSize: 10 }
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 180
+                                Layout.alignment: Qt.AlignVCenter
+                                spacing: 3
+                                opacity: modelData.enabled ? 1.0 : 0.55
+                                Behavior on opacity { NumberAnimation { duration: 160 } }
+
+                                Text {
+                                    text: srvPackRow.itemTitle
+                                    color: blaze.themeTextPrimary
+                                    font.family: blaze.pixelFontFamily
+                                    font.pixelSize: 12
+                                    font.hintingPreference: Font.PreferFullHinting
+                                    elide: Text.ElideRight
+                                    Layout.fillWidth: true
+                                }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 8
+
+                                    Text {
+                                        text: (modelData.author && modelData.author.length > 0)
+                                              ? ("by " + modelData.author)
+                                              : ((modelData.projectId && modelData.projectId.length > 0)
+                                                 ? (modelData.sizeLabel || ((modelData.sizeKb || 0) + " KB"))
+                                                 : ("Local file  |  " + (modelData.sizeLabel || ((modelData.sizeKb || 0) + " KB"))))
+                                        color: "#8E97AD"
+                                        font.family: blaze.monoFontFamily
+                                        font.pixelSize: 11
+                                        elide: Text.ElideRight
+                                        Layout.maximumWidth: 260
+                                    }
+
+                                    Rectangle {
+                                        visible: Boolean(modelData.pinned)
+                                        color: "#1B2038"
+                                        border.color: "#5C78E6"
+                                        border.width: 1
+                                        implicitWidth: srvPinLbl.implicitWidth + 10
+                                        implicitHeight: 16
+                                        Text {
+                                            id: srvPinLbl
+                                            anchors.centerIn: parent
+                                            text: "PINNED"
+                                            color: "#9DB2FF"
+                                            font.family: blaze.monoFontFamily
+                                            font.pixelSize: 9
+                                            font.weight: Font.Bold
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        visible: !modelData.enabled
+                                        color: "#222634"
+                                        border.color: blaze.themeBorderStrong
+                                        border.width: 1
+                                        implicitWidth: srvDisLbl.implicitWidth + 10
+                                        implicitHeight: 16
+                                        Text {
+                                            id: srvDisLbl
+                                            anchors.centerIn: parent
+                                            text: "DISABLED"
+                                            color: "#98A0B5"
+                                            font.family: blaze.monoFontFamily
+                                            font.pixelSize: 9
+                                            font.weight: Font.Bold
+                                        }
+                                    }
+
+                                    Item { Layout.fillWidth: true }
+                                }
                             }
-                            TactileButton {
-                                text: modelData.enabled ? "Disable" : "Enable"
-                                variant: modelData.enabled ? "ghost" : "emerald"; fontSize: 9; implicitHeight: 28
-                                enabledButton: !blaze.serverRunning && !blaze.serverBusy
-                                onClicked: blaze.toggleServerContentItem(modelData.fileName)
+
+                            // Center-Right: Installed Version + Subtle .jar Filename
+                            ColumnLayout {
+                                Layout.preferredWidth: 276
+                                Layout.minimumWidth: 160
+                                Layout.maximumWidth: 300
+                                Layout.alignment: Qt.AlignVCenter
+                                spacing: 2
+                                opacity: modelData.enabled ? 1.0 : 0.55
+                                Behavior on opacity { NumberAnimation { duration: 160 } }
+
+                                Text {
+                                    text: (modelData.installedVersion && modelData.installedVersion.length > 0)
+                                          ? modelData.installedVersion
+                                          : (modelData.sizeLabel || ((modelData.sizeKb || 0) + " KB"))
+                                    color: blaze.themeTextSecondary
+                                    font.family: blaze.monoFontFamily
+                                    font.pixelSize: 11
+                                    font.weight: Font.Medium
+                                    elide: Text.ElideRight
+                                    Layout.fillWidth: true
+                                }
+
+                                Text {
+                                    text: modelData.displayName || modelData.fileName || ""
+                                    color: "#677086"
+                                    font.family: blaze.monoFontFamily
+                                    font.pixelSize: 10
+                                    elide: Text.ElideMiddle
+                                    Layout.fillWidth: true
+                                }
                             }
+
+                            // Right: Exact Theme-Adaptive Toggle Switch (Volcanic square beveled / Classic flat / Modern pill)
+                            Rectangle {
+                                id: srvToggleSwitch
+                                Layout.preferredWidth: 46
+                                Layout.preferredHeight: 26
+                                Layout.alignment: Qt.AlignVCenter
+                                color: blaze.themeBgFrame
+                                radius: blaze.isModernTheme ? Math.round(height / 2) : blaze.themeRadiusControl
+                                opacity: (!blaze.serverRunning && !blaze.serverBusy) ? 1.0 : 0.45
+
+                                property bool animateReady: false
+                                Component.onCompleted: Qt.callLater(function() { srvToggleSwitch.animateReady = true })
+
+                                Rectangle {
+                                    anchors.fill: parent
+                                    anchors.margins: blaze.themeFrameWidth
+                                    radius: blaze.isModernTheme ? Math.round(height / 2) : blaze.themeRadiusControl
+                                    color: modelData.enabled
+                                           ? (srvSwMouse.containsMouse ? "#25BA52" : (blaze.isModernTheme ? "#1BD96A" : "#1FA347"))
+                                           : (srvSwMouse.containsMouse ? blaze.themeBorderStrong : blaze.themeButtonGhostBg)
+                                    border.width: blaze.isModernTheme ? (modelData.enabled ? 0 : 1) : 1
+                                    border.color: modelData.enabled ? "#5CE083" : blaze.themeBorder
+                                    Behavior on color {
+                                        enabled: srvToggleSwitch.animateReady
+                                        ColorAnimation { duration: 160; easing.type: Easing.OutCubic }
+                                    }
+                                    Behavior on border.color {
+                                        enabled: srvToggleSwitch.animateReady
+                                        ColorAnimation { duration: 160; easing.type: Easing.OutCubic }
+                                    }
+                                }
+
+                                Rectangle {
+                                    y: blaze.isModernTheme ? 3 : 4
+                                    width: blaze.isModernTheme ? 20 : 18
+                                    height: blaze.isModernTheme ? 20 : 18
+                                    radius: blaze.isModernTheme ? 10 : (blaze.isClassicTheme ? 2 : 0)
+                                    x: modelData.enabled ? (parent.width - width - (blaze.isModernTheme ? 3 : 4)) : (blaze.isModernTheme ? 3 : 4)
+                                    color: "#FFFFFF"
+                                    border.color: blaze.isVolcanicTheme ? blaze.themeBgFrame : "transparent"
+                                    border.width: blaze.isVolcanicTheme ? 1 : 0
+
+                                    Rectangle {
+                                        visible: blaze.isVolcanicTheme
+                                        anchors.left: parent.left
+                                        anchors.right: parent.right
+                                        anchors.top: parent.top
+                                        anchors.margins: 1
+                                        height: 2
+                                        color: "#FFFFFF"
+                                    }
+
+                                    Behavior on x {
+                                        enabled: srvToggleSwitch.animateReady
+                                        NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+                                    }
+                                }
+
+                                MouseArea {
+                                    id: srvSwMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    enabled: !blaze.serverRunning && !blaze.serverBusy
+                                    cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                    onClicked: blaze.toggleServerContentItem(modelData.fileName)
+                                }
+
+                                ToolTip.visible: srvSwMouse.containsMouse
+                                ToolTip.delay: 300
+                                ToolTip.text: (blaze.serverRunning || blaze.serverBusy)
+                                              ? "Stop server before toggling"
+                                              : (modelData.enabled ? "Disable" : "Enable")
+                            }
+
                             TactileButton {
-                                text: "Remove"; variant: "danger"; fontSize: 9; implicitHeight: 28
+                                text: "Remove"
+                                variant: "danger"
+                                fontSize: 11
+                                implicitHeight: 32
                                 enabledButton: !blaze.serverRunning && !blaze.serverBusy
                                 onClicked: blaze.deleteServerContentItem(modelData.fileName)
                             }
+
+                            Item {
+                                implicitWidth: 32
+                                implicitHeight: 32
+
+                                TactileButton {
+                                    id: srvRowMoreBtn
+                                    anchors.fill: parent
+                                    text: ""
+                                    iconKind: "dots"
+                                    variant: "ghost"
+                                    implicitHeight: 32
+                                    ToolTip.visible: isHovered
+                                    ToolTip.delay: 250
+                                    ToolTip.text: "Actions"
+                                    onClicked: srvRowMenuPop.open()
+                                }
+
+                                Popup {
+                                    id: srvRowMenuPop
+                                    x: srvRowMoreBtn.width - width
+                                    y: srvRowMoreBtn.height + 4
+                                    width: 204
+                                    padding: 6
+                                    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+                                    background: Rectangle {
+                                        color: blaze.themeBgFrame
+                                        Rectangle {
+                                            anchors.fill: parent
+                                            anchors.margins: blaze.themeFrameWidth
+                                            radius: blaze.themeRadiusCard
+                                            color: blaze.themeBgPopup
+                                            border.color: blaze.themeBorderStrong
+                                            border.width: 1
+                                        }
+                                    }
+                                    contentItem: Item {
+                                        implicitWidth: 192
+                                        implicitHeight: srvRowMenuCol.implicitHeight
+                                        ColumnLayout {
+                                            id: srvRowMenuCol
+                                            anchors.fill: parent
+                                            spacing: 2
+
+                                            MenuRowItem {
+                                                label: Boolean(modelData.pinned) ? "Unpin from Top" : "Pin to Top"
+                                                onTriggered: {
+                                                    srvRowMenuPop.close()
+                                                    blaze.toggleServerContentPin(modelData.fileName)
+                                                }
+                                            }
+                                            MenuRowItem {
+                                                visible: Boolean(modelData.slug && modelData.slug.length > 0)
+                                                label: "Open on Modrinth"
+                                                onTriggered: {
+                                                    srvRowMenuPop.close()
+                                                    Qt.openUrlExternally("https://modrinth.com/project/" + modelData.slug)
+                                                }
+                                            }
+                                            MenuRowItem {
+                                                label: "Open " + (blaze.selectedServerConfig.isPlugin ? "Plugins" : "Mods") + " Folder"
+                                                onTriggered: {
+                                                    srvRowMenuPop.close()
+                                                    blaze.openServerSubfolder(blaze.selectedServerConfig.isPlugin ? "plugins" : "mods")
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
+                    }
+                }
+
+                // Clean Empty State matching HomeView.qml
+                ColumnLayout {
+                    visible: root.filteredServerContent().length === 0
+                    anchors.centerIn: parent
+                    spacing: 10
+
+                    Text {
+                        Layout.alignment: Qt.AlignHCenter
+                        text: (blaze.serverContentItems || []).length === 0
+                              ? ("No " + (blaze.selectedServerConfig.isPlugin ? "plugins" : "mods") + " installed on this server yet.")
+                              : ("No matching " + (blaze.selectedServerConfig.isPlugin ? "plugins" : "mods") + " found.")
+                        color: blaze.themeTextSecondary
+                        font.family: blaze.pixelFontFamily
+                        font.pixelSize: 12
+                    }
+                    Text {
+                        Layout.alignment: Qt.AlignHCenter
+                        text: (blaze.serverContentItems || []).length === 0
+                              ? "Drag and drop .jar files here, or browse Modrinth."
+                              : "Try clearing your search filter."
+                        color: blaze.themeTextMuted
+                        font.family: blaze.uiFontFamily
+                        font.pixelSize: 12
+                    }
+                    TactileButton {
+                        visible: (blaze.serverContentItems || []).length === 0
+                        Layout.alignment: Qt.AlignHCenter
+                        text: blaze.selectedServerConfig.isPlugin ? "Browse Modrinth Plugins" : "Browse Modrinth Mods"
+                        iconKind: "plus"
+                        variant: "primary"
+                        fontSize: 11
+                        implicitHeight: 38
+                        onClicked: root.openServerHubBrowser()
                     }
                 }
             }
@@ -1852,21 +2312,26 @@ Rectangle {
 
                         Rectangle {
                             width: 54; height: 54; radius: blaze.themeRadiusControl
-                            color: "#0C1018"; border.color: blaze.themeBorder; border.width: 1
+                            color: blaze.themeBgPopup; border.color: blaze.themeBorder; border.width: 1
+                            clip: true
                             Text {
                                 visible: hubIconImg.status !== Image.Ready
                                 anchors.centerIn: parent
                                 text: String(modelData.title || modelData.slug || "?").slice(0, 2).toUpperCase()
-                                color: blaze.themeTextMuted
+                                color: blaze.accentSoft
                                 font.family: blaze.pixelFontFamily
                                 font.pixelSize: 13
                             }
                             Image {
                                 id: hubIconImg
-                                anchors.fill: parent; anchors.margins: 2
-                                source: modelData.iconUrl || ""
+                                anchors.fill: parent
+                                source: (modelData.iconKey || "").length > 0 ? ("image://modicon/" + modelData.iconKey) : ""
+                                sourceSize: Qt.size(72, 72)
+                                cache: false
                                 asynchronous: true
-                                fillMode: Image.PreserveAspectFit
+                                smooth: true
+                                fillMode: Image.PreserveAspectCrop
+                                visible: status === Image.Ready
                             }
                         }
 
@@ -1901,7 +2366,7 @@ Rectangle {
                             implicitWidth: 112
                             implicitHeight: 36
                             enabledButton: !isInst && !isWorking && blaze.serverHubInstallingId.length === 0
-                            onClicked: blaze.installServerHubProject(modelData.projectId, modelData.title, modelData.slug, modelData.iconUrl)
+                            onClicked: blaze.installServerHubProject(modelData.projectId, modelData.title, modelData.slug, modelData.iconUrl, modelData.author || "")
                         }
                     }
                 }
