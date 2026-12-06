@@ -60,6 +60,9 @@ private:
 // Safely terminates a stale orphaned java.exe / javaw.exe process by PID (verifies image name before terminating)
 bool TerminateStaleJavaProcess(uint32_t pid);
 
+// Safely terminates a stale orphaned process by PID if its executable filename matches expected_exe_lower (e.g. "playitd.exe")
+bool TerminateStaleProcessByExeName(uint32_t pid, const std::string& expected_exe_lower);
+
 // Run a quick command synchronously and capture combined stdout+stderr (used for `java -version`)
 bool RunCaptureOutput(const std::filesystem::path& executable,
                       const std::vector<std::string>& args,

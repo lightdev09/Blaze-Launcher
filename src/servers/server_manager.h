@@ -54,6 +54,11 @@ struct ServerInstance {
     std::string snapshot_backup_jars_mode = "inherit"; // "inherit", "on", "off"
     std::string snapshot_ignore_mode = "inherit";      // "inherit", "extend", "custom"
     std::string snapshot_ignore_patterns;
+
+    // Phase 2: Managed playit.gg public tunnel settings
+    bool playit_auto_start = false;
+    std::string playit_tunnel_id;
+    std::string playit_public_address;
 };
 
 struct ModServerAnalysis {

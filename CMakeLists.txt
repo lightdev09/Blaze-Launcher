@@ -152,6 +152,7 @@ qt_add_executable(BlazeLauncher
     src/instances/settings_profile_manager.cpp
     src/instances/snapshot_manager.cpp
     src/servers/server_manager.cpp
+    src/servers/playit_manager.cpp
     src/ui/hero_scene_3d.h
     src/ui/hero_scene_3d.cpp
     src/ui/mod_icon_provider.h

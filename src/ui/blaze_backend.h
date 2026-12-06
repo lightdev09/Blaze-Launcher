@@ -288,6 +288,14 @@ class BlazeBackend : public QObject {
     Q_PROPERTY(bool serverPlatformVersionsBusy READ serverPlatformVersionsBusy NOTIFY serverPlatformVersionsChanged)
     Q_PROPERTY(QString serverPlatformVersionsPlatform READ serverPlatformVersionsPlatform NOTIFY serverPlatformVersionsChanged)
     Q_PROPERTY(QString serverPlatformVersionsError READ serverPlatformVersionsError NOTIFY serverPlatformVersionsChanged)
+    Q_PROPERTY(QString serverTunnelState READ serverTunnelState NOTIFY serverTunnelChanged)
+    Q_PROPERTY(QString serverTunnelStatus READ serverTunnelStatus NOTIFY serverTunnelChanged)
+    Q_PROPERTY(QString serverTunnelAddress READ serverTunnelAddress NOTIFY serverTunnelChanged)
+    Q_PROPERTY(QString serverTunnelClaimUrl READ serverTunnelClaimUrl NOTIFY serverTunnelChanged)
+    Q_PROPERTY(QString serverTunnelError READ serverTunnelError NOTIFY serverTunnelChanged)
+    Q_PROPERTY(bool serverTunnelLinked READ serverTunnelLinked NOTIFY serverTunnelChanged)
+    Q_PROPERTY(bool serverTunnelIsGuest READ serverTunnelIsGuest NOTIFY serverTunnelChanged)
+    Q_PROPERTY(QString serverTunnelServerId READ serverTunnelServerId NOTIFY serverTunnelChanged)
 
 public:
     explicit BlazeBackend(PlayerHeadProvider* head_provider, QObject* parent = nullptr);
@@ -541,6 +549,14 @@ public:
     bool serverPlatformVersionsBusy() const { return server_platform_versions_busy_; }
     QString serverPlatformVersionsPlatform() const { return server_platform_versions_platform_; }
     QString serverPlatformVersionsError() const { return server_platform_versions_error_; }
+    QString serverTunnelState() const { return server_tunnel_state_; }
+    QString serverTunnelStatus() const { return server_tunnel_status_; }
+    QString serverTunnelAddress() const { return server_tunnel_address_; }
+    QString serverTunnelClaimUrl() const { return server_tunnel_claim_url_; }
+    QString serverTunnelError() const { return server_tunnel_error_; }
+    bool serverTunnelLinked() const { return server_tunnel_linked_; }
+    bool serverTunnelIsGuest() const { return server_tunnel_is_guest_; }
+    QString serverTunnelServerId() const { return server_tunnel_server_id_; }
 
     QVariantMap crashDiagnosis() const { return crash_diagnosis_; }
     bool crashAnalysisBusy() const { return crash_analysis_busy_; }
@@ -899,6 +915,11 @@ public:
     Q_INVOKABLE void startSelectedServer();
     Q_INVOKABLE void stopServerGracefully();
     Q_INVOKABLE void killServer();
+    Q_INVOKABLE void startPlayitTunnel();
+    Q_INVOKABLE void stopPlayitTunnel();
+    Q_INVOKABLE void dismissPlayitError();
+    Q_INVOKABLE void resetPlayitAccount();
+    Q_INVOKABLE void openPlayitClaimUrl();
     Q_INVOKABLE void sendServerCommand(const QString& command);
     Q_INVOKABLE void clearServerLogs();
     Q_INVOKABLE void openServerSubfolder(const QString& subfolder);
@@ -983,6 +1004,7 @@ signals:
     void serverSnapshotsChanged();
     void serverHubChanged();
     void serverPlatformVersionsChanged();
+    void serverTunnelChanged();
     void requestAuthModal();
     void requestMinimizeWindow();
     void requestRefocusWindow();
@@ -1152,6 +1174,19 @@ private:
     std::unordered_map<std::string, QStringList> server_platform_versions_cache_;
     std::thread server_platform_versions_thread_;
     void StartFetchServerPlatformVersions(const QString& platform);
+
+    // Phase 2: Managed playit.gg public tunnel state
+    proc::ProcessRunner playit_process_;
+    std::atomic<bool> cancel_playit_{false};
+    std::thread playit_thread_;
+    QString server_tunnel_state_ = QStringLiteral("offline");
+    QString server_tunnel_status_;
+    QString server_tunnel_address_;
+    QString server_tunnel_claim_url_;
+    QString server_tunnel_error_;
+    bool server_tunnel_linked_ = false;
+    bool server_tunnel_is_guest_ = false;
+    QString server_tunnel_server_id_;
     std::vector<std::string> server_session_logs_;
     std::mutex server_session_logs_mutex_;
     QString active_skin_path_;

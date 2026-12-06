@@ -310,22 +310,30 @@ void ProcessRunner::Stop() {
 }
 
 bool TerminateStaleJavaProcess(uint32_t pid) {
-    if (pid == 0) return false;
+    return TerminateStaleProcessByExeName(pid, "java.exe") ||
+           TerminateStaleProcessByExeName(pid, "javaw.exe");
+}
+
+bool TerminateStaleProcessByExeName(uint32_t pid, const std::string& expected_exe_lower) {
+    if (pid == 0 || expected_exe_lower.empty()) return false;
 #ifdef _WIN32
     HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE | SYNCHRONIZE, FALSE, pid);
     if (!h) return false;
     wchar_t img[MAX_PATH * 2]{};
     DWORD sz = static_cast<DWORD>(std::size(img));
-    bool is_java = false;
+    std::wstring expected = L"\\" + paths::Utf8ToWide(expected_exe_lower);
+    for (wchar_t& c : expected) c = static_cast<wchar_t>(towlower(c));
+    bool matched = false;
     if (QueryFullProcessImageNameW(h, 0, img, &sz) && sz > 0) {
         std::wstring p(img, sz);
         for (wchar_t& c : p) c = static_cast<wchar_t>(towlower(c));
-        if (p.size() >= 8 && (p.rfind(L"\\java.exe") == p.size() - 9 || p.rfind(L"\\javaw.exe") == p.size() - 10)) {
-            is_java = true;
+        if (p.size() >= expected.size() &&
+            p.compare(p.size() - expected.size(), expected.size(), expected) == 0) {
+            matched = true;
         }
     }
     bool killed = false;
-    if (is_java) {
+    if (matched) {
         if (TerminateProcess(h, 1)) {
             WaitForSingleObject(h, 3000);
             killed = true;
@@ -334,6 +342,7 @@ bool TerminateStaleJavaProcess(uint32_t pid) {
     CloseHandle(h);
     return killed;
 #else
+    (void)expected_exe_lower;
     return false;
 #endif
 }

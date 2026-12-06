@@ -500,6 +500,10 @@ void ServerManager::Load() {
                 s.snapshot_ignore_mode = it.value("snapshot_ignore_mode", "inherit");
                 s.snapshot_ignore_patterns = it.value("snapshot_ignore_patterns", "");
 
+                s.playit_auto_start = it.value("playit_auto_start", false);
+                s.playit_tunnel_id = it.value("playit_tunnel_id", "");
+                s.playit_public_address = it.value("playit_public_address", "");
+
                 if (!s.id.empty()) {
                     servers_.push_back(std::move(s));
                 }
@@ -550,7 +554,10 @@ void ServerManager::Save() const {
             {"snapshot_max_auto", s.snapshot_max_auto},
             {"snapshot_backup_jars_mode", s.snapshot_backup_jars_mode},
             {"snapshot_ignore_mode", s.snapshot_ignore_mode},
-            {"snapshot_ignore_patterns", s.snapshot_ignore_patterns}
+            {"snapshot_ignore_patterns", s.snapshot_ignore_patterns},
+            {"playit_auto_start", s.playit_auto_start},
+            {"playit_tunnel_id", s.playit_tunnel_id},
+            {"playit_public_address", s.playit_public_address}
         });
     }
     json root = {

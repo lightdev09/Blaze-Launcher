@@ -17,6 +17,8 @@ Popup {
     property string srvJvmPreset: "aikar"
     property string srvRamAllocMode: "progressive"
     property bool eulaAcceptedDraft: true
+    property bool playitAutoStartDraft: false
+    property bool confirmingPlayitUnlink: false
     property int propRev: 0
     property string playerFilterText: ""
 
@@ -205,6 +207,8 @@ Popup {
         srvJvmPreset = c.jvmPreset || "aikar"
         srvCustomJvmField.text = c.customJvmArgs || ""
         eulaAcceptedDraft = (c.eulaAccepted !== undefined) ? Boolean(c.eulaAccepted) : true
+        playitAutoStartDraft = Boolean(c.playitAutoStart)
+        confirmingPlayitUnlink = false
 
         var gmIdx = gamemodeValues.indexOf(String(copy["gamemode"] || "survival").toLowerCase())
         gmCombo.currentIndex = gmIdx >= 0 ? gmIdx : 0
@@ -263,7 +267,8 @@ Popup {
             ramAllocationMode: srvRamAllocMode,
             jvmPreset: srvJvmPreset,
             customJvmArgs: srvCustomJvmField.text,
-            eulaAccepted: eulaAcceptedDraft
+            eulaAccepted: eulaAcceptedDraft,
+            playitAutoStart: playitAutoStartDraft
         })
         blaze.saveSelectedServerSnapshotSettings({
             snapshotAutoMode: editSnapAutoMode,
@@ -1015,6 +1020,137 @@ Popup {
                             spacing: 12
 
                             Text { text: "Network, Ports & Remote Access"; color: blaze.themeTextPrimary; font.family: blaze.pixelFontFamily; font.pixelSize: 14 }
+
+                            // Public Tunnel (playit.gg) Configuration Card
+                            Rectangle {
+                                Layout.fillWidth: true
+                                implicitHeight: playitSettingsCol.implicitHeight + 22
+                                color: blaze.themeBgFrame
+                                radius: blaze.themeRadiusCard
+
+                                Rectangle {
+                                    anchors.fill: parent
+                                    anchors.margins: blaze.themeFrameWidth
+                                    radius: blaze.themeRadiusCard
+                                    color: blaze.themeBgInput
+                                    border.color: blaze.themeBorder
+                                    border.width: 1
+                                }
+
+                                ColumnLayout {
+                                    id: playitSettingsCol
+                                    anchors.fill: parent
+                                    anchors.margins: 12
+                                    spacing: 10
+
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 8
+                                        Text {
+                                            text: "PUBLIC TUNNEL (PLAYIT.GG)"
+                                            color: blaze.accentSoft
+                                            font.family: blaze.pixelFontFamily
+                                            font.pixelSize: 10
+                                            Layout.fillWidth: true
+                                        }
+                                        Rectangle {
+                                            implicitWidth: plLinkLbl.implicitWidth + 12
+                                            implicitHeight: 18
+                                            radius: blaze.themeRadiusSmall
+                                            color: blaze.serverTunnelLinked ? "#12291B" : blaze.themeBgPopup
+                                            border.color: blaze.serverTunnelLinked ? "#27B85A" : blaze.themeBorderStrong
+                                            border.width: 1
+                                            Text {
+                                                id: plLinkLbl
+                                                anchors.centerIn: parent
+                                                text: blaze.serverTunnelLinked ? (blaze.serverTunnelIsGuest ? "LINKED (GUEST)" : "LINKED") : "NOT LINKED"
+                                                color: blaze.serverTunnelLinked ? "#5CE083" : blaze.themeTextMuted
+                                                font.family: blaze.monoFontFamily
+                                                font.pixelSize: 9
+                                                font.weight: Font.Bold
+                                            }
+                                        }
+                                    }
+
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 12
+                                        ColumnLayout {
+                                            Layout.fillWidth: true; spacing: 2
+                                            Text { text: "Auto-Start playit.gg Tunnel with Server"; color: blaze.themeTextPrimary; font.family: blaze.pixelFontFamily; font.pixelSize: 11 }
+                                            Text { text: "Automatically publish this server online whenever you click Start Server (stops automatically on server exit)."; color: blaze.themeTextMuted; font.family: blaze.uiFontFamily; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+                                        }
+                                        OreThemeToggle {
+                                            checked: modal.playitAutoStartDraft
+                                            onToggled: function(v) { modal.playitAutoStartDraft = v }
+                                        }
+                                    }
+
+                                    RowLayout {
+                                        visible: Boolean(blaze.selectedServerConfig.playitPublicAddress && blaze.selectedServerConfig.playitPublicAddress.length > 0)
+                                        Layout.fillWidth: true
+                                        spacing: 8
+                                        Text {
+                                            text: "Assigned Address:"
+                                            color: blaze.themeTextMuted
+                                            font.family: blaze.uiFontFamily
+                                            font.pixelSize: 11
+                                        }
+                                        Text {
+                                            text: blaze.selectedServerConfig.playitPublicAddress || ""
+                                            color: "#5CE083"
+                                            font.family: blaze.monoFontFamily
+                                            font.pixelSize: 11
+                                            font.weight: Font.Bold
+                                            Layout.fillWidth: true
+                                            elide: Text.ElideRight
+                                        }
+                                        TactileButton {
+                                            text: "Copy"
+                                            variant: "ghost"
+                                            fontSize: 9
+                                            implicitHeight: 26
+                                            onClicked: blaze.copyToClipboard(blaze.selectedServerConfig.playitPublicAddress || "")
+                                        }
+                                    }
+
+                                    RowLayout {
+                                        visible: blaze.serverTunnelLinked
+                                        Layout.fillWidth: true
+                                        spacing: 8
+                                        TactileButton {
+                                            visible: !modal.confirmingPlayitUnlink
+                                            text: "Unlink / Reset playit.gg Account"
+                                            variant: "danger"
+                                            fontSize: 10
+                                            implicitHeight: 30
+                                            onClicked: modal.confirmingPlayitUnlink = true
+                                        }
+                                        TactileButton {
+                                            visible: modal.confirmingPlayitUnlink
+                                            text: "Confirm Unlink"
+                                            variant: "danger"
+                                            fontSize: 10
+                                            implicitHeight: 30
+                                            onClicked: {
+                                                modal.confirmingPlayitUnlink = false
+                                                blaze.resetPlayitAccount()
+                                            }
+                                        }
+                                        TactileButton {
+                                            visible: modal.confirmingPlayitUnlink
+                                            text: "Cancel"
+                                            variant: "ghost"
+                                            fontSize: 10
+                                            implicitHeight: 30
+                                            onClicked: modal.confirmingPlayitUnlink = false
+                                        }
+                                        Item { Layout.fillWidth: true }
+                                    }
+                                }
+                            }
+
+                            Rectangle { Layout.fillWidth: true; height: 1; color: blaze.themeBorderSubtle }
 
                             RowLayout {
                                 Layout.fillWidth: true; spacing: 12

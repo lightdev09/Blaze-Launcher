@@ -6,6 +6,7 @@
 #include "instances/snapshot_manager.h"
 #include "mojang/downloader.h"
 #include "mojang/loader_installer.h"
+#include "servers/playit_manager.h"
 #include "ui/hero_scene_3d.h"
 
 #include <QBuffer>
@@ -103,11 +104,13 @@ BlazeBackend::~BlazeBackend() {
     cancel_download_.store(true);
     cancel_auth_.store(true);
     cancel_server_.store(true);
+    cancel_playit_.store(true);
     for (auto& [id, runner] : running_processes_) {
         if (runner) runner->Stop();
     }
     running_processes_.clear();
     server_process_.Stop();
+    playit_process_.Stop();
 
     if (manifest_thread_.joinable()) manifest_thread_.join();
     if (java_thread_.joinable()) java_thread_.join();
@@ -132,6 +135,7 @@ BlazeBackend::~BlazeBackend() {
     if (server_hub_install_thread_.joinable()) server_hub_install_thread_.join();
     if (server_content_sync_thread_.joinable()) server_content_sync_thread_.join();
     if (server_platform_versions_thread_.joinable()) server_platform_versions_thread_.join();
+    if (playit_thread_.joinable()) playit_thread_.join();
     if (worlds_thread_.joinable()) worlds_thread_.join();
     if (worlds_scan_thread_.joinable()) worlds_scan_thread_.join();
     if (screenshots_thread_.joinable()) screenshots_thread_.join();
@@ -147,6 +151,13 @@ void BlazeBackend::Initialize() {
     instances_.Load();
     settings_profiles_.Load();
     servers_.Load();
+    {
+        servers::PlayitStoredAccount pacc;
+        if (servers::PlayitManager::LoadStoredAccount(pacc)) {
+            server_tunnel_linked_ = true;
+            server_tunnel_is_guest_ = pacc.is_guest;
+        }
+    }
 
     discord_launcher_start_ts_ = std::chrono::duration_cast<std::chrono::seconds>(
                                      std::chrono::system_clock::now().time_since_epoch())
@@ -1465,6 +1476,9 @@ QVariantMap BlazeBackend::selectedServerConfig() const {
         m["snapshotBackupJarsMode"] = QString::fromStdString(s->snapshot_backup_jars_mode.empty() ? "inherit" : s->snapshot_backup_jars_mode);
         m["snapshotIgnoreMode"] = QString::fromStdString(s->snapshot_ignore_mode.empty() ? "inherit" : s->snapshot_ignore_mode);
         m["snapshotIgnorePatterns"] = QString::fromStdString(s->snapshot_ignore_patterns);
+        m["playitAutoStart"] = s->playit_auto_start;
+        m["playitTunnelId"] = QString::fromStdString(s->playit_tunnel_id);
+        m["playitPublicAddress"] = QString::fromStdString(s->playit_public_address);
     }
     return m;
 }
@@ -6013,6 +6027,7 @@ void BlazeBackend::saveSelectedServerAllProperties(const QVariantMap& props, con
     if (meta.contains("jvmPreset")) srv->jvm_preset = meta.value("jvmPreset").toString().toStdString();
     if (meta.contains("customJvmArgs")) srv->custom_jvm_args = meta.value("customJvmArgs").toString().toStdString();
     if (meta.contains("eulaAccepted")) srv->eula_accepted = meta.value("eulaAccepted").toBool();
+    if (meta.contains("playitAutoStart")) srv->playit_auto_start = meta.value("playitAutoStart").toBool();
 
     std::map<std::string, std::string> pmap;
     for (auto it = props.cbegin(); it != props.cend(); ++it) {
@@ -6528,7 +6543,7 @@ void BlazeBackend::startSelectedServer() {
             [this](const std::string& line) {
                 AppendServerLog(line);
             },
-            [this, sname = srv_copy.name, sdir = srv_dir, pid_file, is_modded = servers::ServerManager::IsModdedPlatform(srv_copy.platform)](int exit_code) {
+            [this, sid_exited = srv_copy.id, sname = srv_copy.name, sdir = srv_dir, pid_file, is_modded = servers::ServerManager::IsModdedPlatform(srv_copy.platform)](int exit_code) {
                 std::error_code rm_ec;
                 std::filesystem::remove(pid_file, rm_ec);
                 AppendServerLog("[SERVER] '" + sname + "' stopped (exit code " + std::to_string(exit_code) + ").");
@@ -6557,7 +6572,7 @@ void BlazeBackend::startSelectedServer() {
                     alert["reason"] = QString::fromStdString(crash_det.reason);
                 }
 
-                QMetaObject::invokeMethod(this, [this, alert]() {
+                QMetaObject::invokeMethod(this, [this, alert, sid_exited]() {
                     server_stats_timer_.stop();
                     server_running_ = false;
                     server_ready_for_players_ = false;
@@ -6566,6 +6581,10 @@ void BlazeBackend::startSelectedServer() {
                     server_online_players_.clear();
                     server_telemetry_.clear();
                     server_crash_mod_alert_ = alert;
+                    if (server_tunnel_server_id_.toStdString() == sid_exited &&
+                        server_tunnel_state_ != QStringLiteral("offline")) {
+                        stopPlayitTunnel();
+                    }
                     UpdateDiscordPresence();
                     emit serversChanged();
                     emit serverTelemetryChanged();
@@ -6586,7 +6605,7 @@ void BlazeBackend::startSelectedServer() {
             return;
         }
 
-        QMetaObject::invokeMethod(this, [this, sid = srv_copy.id, port = srv_copy.port, ram = srv_copy.ram_mb, maxp = srv_copy.max_players]() {
+        QMetaObject::invokeMethod(this, [this, sid = srv_copy.id, port = srv_copy.port, ram = srv_copy.ram_mb, maxp = srv_copy.max_players, auto_playit = srv_copy.playit_auto_start]() {
             server_busy_ = false;
             server_running_ = true;
             server_ready_for_players_ = false;
@@ -6608,6 +6627,9 @@ void BlazeBackend::startSelectedServer() {
             UpdateDiscordPresence();
             emit serversChanged();
             emit serverTelemetryChanged();
+            if (auto_playit && server_tunnel_state_ == QStringLiteral("offline")) {
+                startPlayitTunnel();
+            }
         }, Qt::QueuedConnection);
     });
 }
@@ -6627,6 +6649,318 @@ void BlazeBackend::killServer() {
     if (server_running_) {
         AppendServerLog("[SERVER] Force-killing server process...");
         server_process_.Stop();
+    }
+}
+
+void BlazeBackend::startPlayitTunnel() {
+    const auto* srv = servers_.SelectedServer();
+    if (!srv) return;
+    if (server_tunnel_state_ == QStringLiteral("downloading") ||
+        server_tunnel_state_ == QStringLiteral("claiming") ||
+        server_tunnel_state_ == QStringLiteral("configuring") ||
+        server_tunnel_state_ == QStringLiteral("connecting") ||
+        server_tunnel_state_ == QStringLiteral("online")) {
+        return;
+    }
+
+    if (playit_thread_.joinable()) {
+        cancel_playit_.store(true);
+        playit_process_.Stop();
+        playit_thread_.join();
+    }
+
+    const std::string srv_id = srv->id;
+    const std::string srv_name = srv->name;
+    const int srv_port = srv->port;
+    const std::string saved_tunnel_id = srv->playit_tunnel_id;
+
+    cancel_playit_.store(false);
+    server_tunnel_server_id_ = QString::fromStdString(srv_id);
+    server_tunnel_state_ = QStringLiteral("downloading");
+    server_tunnel_status_ = QStringLiteral("Preparing playit.gg tunnel...");
+    server_tunnel_error_.clear();
+    server_tunnel_claim_url_.clear();
+    emit serverTunnelChanged();
+
+    playit_thread_ = std::thread([this, srv_id, srv_name, srv_port, saved_tunnel_id]() {
+        auto set_state = [this](const QString& st, const QString& msg, const QString& claim = QString()) {
+            QMetaObject::invokeMethod(this, [this, st, msg, claim]() {
+                server_tunnel_state_ = st;
+                server_tunnel_status_ = msg;
+                if (!claim.isNull()) server_tunnel_claim_url_ = claim;
+                emit serverTunnelChanged();
+            }, Qt::QueuedConnection);
+        };
+
+        auto fail_tunnel = [this](const std::string& reason) {
+            if (cancel_playit_.load()) {
+                QMetaObject::invokeMethod(this, [this]() {
+                    server_tunnel_state_ = QStringLiteral("offline");
+                    server_tunnel_status_.clear();
+                    server_tunnel_claim_url_.clear();
+                    server_tunnel_error_.clear();
+                    emit serverTunnelChanged();
+                }, Qt::QueuedConnection);
+                return;
+            }
+            AppendServerLog("[PLAYIT] Error: " + reason);
+            QMetaObject::invokeMethod(this, [this, r = QString::fromStdString(reason)]() {
+                server_tunnel_state_ = QStringLiteral("error");
+                server_tunnel_error_ = r;
+                server_tunnel_status_.clear();
+                server_tunnel_claim_url_.clear();
+                emit serverTunnelChanged();
+            }, Qt::QueuedConnection);
+        };
+
+        // Clean up any stale orphaned playitd.exe PID from an earlier crash
+        const auto playit_pid_file = servers::PlayitManager::PidFilePath();
+        {
+            std::error_code ec;
+            if (std::filesystem::exists(playit_pid_file, ec)) {
+                uint32_t stale_pid = 0;
+                if (std::ifstream pifs(playit_pid_file); pifs >> stale_pid && stale_pid > 0) {
+                    proc::TerminateStaleProcessByExeName(stale_pid, "playitd.exe");
+                }
+                std::filesystem::remove(playit_pid_file, ec);
+            }
+        }
+
+        // 1. Ensure playitd.exe binary is downloaded
+        std::filesystem::path daemon_exe;
+        std::string err;
+        if (!servers::PlayitManager::EnsureDaemonBinary(
+                [&](const std::string& msg) { set_state(QStringLiteral("downloading"), QString::fromStdString(msg)); },
+                cancel_playit_,
+                daemon_exe,
+                err)) {
+            fail_tunnel(err);
+            return;
+        }
+        if (cancel_playit_.load()) { fail_tunnel(""); return; }
+
+        // 2. Verify saved agent secret, or guide user through one-time playit.gg claim
+        servers::PlayitStoredAccount acc;
+        servers::PlayitRunData run_data;
+        bool have_valid_secret = false;
+
+        if (servers::PlayitManager::LoadStoredAccount(acc)) {
+            set_state(QStringLiteral("configuring"), QStringLiteral("Verifying playit.gg account..."));
+            bool auth_invalid = false;
+            if (servers::PlayitManager::FetchRunData(acc.secret_key, run_data, auth_invalid, err)) {
+                have_valid_secret = true;
+                acc.agent_id = run_data.agent_id;
+                acc.is_guest = run_data.is_guest;
+                std::string save_err;
+                servers::PlayitManager::SaveStoredAccount(acc, save_err);
+            } else if (auth_invalid) {
+                AppendServerLog("[PLAYIT] Saved agent key expired/revoked — starting fresh claim.");
+                servers::PlayitManager::ClearStoredAccount();
+            } else {
+                fail_tunnel(err);
+                return;
+            }
+        }
+
+        if (!have_valid_secret) {
+            std::string code = servers::PlayitManager::GenerateClaimCode();
+            std::string claim_url = servers::PlayitManager::BuildClaimUrl(code);
+            AppendServerLog("[PLAYIT] One-time setup required. Claim URL: " + claim_url);
+
+            // Register code with playit.gg before prompting the user to open the URL
+            std::string poll_err;
+            auto st = servers::PlayitManager::PollClaimSetup(code, poll_err);
+            if (st == servers::PlayitClaimState::Error) {
+                fail_tunnel(poll_err);
+                return;
+            }
+
+            set_state(QStringLiteral("claiming"),
+                      QStringLiteral("Open the playit.gg link in your browser and click Claim (one-time setup)."),
+                      QString::fromStdString(claim_url));
+
+            while (!cancel_playit_.load()) {
+                for (int i = 0; i < 20 && !cancel_playit_.load(); ++i) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                }
+                if (cancel_playit_.load()) { fail_tunnel(""); return; }
+
+                st = servers::PlayitManager::PollClaimSetup(code, poll_err);
+                if (st == servers::PlayitClaimState::UserAccepted) {
+                    set_state(QStringLiteral("configuring"), QStringLiteral("Claim approved! Saving agent key..."), QString());
+                    std::string secret;
+                    if (!servers::PlayitManager::ExchangeClaimForSecret(code, secret, err)) {
+                        fail_tunnel(err);
+                        return;
+                    }
+                    bool auth_inv = false;
+                    if (!servers::PlayitManager::FetchRunData(secret, run_data, auth_inv, err)) {
+                        fail_tunnel(err);
+                        return;
+                    }
+                    acc.secret_key = secret;
+                    acc.agent_id = run_data.agent_id;
+                    acc.is_guest = run_data.is_guest;
+                    if (!servers::PlayitManager::SaveStoredAccount(acc, err)) {
+                        fail_tunnel(err);
+                        return;
+                    }
+                    have_valid_secret = true;
+                    break;
+                } else if (st == servers::PlayitClaimState::UserRejected) {
+                    fail_tunnel("playit.gg agent claim was rejected in browser.");
+                    return;
+                } else if (st == servers::PlayitClaimState::ExpiredOrInvalid) {
+                    code = servers::PlayitManager::GenerateClaimCode();
+                    claim_url = servers::PlayitManager::BuildClaimUrl(code);
+                    AppendServerLog("[PLAYIT] Claim code refreshed: " + claim_url);
+                    servers::PlayitManager::PollClaimSetup(code, poll_err);
+                    set_state(QStringLiteral("claiming"),
+                              QStringLiteral("Claim code refreshed — open the new playit.gg link in your browser."),
+                              QString::fromStdString(claim_url));
+                }
+            }
+        }
+
+        if (!have_valid_secret || cancel_playit_.load()) {
+            fail_tunnel("");
+            return;
+        }
+
+        QMetaObject::invokeMethod(this, [this, is_guest = acc.is_guest]() {
+            server_tunnel_linked_ = true;
+            server_tunnel_is_guest_ = is_guest;
+            emit serverTunnelChanged();
+        }, Qt::QueuedConnection);
+
+        // 3. Ensure a Minecraft Java tunnel exists and points to 127.0.0.1:<srv_port>
+        servers::PlayitTunnelInfo tunnel_info;
+        if (!servers::PlayitManager::EnsureMinecraftJavaTunnel(
+                acc.secret_key,
+                run_data.agent_id,
+                srv_name,
+                srv_port,
+                saved_tunnel_id,
+                cancel_playit_,
+                [&](const std::string& msg) { set_state(QStringLiteral("configuring"), QString::fromStdString(msg), QString()); },
+                tunnel_info,
+                err)) {
+            fail_tunnel(err);
+            return;
+        }
+
+        if (cancel_playit_.load()) { fail_tunnel(""); return; }
+
+        // 4. Launch playitd.exe bound to a Windows Job Object (never leaves orphans!)
+        set_state(QStringLiteral("connecting"), QStringLiteral("Connecting playit.gg tunnel daemon..."), QString());
+
+        const auto secret_toml = servers::PlayitManager::SecretTomlPath();
+        std::vector<std::string> args = {
+            "--secret-path", secret_toml.string(),
+            "--socket-path", "\\\\.\\pipe\\blaze-playit"
+        };
+
+        AppendServerLog("[PLAYIT] Starting tunnel daemon for " + tunnel_info.display_address +
+                        " -> 127.0.0.1:" + std::to_string(srv_port));
+
+        bool started = playit_process_.Start(
+            daemon_exe,
+            args,
+            servers::PlayitManager::PlayitDir(),
+            [this](const std::string& line) {
+                if (!line.empty()) {
+                    AppendServerLog("[PLAYIT] " + line);
+                }
+            },
+            [this, playit_pid_file](int exit_code) {
+                std::error_code rm_ec;
+                std::filesystem::remove(playit_pid_file, rm_ec);
+                const bool was_cancelled = cancel_playit_.load();
+                AppendServerLog("[PLAYIT] Tunnel daemon stopped (exit code " + std::to_string(exit_code) + ").");
+                QMetaObject::invokeMethod(this, [this, exit_code, was_cancelled]() {
+                    if (!was_cancelled && exit_code != 0 && server_tunnel_state_ == QStringLiteral("online")) {
+                        server_tunnel_state_ = QStringLiteral("error");
+                        server_tunnel_error_ = QString("playit.gg daemon exited unexpectedly (code %1).").arg(exit_code);
+                    } else if (server_tunnel_state_ != QStringLiteral("error")) {
+                        server_tunnel_state_ = QStringLiteral("offline");
+                    }
+                    server_tunnel_status_.clear();
+                    server_tunnel_claim_url_.clear();
+                    emit serverTunnelChanged();
+                }, Qt::QueuedConnection);
+            },
+            err,
+            /*kill_on_parent_exit=*/true);
+
+        if (!started) {
+            fail_tunnel(err);
+            return;
+        }
+
+        if (playit_process_.Pid() > 0) {
+            std::ofstream pofs(playit_pid_file, std::ios::trunc);
+            if (pofs) pofs << playit_process_.Pid();
+        }
+
+        QMetaObject::invokeMethod(this, [this, srv_id, tid = tunnel_info.id, addr = tunnel_info.display_address]() {
+            if (auto* s = servers_.FindById(srv_id)) {
+                s->playit_tunnel_id = tid;
+                s->playit_public_address = addr;
+                servers_.Save();
+            }
+            server_tunnel_state_ = QStringLiteral("online");
+            server_tunnel_address_ = QString::fromStdString(addr);
+            server_tunnel_status_ = QStringLiteral("Public tunnel online");
+            server_tunnel_error_.clear();
+            server_tunnel_claim_url_.clear();
+            emit serversChanged();
+            emit serverTunnelChanged();
+        }, Qt::QueuedConnection);
+    });
+}
+
+void BlazeBackend::stopPlayitTunnel() {
+    cancel_playit_.store(true);
+    playit_process_.Stop();
+    server_tunnel_state_ = QStringLiteral("offline");
+    server_tunnel_status_.clear();
+    server_tunnel_claim_url_.clear();
+    server_tunnel_error_.clear();
+    emit serverTunnelChanged();
+}
+
+void BlazeBackend::dismissPlayitError() {
+    if (server_tunnel_state_ == QStringLiteral("error")) {
+        server_tunnel_state_ = QStringLiteral("offline");
+        server_tunnel_error_.clear();
+        emit serverTunnelChanged();
+    }
+}
+
+void BlazeBackend::resetPlayitAccount() {
+    stopPlayitTunnel();
+    if (playit_thread_.joinable()) {
+        playit_thread_.join();
+    }
+    servers::PlayitManager::ClearStoredAccount();
+    server_tunnel_linked_ = false;
+    server_tunnel_is_guest_ = false;
+    server_tunnel_address_.clear();
+    server_tunnel_server_id_.clear();
+    if (auto* srv = servers_.SelectedServer()) {
+        srv->playit_tunnel_id.clear();
+        srv->playit_public_address.clear();
+        servers_.Save();
+    }
+    notice_banner_ = QStringLiteral("Unlinked playit.gg account. Click Go Public to claim a new agent.");
+    emit serversChanged();
+    emit serverTunnelChanged();
+    emit stateChanged();
+}
+
+void BlazeBackend::openPlayitClaimUrl() {
+    if (!server_tunnel_claim_url_.isEmpty()) {
+        proc::OpenUrlInBrowser(server_tunnel_claim_url_.toStdString());
     }
 }
 

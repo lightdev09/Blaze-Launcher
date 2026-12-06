@@ -1030,9 +1030,15 @@ Rectangle {
                             elide: Text.ElideRight
                         }
 
-                        // Address + Copy Icon Button (Mockup #2)
+                        // Address + Copy Icon Button + Playit.gg Public Share Controls
                         RowLayout {
+                            id: addrRow
                             spacing: 8
+                            readonly property bool tunnelForThisServer: blaze.serverTunnelServerId === (blaze.selectedServerConfig.id || "")
+                            readonly property bool tunnelOnlineHere: tunnelForThisServer && blaze.serverTunnelState === "online" && blaze.serverTunnelAddress.length > 0
+                            readonly property bool tunnelBusyHere: tunnelForThisServer && (blaze.serverTunnelState === "downloading" || blaze.serverTunnelState === "configuring" || blaze.serverTunnelState === "connecting")
+                            readonly property bool tunnelClaimingHere: tunnelForThisServer && blaze.serverTunnelState === "claiming"
+
                             Text {
                                 text: "localhost:" + (blaze.selectedServerConfig.port || 25565)
                                 color: blaze.serverRunning ? "#5AF094" : blaze.themeTextMuted
@@ -1040,8 +1046,8 @@ Rectangle {
                                 font.pixelSize: 11
                             }
                             Rectangle {
-                                width: 24; height: 22; radius: 4
-                                color: copyAddrMa.containsMouse ? blaze.themeBgCardHover : "#141824"
+                                width: 24; height: 22; radius: blaze.themeRadiusSmall
+                                color: copyAddrMa.containsMouse ? blaze.themeBgCardHover : blaze.themeBgInput
                                 border.color: copyAddrMa.containsMouse ? blaze.accentSoft : blaze.themeBorder
                                 border.width: 1
                                 Canvas {
@@ -1067,7 +1073,134 @@ Rectangle {
                                 }
                                 ToolTip.visible: copyAddrMa.containsMouse
                                 ToolTip.delay: 250
-                                ToolTip.text: "Copy server address"
+                                ToolTip.text: "Copy local address"
+                            }
+
+                            Rectangle {
+                                width: 1; height: 14
+                                color: blaze.themeBorder
+                            }
+
+                            // Offline / idle -> Go Public button
+                            TactileButton {
+                                visible: !addrRow.tunnelOnlineHere && !addrRow.tunnelBusyHere && !addrRow.tunnelClaimingHere
+                                text: "Go Public (playit.gg)"
+                                variant: "ghost"
+                                fontSize: 10
+                                implicitHeight: 26
+                                ToolTip.visible: isHovered
+                                ToolTip.delay: 250
+                                ToolTip.text: "Create a free shareable playit.gg public address for friends (no port forwarding needed)"
+                                onClicked: blaze.startPlayitTunnel()
+                            }
+
+                            // Downloading / Configuring / Connecting
+                            RowLayout {
+                                visible: addrRow.tunnelBusyHere
+                                spacing: 6
+                                BlazeSpinner { size: 14 }
+                                Text {
+                                    text: blaze.serverTunnelStatus || "Connecting playit.gg..."
+                                    color: "#FFCA63"
+                                    font.family: blaze.monoFontFamily
+                                    font.pixelSize: 11
+                                }
+                                TactileButton {
+                                    text: "Cancel"
+                                    variant: "ghost"
+                                    fontSize: 9
+                                    implicitHeight: 24
+                                    onClicked: blaze.stopPlayitTunnel()
+                                }
+                            }
+
+                            // Claiming badge (full guided prompt appears directly below)
+                            Rectangle {
+                                visible: addrRow.tunnelClaimingHere
+                                implicitWidth: claimPillTxt.implicitWidth + 12
+                                implicitHeight: 22
+                                radius: blaze.themeRadiusSmall
+                                color: "#2B2112"
+                                border.color: "#C8942A"
+                                border.width: 1
+                                Text {
+                                    id: claimPillTxt
+                                    anchors.centerIn: parent
+                                    text: "PLAYIT.GG CLAIM REQUIRED"
+                                    color: "#FFCA63"
+                                    font.family: blaze.pixelFontFamily
+                                    font.pixelSize: 8
+                                }
+                            }
+
+                            // Online -> Live public shareable address + Copy + Stop
+                            RowLayout {
+                                visible: addrRow.tunnelOnlineHere
+                                spacing: 6
+
+                                Rectangle {
+                                    implicitWidth: pubBadgeTxt.implicitWidth + 10
+                                    implicitHeight: 20
+                                    radius: blaze.themeRadiusSmall
+                                    color: "#12291B"
+                                    border.color: "#27B85A"
+                                    border.width: 1
+                                    Text {
+                                        id: pubBadgeTxt
+                                        anchors.centerIn: parent
+                                        text: "PUBLIC"
+                                        color: "#5CE083"
+                                        font.family: blaze.pixelFontFamily
+                                        font.pixelSize: 8
+                                    }
+                                }
+
+                                Text {
+                                    text: blaze.serverTunnelAddress
+                                    color: "#5CE083"
+                                    font.family: blaze.monoFontFamily
+                                    font.pixelSize: 11
+                                    font.weight: Font.Bold
+                                }
+
+                                Rectangle {
+                                    width: 24; height: 22; radius: blaze.themeRadiusSmall
+                                    color: copyPubMa.containsMouse ? "#1B3A26" : "#12291B"
+                                    border.color: copyPubMa.containsMouse ? "#5CE083" : "#27B85A"
+                                    border.width: 1
+                                    Canvas {
+                                        anchors.centerIn: parent
+                                        width: 12; height: 12
+                                        property color fg: copyPubMa.containsMouse ? "#FFFFFF" : "#5CE083"
+                                        onFgChanged: requestPaint()
+                                        onPaint: {
+                                            var ctx = getContext("2d")
+                                            ctx.clearRect(0, 0, width, height)
+                                            ctx.strokeStyle = fg
+                                            ctx.lineWidth = 1.3
+                                            ctx.strokeRect(4, 1.5, 6.5, 7)
+                                            ctx.strokeRect(1.5, 4, 6.5, 7)
+                                        }
+                                    }
+                                    MouseArea {
+                                        id: copyPubMa
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: blaze.copyToClipboard(blaze.serverTunnelAddress)
+                                    }
+                                    ToolTip.visible: copyPubMa.containsMouse
+                                    ToolTip.delay: 250
+                                    ToolTip.text: "Copy public address to share with friends"
+                                }
+
+                                TactileButton {
+                                    text: "Stop Tunnel"
+                                    variant: "ghost"
+                                    fontSize: 9
+                                    implicitHeight: 24
+                                    onClicked: blaze.stopPlayitTunnel()
+                                }
                             }
                         }
                     }
@@ -1206,6 +1339,139 @@ Rectangle {
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+
+                // Guided One-Time playit.gg Claim Banner
+                Rectangle {
+                    visible: blaze.serverTunnelState === "claiming" && blaze.serverTunnelServerId === (blaze.selectedServerConfig.id || "")
+                    Layout.fillWidth: true
+                    implicitHeight: playitClaimRow.implicitHeight + 20
+                    color: blaze.themeBgFrame
+                    radius: blaze.themeRadiusCard
+
+                    Rectangle {
+                        anchors.fill: parent
+                        anchors.margins: blaze.themeFrameWidth
+                        radius: blaze.themeRadiusCard
+                        color: blaze.accentTint
+                        border.color: blaze.accentBright
+                        border.width: 1
+
+                        Rectangle {
+                            anchors.left: parent.left
+                            anchors.top: parent.top
+                            anchors.bottom: parent.bottom
+                            width: 3
+                            color: blaze.accentBright
+                        }
+                    }
+
+                    RowLayout {
+                        id: playitClaimRow
+                        anchors.fill: parent
+                        anchors.leftMargin: 16; anchors.rightMargin: 12
+                        anchors.topMargin: 10; anchors.bottomMargin: 10
+                        spacing: 12
+
+                        BlazeSpinner { size: 18 }
+
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 2
+                            Text {
+                                text: "One-Time playit.gg Agent Setup"
+                                color: blaze.themeTextPrimary
+                                font.family: blaze.pixelFontFamily
+                                font.pixelSize: 11
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                text: "Click Open Claim Link in your browser and press Claim. Blaze Launcher will automatically create your Minecraft Java tunnel and save your link."
+                                color: blaze.themeTextSecondary
+                                font.family: blaze.uiFontFamily
+                                font.pixelSize: 11
+                                wrapMode: Text.WordWrap
+                            }
+                            Text {
+                                text: blaze.serverTunnelClaimUrl
+                                color: blaze.accentSoft
+                                font.family: blaze.monoFontFamily
+                                font.pixelSize: 10
+                                elide: Text.ElideRight
+                                Layout.fillWidth: true
+                            }
+                        }
+
+                        TactileButton {
+                            text: "Open Claim Link"
+                            variant: "primary"
+                            fontSize: 10
+                            implicitHeight: 34
+                            onClicked: blaze.openPlayitClaimUrl()
+                        }
+                        TactileButton {
+                            text: "Copy Link"
+                            variant: "ghost"
+                            fontSize: 10
+                            implicitHeight: 34
+                            onClicked: blaze.copyToClipboard(blaze.serverTunnelClaimUrl)
+                        }
+                        TactileButton {
+                            text: "Cancel"
+                            variant: "ghost"
+                            fontSize: 10
+                            implicitHeight: 34
+                            onClicked: blaze.stopPlayitTunnel()
+                        }
+                    }
+                }
+
+                // playit.gg Error Banner
+                Rectangle {
+                    visible: blaze.serverTunnelState === "error" && blaze.serverTunnelServerId === (blaze.selectedServerConfig.id || "") && blaze.serverTunnelError.length > 0
+                    Layout.fillWidth: true
+                    implicitHeight: playitErrRow.implicitHeight + 16
+                    color: blaze.themeBgFrame
+                    radius: blaze.themeRadiusCard
+
+                    Rectangle {
+                        anchors.fill: parent
+                        anchors.margins: blaze.themeFrameWidth
+                        radius: blaze.themeRadiusCard
+                        color: "#2B1418"
+                        border.color: "#E05263"
+                        border.width: 1
+                    }
+
+                    RowLayout {
+                        id: playitErrRow
+                        anchors.fill: parent
+                        anchors.margins: 10
+                        spacing: 10
+
+                        Text {
+                            Layout.fillWidth: true
+                            text: "playit.gg Tunnel Error: " + blaze.serverTunnelError
+                            color: "#FF8A96"
+                            font.family: blaze.monoFontFamily
+                            font.pixelSize: 11
+                            wrapMode: Text.WordWrap
+                        }
+                        TactileButton {
+                            text: "Retry"
+                            variant: "primary"
+                            fontSize: 10
+                            implicitHeight: 30
+                            onClicked: blaze.startPlayitTunnel()
+                        }
+                        TactileButton {
+                            text: "Dismiss"
+                            variant: "ghost"
+                            fontSize: 10
+                            implicitHeight: 30
+                            onClicked: blaze.dismissPlayitError()
                         }
                     }
                 }
