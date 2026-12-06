@@ -592,32 +592,65 @@ bool PlayitManager::EnsureMinecraftJavaTunnel(const std::string& secret_key,
             {"endpoint", {
                 {"type", "region"},
                 {"details", {
-                    {"region", "global"}
+                    {"region", "global"},
+                    {"port", nullptr}
                 }}
             }},
-            {"enabled", true}
+            {"enabled", true},
+            {"firewall_id", nullptr}
         };
 
-        auto cresp = http::Client::PostJson(std::string(kPlayitApiBase) + "/v1/tunnels/create",
-                                            create_req.dump(),
-                                            AgentHeaders(secret_key));
-        if (!cresp.Ok()) {
-            out_error = !cresp.error.empty()
-                            ? cresp.error
-                            : ("Could not create playit.gg tunnel (HTTP " + std::to_string(cresp.status_code) + ").");
-            return false;
-        }
-        try {
-            auto cj = json::parse(cresp.body);
-            std::string st = Lower(JStr(cj, "status"));
-            if (st != "success") {
-                out_error = "playit.gg could not create a new tunnel (check tunnel limit on playit.gg dashboard): " + cresp.body;
+        bool created_ok = false;
+        std::string last_create_err;
+        for (int attempt = 0; attempt < 5; ++attempt) {
+            if (cancel_flag.load()) {
+                out_error = "Cancelled.";
                 return false;
             }
-            if (cj.contains("data") && cj["data"].is_object()) {
-                out_tunnel.id = Trim(JStr(cj["data"], "id"));
+            auto cresp = http::Client::PostJson(std::string(kPlayitApiBase) + "/v1/tunnels/create",
+                                                create_req.dump(),
+                                                AgentHeaders(secret_key));
+            if (!cresp.Ok()) {
+                last_create_err = !cresp.error.empty()
+                                      ? cresp.error
+                                      : ("Could not create playit.gg tunnel (HTTP " + std::to_string(cresp.status_code) + ").");
+            } else {
+                try {
+                    auto cj = json::parse(cresp.body);
+                    std::string st = Lower(JStr(cj, "status"));
+                    if (st == "success") {
+                        if (cj.contains("data") && cj["data"].is_object()) {
+                            out_tunnel.id = Trim(JStr(cj["data"], "id"));
+                        }
+                        created_ok = true;
+                        break;
+                    }
+                    last_create_err = "playit.gg could not create tunnel: " + cresp.body;
+                    // Retry while newly connected playitd finishes initial agent registration
+                    if (cresp.body.find("AgentVersionUnknown") != std::string::npos ||
+                        cresp.body.find("AgentNotFound") != std::string::npos) {
+                        if (on_status) on_status("Waiting for playit.gg agent handshake...");
+                        for (int w = 0; w < 20 && !cancel_flag.load(); ++w) {
+                            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                        }
+                        continue;
+                    }
+                    break;
+                } catch (const std::exception& e) {
+                    last_create_err = std::string("Invalid playit.gg create response: ") + e.what();
+                    break;
+                }
             }
-        } catch (...) {}
+            for (int w = 0; w < 15 && !cancel_flag.load(); ++w) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            }
+        }
+        if (!created_ok) {
+            out_error = last_create_err.empty()
+                            ? "playit.gg could not create a new tunnel (check your free tunnel limit on playit.gg)."
+                            : last_create_err;
+            return false;
+        }
     }
 
     // Poll until Playit finishes assigning the public address (e.g. *.gl.joinmc.link)

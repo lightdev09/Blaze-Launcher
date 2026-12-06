@@ -1476,6 +1476,7 @@ QVariantMap BlazeBackend::selectedServerConfig() const {
         m["snapshotBackupJarsMode"] = QString::fromStdString(s->snapshot_backup_jars_mode.empty() ? "inherit" : s->snapshot_backup_jars_mode);
         m["snapshotIgnoreMode"] = QString::fromStdString(s->snapshot_ignore_mode.empty() ? "inherit" : s->snapshot_ignore_mode);
         m["snapshotIgnorePatterns"] = QString::fromStdString(s->snapshot_ignore_patterns);
+        m["networkMode"] = QString::fromStdString(s->network_mode.empty() ? "localhost" : s->network_mode);
         m["playitAutoStart"] = s->playit_auto_start;
         m["playitTunnelId"] = QString::fromStdString(s->playit_tunnel_id);
         m["playitPublicAddress"] = QString::fromStdString(s->playit_public_address);
@@ -5937,7 +5938,8 @@ void BlazeBackend::createServer(const QString& name,
                                 const QString& mcVersion,
                                 int ramMb,
                                 int port,
-                                bool eulaAccepted) {
+                                bool eulaAccepted,
+                                const QString& networkMode) {
     auto& srv = servers_.CreateServer(
         name.trimmed().toStdString(),
         platform.trimmed().toStdString(),
@@ -5945,6 +5947,11 @@ void BlazeBackend::createServer(const QString& name,
         ramMb,
         port,
         eulaAccepted);
+    std::string mode = ToLowerAscii(networkMode.trimmed().toStdString());
+    if (mode != "playit" && mode != "port_forward" && mode != "localhost") mode = "localhost";
+    srv.network_mode = mode;
+    srv.playit_auto_start = (mode == "playit");
+    servers_.Save();
     server_crash_mod_alert_.clear();
     AppendServerLog("[SERVER] Created " + srv.platform + " " + srv.mc_version +
                     " server '" + srv.name + "' on port " + std::to_string(srv.port));
@@ -6833,26 +6840,10 @@ void BlazeBackend::startPlayitTunnel() {
             emit serverTunnelChanged();
         }, Qt::QueuedConnection);
 
-        // 3. Ensure a Minecraft Java tunnel exists and points to 127.0.0.1:<srv_port>
-        servers::PlayitTunnelInfo tunnel_info;
-        if (!servers::PlayitManager::EnsureMinecraftJavaTunnel(
-                acc.secret_key,
-                run_data.agent_id,
-                srv_name,
-                srv_port,
-                saved_tunnel_id,
-                cancel_playit_,
-                [&](const std::string& msg) { set_state(QStringLiteral("configuring"), QString::fromStdString(msg), QString()); },
-                tunnel_info,
-                err)) {
-            fail_tunnel(err);
-            return;
-        }
-
-        if (cancel_playit_.load()) { fail_tunnel(""); return; }
-
-        // 4. Launch playitd.exe bound to a Windows Job Object (never leaves orphans!)
-        set_state(QStringLiteral("connecting"), QStringLiteral("Connecting playit.gg tunnel daemon..."), QString());
+        // 3. Launch playitd.exe IMMEDIATELY so the agent connects to playit.gg datacenters FIRST.
+        //    This turns the browser setup page online right away and registers the agent version/schema
+        //    so /v1/tunnels/create and /v1/tunnels/config succeed without AgentVersionUnknown.
+        set_state(QStringLiteral("connecting"), QStringLiteral("Connecting playit.gg agent..."), QString());
 
         const auto secret_toml = servers::PlayitManager::SecretTomlPath();
         std::vector<std::string> args = {
@@ -6860,16 +6851,25 @@ void BlazeBackend::startPlayitTunnel() {
             "--socket-path", "\\\\.\\pipe\\blaze-playit"
         };
 
-        AppendServerLog("[PLAYIT] Starting tunnel daemon for " + tunnel_info.display_address +
-                        " -> 127.0.0.1:" + std::to_string(srv_port));
+        AppendServerLog("[PLAYIT] Starting playitd agent daemon (target 127.0.0.1:" + std::to_string(srv_port) + ")...");
 
+        auto agent_connected = std::make_shared<std::atomic<bool>>(false);
         bool started = playit_process_.Start(
             daemon_exe,
             args,
             servers::PlayitManager::PlayitDir(),
-            [this](const std::string& line) {
+            [this, agent_connected](const std::string& line) {
                 if (!line.empty()) {
                     AppendServerLog("[PLAYIT] " + line);
+                    std::string low = line;
+                    for (char& c : low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                    if (low.find("tunnel") != std::string::npos ||
+                        low.find("registered") != std::string::npos ||
+                        low.find("connected") != std::string::npos ||
+                        low.find("control") != std::string::npos ||
+                        low.find("running") != std::string::npos) {
+                        agent_connected->store(true);
+                    }
                 }
             },
             [this, playit_pid_file](int exit_code) {
@@ -6901,6 +6901,48 @@ void BlazeBackend::startPlayitTunnel() {
             std::ofstream pofs(playit_pid_file, std::ios::trunc);
             if (pofs) pofs << playit_process_.Pid();
         }
+
+        // Wait briefly for playitd.exe to establish its control channel with playit.gg
+        for (int w = 0; w < 35 && !cancel_playit_.load(); ++w) {
+            if (!playit_process_.IsRunning()) {
+                fail_tunnel("playit.gg daemon stopped unexpectedly during startup. Check Server Console logs.");
+                return;
+            }
+            if (agent_connected->load() && w >= 10) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+
+        if (cancel_playit_.load()) {
+            playit_process_.Stop();
+            fail_tunnel("");
+            return;
+        }
+
+        // 4. Now that playitd is online, ensure a Minecraft Java tunnel exists pointing to 127.0.0.1:<srv_port>
+        servers::PlayitTunnelInfo tunnel_info;
+        if (!servers::PlayitManager::EnsureMinecraftJavaTunnel(
+                acc.secret_key,
+                run_data.agent_id,
+                srv_name,
+                srv_port,
+                saved_tunnel_id,
+                cancel_playit_,
+                [&](const std::string& msg) { set_state(QStringLiteral("configuring"), QString::fromStdString(msg), QString()); },
+                tunnel_info,
+                err)) {
+            playit_process_.Stop();
+            fail_tunnel(err);
+            return;
+        }
+
+        if (cancel_playit_.load() || !playit_process_.IsRunning()) {
+            playit_process_.Stop();
+            fail_tunnel(cancel_playit_.load() ? "" : "playit.gg daemon exited before tunnel came online.");
+            return;
+        }
+
+        AppendServerLog("[PLAYIT] Public address ready: " + tunnel_info.display_address +
+                        " -> 127.0.0.1:" + std::to_string(srv_port));
 
         QMetaObject::invokeMethod(this, [this, srv_id, tid = tunnel_info.id, addr = tunnel_info.display_address]() {
             if (auto* s = servers_.FindById(srv_id)) {
@@ -7038,7 +7080,8 @@ void BlazeBackend::createServerFromInstance(const QString& instanceId,
                                             int port,
                                             bool eulaAccepted,
                                             bool copyConfigs,
-                                            const QStringList& includedModFiles) {
+                                            const QStringList& includedModFiles,
+                                            const QString& networkMode) {
     const auto* inst = instances_.FindById(instanceId.toStdString());
     if (!inst) {
         error_banner_ = QStringLiteral("Source instance not found.");
@@ -7052,6 +7095,11 @@ void BlazeBackend::createServerFromInstance(const QString& instanceId,
     std::string name_s = serverName.trimmed().isEmpty() ? (inst->name + " Server") : serverName.trimmed().toStdString();
 
     auto& srv = servers_.CreateServer(name_s, plat, mc_ver, ramMb, port, eulaAccepted, ldr_ver, inst->id);
+    std::string mode = ToLowerAscii(networkMode.trimmed().toStdString());
+    if (mode != "playit" && mode != "port_forward" && mode != "localhost") mode = "localhost";
+    srv.network_mode = mode;
+    srv.playit_auto_start = (mode == "playit");
+    servers_.Save();
     auto srv_dir = servers_.ServerDir(srv);
     auto inst_dir = instances_.InstanceGameDir(*inst);
 

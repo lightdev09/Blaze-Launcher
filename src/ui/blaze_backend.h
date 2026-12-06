@@ -898,7 +898,8 @@ public:
                                   const QString& mcVersion,
                                   int ramMb,
                                   int port,
-                                  bool eulaAccepted);
+                                  bool eulaAccepted,
+                                  const QString& networkMode = QStringLiteral("playit"));
     Q_INVOKABLE void deleteSelectedServer();
     Q_INVOKABLE void saveSelectedServerConfig(const QVariantMap& cfg);
     Q_INVOKABLE void saveSelectedServerAllProperties(const QVariantMap& props, const QVariantMap& meta);
@@ -932,7 +933,8 @@ public:
                                               int port,
                                               bool eulaAccepted,
                                               bool copyConfigs,
-                                              const QStringList& includedModFiles);
+                                              const QStringList& includedModFiles,
+                                              const QString& networkMode = QStringLiteral("playit"));
     Q_INVOKABLE void syncSelectedServerFromSourceInstance(bool copyConfigs,
                                                           const QStringList& includedModFiles);
     Q_INVOKABLE void disableCrashModAndRestart();

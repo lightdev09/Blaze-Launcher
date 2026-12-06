@@ -500,6 +500,10 @@ void ServerManager::Load() {
                 s.snapshot_ignore_mode = it.value("snapshot_ignore_mode", "inherit");
                 s.snapshot_ignore_patterns = it.value("snapshot_ignore_patterns", "");
 
+                s.network_mode = it.value("network_mode", "localhost");
+                if (s.network_mode != "playit" && s.network_mode != "port_forward" && s.network_mode != "localhost") {
+                    s.network_mode = "localhost";
+                }
                 s.playit_auto_start = it.value("playit_auto_start", false);
                 s.playit_tunnel_id = it.value("playit_tunnel_id", "");
                 s.playit_public_address = it.value("playit_public_address", "");
@@ -555,6 +559,7 @@ void ServerManager::Save() const {
             {"snapshot_backup_jars_mode", s.snapshot_backup_jars_mode},
             {"snapshot_ignore_mode", s.snapshot_ignore_mode},
             {"snapshot_ignore_patterns", s.snapshot_ignore_patterns},
+            {"network_mode", s.network_mode},
             {"playit_auto_start", s.playit_auto_start},
             {"playit_tunnel_id", s.playit_tunnel_id},
             {"playit_public_address", s.playit_public_address}

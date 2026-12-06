@@ -1194,6 +1194,32 @@ Rectangle {
                                     ToolTip.text: "Copy public address to share with friends"
                                 }
 
+                                // [i] Info button to reopen the full playit.gg explanation modal
+                                Rectangle {
+                                    width: 24; height: 22; radius: blaze.themeRadiusSmall
+                                    color: pubInfoMa.containsMouse ? blaze.themeBgCardHover : blaze.themeBgInput
+                                    border.color: pubInfoMa.containsMouse ? blaze.accentSoft : blaze.themeBorderStrong
+                                    border.width: 1
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: "i"
+                                        color: pubInfoMa.containsMouse ? blaze.themeTextPrimary : blaze.accentSoft
+                                        font.family: blaze.monoFontFamily
+                                        font.pixelSize: 11
+                                        font.weight: Font.Bold
+                                    }
+                                    MouseArea {
+                                        id: pubInfoMa
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: serverNetworkGuideModal.openForMode("playit", false, blaze.selectedServerConfig.port || 25565, blaze.serverTunnelAddress)
+                                    }
+                                    ToolTip.visible: pubInfoMa.containsMouse
+                                    ToolTip.delay: 250
+                                    ToolTip.text: "How playit.gg tunnel works, limits & troubleshooting"
+                                }
+
                                 TactileButton {
                                     text: "Stop Tunnel"
                                     variant: "ghost"
@@ -3336,14 +3362,18 @@ Rectangle {
         id: serverSettingsModal
     }
 
+    ServerNetworkGuideModal {
+        id: serverNetworkGuideModal
+    }
+
     // =========================================================================
     // UNIFIED CREATE / HOST FROM INSTANCE / SYNC MODAL
     // =========================================================================
     Popup {
         id: createSrvModal
         anchors.centerIn: Overlay.overlay
-        width: createMode === "blank" ? 540 : 720
-        height: createMode === "blank" ? (blankModeCol.implicitHeight + 144) : 650
+        width: createMode === "blank" ? 560 : 720
+        height: createMode === "blank" ? Math.min(720, blankModeCol.implicitHeight + 148) : 685
         modal: true
         focus: true
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
@@ -3352,6 +3382,7 @@ Rectangle {
         readonly property var platformList: ["Paper", "Purpur", "Vanilla", "Fabric", "Quilt", "Forge", "NeoForge"]
         property string selectedBlankPlatform: "Paper"
         property string preferredBlankVersion: ""
+        property string selectedNetworkMode: "playit" // "playit", "port_forward", "localhost"
         property string chosenInstId: ""
         property string modFilterText: ""
         property var checkedMap: ({})
@@ -3365,6 +3396,7 @@ Rectangle {
             newSrvEula.checked = true
             selectedBlankPlatform = "Paper"
             preferredBlankVersion = ""
+            selectedNetworkMode = "playit"
             newSrvPlatCombo.currentIndex = 0
             newSrvVer.currentIndex = 0
             blaze.fetchServerPlatformVersions("Paper")
@@ -3591,6 +3623,47 @@ Rectangle {
                         OreSlider { id: newSrvRam; Layout.fillWidth: true; from: 1024; to: 16384; stepSize: 512; value: 4096 }
                     }
 
+                    ColumnLayout {
+                        Layout.fillWidth: true; spacing: 6
+                        Text { text: "SERVER ACCESS / CONNECTION MODE"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
+                        RowLayout {
+                            Layout.fillWidth: true; spacing: 6
+                            TactileButton {
+                                Layout.fillWidth: true
+                                text: "playit.gg"
+                                variant: createSrvModal.selectedNetworkMode === "playit" ? "primary" : "ghost"
+                                fontSize: 10; implicitHeight: 34
+                                onClicked: createSrvModal.selectedNetworkMode = "playit"
+                            }
+                            TactileButton {
+                                Layout.fillWidth: true
+                                text: "Port Forwarding"
+                                variant: createSrvModal.selectedNetworkMode === "port_forward" ? "primary" : "ghost"
+                                fontSize: 10; implicitHeight: 34
+                                onClicked: createSrvModal.selectedNetworkMode = "port_forward"
+                            }
+                            TactileButton {
+                                Layout.fillWidth: true
+                                text: "Localhost"
+                                variant: createSrvModal.selectedNetworkMode === "localhost" ? "primary" : "ghost"
+                                fontSize: 10; implicitHeight: 34
+                                onClicked: createSrvModal.selectedNetworkMode = "localhost"
+                            }
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            wrapMode: Text.WordWrap
+                            text: createSrvModal.selectedNetworkMode === "playit"
+                                  ? "Free public Minecraft address (no router setup, hides your home IP). Full guide shown after creating."
+                                  : (createSrvModal.selectedNetworkMode === "port_forward"
+                                     ? "Direct router port forwarding for lowest ping and zero account limits. Setup guide shown after creating."
+                                     : "Private server for this PC (and same Wi-Fi/LAN). You can make it public anytime later.")
+                            color: blaze.themeTextMuted
+                            font.family: blaze.uiFontFamily
+                            font.pixelSize: 11
+                        }
+                    }
+
                     OreCheck { id: newSrvEula; checked: true; text: "I agree to the Minecraft EULA" }
 
                     RowLayout {
@@ -3604,18 +3677,22 @@ Rectangle {
                             onClicked: {
                                 var chosenVer = (blaze.serverPlatformVersions || [])[newSrvVer.currentIndex] || ""
                                 if (!chosenVer.length) return
+                                var chosenPort = parseInt(newSrvPort.text) || 25565
+                                var chosenMode = createSrvModal.selectedNetworkMode
                                 blaze.createServer(
                                     newSrvName.text,
                                     createSrvModal.platformList[newSrvPlatCombo.currentIndex] || "Paper",
                                     chosenVer,
                                     Math.round(newSrvRam.value),
-                                    parseInt(newSrvPort.text) || 25565,
-                                    newSrvEula.checked)
+                                    chosenPort,
+                                    newSrvEula.checked,
+                                    chosenMode)
                                 createSrvModal.close()
                                 root.viewingServerDetail = true
                                 root.activePane = "console"
                                 root.refreshFilesTab()
                                 root.refreshLogsTab()
+                                serverNetworkGuideModal.openForMode(chosenMode, true, chosenPort, "")
                             }
                         }
                     }
@@ -3751,6 +3828,31 @@ Rectangle {
                     }
 
                     RowLayout {
+                        visible: createSrvModal.createMode === "instance"
+                        Layout.fillWidth: true; spacing: 8
+                        Text { text: "ACCESS MODE"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
+                        TactileButton {
+                            text: "playit.gg"
+                            variant: createSrvModal.selectedNetworkMode === "playit" ? "primary" : "ghost"
+                            fontSize: 9; implicitHeight: 28
+                            onClicked: createSrvModal.selectedNetworkMode = "playit"
+                        }
+                        TactileButton {
+                            text: "Port Forwarding"
+                            variant: createSrvModal.selectedNetworkMode === "port_forward" ? "primary" : "ghost"
+                            fontSize: 9; implicitHeight: 28
+                            onClicked: createSrvModal.selectedNetworkMode = "port_forward"
+                        }
+                        TactileButton {
+                            text: "Localhost"
+                            variant: createSrvModal.selectedNetworkMode === "localhost" ? "primary" : "ghost"
+                            fontSize: 9; implicitHeight: 28
+                            onClicked: createSrvModal.selectedNetworkMode = "localhost"
+                        }
+                        Item { Layout.fillWidth: true }
+                    }
+
+                    RowLayout {
                         Layout.fillWidth: true; spacing: 14
                         OreCheck { id: instCopyConfigsCheck; checked: true; text: "Copy config/, defaultconfigs/, kubejs/ & scripts/" }
                         OreCheck { id: instEulaCheck; visible: createSrvModal.createMode === "instance"; checked: true; text: "Accept Minecraft EULA" }
@@ -3767,17 +3869,21 @@ Rectangle {
                                 var files = createSrvModal.selectedIncludedFiles()
                                 if (createSrvModal.createMode === "sync") {
                                     blaze.syncSelectedServerFromSourceInstance(instCopyConfigsCheck.checked, files)
+                                    createSrvModal.close()
                                 } else {
+                                    var chosenPort = parseInt(instSrvPortField.text) || 25565
+                                    var chosenMode = createSrvModal.selectedNetworkMode
                                     blaze.createServerFromInstance(
                                         createSrvModal.chosenInstId, instSrvNameField.text,
-                                        Math.round(instSrvRamSlider.value), parseInt(instSrvPortField.text) || 25565,
-                                        instEulaCheck.checked, instCopyConfigsCheck.checked, files)
+                                        Math.round(instSrvRamSlider.value), chosenPort,
+                                        instEulaCheck.checked, instCopyConfigsCheck.checked, files, chosenMode)
                                     root.viewingServerDetail = true
                                     root.activePane = "console"
                                     root.refreshFilesTab()
                                     root.refreshLogsTab()
+                                    createSrvModal.close()
+                                    serverNetworkGuideModal.openForMode(chosenMode, true, chosenPort, "")
                                 }
-                                createSrvModal.close()
                             }
                         }
                     }
