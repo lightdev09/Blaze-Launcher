@@ -549,10 +549,12 @@ bool PlayitManager::EnsureMinecraftJavaTunnel(const std::string& secret_key,
     if (merged.empty()) merged = acct_tunnels;
 
     for (const auto& t : merged) {
-        if (t.tunnel_type == "minecraft-java" && !t.id.empty()) {
+        if (t.tunnel_type == "minecraft-java" && !t.id.empty() && !t.display_address.empty()) {
             out_existing_tunnels.push_back(t);
         }
     }
+
+    bool created_new_tunnel = false;
 
     // Strict per-server match: only reuse the tunnel explicitly bound to this server
     if (const auto* existing = find_tunnel_by_id(merged, preferred_tunnel_id)) {
@@ -635,6 +637,7 @@ bool PlayitManager::EnsureMinecraftJavaTunnel(const std::string& secret_key,
                             out_tunnel.id = Trim(JStr(cj["data"], "id"));
                         }
                         created_ok = true;
+                        created_new_tunnel = true;
                         break;
                     }
                     last_create_err = "playit.gg could not create tunnel: " + cresp.body;
@@ -684,10 +687,12 @@ bool PlayitManager::EnsureMinecraftJavaTunnel(const std::string& secret_key,
         }
     }
 
-    // Poll specifically for this server's tunnel ID until Playit finishes assigning its public address
+    // Poll specifically for this server's tunnel ID until Playit finishes assigning its public address.
+    // Note: playit.gg's /v1/tunnels/create can return success for an over-limit 5th tunnel as "pending"
+    // and then drop or refuse to allocate it a few seconds later (tunnel_count=4, pending_tunnel_count=1 -> 0).
     const std::string target_tunnel_id = out_tunnel.id;
     if (on_status) on_status("Waiting for playit.gg to assign public address...");
-    for (int attempt = 0; attempt < 12; ++attempt) {
+    for (int attempt = 0; attempt < 10; ++attempt) {
         if (cancel_flag.load()) {
             out_error = "Cancelled.";
             return false;
@@ -696,7 +701,8 @@ bool PlayitManager::EnsureMinecraftJavaTunnel(const std::string& secret_key,
 
         std::vector<PlayitTunnelInfo> polled;
         std::string perr;
-        if (FetchAccountTunnels(secret_key, polled, perr)) {
+        const bool list_ok = FetchAccountTunnels(secret_key, polled, perr);
+        if (list_ok) {
             if (const auto* found = find_tunnel_by_id(polled, target_tunnel_id); found && !found->display_address.empty()) {
                 out_tunnel = *found;
                 return true;
@@ -710,6 +716,35 @@ bool PlayitManager::EnsureMinecraftJavaTunnel(const std::string& secret_key,
                 return true;
             }
         }
+
+        // If Playit already dropped the newly created pending tunnel (over free limit), stop polling early
+        if (created_new_tunnel && attempt >= 3 && list_ok && !out_existing_tunnels.empty()) {
+            bool still_present = false;
+            for (const auto& t : polled) {
+                if (t.id == target_tunnel_id) {
+                    still_present = true;
+                    break;
+                }
+            }
+            if (!still_present) {
+                out_limit_reached = true;
+                out_error = "Your playit.gg account reached its tunnel limit. Choose an existing tunnel below to reuse for this server, or delete an unused tunnel on playit.gg.";
+                return false;
+            }
+        }
+    }
+
+    if (created_new_tunnel && !out_existing_tunnels.empty()) {
+        // Best-effort cleanup of any unallocated over-limit pending tunnel
+        if (!target_tunnel_id.empty()) {
+            json del_req = {{"tunnel_id", target_tunnel_id}};
+            http::Client::PostJson(std::string(kPlayitApiBase) + "/v1/tunnels/delete",
+                                   del_req.dump(),
+                                   AgentHeaders(secret_key));
+        }
+        out_limit_reached = true;
+        out_error = "Your playit.gg account reached its tunnel limit. Choose an existing tunnel below to reuse for this server, or delete an unused tunnel on playit.gg.";
+        return false;
     }
 
     out_error = "playit.gg created the tunnel, but its public address is still provisioning. Try again in a moment.";

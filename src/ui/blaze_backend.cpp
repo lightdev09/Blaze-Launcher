@@ -6700,6 +6700,7 @@ void BlazeBackend::startPlayitTunnel() {
 
     cancel_playit_.store(false);
     server_tunnel_server_id_ = QString::fromStdString(srv_id);
+    server_tunnel_address_.clear();
     server_tunnel_state_ = QStringLiteral("downloading");
     server_tunnel_status_ = QStringLiteral("Preparing playit.gg tunnel...");
     server_tunnel_error_.clear();
@@ -6977,6 +6978,7 @@ void BlazeBackend::startPlayitTunnel() {
                         tlist.append(std::move(tm));
                     }
                     server_tunnel_existing_tunnels_ = std::move(tlist);
+                    server_tunnel_address_.clear();
                     server_tunnel_state_ = QStringLiteral("limit_reached");
                     server_tunnel_error_ = r;
                     server_tunnel_status_.clear();
@@ -7022,6 +7024,7 @@ void BlazeBackend::stopPlayitTunnel() {
     cancel_playit_.store(true);
     playit_process_.Stop();
     server_tunnel_state_ = QStringLiteral("offline");
+    server_tunnel_address_.clear();
     server_tunnel_status_.clear();
     server_tunnel_claim_url_.clear();
     server_tunnel_error_.clear();
