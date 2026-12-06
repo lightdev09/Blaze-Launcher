@@ -20,6 +20,7 @@ Popup {
     property string networkModeDraft: "localhost"
     property bool wasPortForwardOriginally: false
     property bool playitAutoStartDraft: false
+    property bool autoSyncFromInstanceDraft: false
 
     signal requestPortForwardConsent(int serverPort)
     property bool confirmingPlayitUnlink: false
@@ -214,6 +215,7 @@ Popup {
         networkModeDraft = c.networkMode || (c.playitAutoStart ? "playit" : "localhost")
         wasPortForwardOriginally = (networkModeDraft === "port_forward")
         playitAutoStartDraft = (networkModeDraft === "playit")
+        autoSyncFromInstanceDraft = Boolean(c.autoSyncFromInstance)
         confirmingPlayitUnlink = false
 
         var gmIdx = gamemodeValues.indexOf(String(copy["gamemode"] || "survival").toLowerCase())
@@ -289,7 +291,8 @@ Popup {
             customJvmArgs: srvCustomJvmField.text,
             eulaAccepted: eulaAcceptedDraft,
             networkMode: networkModeDraft,
-            playitAutoStart: (networkModeDraft === "playit")
+            playitAutoStart: (networkModeDraft === "playit"),
+            autoSyncFromInstance: autoSyncFromInstanceDraft
         })
         blaze.saveSelectedServerSnapshotSettings({
             snapshotAutoMode: editSnapAutoMode,
@@ -643,6 +646,48 @@ Popup {
                                             text: "Reset"; variant: "ghost"; fontSize: 10; implicitHeight: 36
                                             onClicked: blaze.clearSelectedServerIcon()
                                         }
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                visible: Boolean(blaze.selectedServerConfig.sourceInstanceId)
+                                Layout.fillWidth: true
+                                implicitHeight: autoSyncSettingRow.implicitHeight + 20
+                                radius: blaze.themeRadiusCard
+                                color: blaze.themeBgCardAlt
+                                border.color: blaze.themeBorderSubtle
+                                border.width: 1
+
+                                RowLayout {
+                                    id: autoSyncSettingRow
+                                    anchors.fill: parent
+                                    anchors.margins: 10
+                                    spacing: 12
+
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 3
+                                        Text {
+                                            text: "Auto-Sync Mods from Linked Instance"
+                                            color: blaze.themeTextPrimary
+                                            font.family: blaze.pixelFontFamily
+                                            font.pixelSize: 11
+                                        }
+                                        Text {
+                                            text: "Automatically sync server-compatible mods whenever you add, update, toggle, or remove mods in '" +
+                                                  (blaze.selectedServerConfig.sourceInstanceName || "linked instance") + "'."
+                                            color: blaze.themeTextMuted
+                                            font.family: blaze.uiFontFamily
+                                            font.pixelSize: 11
+                                            wrapMode: Text.WordWrap
+                                            Layout.fillWidth: true
+                                        }
+                                    }
+
+                                    OreThemeToggle {
+                                        checked: modal.autoSyncFromInstanceDraft
+                                        onToggled: function(v) { modal.autoSyncFromInstanceDraft = v }
                                     }
                                 }
                             }

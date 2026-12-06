@@ -3957,7 +3957,7 @@ Rectangle {
                 root.refreshFilesTab()
                 root.refreshLogsTab()
             } else if (act.kind === "create_instance") {
-                blaze.createServerFromInstance(act.instId, act.name, act.ramMb, act.port, act.eula, act.copyConfigs, act.files, "port_forward")
+                blaze.createServerFromInstance(act.instId, act.name, act.ramMb, act.port, act.eula, act.copyConfigs, act.files, "port_forward", Boolean(act.autoSync))
                 createSrvModal.close()
                 root.viewingServerDetail = true
                 root.activePane = "console"
@@ -3984,7 +3984,7 @@ Rectangle {
                     serverNetworkGuideModal.openForMode("playit", true, act.port, "")
                 }
             } else if (act.kind === "create_instance") {
-                blaze.createServerFromInstance(act.instId, act.name, act.ramMb, act.port, act.eula, act.copyConfigs, act.files, "playit")
+                blaze.createServerFromInstance(act.instId, act.name, act.ramMb, act.port, act.eula, act.copyConfigs, act.files, "playit", Boolean(act.autoSync))
                 createSrvModal.close()
                 root.viewingServerDetail = true
                 root.activePane = "console"
@@ -4006,7 +4006,7 @@ Rectangle {
         id: createSrvModal
         anchors.centerIn: Overlay.overlay
         width: createMode === "blank" ? 560 : 720
-        height: createMode === "blank" ? Math.min(720, blankModeCol.implicitHeight + 148) : 685
+        height: createMode === "blank" ? Math.min(720, blankModeCol.implicitHeight + 148) : (createMode === "instance" ? 715 : 685)
         modal: true
         focus: true
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
@@ -4116,7 +4116,7 @@ Rectangle {
             createMode = "instance"
             modFilterText = ""; instModSearch.text = ""
             instSrvPortField.text = "25565"; instSrvRamSlider.value = 4096
-            instCopyConfigsCheck.checked = true; instEulaCheck.checked = true
+            instCopyConfigsCheck.checked = true; instEulaCheck.checked = true; instAutoSyncCheck.checked = true
             var arr = blaze.instances || []
             var pickIdx = 0
             if (targetInstId && targetInstId.length > 0) {
@@ -4508,6 +4508,13 @@ Rectangle {
                         OreCheck { id: instEulaCheck; visible: createSrvModal.createMode === "instance"; checked: true; text: "Accept Minecraft EULA" }
                     }
 
+                    OreCheck {
+                        id: instAutoSyncCheck
+                        visible: createSrvModal.createMode === "instance"
+                        checked: true
+                        text: "Auto-sync mods when I add or change mods in this instance"
+                    }
+
                     RowLayout {
                         Layout.fillWidth: true; Item { Layout.fillWidth: true }
                         TactileButton { text: "Cancel"; variant: "ghost"; fontSize: 11; onClicked: createSrvModal.close() }
@@ -4534,7 +4541,8 @@ Rectangle {
                                             port: chosenPort,
                                             eula: instEulaCheck.checked,
                                             copyConfigs: instCopyConfigsCheck.checked,
-                                            files: files
+                                            files: files,
+                                            autoSync: instAutoSyncCheck.checked
                                         }
                                         serverNetworkGuideModal.openPortForwardConsent(chosenPort)
                                         return
@@ -4542,7 +4550,8 @@ Rectangle {
                                     blaze.createServerFromInstance(
                                         createSrvModal.chosenInstId, instSrvNameField.text,
                                         Math.round(instSrvRamSlider.value), chosenPort,
-                                        instEulaCheck.checked, instCopyConfigsCheck.checked, files, chosenMode)
+                                        instEulaCheck.checked, instCopyConfigsCheck.checked, files, chosenMode,
+                                        instAutoSyncCheck.checked)
                                     root.viewingServerDetail = true
                                     root.activePane = "console"
                                     root.refreshFilesTab()

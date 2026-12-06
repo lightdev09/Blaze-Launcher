@@ -465,6 +465,7 @@ void ServerManager::Load() {
                 s.mc_version = it.value("mc_version", "1.21.4");
                 s.loader_version = it.value("loader_version", "");
                 s.source_instance_id = it.value("source_instance_id", "");
+                s.auto_sync_from_instance = it.value("auto_sync_from_instance", false);
                 s.ram_mb = std::clamp(it.value("ram_mb", 4096), 1024, 32768);
                 s.port = std::clamp(it.value("port", 25565), 1024, 65535);
                 s.ram_allocation_mode = it.value("ram_allocation_mode", "progressive");
@@ -533,6 +534,7 @@ void ServerManager::Save() const {
             {"mc_version", s.mc_version},
             {"loader_version", s.loader_version},
             {"source_instance_id", s.source_instance_id},
+            {"auto_sync_from_instance", s.auto_sync_from_instance},
             {"ram_mb", s.ram_mb},
             {"port", s.port},
             {"ram_allocation_mode", s.ram_allocation_mode},
@@ -2016,6 +2018,50 @@ bool ServerManager::SyncFilesFromInstance(const std::filesystem::path& instance_
             if (!ec) {
                 ++out_mods_copied;
             }
+        }
+    }
+
+    // Copy tracked Modrinth/CurseForge metadata (icons, titles, authors, project IDs) for synced mods
+    {
+        auto strip_dis = [](std::string s) {
+            s = Lower(std::move(s));
+            if (s.size() > 9 && s.substr(s.size() - 9) == ".disabled") s.resize(s.size() - 9);
+            return s;
+        };
+        std::set<std::string> included_low;
+        for (const auto& fn : included_mod_files) included_low.insert(strip_dis(fn));
+
+        auto src_manifest = mods::ModPlatform::LoadContentManifest(instance_game_dir);
+        auto dst_manifest = mods::ModPlatform::LoadContentManifest(server_dir);
+
+        if (clean_removed_mods) {
+            dst_manifest.erase(
+                std::remove_if(dst_manifest.begin(), dst_manifest.end(), [&](const mods::InstalledContentMeta& m) {
+                    if (m.category != "mods") return false;
+                    return !std::filesystem::exists(dst_mods / m.file_name, ec) &&
+                           !std::filesystem::exists(dst_mods / (m.file_name + ".disabled"), ec);
+                }),
+                dst_manifest.end());
+        }
+
+        bool manifest_changed = clean_removed_mods;
+        for (const auto& sm : src_manifest) {
+            if (sm.category != "mods") continue;
+            std::string key = strip_dis(sm.file_name);
+            if (included_low.count(key) == 0) continue;
+            auto it = std::find_if(dst_manifest.begin(), dst_manifest.end(), [&](const mods::InstalledContentMeta& dm) {
+                return dm.category == "mods" && strip_dis(dm.file_name) == key;
+            });
+            if (it == dst_manifest.end()) {
+                dst_manifest.push_back(sm);
+                manifest_changed = true;
+            } else {
+                *it = sm;
+                manifest_changed = true;
+            }
+        }
+        if (manifest_changed) {
+            mods::ModPlatform::SaveContentManifest(server_dir, dst_manifest);
         }
     }
 

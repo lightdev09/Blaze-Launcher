@@ -1,4 +1,5 @@
 #include "ui/blaze_backend.h"
+#include "core/crypto.h"
 #include "core/http_client.h"
 #include "core/paths.h"
 #include "core/shortcut.h"
@@ -135,6 +136,7 @@ BlazeBackend::~BlazeBackend() {
     if (server_hub_thread_.joinable()) server_hub_thread_.join();
     if (server_hub_install_thread_.joinable()) server_hub_install_thread_.join();
     if (server_content_sync_thread_.joinable()) server_content_sync_thread_.join();
+    if (auto_sync_servers_thread_.joinable()) auto_sync_servers_thread_.join();
     if (server_platform_versions_thread_.joinable()) server_platform_versions_thread_.join();
     if (playit_thread_.joinable()) playit_thread_.join();
     if (port_forward_thread_.joinable()) port_forward_thread_.join();
@@ -1455,6 +1457,7 @@ QVariantMap BlazeBackend::selectedServerConfig() const {
             }
         }
         m["sourceInstanceName"] = src_name;
+        m["autoSyncFromInstance"] = s->auto_sync_from_instance;
         m["isModded"] = servers::ServerManager::IsModdedPlatform(s->platform);
         m["isPlugin"] = servers::ServerManager::IsPluginPlatform(s->platform);
         m["hasCustomIcon"] = has_icon;
@@ -2661,11 +2664,19 @@ void BlazeBackend::checkInstalledContentUpdates() {
 void BlazeBackend::toggleContentItem(const QString& category, const QString& fileName) {
     const auto* inst = instances_.SelectedInstance();
     if (!inst) return;
+    const std::string inst_id = inst->id;
+    const std::string cat_s = category.toStdString();
+    const std::string file_s = fileName.toStdString();
+    const std::string file_low = ToLowerAscii(file_s);
+    const bool was_disabled = (file_low.size() > 9 && file_low.compare(file_low.size() - 9, 9, ".disabled") == 0);
     std::string err;
     if (instances::InstanceContent::ToggleItem(
-            instances_.InstanceGameDir(*inst), category.toStdString(), fileName.toStdString(), err)) {
+            instances_.InstanceGameDir(*inst), cat_s, file_s, err)) {
         RebuildContentCache();
         emit contentChanged();
+        if (ToLowerAscii(cat_s) == "mods") {
+            AutoSyncLinkedServersForInstance(inst_id, was_disabled ? std::vector<std::string>{} : std::vector<std::string>{file_s});
+        }
     } else {
         error_banner_ = QString::fromStdString(err);
         emit stateChanged();
@@ -2675,6 +2686,7 @@ void BlazeBackend::toggleContentItem(const QString& category, const QString& fil
 void BlazeBackend::deleteContentItem(const QString& category, const QString& fileName) {
     const auto* inst = instances_.SelectedInstance();
     if (!inst) return;
+    const std::string inst_id = inst->id;
     const std::string cat_s = category.toStdString();
     const std::string file_s = fileName.toStdString();
     if (!inst->modpack_project_id.empty() && !inst->modpack_unlocked &&
@@ -2692,6 +2704,9 @@ void BlazeBackend::deleteContentItem(const QString& category, const QString& fil
         emit contentChanged();
         emit modsChanged();
         emit projectDetailsChanged();
+        if (ToLowerAscii(cat_s) == "mods") {
+            AutoSyncLinkedServersForInstance(inst_id, {file_s});
+        }
     } else {
         error_banner_ = QString::fromStdString(err);
         emit stateChanged();
@@ -2702,6 +2717,7 @@ void BlazeBackend::bulkSetContentEnabled(const QString& category, const QStringL
     const auto* inst = instances_.SelectedInstance();
     if (!inst || fileNames.isEmpty()) return;
 
+    const std::string inst_id = inst->id;
     const std::string cat_s = category.toStdString();
     const auto game_dir = instances_.InstanceGameDir(*inst);
     const auto disk_items = instances::InstanceContent::ListItems(game_dir, cat_s);
@@ -2714,6 +2730,7 @@ void BlazeBackend::bulkSetContentEnabled(const QString& category, const QStringL
 
     int changed = 0;
     std::string last_err;
+    std::vector<std::string> disabled_files;
     for (const auto& item : disk_items) {
         if (targets.count(ToLowerAscii(item.file_name)) == 0 &&
             targets.count(ToLowerAscii(item.display_name)) == 0) {
@@ -2723,6 +2740,7 @@ void BlazeBackend::bulkSetContentEnabled(const QString& category, const QStringL
         std::string err;
         if (instances::InstanceContent::ToggleItem(game_dir, cat_s, item.file_name, err)) {
             ++changed;
+            if (!enable) disabled_files.push_back(item.display_name.empty() ? item.file_name : item.display_name);
         } else if (last_err.empty()) {
             last_err = err;
         }
@@ -2737,6 +2755,9 @@ void BlazeBackend::bulkSetContentEnabled(const QString& category, const QStringL
         error_banner_.clear();
         emit contentChanged();
         emit stateChanged();
+        if (ToLowerAscii(cat_s) == "mods") {
+            AutoSyncLinkedServersForInstance(inst_id, disabled_files);
+        }
     } else if (!last_err.empty()) {
         error_banner_ = QString::fromStdString(last_err);
         emit stateChanged();
@@ -2747,6 +2768,7 @@ void BlazeBackend::bulkDeleteContent(const QString& category, const QStringList&
     const auto* inst = instances_.SelectedInstance();
     if (!inst || fileNames.isEmpty()) return;
 
+    const std::string inst_id = inst->id;
     const std::string cat_s = category.toStdString();
     const auto game_dir = instances_.InstanceGameDir(*inst);
     const auto disk_items = instances::InstanceContent::ListItems(game_dir, cat_s);
@@ -2761,6 +2783,7 @@ void BlazeBackend::bulkDeleteContent(const QString& category, const QStringList&
     int deleted = 0;
     int skipped_locked = 0;
     std::string last_err;
+    std::vector<std::string> deleted_files;
 
     if (ToLowerAscii(cat_s) == "mods") {
         TryAutoSnapshot(*inst, "Before bulk remove (" + std::to_string(targets.size()) + " mod(s))", "auto_bulk");
@@ -2778,6 +2801,7 @@ void BlazeBackend::bulkDeleteContent(const QString& category, const QStringList&
         std::string err;
         if (instances::InstanceContent::DeleteItem(game_dir, cat_s, item.file_name, err)) {
             ++deleted;
+            deleted_files.push_back(item.display_name.empty() ? item.file_name : item.display_name);
         } else if (last_err.empty()) {
             last_err = err;
         }
@@ -2795,6 +2819,9 @@ void BlazeBackend::bulkDeleteContent(const QString& category, const QStringList&
         emit modsChanged();
         emit projectDetailsChanged();
         emit stateChanged();
+        if (ToLowerAscii(cat_s) == "mods") {
+            AutoSyncLinkedServersForInstance(inst_id, deleted_files);
+        }
     } else if (skipped_locked > 0) {
         error_banner_ = QStringLiteral("Selected items are managed by this modpack. Enable 'Edit modpack as instance' in Settings -> Installation to remove them.");
         emit stateChanged();
@@ -2964,11 +2991,19 @@ void BlazeBackend::StartBatchContentUpdate(const std::string& category_filter,
             busy_project_id_.clear();
             busy_version_id_.clear();
 
+            bool any_mod_updated = false;
+            std::vector<std::string> replaced_mod_files;
             if (!updated_entries.empty()) {
                 auto entries = (tracked_content_instance_id_ == inst_id)
                                    ? tracked_content_
                                    : mods::ModPlatform::LoadContentManifest(game_dir);
                 for (const auto& [old_fname, nm] : updated_entries) {
+                    if (ToLowerAscii(nm.category) == "mods") {
+                        any_mod_updated = true;
+                        if (!old_fname.empty() && ToLowerAscii(old_fname) != ToLowerAscii(nm.file_name)) {
+                            replaced_mod_files.push_back(old_fname);
+                        }
+                    }
                     entries.erase(
                         std::remove_if(entries.begin(), entries.end(), [&](const mods::InstalledContentMeta& e) {
                             if (e.category != nm.category) return false;
@@ -2986,6 +3021,9 @@ void BlazeBackend::StartBatchContentUpdate(const std::string& category_filter,
                     tracked_content_instance_id_ = inst_id;
                     RebuildContentCache();
                     SyncInstalledContentAsync();
+                }
+                if (any_mod_updated) {
+                    AutoSyncLinkedServersForInstance(inst_id, replaced_mod_files);
                 }
             }
 
@@ -3027,14 +3065,18 @@ void BlazeBackend::importLocalContentFile(const QString& category, const QString
     }
 
     std::string err;
+    const std::string inst_id = inst->id;
     if (instances::InstanceContent::ImportLocalFile(
-            instances_.InstanceGameDir(*inst), category.toStdString(), src, err)) {
-        AppendLog("[BLAZE] Imported " + src.filename().string() + " into " + category.toStdString());
-        notice_banner_ = QString::fromStdString("Added " + src.filename().string() + " to " + category.toStdString() + ".");
+            instances_.InstanceGameDir(*inst), cat_s, src, err)) {
+        AppendLog("[BLAZE] Imported " + src.filename().string() + " into " + cat_s);
+        notice_banner_ = QString::fromStdString("Added " + src.filename().string() + " to " + cat_s + ".");
         LoadTrackedContentFast();
         emit contentChanged();
         emit stateChanged();
         SyncInstalledContentAsync();
+        if (ToLowerAscii(cat_s) == "mods") {
+            AutoSyncLinkedServersForInstance(inst_id);
+        }
     } else {
         error_banner_ = QString::fromStdString(err);
         emit stateChanged();
@@ -4935,6 +4977,23 @@ void BlazeBackend::ExecuteInstallJob(const PendingInstallJob& job, bool include_
                 if (const auto* cur = instances_.SelectedInstance(); cur && cur->id == job.instance_id) {
                     SyncInstalledContentAsync();
                 }
+                bool installed_mod = (mods::ModPlatform::CategoryForProjectType(job.project_type) == "mods");
+                if (!installed_mod) {
+                    for (const auto& nm_chk : newly_installed) {
+                        if (ToLowerAscii(nm_chk.category) == "mods") { installed_mod = true; break; }
+                    }
+                }
+                if (installed_mod) {
+                    std::vector<std::string> replaced;
+                    if (!job.old_file_name.empty()) {
+                        bool same_as_new = false;
+                        for (const auto& nm_chk : newly_installed) {
+                            if (ToLowerAscii(nm_chk.file_name) == ToLowerAscii(job.old_file_name)) { same_as_new = true; break; }
+                        }
+                        if (!same_as_new) replaced.push_back(job.old_file_name);
+                    }
+                    AutoSyncLinkedServersForInstance(job.instance_id, replaced);
+                }
             } else {
                 mods_status_.clear();
                 error_banner_ = QString::fromStdString(err);
@@ -6135,6 +6194,16 @@ void BlazeBackend::saveSelectedServerAllProperties(const QVariantMap& props, con
     if (meta.contains("playitAutoStart") && srv->network_mode == "playit") {
         srv->playit_auto_start = meta.value("playitAutoStart").toBool();
     }
+    bool auto_sync_turned_on = false;
+    std::string sync_source_inst_id;
+    if (meta.contains("autoSyncFromInstance")) {
+        const bool next_auto = meta.value("autoSyncFromInstance").toBool();
+        if (next_auto && !srv->auto_sync_from_instance && !srv->source_instance_id.empty()) {
+            auto_sync_turned_on = true;
+            sync_source_inst_id = srv->source_instance_id;
+        }
+        srv->auto_sync_from_instance = next_auto;
+    }
 
     std::map<std::string, std::string> pmap;
     for (auto it = props.cbegin(); it != props.cend(); ++it) {
@@ -6191,6 +6260,9 @@ void BlazeBackend::saveSelectedServerAllProperties(const QVariantMap& props, con
     notice_banner_ = QString::fromStdString("Saved all settings & server.properties for '" + srv->name + "'.");
     emit serversChanged();
     emit stateChanged();
+    if (auto_sync_turned_on && !sync_source_inst_id.empty()) {
+        AutoSyncLinkedServersForInstance(sync_source_inst_id);
+    }
 }
 
 void BlazeBackend::setSelectedServerIcon(const QString& fileUrlOrPath) {
@@ -6526,6 +6598,172 @@ QString BlazeBackend::readServerLogFile(const QString& fileName) const {
     return QString::fromUtf8(raw.data(), static_cast<qsizetype>(raw.size()));
 }
 
+namespace {
+
+std::string StripDisabledLower(std::string s) {
+    for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (s.size() > 9 && s.compare(s.size() - 9, 9, ".disabled") == 0) {
+        s.resize(s.size() - 9);
+    }
+    return s;
+}
+
+void SyncInstanceModsToServerIncremental(const std::filesystem::path& inst_dir,
+                                         const std::filesystem::path& srv_dir,
+                                         const std::string& srv_platform,
+                                         const std::vector<std::string>& removed_files,
+                                         int& out_copied,
+                                         int& out_removed,
+                                         int& out_skipped_client,
+                                         bool& out_needs_meta_lookup) {
+    out_copied = 0;
+    out_removed = 0;
+    out_skipped_client = 0;
+    out_needs_meta_lookup = false;
+
+    if (!servers::ServerManager::IsModdedPlatform(srv_platform)) return;
+
+    std::error_code ec;
+    const auto inst_mods = inst_dir / "mods";
+    const auto srv_mods = srv_dir / "mods";
+    if (!std::filesystem::exists(inst_mods, ec) || !std::filesystem::is_directory(inst_mods, ec)) return;
+    std::filesystem::create_directories(srv_mods, ec);
+
+    // 1. Analyze enabled instance mods (3-layer client-only filter)
+    const auto analyzed = servers::ServerManager::AnalyzeInstanceModsForServer(inst_dir, true);
+
+    // 2. Load source instance manifest & server manifest so icons/titles/authors travel immediately
+    const auto inst_manifest = mods::ModPlatform::LoadContentManifest(inst_dir);
+    std::unordered_map<std::string, mods::InstalledContentMeta> inst_meta_by_base;
+    for (const auto& entry : inst_manifest) {
+        if (entry.category == "mods" && !entry.file_name.empty()) {
+            inst_meta_by_base[StripDisabledLower(entry.file_name)] = entry;
+        }
+    }
+
+    auto srv_manifest = mods::ModPlatform::LoadContentManifest(srv_dir);
+    std::unordered_map<std::string, size_t> srv_meta_idx;
+    for (size_t i = 0; i < srv_manifest.size(); ++i) {
+        if (srv_manifest[i].category == "mods" && !srv_manifest[i].file_name.empty()) {
+            srv_meta_idx[StripDisabledLower(srv_manifest[i].file_name)] = i;
+        }
+    }
+    bool manifest_dirty = false;
+
+    // 3. Copy or update compatible mods (skipping client-only and server-disabled mods)
+    for (const auto& m : analyzed) {
+        if (m.client_only) {
+            ++out_skipped_client;
+            continue;
+        }
+        const auto src = inst_mods / m.file_name;
+        if (!std::filesystem::exists(src, ec)) continue;
+
+        const auto dst_disabled = srv_mods / (m.file_name + ".disabled");
+        if (std::filesystem::exists(dst_disabled, ec)) {
+            // Respect explicit disable on the server side
+            continue;
+        }
+
+        const auto dst = srv_mods / m.file_name;
+        bool need_copy = true;
+        if (std::filesystem::exists(dst, ec)) {
+            const auto src_sz = std::filesystem::file_size(src, ec);
+            const auto dst_sz = std::filesystem::file_size(dst, ec);
+            if (!ec && src_sz == dst_sz) {
+                const auto src_mt = std::filesystem::last_write_time(src, ec);
+                const auto dst_mt = std::filesystem::last_write_time(dst, ec);
+                if (!ec && dst_mt >= src_mt) {
+                    need_copy = false;
+                }
+            }
+        }
+        if (need_copy) {
+            std::filesystem::copy_file(src, dst, std::filesystem::copy_options::overwrite_existing, ec);
+            if (!ec) ++out_copied;
+        }
+
+        const std::string base = StripDisabledLower(m.file_name);
+        auto im_it = inst_meta_by_base.find(base);
+        auto sm_it = srv_meta_idx.find(base);
+        if (im_it != inst_meta_by_base.end()) {
+            if (sm_it == srv_meta_idx.end()) {
+                mods::InstalledContentMeta copy_meta = im_it->second;
+                copy_meta.category = "mods";
+                copy_meta.file_name = m.file_name;
+                copy_meta.pinned = false;
+                srv_meta_idx[base] = srv_manifest.size();
+                srv_manifest.push_back(std::move(copy_meta));
+                manifest_dirty = true;
+            } else {
+                auto& dst_meta = srv_manifest[sm_it->second];
+                if (dst_meta.icon_url.empty() && !im_it->second.icon_url.empty()) {
+                    dst_meta.icon_url = im_it->second.icon_url;
+                    manifest_dirty = true;
+                }
+                if (dst_meta.title.empty() && !im_it->second.title.empty()) {
+                    dst_meta.title = im_it->second.title;
+                    manifest_dirty = true;
+                }
+                if (dst_meta.author.empty() && !im_it->second.author.empty()) {
+                    dst_meta.author = im_it->second.author;
+                    manifest_dirty = true;
+                }
+                if (dst_meta.project_id.empty() && !im_it->second.project_id.empty()) {
+                    dst_meta.platform = im_it->second.platform;
+                    dst_meta.project_id = im_it->second.project_id;
+                    dst_meta.slug = im_it->second.slug;
+                    dst_meta.version_id = im_it->second.version_id;
+                    dst_meta.version_number = im_it->second.version_number;
+                    manifest_dirty = true;
+                }
+            }
+        } else if (sm_it == srv_meta_idx.end() || srv_manifest[sm_it->second].icon_url.empty()) {
+            out_needs_meta_lookup = true;
+        }
+    }
+
+    // 4. Remove explicitly removed/disabled mods & any mod currently .disabled in the instance
+    std::unordered_set<std::string> remove_bases;
+    for (const auto& rf : removed_files) {
+        std::string b = StripDisabledLower(rf);
+        if (!b.empty()) remove_bases.insert(std::move(b));
+    }
+    for (const auto& entry : std::filesystem::directory_iterator(inst_mods, ec)) {
+        if (!entry.is_regular_file(ec)) continue;
+        std::string fn = entry.path().filename().string();
+        std::string low = fn;
+        for (char& c : low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (low.size() > 13 && low.compare(low.size() - 13, 13, ".jar.disabled") == 0) {
+            remove_bases.insert(StripDisabledLower(fn));
+        }
+    }
+
+    if (!remove_bases.empty()) {
+        for (const auto& entry : std::filesystem::directory_iterator(srv_mods, ec)) {
+            if (!entry.is_regular_file(ec)) continue;
+            const std::string base = StripDisabledLower(entry.path().filename().string());
+            if (remove_bases.count(base) > 0) {
+                std::filesystem::remove(entry.path(), ec);
+                if (!ec) ++out_removed;
+            }
+        }
+        const size_t before = srv_manifest.size();
+        srv_manifest.erase(
+            std::remove_if(srv_manifest.begin(), srv_manifest.end(), [&](const mods::InstalledContentMeta& e) {
+                return e.category == "mods" && remove_bases.count(StripDisabledLower(e.file_name)) > 0;
+            }),
+            srv_manifest.end());
+        if (srv_manifest.size() != before) manifest_dirty = true;
+    }
+
+    if (manifest_dirty) {
+        mods::ModPlatform::SaveContentManifest(srv_dir, srv_manifest);
+    }
+}
+
+} // namespace
+
 void BlazeBackend::startSelectedServer() {
     if (server_running_ || server_busy_) return;
     auto* srv_ptr = servers_.SelectedServer();
@@ -6545,6 +6783,15 @@ void BlazeBackend::startSelectedServer() {
     auto manifest_copy = manifest_;
     auto runtimes_copy = java_runtimes_;
     std::string custom_java = instances_.Config().custom_java_path;
+    std::filesystem::path auto_sync_inst_dir;
+    std::string auto_sync_inst_name;
+    if (srv_copy.auto_sync_from_instance && !srv_copy.source_instance_id.empty() &&
+        servers::ServerManager::IsModdedPlatform(srv_copy.platform)) {
+        if (const auto* src_inst = instances_.FindById(srv_copy.source_instance_id)) {
+            auto_sync_inst_dir = instances_.InstanceGameDir(*src_inst);
+            auto_sync_inst_name = src_inst->name;
+        }
+    }
 
     {
         std::lock_guard<std::mutex> slock(server_session_logs_mutex_);
@@ -6561,7 +6808,7 @@ void BlazeBackend::startSelectedServer() {
 
     AppendServerLog("[SERVER] Preparing '" + srv_copy.name + "' (" + srv_copy.platform + " " + srv_copy.mc_version + ")...", srv_copy.id);
 
-    server_thread_ = std::thread([this, srv_copy, srv_dir, manifest_copy, runtimes_copy, custom_java]() mutable {
+    server_thread_ = std::thread([this, srv_copy, srv_dir, manifest_copy, runtimes_copy, custom_java, auto_sync_inst_dir, auto_sync_inst_name]() mutable {
         const std::string sid_log = srv_copy.id;
         auto set_srv_status = [this](const std::string& st) {
             QString qst = QString::fromStdString(st);
@@ -6582,6 +6829,25 @@ void BlazeBackend::startSelectedServer() {
                 emit stateChanged();
             }, Qt::QueuedConnection);
         };
+
+        if (!auto_sync_inst_dir.empty()) {
+            set_srv_status("Auto-syncing mods from '" + auto_sync_inst_name + "'...");
+            int copied = 0, removed = 0, skipped = 0;
+            bool needs_lookup = false;
+            SyncInstanceModsToServerIncremental(auto_sync_inst_dir, srv_dir, srv_copy.platform, {},
+                                                copied, removed, skipped, needs_lookup);
+            if (copied > 0 || removed > 0) {
+                AppendServerLog("[SYNC] Auto-synced mods from '" + auto_sync_inst_name + "' (+" +
+                                std::to_string(copied) + " added/updated, -" + std::to_string(removed) +
+                                " removed, " + std::to_string(skipped) + " client-only skipped).", sid_log);
+                QMetaObject::invokeMethod(this, [this, sid_log, needs_lookup]() {
+                    if (const auto* cur = servers_.SelectedServer(); cur && cur->id == sid_log) {
+                        refreshSelectedServerContent();
+                        if (needs_lookup) syncSelectedServerContent();
+                    }
+                }, Qt::QueuedConnection);
+            }
+        }
 
         int req_java_major = 21;
         std::string java_comp = "java-runtime-delta";
@@ -7559,7 +7825,8 @@ void BlazeBackend::createServerFromInstance(const QString& instanceId,
                                             bool eulaAccepted,
                                             bool copyConfigs,
                                             const QStringList& includedModFiles,
-                                            const QString& networkMode) {
+                                            const QString& networkMode,
+                                            bool autoSyncFromInstance) {
     const auto* inst = instances_.FindById(instanceId.toStdString());
     if (!inst) {
         error_banner_ = QStringLiteral("Source instance not found.");
@@ -7577,6 +7844,7 @@ void BlazeBackend::createServerFromInstance(const QString& instanceId,
     if (mode != "playit" && mode != "port_forward" && mode != "localhost") mode = "localhost";
     srv.network_mode = mode;
     srv.playit_auto_start = (mode == "playit");
+    srv.auto_sync_from_instance = autoSyncFromInstance;
     servers_.Save();
     auto srv_dir = servers_.ServerDir(srv);
     auto inst_dir = instances_.InstanceGameDir(*inst);
@@ -7623,7 +7891,8 @@ void BlazeBackend::createServerFromInstance(const QString& instanceId,
     server_crash_mod_alert_.clear();
     AppendServerLog("[SERVER] Created dedicated " + srv.platform + " " + srv.mc_version +
                     " server '" + srv.name + "' from instance '" + inst->name +
-                    "' (" + std::to_string(mods_copied) + " mods, " + std::to_string(cfgs_copied) + " config files).", srv.id);
+                    "' (" + std::to_string(mods_copied) + " mods, " + std::to_string(cfgs_copied) + " config files" +
+                    (srv.auto_sync_from_instance ? ", auto-sync enabled" : "") + ").", srv.id);
     notice_banner_ = QString("Created '%1' from '%2' (%3 server mods, %4 configs).")
                          .arg(QString::fromStdString(srv.name))
                          .arg(QString::fromStdString(inst->name))
@@ -7634,6 +7903,7 @@ void BlazeBackend::createServerFromInstance(const QString& instanceId,
     emit stateChanged();
     refreshSelectedServerPlayers();
     refreshSelectedServerContent();
+    syncSelectedServerContent();
     refreshServerSnapshots();
     refreshServerNetworkInfo();
     if (snapshot_target_is_server_) {
@@ -7678,7 +7948,7 @@ void BlazeBackend::syncSelectedServerFromSourceInstance(bool copyConfigs,
     servers::ServerManager::SyncFilesFromInstance(inst_dir, srv_dir, mod_set, copyConfigs, true, mods_copied, cfgs_copied, err);
 
     AppendServerLog("[SERVER] Synced " + std::to_string(mods_copied) + " mods and " +
-                    std::to_string(cfgs_copied) + " config files from '" + inst->name + "' (pre-sync snapshot saved).");
+                    std::to_string(cfgs_copied) + " config files from '" + inst->name + "' (pre-sync snapshot saved).", srv->id);
     notice_banner_ = QString("Synced %1 mods and %2 config files from '%3' (auto-snapshot saved).")
                          .arg(mods_copied)
                          .arg(cfgs_copied)
@@ -7686,7 +7956,106 @@ void BlazeBackend::syncSelectedServerFromSourceInstance(bool copyConfigs,
     emit serversChanged();
     emit stateChanged();
     refreshSelectedServerContent();
+    syncSelectedServerContent();
     refreshServerSnapshots();
+}
+
+void BlazeBackend::AutoSyncLinkedServersForInstance(const std::string& instance_id,
+                                                    const std::vector<std::string>& removed_files) {
+    if (instance_id.empty()) return;
+    const auto* inst = instances_.FindById(instance_id);
+    if (!inst) return;
+
+    struct SyncTarget {
+        std::string id;
+        std::string name;
+        std::string platform;
+        std::filesystem::path srv_dir;
+    };
+
+    std::vector<SyncTarget> targets;
+    for (const auto& s : servers_.Servers()) {
+        if (!s.auto_sync_from_instance || s.source_instance_id != instance_id) continue;
+        if (!servers::ServerManager::IsModdedPlatform(s.platform)) continue;
+        if (server_running_ && running_server_id_.toStdString() == s.id) {
+            AppendServerLog("[SYNC] Mods changed in '" + inst->name +
+                            "' — will sync automatically next time this server starts.", s.id);
+            continue;
+        }
+        targets.push_back({s.id, s.name, s.platform, servers_.ServerDir(s)});
+    }
+    if (targets.empty()) return;
+
+    if (auto_sync_servers_in_flight_) {
+        for (auto& pending : pending_auto_sync_reqs_) {
+            if (pending.instance_id == instance_id) {
+                pending.removed_files.insert(pending.removed_files.end(), removed_files.begin(), removed_files.end());
+                return;
+            }
+        }
+        pending_auto_sync_reqs_.push_back({instance_id, removed_files});
+        return;
+    }
+
+    if (auto_sync_servers_thread_.joinable()) auto_sync_servers_thread_.join();
+    auto_sync_servers_in_flight_ = true;
+
+    const auto inst_dir = instances_.InstanceGameDir(*inst);
+    const std::string inst_name = inst->name;
+
+    auto_sync_servers_thread_ = std::thread([this, inst_dir, inst_name, removed_files, targets = std::move(targets)]() mutable {
+        struct SyncOutcome {
+            std::string server_id;
+            int copied = 0;
+            int removed = 0;
+            int skipped = 0;
+            bool needs_lookup = false;
+        };
+        std::vector<SyncOutcome> outcomes;
+        outcomes.reserve(targets.size());
+
+        for (const auto& t : targets) {
+            SyncOutcome o;
+            o.server_id = t.id;
+            SyncInstanceModsToServerIncremental(inst_dir, t.srv_dir, t.platform, removed_files,
+                                                o.copied, o.removed, o.skipped, o.needs_lookup);
+            outcomes.push_back(std::move(o));
+        }
+
+        QMetaObject::invokeMethod(this, [this, inst_name, outcomes = std::move(outcomes)]() mutable {
+            auto_sync_servers_in_flight_ = false;
+            bool refresh_selected = false;
+            bool sync_selected_meta = false;
+            const std::string selected_srv_id = servers_.SelectedServer() ? servers_.SelectedServer()->id : std::string{};
+
+            for (const auto& o : outcomes) {
+                if (o.copied > 0 || o.removed > 0) {
+                    AppendServerLog("[SYNC] Auto-synced mods from '" + inst_name + "' (+" +
+                                    std::to_string(o.copied) + " added/updated, -" + std::to_string(o.removed) +
+                                    " removed, " + std::to_string(o.skipped) + " client-only skipped).", o.server_id);
+                    if (o.server_id == selected_srv_id) {
+                        refresh_selected = true;
+                        if (o.needs_lookup) sync_selected_meta = true;
+                    }
+                } else if (o.server_id == selected_srv_id && o.needs_lookup) {
+                    sync_selected_meta = true;
+                }
+            }
+
+            if (refresh_selected) {
+                refreshSelectedServerContent();
+            }
+            if (sync_selected_meta) {
+                syncSelectedServerContent();
+            }
+
+            if (!pending_auto_sync_reqs_.empty()) {
+                auto next = std::move(pending_auto_sync_reqs_.front());
+                pending_auto_sync_reqs_.erase(pending_auto_sync_reqs_.begin());
+                AutoSyncLinkedServersForInstance(next.instance_id, next.removed_files);
+            }
+        }, Qt::QueuedConnection);
+    });
 }
 
 void BlazeBackend::disableCrashModAndRestart() {
@@ -8220,11 +8589,12 @@ void BlazeBackend::syncSelectedServerContent() {
     const std::string mc_ver = srv->mc_version;
     const bool is_plugin = servers::ServerManager::IsPluginPlatform(srv->platform);
     const bool is_modded = servers::ServerManager::IsModdedPlatform(srv->platform);
+    const std::string cf_key = instances_.Config().EffectiveCfApiKey();
 
     server_content_syncing_ = true;
     emit serverContentChanged();
 
-    server_content_sync_thread_ = std::thread([this, srv_id, srv_dir, plat_low, mc_ver, is_plugin, is_modded]() {
+    server_content_sync_thread_ = std::thread([this, srv_id, srv_dir, plat_low, mc_ver, is_plugin, is_modded, cf_key]() {
         auto jstr = [](const nlohmann::json& obj, const char* key) -> std::string {
             auto it = obj.find(key);
             if (it != obj.end() && it->is_string()) return it->get<std::string>();
@@ -8232,122 +8602,204 @@ void BlazeBackend::syncSelectedServerContent() {
         };
 
         auto manifest = mods::ModPlatform::LoadContentManifest(srv_dir);
-        bool manifest_dirty = false;
+        std::unordered_map<std::string, ServerUpdateInfo> found_updates;
 
-        // 1. Backfill missing icon_url / title / slug / author for Hub-tracked Modrinth entries only
-        std::vector<std::string> ids_need_meta;
-        for (const auto& m : manifest) {
-            if (m.platform == "modrinth" && !m.project_id.empty() &&
-                (m.icon_url.empty() || m.title.empty() || m.slug.empty() || m.author.empty())) {
-                ids_need_meta.push_back(m.project_id);
+        if (is_modded) {
+            // Identify any untracked mod JARs via Modrinth SHA-1 + CurseForge fingerprint,
+            // backfill icons/titles/authors/slugs, check updates, and persist blaze-content.json
+            mods::ModPlatform::SyncAndCheckInstalledContent(srv_dir, mc_ver, plat_low, cf_key, manifest);
+            for (const auto& m : manifest) {
+                if (!m.project_id.empty() && !m.latest_version_id.empty()) {
+                    ServerUpdateInfo info;
+                    info.has_update = m.has_update;
+                    info.latest_version_id = m.latest_version_id;
+                    info.latest_version_number = m.latest_version_number;
+                    found_updates[srv_id + "|" + m.project_id] = std::move(info);
+                }
             }
-        }
-        if (!ids_need_meta.empty()) {
-            nlohmann::json id_arr = nlohmann::json::array();
-            for (const auto& id : ids_need_meta) id_arr.push_back(id);
-            auto presp = http::Client::Get(
-                "https://api.modrinth.com/v2/projects?ids=" + http::Client::UrlEncode(id_arr.dump()),
-                {{"Accept", "application/json"}});
-            if (presp.Ok()) {
-                try {
-                    auto arr = nlohmann::json::parse(presp.body);
-                    if (arr.is_array()) {
-                        std::unordered_map<std::string, nlohmann::json> by_id;
-                        for (const auto& p : arr) {
-                            if (p.is_object()) {
-                                std::string id = jstr(p, "id");
-                                if (!id.empty()) by_id[id] = p;
+        } else {
+            bool manifest_dirty = false;
+
+            // 0. For plugin servers, identify untracked plugin JARs via Modrinth batch SHA-1 lookup
+            if (is_plugin) {
+                std::error_code ec;
+                const auto pdir = srv_dir / "plugins";
+                if (std::filesystem::exists(pdir, ec) && std::filesystem::is_directory(pdir, ec)) {
+                    nlohmann::json unknown_hashes = nlohmann::json::array();
+                    std::unordered_map<std::string, size_t> hash_to_idx;
+                    for (const auto& entry : std::filesystem::directory_iterator(pdir, ec)) {
+                        if (!entry.is_regular_file(ec)) continue;
+                        std::string raw_name = entry.path().filename().string();
+                        if (raw_name.empty() || raw_name[0] == '.') continue;
+                        std::string base_low = StripDisabledLower(raw_name);
+                        if (base_low.size() < 4 || base_low.compare(base_low.size() - 4, 4, ".jar") != 0) continue;
+                        std::string base_name = raw_name;
+                        if (base_name.size() > 9 &&
+                            ToLowerAscii(base_name.substr(base_name.size() - 9)) == ".disabled") {
+                            base_name.resize(base_name.size() - 9);
+                        }
+                        auto it = std::find_if(manifest.begin(), manifest.end(), [&](const mods::InstalledContentMeta& m) {
+                            return m.category == "plugins" && StripDisabledLower(m.file_name) == base_low;
+                        });
+                        if (it == manifest.end()) {
+                            mods::InstalledContentMeta m;
+                            m.category = "plugins";
+                            m.file_name = base_name;
+                            if (auto h = crypto::Sha1FileHex(entry.path())) {
+                                m.sha1 = ToLowerAscii(*h);
+                                hash_to_idx[m.sha1] = manifest.size();
+                                unknown_hashes.push_back(m.sha1);
+                            }
+                            manifest.push_back(std::move(m));
+                        } else if (it->project_id.empty()) {
+                            if (it->sha1.empty()) {
+                                if (auto h = crypto::Sha1FileHex(entry.path())) {
+                                    it->sha1 = ToLowerAscii(*h);
+                                    manifest_dirty = true;
+                                }
+                            }
+                            if (!it->sha1.empty()) {
+                                hash_to_idx[it->sha1] = static_cast<size_t>(it - manifest.begin());
+                                unknown_hashes.push_back(it->sha1);
                             }
                         }
-                        for (auto& m : manifest) {
-                            auto it = by_id.find(m.project_id);
-                            if (it == by_id.end()) continue;
-                            const auto& p = it->second;
-                            if (m.title.empty()) { std::string t = jstr(p, "title"); if (!t.empty()) { m.title = t; manifest_dirty = true; } }
-                            if (m.slug.empty()) { std::string sl = jstr(p, "slug"); if (!sl.empty()) { m.slug = sl; manifest_dirty = true; } }
-                            if (m.icon_url.empty()) { std::string ic = jstr(p, "icon_url"); if (!ic.empty()) { m.icon_url = ic; manifest_dirty = true; } }
-                            if (m.author.empty()) {
-                                std::string tid = jstr(p, "team");
-                                if (!tid.empty()) {
-                                    auto tresp = http::Client::Get(
-                                        "https://api.modrinth.com/v2/team/" + http::Client::UrlEncode(tid) + "/members",
-                                        {{"Accept", "application/json"}});
-                                    if (tresp.Ok()) {
-                                        try {
-                                            auto tarr = nlohmann::json::parse(tresp.body);
-                                            if (tarr.is_array() && !tarr.empty()) {
-                                                std::string chosen_user;
-                                                for (const auto& mem : tarr) {
-                                                    if (!mem.is_object() || !mem.contains("user") || !mem["user"].is_object()) continue;
-                                                    std::string uname = jstr(mem["user"], "username");
-                                                    if (chosen_user.empty()) chosen_user = uname;
-                                                    if (ToLowerAscii(jstr(mem, "role")) == "owner" && !uname.empty()) {
-                                                        chosen_user = uname;
-                                                        break;
+                    }
+                    if (!unknown_hashes.empty()) {
+                        nlohmann::json body = {{"hashes", unknown_hashes}, {"algorithm", "sha1"}};
+                        auto resp = http::Client::PostJson("https://api.modrinth.com/v2/version_files", body.dump());
+                        if (resp.Ok()) {
+                            try {
+                                auto j = nlohmann::json::parse(resp.body);
+                                if (j.is_object()) {
+                                    for (auto& [hkey, ver_obj] : j.items()) {
+                                        auto hit = hash_to_idx.find(ToLowerAscii(hkey));
+                                        if (hit == hash_to_idx.end() || !ver_obj.is_object()) continue;
+                                        auto& m = manifest[hit->second];
+                                        m.platform = "modrinth";
+                                        m.project_id = jstr(ver_obj, "project_id");
+                                        m.version_id = jstr(ver_obj, "id");
+                                        m.version_number = jstr(ver_obj, "version_number");
+                                        manifest_dirty = true;
+                                    }
+                                }
+                            } catch (...) {}
+                        }
+                    }
+                }
+            }
+
+            // 1. Backfill missing icon_url / title / slug / author for Modrinth entries
+            std::vector<std::string> ids_need_meta;
+            for (const auto& m : manifest) {
+                if (m.platform == "modrinth" && !m.project_id.empty() &&
+                    (m.icon_url.empty() || m.title.empty() || m.slug.empty() || m.author.empty())) {
+                    ids_need_meta.push_back(m.project_id);
+                }
+            }
+            if (!ids_need_meta.empty()) {
+                nlohmann::json id_arr = nlohmann::json::array();
+                for (const auto& id : ids_need_meta) id_arr.push_back(id);
+                auto presp = http::Client::Get(
+                    "https://api.modrinth.com/v2/projects?ids=" + http::Client::UrlEncode(id_arr.dump()),
+                    {{"Accept", "application/json"}});
+                if (presp.Ok()) {
+                    try {
+                        auto arr = nlohmann::json::parse(presp.body);
+                        if (arr.is_array()) {
+                            std::unordered_map<std::string, nlohmann::json> by_id;
+                            for (const auto& p : arr) {
+                                if (p.is_object()) {
+                                    std::string id = jstr(p, "id");
+                                    if (!id.empty()) by_id[id] = p;
+                                }
+                            }
+                            for (auto& m : manifest) {
+                                auto it = by_id.find(m.project_id);
+                                if (it == by_id.end()) continue;
+                                const auto& p = it->second;
+                                if (m.title.empty()) { std::string t = jstr(p, "title"); if (!t.empty()) { m.title = t; manifest_dirty = true; } }
+                                if (m.slug.empty()) { std::string sl = jstr(p, "slug"); if (!sl.empty()) { m.slug = sl; manifest_dirty = true; } }
+                                if (m.icon_url.empty()) { std::string ic = jstr(p, "icon_url"); if (!ic.empty()) { m.icon_url = ic; manifest_dirty = true; } }
+                                if (m.author.empty()) {
+                                    std::string tid = jstr(p, "team");
+                                    if (!tid.empty()) {
+                                        auto tresp = http::Client::Get(
+                                            "https://api.modrinth.com/v2/team/" + http::Client::UrlEncode(tid) + "/members",
+                                            {{"Accept", "application/json"}});
+                                        if (tresp.Ok()) {
+                                            try {
+                                                auto tarr = nlohmann::json::parse(tresp.body);
+                                                if (tarr.is_array() && !tarr.empty()) {
+                                                    std::string chosen_user;
+                                                    for (const auto& mem : tarr) {
+                                                        if (!mem.is_object() || !mem.contains("user") || !mem["user"].is_object()) continue;
+                                                        std::string uname = jstr(mem["user"], "username");
+                                                        if (chosen_user.empty()) chosen_user = uname;
+                                                        if (ToLowerAscii(jstr(mem, "role")) == "owner" && !uname.empty()) {
+                                                            chosen_user = uname;
+                                                            break;
+                                                        }
+                                                    }
+                                                    if (!chosen_user.empty()) {
+                                                        m.author = chosen_user;
+                                                        manifest_dirty = true;
                                                     }
                                                 }
-                                                if (!chosen_user.empty()) {
-                                                    m.author = chosen_user;
-                                                    manifest_dirty = true;
-                                                }
-                                            }
-                                        } catch (...) {}
+                                            } catch (...) {}
+                                        }
                                     }
                                 }
                             }
                         }
-                    }
-                } catch (...) {}
-            }
-        }
-        if (manifest_dirty) {
-            mods::ModPlatform::SaveContentManifest(srv_dir, manifest);
-        }
-
-        // 2. Check for updates for all tracked Modrinth plugins/mods
-        nlohmann::json loaders = nlohmann::json::array();
-        if (is_plugin) {
-            if (plat_low == "purpur") loaders = {"purpur", "paper", "spigot", "bukkit"};
-            else loaders = {"paper", "spigot", "bukkit"};
-        } else if (is_modded) {
-            loaders = {plat_low};
-        } else {
-            loaders = {"datapack"};
-        }
-        nlohmann::json gvers = nlohmann::json::array({mc_ver});
-
-        std::unordered_map<std::string, ServerUpdateInfo> found_updates;
-        for (const auto& m : manifest) {
-            if (m.platform != "modrinth" || m.project_id.empty()) continue;
-            std::string url = "https://api.modrinth.com/v2/project/" + http::Client::UrlEncode(m.project_id) +
-                              "/version?loaders=" + http::Client::UrlEncode(loaders.dump()) +
-                              "&game_versions=" + http::Client::UrlEncode(gvers.dump());
-            auto resp = http::Client::Get(url, {{"Accept", "application/json"}});
-            std::string latest_vid, latest_vnum;
-            auto parse_top = [&](const std::string& body) -> bool {
-                try {
-                    auto arr = nlohmann::json::parse(body);
-                    if (!arr.is_array() || arr.empty() || !arr[0].is_object()) return false;
-                    latest_vid = jstr(arr[0], "id");
-                    latest_vnum = jstr(arr[0], "version_number");
-                    return !latest_vid.empty();
-                } catch (...) {
-                    return false;
+                    } catch (...) {}
                 }
-            };
-            bool ok = resp.Ok() && parse_top(resp.body);
-            if (!ok && is_plugin) {
-                std::string fb = "https://api.modrinth.com/v2/project/" + http::Client::UrlEncode(m.project_id) +
-                                 "/version?loaders=" + http::Client::UrlEncode(loaders.dump());
-                auto fresp = http::Client::Get(fb, {{"Accept", "application/json"}});
-                ok = fresp.Ok() && parse_top(fresp.body);
             }
-            if (ok) {
-                ServerUpdateInfo info;
-                info.latest_version_id = latest_vid;
-                info.latest_version_number = latest_vnum;
-                info.has_update = (!m.version_id.empty() && latest_vid != m.version_id);
-                found_updates[srv_id + "|" + m.project_id] = std::move(info);
+            if (manifest_dirty) {
+                mods::ModPlatform::SaveContentManifest(srv_dir, manifest);
+            }
+
+            // 2. Check for updates for all tracked Modrinth plugins/datapacks
+            nlohmann::json loaders = nlohmann::json::array();
+            if (is_plugin) {
+                if (plat_low == "purpur") loaders = {"purpur", "paper", "spigot", "bukkit"};
+                else loaders = {"paper", "spigot", "bukkit"};
+            } else {
+                loaders = {"datapack"};
+            }
+            nlohmann::json gvers = nlohmann::json::array({mc_ver});
+
+            for (const auto& m : manifest) {
+                if (m.platform != "modrinth" || m.project_id.empty()) continue;
+                std::string url = "https://api.modrinth.com/v2/project/" + http::Client::UrlEncode(m.project_id) +
+                                  "/version?loaders=" + http::Client::UrlEncode(loaders.dump()) +
+                                  "&game_versions=" + http::Client::UrlEncode(gvers.dump());
+                auto resp = http::Client::Get(url, {{"Accept", "application/json"}});
+                std::string latest_vid, latest_vnum;
+                auto parse_top = [&](const std::string& body) -> bool {
+                    try {
+                        auto arr = nlohmann::json::parse(body);
+                        if (!arr.is_array() || arr.empty() || !arr[0].is_object()) return false;
+                        latest_vid = jstr(arr[0], "id");
+                        latest_vnum = jstr(arr[0], "version_number");
+                        return !latest_vid.empty();
+                    } catch (...) {
+                        return false;
+                    }
+                };
+                bool ok = resp.Ok() && parse_top(resp.body);
+                if (!ok && is_plugin) {
+                    std::string fb = "https://api.modrinth.com/v2/project/" + http::Client::UrlEncode(m.project_id) +
+                                     "/version?loaders=" + http::Client::UrlEncode(loaders.dump());
+                    auto fresp = http::Client::Get(fb, {{"Accept", "application/json"}});
+                    ok = fresp.Ok() && parse_top(fresp.body);
+                }
+                if (ok) {
+                    ServerUpdateInfo info;
+                    info.latest_version_id = latest_vid;
+                    info.latest_version_number = latest_vnum;
+                    info.has_update = (!m.version_id.empty() && latest_vid != m.version_id);
+                    found_updates[srv_id + "|" + m.project_id] = std::move(info);
+                }
             }
         }
 
@@ -8533,9 +8985,10 @@ void BlazeBackend::importServerContentFile(const QString& fileUrlOrPath) {
     std::string cat = servers::ServerManager::IsPluginPlatform(srv->platform) ? "plugins" : "mods";
     std::string err;
     if (instances::InstanceContent::ImportLocalFile(servers_.ServerDir(*srv), cat, src, err)) {
-        AppendServerLog("[SERVER] Added " + src.filename().string() + " into " + cat + "/");
+        AppendServerLog("[SERVER] Added " + src.filename().string() + " into " + cat + "/", srv->id);
         notice_banner_ = QString::fromStdString("Added " + src.filename().string() + " to server " + cat + ".");
         refreshSelectedServerContent();
+        syncSelectedServerContent();
         emit stateChanged();
     } else {
         error_banner_ = QString::fromStdString(err);

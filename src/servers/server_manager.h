@@ -20,6 +20,7 @@ struct ServerInstance {
     std::string mc_version = "1.21.4";
     std::string loader_version;     // Optional pinned loader version (empty = latest)
     std::string source_instance_id; // Linked client instance ID if created from an instance
+    bool auto_sync_from_instance = false; // Auto-sync server-compatible mods when source instance mods change
     int ram_mb = 4096;
     int port = 25565;
     std::string ram_allocation_mode = "progressive"; // "progressive" (on-demand) or "all_in" (pre-allocate full -Xms = -Xmx)

@@ -949,7 +949,8 @@ public:
                                               bool eulaAccepted,
                                               bool copyConfigs,
                                               const QStringList& includedModFiles,
-                                              const QString& networkMode = QStringLiteral("playit"));
+                                              const QString& networkMode = QStringLiteral("playit"),
+                                              bool autoSyncFromInstance = false);
     Q_INVOKABLE void syncSelectedServerFromSourceInstance(bool copyConfigs,
                                                           const QStringList& includedModFiles);
     Q_INVOKABLE void disableCrashModAndRestart();
@@ -1063,6 +1064,8 @@ private:
     void LoadTrackedContentFast();
     void RebuildContentCache();
     void SyncInstalledContentAsync();
+    void AutoSyncLinkedServersForInstance(const std::string& instance_id,
+                                          const std::vector<std::string>& removed_files = {});
     void BackfillModpackIconsAsync();
     void CheckAllModpackUpdatesAsync();
     void StartBatchContentUpdate(const std::string& category_filter,
@@ -1182,6 +1185,13 @@ private:
     std::thread server_hub_thread_;
     std::thread server_hub_install_thread_;
     std::thread server_content_sync_thread_;
+    std::thread auto_sync_servers_thread_;
+    bool auto_sync_servers_in_flight_ = false;
+    struct PendingAutoSyncReq {
+        std::string instance_id;
+        std::vector<std::string> removed_files;
+    };
+    std::vector<PendingAutoSyncReq> pending_auto_sync_reqs_;
     QStringList server_platform_versions_;
     bool server_platform_versions_busy_ = false;
     QString server_platform_versions_platform_;
