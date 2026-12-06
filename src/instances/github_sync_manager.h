@@ -67,10 +67,30 @@ struct SyncCheckResult {
     std::string error;
 };
 
+struct SyncPullConfigOption {
+    std::string rel_path;
+    std::string repo_path;
+    bool exists_locally = false;
+    std::string category; // "gameplay" or "share"
+};
+
+struct SyncPullPreview {
+    bool ok = false;
+    std::string commit_message;
+    int mods_to_add = 0;
+    int mods_to_remove = 0;
+    int resourcepacks_to_add = 0;
+    int shaderpacks_to_add = 0;
+    std::vector<SyncPullConfigOption> changed_configs;
+    std::string error;
+};
+
 struct SyncPullResult {
     bool ok = false;
     int mods_added_or_updated = 0;
     int mods_removed = 0;
+    int resourcepacks_added = 0;
+    int shaderpacks_added = 0;
     int configs_updated = 0;
     int mods_failed = 0;
     std::string manifest_hash;
@@ -202,6 +222,11 @@ public:
                                              const std::string& local_manifest_hash,
                                              const std::string& optional_token = "");
 
+    static SyncPullPreview PreviewPullFromOrigin(const std::filesystem::path& instance_game_dir,
+                                                 const std::string& origin_url,
+                                                 const std::string& branch,
+                                                 const std::string& optional_token = "");
+
     static SyncPullResult PullFromOrigin(const Instance& inst,
                                          const std::filesystem::path& instance_game_dir,
                                          const std::string& origin_url,
@@ -209,7 +234,9 @@ public:
                                          const std::string& optional_token,
                                          const std::string& cf_api_key,
                                          const std::atomic<bool>& cancel_flag,
-                                         SyncStatusCallback on_status);
+                                         SyncStatusCallback on_status,
+                                         const std::set<std::string>& override_config_paths = {},
+                                         bool install_missing_sync_configs = false);
 };
 
 } // namespace blaze::instances

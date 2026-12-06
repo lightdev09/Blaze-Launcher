@@ -293,7 +293,35 @@ struct SyncStateData {
     std::string last_commit_sha;
     std::string last_local_fingerprint;
     std::vector<std::string> managed_mod_files;
+    std::vector<std::string> known_share_mods;
+    std::vector<std::string> known_share_rpacks;
+    std::vector<std::string> known_share_shaders;
 };
+
+std::string CombineManifestHashes(const std::string& sync_body, const std::string& full_body) {
+    const std::string sh = sync_body.empty() ? std::string{} : Lower(crypto::Sha1Hex(sync_body));
+    const std::string fh = full_body.empty() ? std::string{} : Lower(crypto::Sha1Hex(full_body));
+    if (fh.empty()) return sh;
+    if (sh.empty()) return fh;
+    return Lower(crypto::Sha1Hex(sh + "|" + fh));
+}
+
+bool IsSafeConfigDestPath(const std::string& low_dst) {
+    if (!IsSafeRelPath(low_dst)) return false;
+    static const char* kBlockedExact[] = {
+        "options.txt", "optionsof.txt", "optionsshaders.txt", "servers.dat", "servers.dat_old",
+        "usercache.json", "realms_persistence.json", "hotbar.nbt", "command_history.txt"
+    };
+    for (const char* ex : kBlockedExact) {
+        if (low_dst == ex) return false;
+    }
+    return low_dst.rfind("config/", 0) == 0 ||
+           low_dst.rfind("defaultconfigs/", 0) == 0 ||
+           low_dst.rfind("kubejs/", 0) == 0 ||
+           low_dst.rfind("scripts/", 0) == 0 ||
+           (low_dst.rfind("shaderpacks/", 0) == 0 && low_dst.size() > 4 &&
+            low_dst.compare(low_dst.size() - 4, 4, ".txt") == 0);
+}
 
 SyncStateData LoadSyncState(const std::filesystem::path& instance_game_dir) {
     SyncStateData st;
@@ -305,11 +333,17 @@ SyncStateData LoadSyncState(const std::filesystem::path& instance_game_dir) {
         st.last_manifest_hash = j.value("last_manifest_hash", "");
         st.last_commit_sha = j.value("last_commit_sha", "");
         st.last_local_fingerprint = j.value("last_local_fingerprint", "");
-        if (j.contains("managed_mod_files") && j["managed_mod_files"].is_array()) {
-            for (const auto& f : j["managed_mod_files"]) {
-                if (f.is_string()) st.managed_mod_files.push_back(f.get<std::string>());
+        auto read_str_arr = [&](const char* key, std::vector<std::string>& dst) {
+            if (j.contains(key) && j[key].is_array()) {
+                for (const auto& f : j[key]) {
+                    if (f.is_string()) dst.push_back(f.get<std::string>());
+                }
             }
-        }
+        };
+        read_str_arr("managed_mod_files", st.managed_mod_files);
+        read_str_arr("known_share_mods", st.known_share_mods);
+        read_str_arr("known_share_rpacks", st.known_share_rpacks);
+        read_str_arr("known_share_shaders", st.known_share_shaders);
     } catch (...) {
     }
     return st;
@@ -318,11 +352,14 @@ SyncStateData LoadSyncState(const std::filesystem::path& instance_game_dir) {
 void SaveSyncState(const std::filesystem::path& instance_game_dir, const SyncStateData& st) {
     auto path = InstanceRootFromGameDir(instance_game_dir) / "blaze-sync-state.json";
     json root = {
-        {"schema", 1},
+        {"schema", 2},
         {"last_manifest_hash", st.last_manifest_hash},
         {"last_commit_sha", st.last_commit_sha},
         {"last_local_fingerprint", st.last_local_fingerprint},
-        {"managed_mod_files", st.managed_mod_files}
+        {"managed_mod_files", st.managed_mod_files},
+        {"known_share_mods", st.known_share_mods},
+        {"known_share_rpacks", st.known_share_rpacks},
+        {"known_share_shaders", st.known_share_shaders}
     };
     std::ofstream ofs(path, std::ios::binary | std::ios::trunc);
     if (ofs) ofs << root.dump(2);
@@ -620,6 +657,23 @@ std::string GitHubSyncManager::ComputeLocalSyncFingerprint(const std::filesystem
             auto sz = entry.file_size(ec);
             auto mt = entry.last_write_time(ec).time_since_epoch().count();
             records.push_back("M|" + low + "|" + std::to_string(sz) + "|" + std::to_string(mt));
+        }
+    }
+
+    // 1b. Resource packs & shader packs (non-recursive)
+    for (const auto& pack_spec : std::vector<std::pair<const char*, const char*>>{{"resourcepacks", "R|"}, {"shaderpacks", "S|"}}) {
+        const auto pdir = instance_game_dir / pack_spec.first;
+        if (!std::filesystem::exists(pdir, ec) || !std::filesystem::is_directory(pdir, ec)) continue;
+        for (const auto& entry : std::filesystem::directory_iterator(pdir, ec)) {
+            if (!entry.is_regular_file(ec)) continue;
+            std::string low = Lower(entry.path().filename().string());
+            const bool is_zip = low.size() >= 4 && low.compare(low.size() - 4, 4, ".zip") == 0;
+            const bool is_shader_txt = std::string(pack_spec.first) == "shaderpacks" &&
+                                       low.size() >= 4 && low.compare(low.size() - 4, 4, ".txt") == 0;
+            if (!is_zip && !is_shader_txt) continue;
+            auto sz = entry.file_size(ec);
+            auto mt = entry.last_write_time(ec).time_since_epoch().count();
+            records.push_back(std::string(pack_spec.second) + low + "|" + std::to_string(sz) + "|" + std::to_string(mt));
         }
     }
 
@@ -1246,7 +1300,10 @@ SyncPushResult GitHubSyncManager::PushToOrigin(const Instance& inst,
         {"configs", configs_json}
     };
     const std::string manifest_text = manifest_obj.dump(2);
-    const std::string manifest_hash = Lower(crypto::Sha1Hex(manifest_text));
+    std::string share_text;
+    std::vector<std::string> known_share_mods;
+    std::vector<std::string> known_share_rpacks;
+    std::vector<std::string> known_share_shaders;
 
     blobs.insert(blobs.begin(), {"blaze-sync.json", manifest_text});
 
@@ -1276,10 +1333,19 @@ SyncPushResult GitHubSyncManager::PushToOrigin(const Instance& inst,
                 {"sha1", Lower(m.sha1)},
                 {"download_url", m.download_url}
             });
+            known_share_mods.push_back(m.file_name);
         }
 
         json rpacks_json = CollectShareContentCategory(instance_game_dir, "resourcepacks", local_manifest);
         json shaders_json = CollectShareContentCategory(instance_game_dir, "shaderpacks", local_manifest);
+        for (const auto& r : rpacks_json) {
+            std::string fn = r.value("file_name", "");
+            if (!fn.empty()) known_share_rpacks.push_back(std::move(fn));
+        }
+        for (const auto& s : shaders_json) {
+            std::string fn = s.value("file_name", "");
+            if (!fn.empty()) known_share_shaders.push_back(std::move(fn));
+        }
 
         json full_configs_json = json::array();
         // Reuse already-uploaded gameplay configs directly (zero duplicate blobs!)
@@ -1353,11 +1419,13 @@ SyncPushResult GitHubSyncManager::PushToOrigin(const Instance& inst,
             {"shaderpacks", shaders_json},
             {"configs", full_configs_json}
         };
-        blobs.insert(blobs.begin() + 1, {"blaze-instance.json", share_obj.dump(2)});
+        share_text = share_obj.dump(2);
+        blobs.insert(blobs.begin() + 1, {"blaze-instance.json", share_text});
         res.share_mods_published = static_cast<int>(full_mods_json.size());
         res.share_packs_published = static_cast<int>(rpacks_json.size() + shaders_json.size());
         res.share_configs_published = static_cast<int>(full_configs_json.size());
     }
+    const std::string manifest_hash = CombineManifestHashes(manifest_text, share_text);
 
     // 3. Upload all blobs to GitHub Git Data API
     json tree_entries = json::array();
@@ -1473,6 +1541,9 @@ SyncPushResult GitHubSyncManager::PushToOrigin(const Instance& inst,
     st.last_commit_sha = new_commit_sha;
     st.last_local_fingerprint = ComputeLocalSyncFingerprint(instance_game_dir);
     st.managed_mod_files = std::move(managed_files);
+    st.known_share_mods = std::move(known_share_mods);
+    st.known_share_rpacks = std::move(known_share_rpacks);
+    st.known_share_shaders = std::move(known_share_shaders);
     SaveSyncState(instance_game_dir, st);
 
     if (on_status) on_status("Published update to GitHub!", 100);
@@ -1496,39 +1567,244 @@ SyncCheckResult GitHubSyncManager::CheckOriginUpdate(const std::string& origin_u
     }
     std::string branch = branch_in.empty() ? parsed_branch : branch_in;
 
-    std::string body;
-    int status = 0;
-    std::string err;
-    if (!FetchRawFromGitHub(owner, repo, branch, "blaze-sync.json", optional_token, body, status, err)) {
-        if (status == 404) {
+    std::string sync_body;
+    int sync_status = 0;
+    std::string sync_err;
+    const bool has_sync = FetchRawFromGitHub(owner, repo, branch, "blaze-sync.json", optional_token, sync_body, sync_status, sync_err);
+    if (!has_sync) sync_body.clear();
+
+    std::string full_body;
+    int full_status = 0;
+    std::string full_err;
+    const bool has_full = FetchRawFromGitHub(owner, repo, branch, "blaze-instance.json", optional_token, full_body, full_status, full_err);
+    if (!has_full) full_body.clear();
+
+    if (!has_sync && !has_full) {
+        if (sync_status == 404 || full_status == 404) {
             out.ok = true;
             out.has_manifest = false;
             out.has_update = false;
             return out;
         }
-        out.error = err;
+        out.error = !sync_err.empty() ? sync_err : full_err;
         return out;
     }
 
     try {
-        auto j = json::parse(body);
-        if (!j.is_object()) {
-            out.error = "Invalid blaze-sync.json in origin repository.";
+        json primary = json::object();
+        if (!sync_body.empty()) {
+            primary = json::parse(sync_body);
+        } else {
+            primary = json::parse(full_body);
+        }
+        if (!primary.is_object()) {
+            out.error = "Invalid manifest in origin repository.";
             return out;
         }
         out.ok = true;
         out.has_manifest = true;
-        out.manifest_hash = Lower(crypto::Sha1Hex(body));
-        out.message = j.value("message", "");
-        out.updated_at = j.value("updated_at", int64_t{0});
-        out.mod_count = (j.contains("mods") && j["mods"].is_array()) ? static_cast<int>(j["mods"].size()) : 0;
-        out.config_count = (j.contains("configs") && j["configs"].is_array()) ? static_cast<int>(j["configs"].size()) : 0;
+        out.manifest_hash = CombineManifestHashes(sync_body, full_body);
+        out.message = primary.value("message", "");
+        out.updated_at = primary.value("updated_at", int64_t{0});
+        out.mod_count = (primary.contains("mods") && primary["mods"].is_array()) ? static_cast<int>(primary["mods"].size()) : 0;
+        out.config_count = (primary.contains("configs") && primary["configs"].is_array()) ? static_cast<int>(primary["configs"].size()) : 0;
         out.has_update = (!out.manifest_hash.empty() && Lower(local_manifest_hash) != out.manifest_hash);
         return out;
     } catch (...) {
-        out.error = "Could not parse blaze-sync.json from origin.";
+        out.error = "Could not parse manifest from origin.";
         return out;
     }
+}
+
+namespace {
+
+struct PullConfigSpec {
+    std::string rel_path;
+    std::string repo_path;
+    std::string sha1;
+    std::string category; // "gameplay" or "share"
+};
+
+std::vector<PullConfigSpec> CollectPullConfigSpecs(const json& sync_j, const json& full_j) {
+    std::vector<PullConfigSpec> out;
+    std::unordered_set<std::string> seen;
+
+    auto add_from = [&](const json& root, const char* cat) {
+        if (!root.is_object() || !root.contains("configs") || !root["configs"].is_array()) return;
+        for (const auto& cj : root["configs"]) {
+            if (!cj.is_object()) continue;
+            std::string cp = NormalizeRelPath(cj.value("path", ""));
+            std::string rp = NormalizeRelPath(cj.value("repo_path", cp));
+            std::string low = Lower(cp);
+            if (!IsSafeConfigDestPath(low) || !IsSafeRelPath(Lower(rp))) continue;
+            if (seen.count(low) > 0) continue;
+            seen.insert(low);
+            out.push_back({cp, rp, Lower(cj.value("sha1", "")), cat});
+        }
+    };
+
+    add_from(sync_j, "gameplay");
+    add_from(full_j, "share");
+    std::sort(out.begin(), out.end(), [](const PullConfigSpec& a, const PullConfigSpec& b) {
+        if (a.category != b.category) return a.category == "gameplay";
+        return Lower(a.rel_path) < Lower(b.rel_path);
+    });
+    return out;
+}
+
+bool ShouldSyncShareItem(const std::filesystem::path& dir,
+                         const std::string& fn,
+                         const std::string& expected_sha1,
+                         const std::unordered_set<std::string>& known_set,
+                         bool check_disabled_variant) {
+    if (fn.empty() || fn.find('/') != std::string::npos || fn.find('\\') != std::string::npos || fn.find("..") != std::string::npos) {
+        return false;
+    }
+    std::error_code ec;
+    const auto dst = dir / fn;
+    if (std::filesystem::exists(dst, ec)) {
+        if (expected_sha1.empty()) return false;
+        if (auto lh = crypto::Sha1FileHex(dst); lh && Lower(*lh) == expected_sha1) return false;
+        return true; // Present locally with older SHA-1 -> update
+    }
+    if (check_disabled_variant && std::filesystem::exists(dir / (fn + ".disabled"), ec)) {
+        return false; // User disabled this mod intentionally
+    }
+    // Only install if not already previously known (newly added by admin)
+    return known_set.count(StripDisabledLower(fn)) == 0;
+}
+
+} // namespace
+
+SyncPullPreview GitHubSyncManager::PreviewPullFromOrigin(const std::filesystem::path& instance_game_dir,
+                                                         const std::string& origin_url,
+                                                         const std::string& branch_in,
+                                                         const std::string& optional_token) {
+    SyncPullPreview out;
+    std::string owner, repo, parsed_branch;
+    if (!ParseOriginUrl(origin_url, owner, repo, parsed_branch)) {
+        out.error = "Invalid GitHub origin URL.";
+        return out;
+    }
+    std::string branch = branch_in.empty() ? parsed_branch : branch_in;
+
+    std::string sync_body, full_body, sync_err, full_err;
+    int sync_stat = 0, full_stat = 0;
+    const bool has_sync = FetchRawFromGitHub(owner, repo, branch, "blaze-sync.json", optional_token, sync_body, sync_stat, sync_err);
+    if (!has_sync) sync_body.clear();
+    const bool has_full = FetchRawFromGitHub(owner, repo, branch, "blaze-instance.json", optional_token, full_body, full_stat, full_err);
+    if (!has_full) full_body.clear();
+
+    if (!has_sync && !has_full) {
+        out.error = (sync_stat == 404 || full_stat == 404)
+                        ? "No manifest found in this repository yet. Ask the admin to publish an update first."
+                        : ("Failed to fetch origin manifest: " + (!sync_err.empty() ? sync_err : full_err));
+        return out;
+    }
+
+    json sync_j = json::object();
+    json full_j = json::object();
+    try {
+        if (!sync_body.empty()) sync_j = json::parse(sync_body);
+        if (!full_body.empty()) full_j = json::parse(full_body);
+    } catch (...) {
+        out.error = "Failed to parse origin manifest JSON.";
+        return out;
+    }
+
+    out.commit_message = sync_j.value("message", full_j.value("message", ""));
+    const auto prev_state = LoadSyncState(instance_game_dir);
+
+    std::error_code ec;
+    const auto mods_dir = instance_game_dir / "mods";
+    std::unordered_set<std::string> remote_sync_mod_bases;
+
+    // 1. Count server-required mods to add/update
+    if (sync_j.contains("mods") && sync_j["mods"].is_array()) {
+        for (const auto& mj : sync_j["mods"]) {
+            if (!mj.is_object()) continue;
+            std::string fn = mj.value("file_name", "");
+            if (fn.empty() || fn.find('/') != std::string::npos || fn.find('\\') != std::string::npos || fn.find("..") != std::string::npos) {
+                continue;
+            }
+            remote_sync_mod_bases.insert(StripDisabledLower(fn));
+            std::string sha1 = Lower(mj.value("sha1", ""));
+            const auto dst = mods_dir / fn;
+            bool matches = false;
+            if (std::filesystem::exists(dst, ec)) {
+                if (sha1.empty()) matches = true;
+                else if (auto lh = crypto::Sha1FileHex(dst); lh && Lower(*lh) == sha1) matches = true;
+            }
+            if (!matches) ++out.mods_to_add;
+        }
+    }
+
+    // 2. Count origin-managed mods removed by admin
+    for (const auto& old_fn : prev_state.managed_mod_files) {
+        std::string old_base = StripDisabledLower(old_fn);
+        if (remote_sync_mod_bases.count(old_base) > 0) continue;
+        if (std::filesystem::exists(mods_dir, ec)) {
+            for (const auto& entry : std::filesystem::directory_iterator(mods_dir, ec)) {
+                if (entry.is_regular_file(ec) && StripDisabledLower(entry.path().filename().string()) == old_base) {
+                    ++out.mods_to_remove;
+                    break;
+                }
+            }
+        }
+    }
+
+    // 3. Count newly added share mods, resource packs, and shader packs from blaze-instance.json
+    std::unordered_set<std::string> known_mods, known_rpacks, known_shaders;
+    for (const auto& s : prev_state.known_share_mods) known_mods.insert(StripDisabledLower(s));
+    for (const auto& s : prev_state.known_share_rpacks) known_rpacks.insert(StripDisabledLower(s));
+    for (const auto& s : prev_state.known_share_shaders) known_shaders.insert(StripDisabledLower(s));
+
+    if (full_j.is_object()) {
+        if (full_j.contains("mods") && full_j["mods"].is_array()) {
+            for (const auto& mj : full_j["mods"]) {
+                if (!mj.is_object()) continue;
+                std::string fn = mj.value("file_name", "");
+                if (remote_sync_mod_bases.count(StripDisabledLower(fn)) > 0) continue;
+                if (ShouldSyncShareItem(mods_dir, fn, Lower(mj.value("sha1", "")), known_mods, true)) {
+                    ++out.mods_to_add;
+                }
+            }
+        }
+        if (full_j.contains("resourcepacks") && full_j["resourcepacks"].is_array()) {
+            const auto rp_dir = instance_game_dir / "resourcepacks";
+            for (const auto& rj : full_j["resourcepacks"]) {
+                if (!rj.is_object()) continue;
+                if (ShouldSyncShareItem(rp_dir, rj.value("file_name", ""), Lower(rj.value("sha1", "")), known_rpacks, false)) {
+                    ++out.resourcepacks_to_add;
+                }
+            }
+        }
+        if (full_j.contains("shaderpacks") && full_j["shaderpacks"].is_array()) {
+            const auto sp_dir = instance_game_dir / "shaderpacks";
+            for (const auto& sj : full_j["shaderpacks"]) {
+                if (!sj.is_object()) continue;
+                if (ShouldSyncShareItem(sp_dir, sj.value("file_name", ""), Lower(sj.value("sha1", "")), known_shaders, false)) {
+                    ++out.shaderpacks_to_add;
+                }
+            }
+        }
+    }
+
+    // 4. List differing or new admin configs (user chooses which ones to override!)
+    const auto cfg_specs = CollectPullConfigSpecs(sync_j, full_j);
+    for (const auto& cs : cfg_specs) {
+        const auto dst = instance_game_dir / std::filesystem::path(cs.rel_path);
+        const bool exists = std::filesystem::exists(dst, ec);
+        if (exists && !cs.sha1.empty()) {
+            if (auto lh = crypto::Sha1FileHex(dst); lh && Lower(*lh) == cs.sha1) {
+                continue; // Identical to admin's version
+            }
+        }
+        out.changed_configs.push_back({cs.rel_path, cs.repo_path, exists, cs.category});
+    }
+
+    out.ok = true;
+    return out;
 }
 
 SyncPullResult GitHubSyncManager::PullFromOrigin(const Instance& inst,
@@ -1538,7 +1814,9 @@ SyncPullResult GitHubSyncManager::PullFromOrigin(const Instance& inst,
                                                  const std::string& optional_token,
                                                  const std::string& cf_api_key,
                                                  const std::atomic<bool>& cancel_flag,
-                                                 SyncStatusCallback on_status) {
+                                                 SyncStatusCallback on_status,
+                                                 const std::set<std::string>& override_config_paths,
+                                                 bool install_missing_sync_configs) {
     SyncPullResult res;
     std::string owner, repo, parsed_branch;
     if (!ParseOriginUrl(origin_url, owner, repo, parsed_branch)) {
@@ -1548,37 +1826,43 @@ SyncPullResult GitHubSyncManager::PullFromOrigin(const Instance& inst,
     std::string branch = branch_in.empty() ? parsed_branch : branch_in;
 
     if (on_status) on_status("Fetching sync manifest from GitHub...", 8);
-    std::string body;
-    int status = 0;
-    std::string err;
-    if (!FetchRawFromGitHub(owner, repo, branch, "blaze-sync.json", optional_token, body, status, err)) {
-        res.error = (status == 404)
-                        ? "No blaze-sync.json found in this repository yet. Ask the server admin to publish an update first."
-                        : ("Failed to fetch blaze-sync.json: " + err);
+    std::string sync_body, full_body, sync_err, full_err;
+    int sync_stat = 0, full_stat = 0;
+    const bool has_sync = FetchRawFromGitHub(owner, repo, branch, "blaze-sync.json", optional_token, sync_body, sync_stat, sync_err);
+    if (!has_sync) sync_body.clear();
+    const bool has_full = FetchRawFromGitHub(owner, repo, branch, "blaze-instance.json", optional_token, full_body, full_stat, full_err);
+    if (!has_full) full_body.clear();
+
+    if (!has_sync && !has_full) {
+        res.error = (sync_stat == 404 || full_stat == 404)
+                        ? "No Blaze manifest found in this repository yet. Ask the admin to publish an update first."
+                        : ("Failed to fetch manifest: " + (!sync_err.empty() ? sync_err : full_err));
         return res;
     }
 
-    json j;
+    json j = json::object();
+    json full_j = json::object();
     try {
-        j = json::parse(body);
-        if (!j.is_object()) {
-            res.error = "Malformed blaze-sync.json.";
+        if (!sync_body.empty()) j = json::parse(sync_body);
+        if (!full_body.empty()) full_j = json::parse(full_body);
+        if ((!sync_body.empty() && !j.is_object()) || (!full_body.empty() && !full_j.is_object())) {
+            res.error = "Malformed manifest in origin repository.";
             return res;
         }
     } catch (...) {
-        res.error = "Failed to parse blaze-sync.json.";
+        res.error = "Failed to parse manifest from origin.";
         return res;
     }
 
-    const std::string remote_hash = Lower(crypto::Sha1Hex(body));
-    res.commit_message = j.value("message", "");
+    const std::string remote_hash = CombineManifestHashes(sync_body, full_body);
+    res.commit_message = j.value("message", full_j.value("message", ""));
     const auto prev_state = LoadSyncState(instance_game_dir);
 
     std::error_code ec;
     const auto mods_dir = instance_game_dir / "mods";
     std::filesystem::create_directories(mods_dir, ec);
 
-    // 1. Build set of remote mods
+    // 1. Build set of required server mods from blaze-sync.json
     struct RemoteMod {
         std::string file_name;
         std::string title;
@@ -1618,7 +1902,7 @@ SyncPullResult GitHubSyncManager::PullFromOrigin(const Instance& inst,
         }
     }
 
-    // 2. Remove ONLY previously origin-managed mods that were removed by the admin (leaves friend's personal client mods untouched!)
+    // 2. Remove ONLY previously origin-managed mods that were removed by the admin (leaves user's personal client mods untouched!)
     auto local_manifest = mods::ModPlatform::LoadContentManifest(instance_game_dir);
     bool manifest_dirty = false;
 
@@ -1641,7 +1925,7 @@ SyncPullResult GitHubSyncManager::PullFromOrigin(const Instance& inst,
         if (local_manifest.size() != before) manifest_dirty = true;
     }
 
-    // 3. Download missing or changed origin mods from Modrinth / CurseForge
+    // 3. Download missing or changed required origin mods
     std::vector<std::string> new_managed_files;
     new_managed_files.reserve(remote_mods.size());
     for (size_t i = 0; i < remote_mods.size(); ++i) {
@@ -1663,7 +1947,7 @@ SyncPullResult GitHubSyncManager::PullFromOrigin(const Instance& inst,
         }
 
         if (!already_matches) {
-            int pct = 15 + static_cast<int>((i * 55) / std::max<size_t>(1, remote_mods.size()));
+            int pct = 15 + static_cast<int>((i * 40) / std::max<size_t>(1, remote_mods.size()));
             if (on_status) on_status("Downloading " + (rm.title.empty() ? rm.file_name : rm.title) + "...", pct);
 
             std::string url = rm.download_url;
@@ -1728,43 +2012,116 @@ SyncPullResult GitHubSyncManager::PullFromOrigin(const Instance& inst,
         }
     }
 
+    // 3b. Sync newly added mods, resource packs, and shader packs from blaze-instance.json (without reinstalling deleted optional packs!)
+    std::unordered_set<std::string> known_mods, known_rpacks, known_shaders;
+    for (const auto& s : prev_state.known_share_mods) known_mods.insert(StripDisabledLower(s));
+    for (const auto& s : prev_state.known_share_rpacks) known_rpacks.insert(StripDisabledLower(s));
+    for (const auto& s : prev_state.known_share_shaders) known_shaders.insert(StripDisabledLower(s));
+
+    std::vector<std::string> next_known_mods, next_known_rpacks, next_known_shaders;
+    const std::string loader_low = Lower(inst.loader);
+
+    if (full_j.is_object()) {
+        if (full_j.contains("mods") && full_j["mods"].is_array()) {
+            for (const auto& mj : full_j["mods"]) {
+                if (cancel_flag.load()) { res.error = "Sync cancelled."; return res; }
+                if (!mj.is_object()) continue;
+                std::string fn = mj.value("file_name", "");
+                if (!fn.empty()) next_known_mods.push_back(fn);
+                if (remote_mod_bases.count(StripDisabledLower(fn)) > 0) continue;
+                if (ShouldSyncShareItem(mods_dir, fn, Lower(mj.value("sha1", "")), known_mods, true)) {
+                    if (on_status) on_status("Downloading mod " + mj.value("title", fn) + "...", 60);
+                    if (DownloadTrackedContentItem(mj, "mods", loader_low, mods_dir, cf_api_key, cancel_flag, local_manifest, manifest_dirty)) {
+                        ++res.mods_added_or_updated;
+                    } else {
+                        ++res.mods_failed;
+                    }
+                }
+            }
+        }
+        if (full_j.contains("resourcepacks") && full_j["resourcepacks"].is_array()) {
+            const auto rp_dir = instance_game_dir / "resourcepacks";
+            for (const auto& rj : full_j["resourcepacks"]) {
+                if (cancel_flag.load()) { res.error = "Sync cancelled."; return res; }
+                if (!rj.is_object()) continue;
+                std::string fn = rj.value("file_name", "");
+                if (!fn.empty()) next_known_rpacks.push_back(fn);
+                if (ShouldSyncShareItem(rp_dir, fn, Lower(rj.value("sha1", "")), known_rpacks, false)) {
+                    if (on_status) on_status("Downloading resource pack " + rj.value("title", fn) + "...", 68);
+                    if (DownloadTrackedContentItem(rj, "resourcepacks", "minecraft", rp_dir, cf_api_key, cancel_flag, local_manifest, manifest_dirty)) {
+                        ++res.resourcepacks_added;
+                    } else {
+                        ++res.mods_failed;
+                    }
+                }
+            }
+        }
+        if (full_j.contains("shaderpacks") && full_j["shaderpacks"].is_array()) {
+            const auto sp_dir = instance_game_dir / "shaderpacks";
+            for (const auto& sj : full_j["shaderpacks"]) {
+                if (cancel_flag.load()) { res.error = "Sync cancelled."; return res; }
+                if (!sj.is_object()) continue;
+                std::string fn = sj.value("file_name", "");
+                if (!fn.empty()) next_known_shaders.push_back(fn);
+                if (ShouldSyncShareItem(sp_dir, fn, Lower(sj.value("sha1", "")), known_shaders, false)) {
+                    if (on_status) on_status("Downloading shader pack " + sj.value("title", fn) + "...", 74);
+                    if (DownloadTrackedContentItem(sj, "shaderpacks", "iris", sp_dir, cf_api_key, cancel_flag, local_manifest, manifest_dirty)) {
+                        ++res.shaderpacks_added;
+                    } else {
+                        ++res.mods_failed;
+                    }
+                }
+            }
+        }
+    }
+
     if (manifest_dirty) {
         mods::ModPlatform::SaveContentManifest(instance_game_dir, local_manifest);
     }
 
-    // 4. Sync gameplay configs explicitly listed in blaze-sync.json (NEVER touches personal/client/shader configs!)
-    if (j.contains("configs") && j["configs"].is_array()) {
-        const auto& cfgs = j["configs"];
-        for (size_t i = 0; i < cfgs.size(); ++i) {
-            if (cancel_flag.load()) {
-                res.error = "Sync cancelled.";
-                return res;
+    // 4. Configs: NEVER override existing user configs unless explicitly chosen in override_config_paths!
+    std::unordered_set<std::string> override_low;
+    for (const auto& op : override_config_paths) {
+        override_low.insert(Lower(NormalizeRelPath(op)));
+    }
+
+    const auto cfg_specs = CollectPullConfigSpecs(j, full_j);
+    for (size_t i = 0; i < cfg_specs.size(); ++i) {
+        if (cancel_flag.load()) {
+            res.error = "Sync cancelled.";
+            return res;
+        }
+        const auto& cs = cfg_specs[i];
+        const std::string low_rel = Lower(cs.rel_path);
+        const auto dst = instance_game_dir / std::filesystem::path(cs.rel_path);
+        const bool exists_locally = std::filesystem::exists(dst, ec);
+        const bool user_requested = override_low.count(low_rel) > 0;
+
+        if (exists_locally) {
+            if (!user_requested) continue; // Strict protection: keep user's local config!
+        } else {
+            const bool allow_initial = install_missing_sync_configs && cs.category == "gameplay";
+            if (!user_requested && !allow_initial) continue;
+        }
+
+        if (exists_locally && !cs.sha1.empty()) {
+            if (auto local_h = crypto::Sha1FileHex(dst); local_h && Lower(*local_h) == cs.sha1) {
+                continue;
             }
-            if (!cfgs[i].is_object()) continue;
-            std::string cp = NormalizeRelPath(cfgs[i].value("path", ""));
-            std::string expected_sha1 = Lower(cfgs[i].value("sha1", ""));
-            if (!IsSafeRelPath(cp) || IsHardBlockedPersonalPath(cp)) continue;
+        }
 
-            const auto dst = instance_game_dir / std::filesystem::path(cp);
-            if (!expected_sha1.empty() && std::filesystem::exists(dst, ec)) {
-                if (auto local_h = crypto::Sha1FileHex(dst); local_h && Lower(*local_h) == expected_sha1) {
-                    continue;
-                }
-            }
+        int pct = 78 + static_cast<int>((i * 20) / std::max<size_t>(1, cfg_specs.size()));
+        if (on_status) on_status("Applying config " + cs.rel_path + "...", pct);
 
-            int pct = 72 + static_cast<int>((i * 25) / std::max<size_t>(1, cfgs.size()));
-            if (on_status) on_status("Syncing " + cp + "...", pct);
-
-            std::string cbody;
-            int cstat = 0;
-            std::string cerr;
-            if (FetchRawFromGitHub(owner, repo, branch, cp, optional_token, cbody, cstat, cerr)) {
-                std::filesystem::create_directories(dst.parent_path(), ec);
-                std::ofstream ofs(dst, std::ios::binary | std::ios::trunc);
-                if (ofs) {
-                    ofs.write(cbody.data(), static_cast<std::streamsize>(cbody.size()));
-                    ++res.configs_updated;
-                }
+        std::string cbody;
+        int cstat = 0;
+        std::string cerr;
+        if (FetchRawFromGitHub(owner, repo, branch, cs.repo_path, optional_token, cbody, cstat, cerr)) {
+            std::filesystem::create_directories(dst.parent_path(), ec);
+            std::ofstream ofs(dst, std::ios::binary | std::ios::trunc);
+            if (ofs) {
+                ofs.write(cbody.data(), static_cast<std::streamsize>(cbody.size()));
+                ++res.configs_updated;
             }
         }
     }
@@ -1773,6 +2130,9 @@ SyncPullResult GitHubSyncManager::PullFromOrigin(const Instance& inst,
     next_state.last_manifest_hash = remote_hash;
     next_state.last_local_fingerprint = ComputeLocalSyncFingerprint(instance_game_dir);
     next_state.managed_mod_files = std::move(new_managed_files);
+    next_state.known_share_mods = std::move(next_known_mods);
+    next_state.known_share_rpacks = std::move(next_known_rpacks);
+    next_state.known_share_shaders = std::move(next_known_shaders);
     SaveSyncState(instance_game_dir, next_state);
 
     if (on_status) on_status("Synced with origin!", 100);
@@ -1882,9 +2242,11 @@ SyncImportResult GitHubSyncManager::ImportNewInstanceFromOrigin(const Instance& 
     const bool has_full = use_full_manifest &&
                           FetchRawFromGitHub(owner, repo, branch, "blaze-instance.json", optional_token, full_body, fstat, ferr);
     if (!has_full) {
-        auto pr = PullFromOrigin(inst, instance_game_dir, origin_url, branch, optional_token, cf_api_key, cancel_flag, on_status);
+        auto pr = PullFromOrigin(inst, instance_game_dir, origin_url, branch, optional_token, cf_api_key, cancel_flag, on_status, {}, true);
         res.ok = pr.ok;
         res.mods_installed = pr.mods_added_or_updated;
+        res.resourcepacks_installed = pr.resourcepacks_added;
+        res.shaderpacks_installed = pr.shaderpacks_added;
         res.configs_installed = pr.configs_updated;
         res.items_failed = pr.mods_failed;
         res.sync_manifest_hash = pr.manifest_hash;
@@ -1990,16 +2352,19 @@ SyncImportResult GitHubSyncManager::ImportNewInstanceFromOrigin(const Instance& 
         }
     }
 
-    // 5. Record ongoing sync baseline from blaze-sync.json so future Auto-Sync ONLY manages server-required mods & gameplay configs!
+    // 5. Record ongoing sync baseline so future updates detect changes in either manifest and never overwrite user configs!
     std::string sync_body;
     int sstat = 0;
     std::string serr;
-    if (FetchRawFromGitHub(owner, repo, branch, "blaze-sync.json", optional_token, sync_body, sstat, serr)) {
+    const bool has_sync = FetchRawFromGitHub(owner, repo, branch, "blaze-sync.json", optional_token, sync_body, sstat, serr);
+    if (!has_sync) sync_body.clear();
+
+    SyncStateData st;
+    st.last_manifest_hash = CombineManifestHashes(sync_body, full_body);
+    st.last_local_fingerprint = ComputeLocalSyncFingerprint(instance_game_dir);
+    if (has_sync) {
         try {
             auto sj = json::parse(sync_body);
-            SyncStateData st;
-            st.last_manifest_hash = Lower(crypto::Sha1Hex(sync_body));
-            st.last_local_fingerprint = ComputeLocalSyncFingerprint(instance_game_dir);
             if (sj.contains("mods") && sj["mods"].is_array()) {
                 for (const auto& m : sj["mods"]) {
                     if (m.is_object()) {
@@ -2008,11 +2373,29 @@ SyncImportResult GitHubSyncManager::ImportNewInstanceFromOrigin(const Instance& 
                     }
                 }
             }
-            SaveSyncState(instance_game_dir, st);
-            res.sync_manifest_hash = st.last_manifest_hash;
         } catch (...) {
         }
     }
+    for (const auto& m : mods_arr) {
+        if (m.is_object()) {
+            std::string fn = m.value("file_name", "");
+            if (!fn.empty()) st.known_share_mods.push_back(std::move(fn));
+        }
+    }
+    for (const auto& r : rp_arr) {
+        if (r.is_object()) {
+            std::string fn = r.value("file_name", "");
+            if (!fn.empty()) st.known_share_rpacks.push_back(std::move(fn));
+        }
+    }
+    for (const auto& s : sp_arr) {
+        if (s.is_object()) {
+            std::string fn = s.value("file_name", "");
+            if (!fn.empty()) st.known_share_shaders.push_back(std::move(fn));
+        }
+    }
+    SaveSyncState(instance_game_dir, st);
+    res.sync_manifest_hash = st.last_manifest_hash;
 
     if (on_status) on_status("Instance imported cleanly!", 100);
     res.ok = true;

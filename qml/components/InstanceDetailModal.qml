@@ -2589,7 +2589,7 @@ Popup {
                                         variant: "primary"
                                         fontSize: 10
                                         implicitHeight: 34
-                                        enabledButton: !blaze.syncBusy && blaze.githubSignedIn && Boolean(blaze.selectedInstanceConfig.hasLocalSyncChanges)
+                                        enabledButton: !blaze.syncBusy && blaze.githubSignedIn && blaze.selectedHasLocalSyncChanges
                                         onClicked: publishSyncModal.openForSelected()
                                     }
 
@@ -2603,7 +2603,7 @@ Popup {
                                         fontSize: 10
                                         implicitHeight: 34
                                         enabledButton: !blaze.syncBusy && !blaze.selectedRunning
-                                        onClicked: blaze.pullInstanceFromOrigin(blaze.selectedId)
+                                        onClicked: pullSyncModal.openForSelected()
                                     }
 
                                     TactileButton {
@@ -3220,6 +3220,365 @@ Popup {
                 }
             }
         }
+        }
+    }
+
+    // =========================================================================
+    // SYNC FROM ORIGIN REVIEW MODAL (Safe Mods/Packs + Selective Config Overrides)
+    // =========================================================================
+    Popup {
+        id: pullSyncModal
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: 680
+        height: Math.min(640, Overlay.overlay ? Overlay.overlay.height - 50 : 620)
+        modal: true
+        focus: true
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+
+        property var overrideCfgMap: ({})
+        property int selectedOverrideCount: 0
+
+        function resetSelection() {
+            overrideCfgMap = ({})
+            selectedOverrideCount = 0
+        }
+
+        function toggleOverride(relPath) {
+            var m = Object.assign({}, overrideCfgMap)
+            m[relPath] = !Boolean(m[relPath])
+            overrideCfgMap = m
+            var cnt = 0
+            var list = (blaze.syncPullPreview && blaze.syncPullPreview.changedConfigs) ? blaze.syncPullPreview.changedConfigs : []
+            for (var i = 0; i < list.length; ++i) {
+                if (Boolean(overrideCfgMap[list[i].relPath])) cnt++
+            }
+            selectedOverrideCount = cnt
+        }
+
+        function setAllOverrides(val) {
+            var m = {}
+            var cnt = 0
+            var list = (blaze.syncPullPreview && blaze.syncPullPreview.changedConfigs) ? blaze.syncPullPreview.changedConfigs : []
+            for (var i = 0; i < list.length; ++i) {
+                m[list[i].relPath] = val
+                if (val) cnt++
+            }
+            overrideCfgMap = m
+            selectedOverrideCount = cnt
+        }
+
+        function openForSelected() {
+            resetSelection()
+            blaze.previewSelectedInstancePull()
+            open()
+        }
+
+        Overlay.modal: Rectangle { color: "#B804060A" }
+
+        background: Rectangle {
+            color: blaze.themeBgElevated
+            border.color: blaze.themeBorderStrong
+            border.width: 2
+            radius: 6
+        }
+
+        contentItem: Item {
+            anchors.fill: parent
+            ColumnLayout {
+                anchors.fill: parent
+                anchors.margins: 18
+                spacing: 12
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 2
+                        Text {
+                            text: "SYNC UPDATE FROM GITHUB ORIGIN"
+                            color: blaze.themeTextPrimary
+                            font.family: blaze.pixelFontFamily
+                            font.pixelSize: 13
+                        }
+                        Text {
+                            text: "New mods, resource packs, and shaders sync automatically. Your local configs stay untouched unless you check them below."
+                            color: blaze.themeTextMuted
+                            font.family: blaze.uiFontFamily
+                            font.pixelSize: 11
+                            wrapMode: Text.WordWrap
+                            Layout.fillWidth: true
+                        }
+                    }
+                    TactileButton {
+                        text: "X"
+                        variant: "ghost"
+                        implicitWidth: 30
+                        implicitHeight: 30
+                        onClicked: pullSyncModal.close()
+                    }
+                }
+
+                // Incoming changes summary box
+                Rectangle {
+                    Layout.fillWidth: true
+                    implicitHeight: pullSummaryCol.implicitHeight + 20
+                    radius: 5
+                    color: blaze.themeBgFrame
+                    border.color: blaze.themeBorderSubtle
+                    border.width: 1
+
+                    ColumnLayout {
+                        id: pullSummaryCol
+                        anchors.fill: parent
+                        anchors.margins: 10
+                        spacing: 6
+
+                        Text {
+                            visible: blaze.syncPullPreviewBusy
+                            text: "Checking GitHub origin for new mods, packs, and config changes..."
+                            color: blaze.accentSoft
+                            font.family: blaze.monoFontFamily
+                            font.pixelSize: 11
+                        }
+
+                        Text {
+                            visible: !blaze.syncPullPreviewBusy && blaze.syncPullPreviewError.length > 0
+                            text: blaze.syncPullPreviewError
+                            color: "#FF8A94"
+                            font.family: blaze.uiFontFamily
+                            font.pixelSize: 11
+                            wrapMode: Text.WordWrap
+                            Layout.fillWidth: true
+                        }
+
+                        ColumnLayout {
+                            visible: !blaze.syncPullPreviewBusy && blaze.syncPullPreviewError.length === 0
+                            Layout.fillWidth: true
+                            spacing: 6
+
+                            RowLayout {
+                                id: pullCountsRow
+                                Layout.fillWidth: true
+                                spacing: 8
+                                readonly property int mAdd: Number((blaze.syncPullPreview && blaze.syncPullPreview.modsToAdd) || 0)
+                                readonly property int mRem: Number((blaze.syncPullPreview && blaze.syncPullPreview.modsToRemove) || 0)
+                                readonly property int rpAdd: Number((blaze.syncPullPreview && blaze.syncPullPreview.resourcepacksToAdd) || 0)
+                                readonly property int spAdd: Number((blaze.syncPullPreview && blaze.syncPullPreview.shaderpacksToAdd) || 0)
+
+                                Rectangle {
+                                    implicitWidth: mAddTxt.implicitWidth + 14; implicitHeight: 24; radius: 4
+                                    color: pullCountsRow.mAdd > 0 ? "#14291E" : blaze.themeBgInput
+                                    border.color: pullCountsRow.mAdd > 0 ? "#2D8053" : blaze.themeBorderSubtle; border.width: 1
+                                    Text { id: mAddTxt; anchors.centerIn: parent; text: "+" + pullCountsRow.mAdd + " Mods"; color: pullCountsRow.mAdd > 0 ? "#6CF5A8" : blaze.themeTextMuted; font.family: blaze.monoFontFamily; font.pixelSize: 11; font.weight: Font.DemiBold }
+                                }
+                                Rectangle {
+                                    visible: pullCountsRow.mRem > 0
+                                    implicitWidth: mRemTxt.implicitWidth + 14; implicitHeight: 24; radius: 4
+                                    color: "#2E1519"; border.color: "#8A333D"; border.width: 1
+                                    Text { id: mRemTxt; anchors.centerIn: parent; text: "-" + pullCountsRow.mRem + " Removed"; color: "#FF8A94"; font.family: blaze.monoFontFamily; font.pixelSize: 11; font.weight: Font.DemiBold }
+                                }
+                                Rectangle {
+                                    implicitWidth: rpAddTxt.implicitWidth + 14; implicitHeight: 24; radius: 4
+                                    color: pullCountsRow.rpAdd > 0 ? "#14291E" : blaze.themeBgInput
+                                    border.color: pullCountsRow.rpAdd > 0 ? "#2D8053" : blaze.themeBorderSubtle; border.width: 1
+                                    Text { id: rpAddTxt; anchors.centerIn: parent; text: "+" + pullCountsRow.rpAdd + " Resource Packs"; color: pullCountsRow.rpAdd > 0 ? "#6CF5A8" : blaze.themeTextMuted; font.family: blaze.monoFontFamily; font.pixelSize: 11; font.weight: Font.DemiBold }
+                                }
+                                Rectangle {
+                                    implicitWidth: spAddTxt.implicitWidth + 14; implicitHeight: 24; radius: 4
+                                    color: pullCountsRow.spAdd > 0 ? "#14291E" : blaze.themeBgInput
+                                    border.color: pullCountsRow.spAdd > 0 ? "#2D8053" : blaze.themeBorderSubtle; border.width: 1
+                                    Text { id: spAddTxt; anchors.centerIn: parent; text: "+" + pullCountsRow.spAdd + " Shaders"; color: pullCountsRow.spAdd > 0 ? "#6CF5A8" : blaze.themeTextMuted; font.family: blaze.monoFontFamily; font.pixelSize: 11; font.weight: Font.DemiBold }
+                                }
+                                Item { Layout.fillWidth: true }
+                            }
+
+                            Text {
+                                visible: Boolean(blaze.syncPullPreview && blaze.syncPullPreview.commitMessage)
+                                text: "Admin note: " + ((blaze.syncPullPreview && blaze.syncPullPreview.commitMessage) || "")
+                                color: blaze.themeTextSecondary
+                                font.family: blaze.uiFontFamily
+                                font.pixelSize: 11
+                                elide: Text.ElideRight
+                                Layout.fillWidth: true
+                            }
+                        }
+                    }
+                }
+
+                // Selective Config Overrides Header
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    readonly property int totalCfgs: (blaze.syncPullPreview && blaze.syncPullPreview.changedConfigs)
+                                                         ? blaze.syncPullPreview.changedConfigs.length : 0
+
+                    Text {
+                        text: "OPTIONAL ADMIN CONFIG OVERRIDES (" + pullSyncModal.selectedOverrideCount + " / " + parent.totalCfgs + " SELECTED)"
+                        color: blaze.themeTextSecondary
+                        font.family: blaze.pixelFontFamily
+                        font.pixelSize: 10
+                        Layout.fillWidth: true
+                    }
+
+                    TactileButton {
+                        visible: parent.totalCfgs > 0
+                        text: "Keep All Local"
+                        variant: "ghost"
+                        fontSize: 9
+                        implicitHeight: 26
+                        onClicked: pullSyncModal.setAllOverrides(false)
+                    }
+
+                    TactileButton {
+                        visible: parent.totalCfgs > 0
+                        text: "Select All"
+                        variant: "ghost"
+                        fontSize: 9
+                        implicitHeight: 26
+                        onClicked: pullSyncModal.setAllOverrides(true)
+                    }
+                }
+
+                // Differing Configs List
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    radius: 5
+                    color: blaze.themeBgFrame
+                    border.color: blaze.themeBorderSubtle
+                    border.width: 1
+
+                    Text {
+                        anchors.centerIn: parent
+                        visible: !blaze.syncPullPreviewBusy && blaze.syncPullPreviewError.length === 0 &&
+                                 (!blaze.syncPullPreview || !blaze.syncPullPreview.changedConfigs || blaze.syncPullPreview.changedConfigs.length === 0)
+                        text: "All admin configs already match your local files."
+                        color: blaze.themeTextMuted
+                        font.family: blaze.uiFontFamily
+                        font.pixelSize: 12
+                    }
+
+                    ListView {
+                        visible: !blaze.syncPullPreviewBusy && blaze.syncPullPreviewError.length === 0 &&
+                                 Boolean(blaze.syncPullPreview && blaze.syncPullPreview.changedConfigs && blaze.syncPullPreview.changedConfigs.length > 0)
+                        anchors.fill: parent
+                        anchors.margins: 8
+                        clip: true
+                        spacing: 4
+                        model: (blaze.syncPullPreview && blaze.syncPullPreview.changedConfigs) ? blaze.syncPullPreview.changedConfigs : []
+                        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                        delegate: Rectangle {
+                            id: pullCfgRow
+                            width: ListView.view ? ListView.view.width - 8 : 580
+                            height: 44
+                            radius: 4
+                            readonly property bool isSel: Boolean(pullSyncModal.overrideCfgMap[modelData.relPath])
+                            readonly property bool exLoc: Boolean(modelData.existsLocally)
+                            color: isSel ? "#261B12" : "#12151E"
+                            border.color: isSel ? "#C97D2E" : blaze.themeBorderSubtle
+                            border.width: 1
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 10
+                                anchors.rightMargin: 10
+                                spacing: 10
+
+                                Rectangle {
+                                    width: 16; height: 16; radius: 3
+                                    color: pullCfgRow.isSel ? blaze.accentColor : blaze.themeBgInput
+                                    border.color: pullCfgRow.isSel ? blaze.accentBright : blaze.themeBorderStrong
+                                    border.width: 1
+                                    Text { anchors.centerIn: parent; visible: pullCfgRow.isSel; text: "\u2713"; color: "#FFFFFF"; font.pixelSize: 11; font.weight: Font.Bold }
+                                }
+
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 1
+                                    Text {
+                                        text: modelData.relPath
+                                        color: pullCfgRow.isSel ? blaze.themeTextPrimary : blaze.themeTextSecondary
+                                        font.family: blaze.monoFontFamily
+                                        font.pixelSize: 11
+                                        elide: Text.ElideRight
+                                        Layout.fillWidth: true
+                                    }
+                                    Text {
+                                        text: pullCfgRow.exLoc
+                                              ? (pullCfgRow.isSel ? "Will replace your local config with admin's version" : "Existing local config — kept untouched unless checked")
+                                              : (pullCfgRow.isSel ? "Will copy this new config from admin" : "New config from admin — skipped unless checked")
+                                        color: pullCfgRow.isSel ? "#FFCA63" : blaze.themeTextDim
+                                        font.family: blaze.monoFontFamily
+                                        font.pixelSize: 10
+                                        elide: Text.ElideRight
+                                        Layout.fillWidth: true
+                                    }
+                                }
+
+                                Rectangle {
+                                    implicitWidth: pullTagTxt.implicitWidth + 10
+                                    implicitHeight: 18
+                                    radius: 3
+                                    color: pullCfgRow.isSel ? "#3A2210" : (pullCfgRow.exLoc ? "#14291E" : "#1B2233")
+                                    border.color: pullCfgRow.isSel ? "#D98A36" : (pullCfgRow.exLoc ? "#2D8053" : "#3A496B")
+                                    border.width: 1
+                                    Text {
+                                        id: pullTagTxt
+                                        anchors.centerIn: parent
+                                        text: pullCfgRow.isSel ? (pullCfgRow.exLoc ? "OVERRIDE" : "COPY") : (pullCfgRow.exLoc ? "KEEP LOCAL" : "SKIP")
+                                        color: pullCfgRow.isSel ? "#FFCA63" : (pullCfgRow.exLoc ? "#6CF5A8" : "#9BB2E0")
+                                        font.family: blaze.pixelFontFamily
+                                        font.pixelSize: 8
+                                    }
+                                }
+                            }
+
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: pullSyncModal.toggleOverride(modelData.relPath)
+                            }
+                        }
+                    }
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 10
+                    Item { Layout.fillWidth: true }
+
+                    TactileButton {
+                        text: "Cancel"
+                        variant: "ghost"
+                        fontSize: 11
+                        implicitHeight: 38
+                        onClicked: pullSyncModal.close()
+                    }
+
+                    TactileButton {
+                        text: pullSyncModal.selectedOverrideCount > 0
+                              ? ("Apply Update (" + pullSyncModal.selectedOverrideCount + " Configs)")
+                              : "Apply Update (Keep Local Configs)"
+                        variant: "emerald"
+                        fontSize: 11
+                        implicitHeight: 38
+                        enabledButton: !blaze.syncPullPreviewBusy && !blaze.syncBusy && blaze.syncPullPreviewError.length === 0
+                        onClicked: {
+                            var overrides = []
+                            var list = (blaze.syncPullPreview && blaze.syncPullPreview.changedConfigs) ? blaze.syncPullPreview.changedConfigs : []
+                            for (var i = 0; i < list.length; ++i) {
+                                if (Boolean(pullSyncModal.overrideCfgMap[list[i].relPath])) {
+                                    overrides.push(list[i].relPath)
+                                }
+                            }
+                            blaze.pullInstanceFromOriginWithConfigs(blaze.selectedId, overrides)
+                            pullSyncModal.close()
+                        }
+                    }
+                }
+            }
         }
     }
 }

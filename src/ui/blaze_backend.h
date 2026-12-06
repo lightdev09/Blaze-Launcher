@@ -320,6 +320,10 @@ class BlazeBackend : public QObject {
     Q_PROPERTY(bool githubImportPreviewBusy READ githubImportPreviewBusy NOTIFY githubSyncChanged)
     Q_PROPERTY(QVariantMap githubImportPreview READ githubImportPreview NOTIFY githubSyncChanged)
     Q_PROPERTY(QString githubImportPreviewError READ githubImportPreviewError NOTIFY githubSyncChanged)
+    Q_PROPERTY(bool selectedHasLocalSyncChanges READ selectedHasLocalSyncChanges NOTIFY githubSyncChanged)
+    Q_PROPERTY(bool syncPullPreviewBusy READ syncPullPreviewBusy NOTIFY githubSyncChanged)
+    Q_PROPERTY(QVariantMap syncPullPreview READ syncPullPreview NOTIFY githubSyncChanged)
+    Q_PROPERTY(QString syncPullPreviewError READ syncPullPreviewError NOTIFY githubSyncChanged)
 
 public:
     explicit BlazeBackend(PlayerHeadProvider* head_provider, QObject* parent = nullptr);
@@ -602,6 +606,10 @@ public:
     bool githubImportPreviewBusy() const { return github_import_preview_busy_; }
     QVariantMap githubImportPreview() const { return github_import_preview_; }
     QString githubImportPreviewError() const { return github_import_preview_error_; }
+    bool selectedHasLocalSyncChanges() const;
+    bool syncPullPreviewBusy() const { return sync_pull_preview_busy_; }
+    QVariantMap syncPullPreview() const { return sync_pull_preview_; }
+    QString syncPullPreviewError() const { return sync_pull_preview_error_; }
 
     QVariantMap crashDiagnosis() const { return crash_diagnosis_; }
     bool crashAnalysisBusy() const { return crash_analysis_busy_; }
@@ -932,6 +940,9 @@ public:
                                                   const QStringList& includedConfigPaths,
                                                   bool includeFullShare = true);
     Q_INVOKABLE void pullInstanceFromOrigin(const QString& instanceId = QString());
+    Q_INVOKABLE void previewSelectedInstancePull();
+    Q_INVOKABLE void pullInstanceFromOriginWithConfigs(const QString& instanceId,
+                                                       const QStringList& overrideConfigPaths);
     Q_INVOKABLE void checkAllSyncOriginUpdates();
     Q_INVOKABLE void refreshSelectedInstanceSyncStatus();
     Q_INVOKABLE void previewGithubOriginForImport(const QString& originUrl);
@@ -1520,6 +1531,13 @@ private:
     std::thread sync_analyze_thread_;
     std::thread sync_update_check_thread_;
     std::thread sync_preview_thread_;
+    std::thread sync_local_check_thread_;
+    std::thread sync_pull_preview_thread_;
+    bool sync_local_check_busy_ = false;
+    std::unordered_map<std::string, bool> local_sync_changes_by_id_;
+    bool sync_pull_preview_busy_ = false;
+    QVariantMap sync_pull_preview_;
+    QString sync_pull_preview_error_;
     bool github_import_preview_busy_ = false;
     QVariantMap github_import_preview_;
     QString github_import_preview_error_;
