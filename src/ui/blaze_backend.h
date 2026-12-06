@@ -531,7 +531,7 @@ public:
     bool serverRunning() const { return server_running_; }
     bool serverBusy() const { return server_busy_; }
     QString serverStatus() const { return server_status_; }
-    QStringList serverLogs() const { return server_logs_; }
+    QStringList serverLogs() const;
     QVariantMap serverTelemetry() const { return server_telemetry_; }
     QStringList serverOnlinePlayers() const { return server_online_players_; }
     QVariantMap serverPlayersState() const { return server_players_state_; }
@@ -1053,7 +1053,7 @@ private:
 
     void ExecuteInstallJob(const PendingInstallJob& job, bool include_deps);
     void AppendLog(const std::string& line, const std::string& instance_id = "");
-    void AppendServerLog(const std::string& line);
+    void AppendServerLog(const std::string& line, const std::string& server_id = {});
     void FlushPendingLogs();
     bool IsInstanceRunning(const std::string& id) const;
     void UpdateRunningStatusText();
@@ -1134,7 +1134,7 @@ private:
     };
     std::mutex pending_logs_mutex_;
     std::vector<PendingLogEntry> pending_logs_;
-    std::vector<std::string> pending_server_logs_;
+    std::vector<PendingLogEntry> pending_server_logs_;
     std::atomic<bool> log_flush_scheduled_{false};
     QTimer log_flush_timer_;
 
@@ -1149,7 +1149,7 @@ private:
     bool server_running_ = false;
     bool server_busy_ = false;
     QString server_status_;
-    QStringList server_logs_;
+    std::unordered_map<std::string, QStringList> server_logs_by_id_;
     QVariantMap server_telemetry_;
     QStringList server_online_players_;
     QVariantMap server_players_state_;

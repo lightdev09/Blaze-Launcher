@@ -1495,8 +1495,17 @@ QVariantMap BlazeBackend::selectedServerConfig() const {
         m["playitTunnelId"] = QString::fromStdString(s->playit_tunnel_id);
         m["playitPublicAddress"] = QString::fromStdString(s->playit_public_address);
         m["playitVoiceAddress"] = QString::fromStdString(s->playit_voice_address);
+        m["running"] = (server_running_ && running_server_id_ == QString::fromStdString(s->id));
     }
     return m;
+}
+
+QStringList BlazeBackend::serverLogs() const {
+    if (const auto* s = servers_.SelectedServer()) {
+        auto it = server_logs_by_id_.find(s->id);
+        if (it != server_logs_by_id_.end()) return it->second;
+    }
+    return {};
 }
 
 QVariantMap BlazeBackend::serverNetworkInfo() const {
@@ -1803,7 +1812,15 @@ void BlazeBackend::AppendLog(const std::string& line, const std::string& instanc
     }
 }
 
-void BlazeBackend::AppendServerLog(const std::string& line) {
+void BlazeBackend::AppendServerLog(const std::string& line, const std::string& server_id) {
+    std::string target_sid = server_id;
+    if (target_sid.empty()) {
+        if (const auto* sel = servers_.SelectedServer()) {
+            target_sid = sel->id;
+        } else if (!running_server_id_.isEmpty()) {
+            target_sid = running_server_id_.toStdString();
+        }
+    }
     {
         std::lock_guard<std::mutex> slock(server_session_logs_mutex_);
         if (server_session_logs_.size() >= 450) {
@@ -1816,7 +1833,7 @@ void BlazeBackend::AppendServerLog(const std::string& line) {
         if (pending_server_logs_.size() >= 800) {
             pending_server_logs_.erase(pending_server_logs_.begin(), pending_server_logs_.begin() + 250);
         }
-        pending_server_logs_.push_back(line);
+        pending_server_logs_.push_back(PendingLogEntry{line, target_sid});
     }
     if (!log_flush_scheduled_.exchange(true)) {
         QMetaObject::invokeMethod(this, [this]() {
@@ -1829,7 +1846,7 @@ void BlazeBackend::AppendServerLog(const std::string& line) {
 
 void BlazeBackend::FlushPendingLogs() {
     std::vector<PendingLogEntry> batch;
-    std::vector<std::string> server_batch;
+    std::vector<PendingLogEntry> server_batch;
     {
         std::lock_guard<std::mutex> lock(pending_logs_mutex_);
         batch.swap(pending_logs_);
@@ -1878,13 +1895,20 @@ void BlazeBackend::FlushPendingLogs() {
     }
 
     if (!server_batch.empty()) {
+        const std::string sel_srv_id = servers_.SelectedServer() ? servers_.SelectedServer()->id : std::string{};
+        const std::string run_srv_id = running_server_id_.toStdString();
+        bool selected_dirty = false;
         bool players_dirty = false;
         static const QRegularExpression kJoinRx(QStringLiteral(R"((?:^|[:\s])([A-Za-z0-9_]{2,16})\s+joined the game\b)"));
         static const QRegularExpression kLeaveRx(QStringLiteral(R"((?:^|[:\s])([A-Za-z0-9_]{2,16})\s+left the game\b)"));
-        for (const auto& line : server_batch) {
-            QString ql = QString::fromStdString(line);
-            server_logs_.append(ql);
-            if (server_running_) {
+        for (const auto& entry : server_batch) {
+            const std::string sid = entry.instance_id.empty() ? sel_srv_id : entry.instance_id;
+            if (sid.empty()) continue;
+            QString ql = QString::fromStdString(entry.line);
+            auto& buf = server_logs_by_id_[sid];
+            buf.append(ql);
+            if (sid == sel_srv_id) selected_dirty = true;
+            if (server_running_ && sid == run_srv_id) {
                 if (!server_ready_for_players_ && ql.contains(QStringLiteral("Done ("))) {
                     server_ready_for_players_ = true;
                     server_telemetry_["ready"] = true;
@@ -1911,10 +1935,14 @@ void BlazeBackend::FlushPendingLogs() {
                 }
             }
         }
-        if (server_logs_.size() > 600) {
-            server_logs_.remove(0, server_logs_.size() - 450);
+        for (auto& [sid, buf] : server_logs_by_id_) {
+            if (buf.size() > 600) {
+                buf.remove(0, buf.size() - 450);
+            }
         }
-        emit serverLogsChanged();
+        if (selected_dirty) {
+            emit serverLogsChanged();
+        }
         if (players_dirty) {
             server_telemetry_["onlineCount"] = server_online_players_.size();
             emit serverPlayersChanged();
@@ -5859,6 +5887,7 @@ void BlazeBackend::selectServer(const QString& id) {
     servers_.SetSelectedServerId(id.toStdString());
     server_crash_mod_alert_.clear();
     emit serversChanged();
+    emit serverLogsChanged();
     refreshSelectedServerPlayers();
     refreshSelectedServerContent();
     syncSelectedServerContent();
@@ -5996,9 +6025,10 @@ void BlazeBackend::createServer(const QString& name,
     servers_.Save();
     server_crash_mod_alert_.clear();
     AppendServerLog("[SERVER] Created " + srv.platform + " " + srv.mc_version +
-                    " server '" + srv.name + "' on port " + std::to_string(srv.port));
+                    " server '" + srv.name + "' on port " + std::to_string(srv.port), srv.id);
     notice_banner_ = QString::fromStdString("Created server '" + srv.name + "' (" + srv.platform + " " + srv.mc_version + ").");
     emit serversChanged();
+    emit serverLogsChanged();
     emit stateChanged();
     refreshSelectedServerPlayers();
     refreshSelectedServerContent();
@@ -6012,11 +6042,12 @@ void BlazeBackend::createServer(const QString& name,
 void BlazeBackend::deleteSelectedServer() {
     if (server_running_ || server_busy_) return;
     if (const auto* sel = servers_.SelectedServer()) {
-        std::string nm = sel->name;
-        servers_.DeleteServer(sel->id);
+        std::string del_id = sel->id;
+        servers_.DeleteServer(del_id);
+        server_logs_by_id_.erase(del_id);
         server_crash_mod_alert_.clear();
-        AppendServerLog("[SERVER] Deleted server '" + nm + "'");
         emit serversChanged();
+        emit serverLogsChanged();
         refreshSelectedServerPlayers();
         refreshSelectedServerContent();
         refreshServerSnapshots();
@@ -6528,9 +6559,10 @@ void BlazeBackend::startSelectedServer() {
     emit serversChanged();
     emit serverPlayersChanged();
 
-    AppendServerLog("[SERVER] Preparing '" + srv_copy.name + "' (" + srv_copy.platform + " " + srv_copy.mc_version + ")...");
+    AppendServerLog("[SERVER] Preparing '" + srv_copy.name + "' (" + srv_copy.platform + " " + srv_copy.mc_version + ")...", srv_copy.id);
 
     server_thread_ = std::thread([this, srv_copy, srv_dir, manifest_copy, runtimes_copy, custom_java]() mutable {
+        const std::string sid_log = srv_copy.id;
         auto set_srv_status = [this](const std::string& st) {
             QString qst = QString::fromStdString(st);
             QMetaObject::invokeMethod(this, [this, qst]() {
@@ -6539,8 +6571,8 @@ void BlazeBackend::startSelectedServer() {
             }, Qt::QueuedConnection);
         };
 
-        auto fail_srv = [this](const std::string& err) {
-            AppendServerLog("[ERROR] " + err);
+        auto fail_srv = [this, sid_log](const std::string& err) {
+            AppendServerLog("[ERROR] " + err, sid_log);
             QString qerr = QString::fromStdString(err);
             QMetaObject::invokeMethod(this, [this, qerr]() {
                 server_busy_ = false;
@@ -6586,7 +6618,7 @@ void BlazeBackend::startSelectedServer() {
                 java_exe,
                 matched_java->major_version,
                 set_srv_status,
-                [this](const std::string& line) { AppendServerLog(line); },
+                [this, sid_log](const std::string& line) { AppendServerLog(line, sid_log); },
                 cancel_server_,
                 launch_args,
                 err)) {
@@ -6602,7 +6634,7 @@ void BlazeBackend::startSelectedServer() {
                 uint32_t stale_pid = 0;
                 if (std::ifstream pifs(pid_file); pifs >> stale_pid && stale_pid > 0) {
                     if (proc::TerminateStaleJavaProcess(stale_pid)) {
-                        AppendServerLog("[SERVER] Cleaned up orphaned server process (PID " + std::to_string(stale_pid) + ") from a previous session.");
+                        AppendServerLog("[SERVER] Cleaned up orphaned server process (PID " + std::to_string(stale_pid) + ") from a previous session.", sid_log);
                     }
                 }
                 std::filesystem::remove(pid_file, pid_ec);
@@ -6611,18 +6643,18 @@ void BlazeBackend::startSelectedServer() {
 
         const std::string alloc_label = (srv_copy.ram_allocation_mode == "all_in") ? "all-in" : "progressive";
         AppendServerLog("[SERVER] Launching with Java " + std::to_string(matched_java->major_version) +
-                        " (" + srv_copy.jvm_preset + " preset, " + std::to_string(srv_copy.ram_mb) + " MB " + alloc_label + "): " + java_exe.string());
+                        " (" + srv_copy.jvm_preset + " preset, " + std::to_string(srv_copy.ram_mb) + " MB " + alloc_label + "): " + java_exe.string(), sid_log);
         bool started = server_process_.Start(
             java_exe,
             launch_args,
             srv_dir,
-            [this](const std::string& line) {
-                AppendServerLog(line);
+            [this, sid_log](const std::string& line) {
+                AppendServerLog(line, sid_log);
             },
             [this, sid_exited = srv_copy.id, sname = srv_copy.name, sdir = srv_dir, pid_file, is_modded = servers::ServerManager::IsModdedPlatform(srv_copy.platform)](int exit_code) {
                 std::error_code rm_ec;
                 std::filesystem::remove(pid_file, rm_ec);
-                AppendServerLog("[SERVER] '" + sname + "' stopped (exit code " + std::to_string(exit_code) + ").");
+                AppendServerLog("[SERVER] '" + sname + "' stopped (exit code " + std::to_string(exit_code) + ").", sid_exited);
 
                 // Inspect recent logs for client-only mod crashes on dedicated servers
                 servers::ClientCrashModDetection crash_det;
@@ -6635,7 +6667,7 @@ void BlazeBackend::startSelectedServer() {
                     crash_det = servers::ServerManager::DetectClientOnlyCrashMod(sdir, logs_copy);
                     if (crash_det.found) {
                         AppendServerLog("[BLAZE] Detected client-only mod crash caused by '" +
-                                        crash_det.mod_name + "' (" + crash_det.mod_file + ").");
+                                        crash_det.mod_name + "' (" + crash_det.mod_file + ").", sid_exited);
                     }
                 }
 
@@ -6719,7 +6751,7 @@ void BlazeBackend::startSelectedServer() {
 
 void BlazeBackend::stopServerGracefully() {
     if (!server_running_) return;
-    AppendServerLog("> stop");
+    AppendServerLog("> stop", running_server_id_.toStdString());
     server_status_ = QStringLiteral("Saving chunks and stopping...");
     emit serversChanged();
     server_process_.WriteStdin("stop");
@@ -6730,7 +6762,7 @@ void BlazeBackend::killServer() {
         cancel_server_.store(true);
     }
     if (server_running_) {
-        AppendServerLog("[SERVER] Force-killing server process...");
+        AppendServerLog("[SERVER] Force-killing server process...", running_server_id_.toStdString());
         server_process_.Stop();
     }
 }
@@ -6777,7 +6809,7 @@ void BlazeBackend::startPlayitTunnel() {
             }, Qt::QueuedConnection);
         };
 
-        auto fail_tunnel = [this](const std::string& reason) {
+        auto fail_tunnel = [this, srv_id](const std::string& reason) {
             if (cancel_playit_.load()) {
                 QMetaObject::invokeMethod(this, [this]() {
                     server_tunnel_state_ = QStringLiteral("offline");
@@ -6788,7 +6820,7 @@ void BlazeBackend::startPlayitTunnel() {
                 }, Qt::QueuedConnection);
                 return;
             }
-            AppendServerLog("[PLAYIT] Error: " + reason);
+            AppendServerLog("[PLAYIT] Error: " + reason, srv_id);
             QMetaObject::invokeMethod(this, [this, r = QString::fromStdString(reason)]() {
                 server_tunnel_state_ = QStringLiteral("error");
                 server_tunnel_error_ = r;
@@ -6839,7 +6871,7 @@ void BlazeBackend::startPlayitTunnel() {
                 std::string save_err;
                 servers::PlayitManager::SaveStoredAccount(acc, save_err);
             } else if (auth_invalid) {
-                AppendServerLog("[PLAYIT] Saved agent key expired/revoked — starting fresh claim.");
+                AppendServerLog("[PLAYIT] Saved agent key expired/revoked — starting fresh claim.", srv_id);
                 servers::PlayitManager::ClearStoredAccount();
             } else {
                 fail_tunnel(err);
@@ -6850,7 +6882,7 @@ void BlazeBackend::startPlayitTunnel() {
         if (!have_valid_secret) {
             std::string code = servers::PlayitManager::GenerateClaimCode();
             std::string claim_url = servers::PlayitManager::BuildClaimUrl(code);
-            AppendServerLog("[PLAYIT] One-time setup required. Claim URL: " + claim_url);
+            AppendServerLog("[PLAYIT] One-time setup required. Claim URL: " + claim_url, srv_id);
 
             // Register code with playit.gg before prompting the user to open the URL
             std::string poll_err;
@@ -6898,7 +6930,7 @@ void BlazeBackend::startPlayitTunnel() {
                 } else if (st == servers::PlayitClaimState::ExpiredOrInvalid) {
                     code = servers::PlayitManager::GenerateClaimCode();
                     claim_url = servers::PlayitManager::BuildClaimUrl(code);
-                    AppendServerLog("[PLAYIT] Claim code refreshed: " + claim_url);
+                    AppendServerLog("[PLAYIT] Claim code refreshed: " + claim_url, srv_id);
                     servers::PlayitManager::PollClaimSetup(code, poll_err);
                     set_state(QStringLiteral("claiming"),
                               QStringLiteral("Claim code refreshed — open the new playit.gg link in your browser."),
@@ -6929,16 +6961,16 @@ void BlazeBackend::startPlayitTunnel() {
             "--socket-path", "\\\\.\\pipe\\blaze-playit"
         };
 
-        AppendServerLog("[PLAYIT] Starting playitd agent daemon (target 127.0.0.1:" + std::to_string(srv_port) + ")...");
+        AppendServerLog("[PLAYIT] Starting playitd agent daemon (target 127.0.0.1:" + std::to_string(srv_port) + ")...", srv_id);
 
         auto agent_connected = std::make_shared<std::atomic<bool>>(false);
         bool started = playit_process_.Start(
             daemon_exe,
             args,
             servers::PlayitManager::PlayitDir(),
-            [this, agent_connected](const std::string& line) {
+            [this, srv_id, agent_connected](const std::string& line) {
                 if (!line.empty()) {
-                    AppendServerLog("[PLAYIT] " + line);
+                    AppendServerLog("[PLAYIT] " + line, srv_id);
                     std::string low = line;
                     for (char& c : low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
                     if (low.find("tunnel") != std::string::npos ||
@@ -6950,11 +6982,11 @@ void BlazeBackend::startPlayitTunnel() {
                     }
                 }
             },
-            [this, playit_pid_file](int exit_code) {
+            [this, srv_id, playit_pid_file](int exit_code) {
                 std::error_code rm_ec;
                 std::filesystem::remove(playit_pid_file, rm_ec);
                 const bool was_cancelled = cancel_playit_.load();
-                AppendServerLog("[PLAYIT] Tunnel daemon stopped (exit code " + std::to_string(exit_code) + ").");
+                AppendServerLog("[PLAYIT] Tunnel daemon stopped (exit code " + std::to_string(exit_code) + ").", srv_id);
                 QMetaObject::invokeMethod(this, [this, exit_code, was_cancelled]() {
                     if (!was_cancelled && exit_code != 0 && server_tunnel_state_ == QStringLiteral("online")) {
                         server_tunnel_state_ = QStringLiteral("error");
@@ -7016,7 +7048,7 @@ void BlazeBackend::startPlayitTunnel() {
             playit_process_.Stop();
             if (limit_reached && !existing_tunnels.empty()) {
                 AppendServerLog("[PLAYIT] Free tunnel limit reached (" + std::to_string(existing_tunnels.size()) +
-                                " existing tunnel(s) available to reuse).");
+                                " existing tunnel(s) available to reuse).", srv_id);
                 QMetaObject::invokeMethod(this, [this, existing_tunnels, r = QString::fromStdString(err)]() {
                     QVariantList tlist;
                     tlist.reserve(static_cast<qsizetype>(existing_tunnels.size()));
@@ -7057,7 +7089,7 @@ void BlazeBackend::startPlayitTunnel() {
         }
 
         AppendServerLog("[PLAYIT] Public address ready: " + tunnel_info.display_address +
-                        " -> 127.0.0.1:" + std::to_string(srv_port));
+                        " -> 127.0.0.1:" + std::to_string(srv_port), srv_id);
 
         QMetaObject::invokeMethod(this, [this, srv_id, tid = tunnel_info.id, addr = tunnel_info.display_address]() {
             if (auto* s = servers_.FindById(srv_id)) {
@@ -7259,7 +7291,7 @@ void BlazeBackend::startPortForwarding() {
     emit serverTunnelChanged();
 
     AppendServerLog("[NET] Attempting automatic UPnP / NAT-PMP port forwarding for TCP " + std::to_string(srv_port) +
-                    (vc.detected ? (" + " + vc.plugin_name + " UDP " + std::to_string(vc.udp_port)) : "") + "...");
+                    (vc.detected ? (" + " + vc.plugin_name + " UDP " + std::to_string(vc.udp_port)) : "") + "...", srv_id);
 
     port_forward_thread_ = std::thread([this, srv_id, srv_port, vc]() {
         auto result = servers::ServerNetworkManager::OpenPortForwarding(
@@ -7289,18 +7321,18 @@ void BlazeBackend::startPortForwarding() {
         }
 
         if (result.cgnat_detected) {
-            AppendServerLog("[NET] CGNAT detected: " + result.cgnat_reason);
+            AppendServerLog("[NET] CGNAT detected: " + result.cgnat_reason, srv_id);
         } else if (result.mapped) {
             std::string proto_lbl = (result.method == "upnp") ? "UPnP" : "NAT-PMP";
             AppendServerLog("[NET] Port forwarding active via " + proto_lbl + ": ***.***.***.***:" +
                             std::to_string(srv_port) + " -> " + result.lan_ip + ":" + std::to_string(srv_port) +
-                            " (public IP hidden — use the Copy button in the header).");
+                            " (public IP hidden — use the Copy button in the header).", srv_id);
             if (result.voice_udp_mapped) {
                 AppendServerLog("[NET] Forwarded " + result.voice_plugin_name + " UDP port " +
-                                std::to_string(result.voice_udp_port) + " via " + proto_lbl + ".");
+                                std::to_string(result.voice_udp_port) + " via " + proto_lbl + ".", srv_id);
             }
         } else if (!result.error.empty()) {
-            AppendServerLog("[NET] " + result.error);
+            AppendServerLog("[NET] " + result.error, srv_id);
         }
 
         QMetaObject::invokeMethod(this, [this, srv_id, result]() {
@@ -7344,7 +7376,7 @@ void BlazeBackend::stopPortForwarding() {
         std::thread([to_close = std::move(to_close)]() {
             servers::ServerNetworkManager::ClosePortForwarding(to_close);
         }).detach();
-        AppendServerLog("[NET] Released UPnP / NAT-PMP port mappings.");
+        AppendServerLog("[NET] Released UPnP / NAT-PMP port mappings.", port_forward_server_id_.toStdString());
     }
     port_forward_state_ = QStringLiteral("idle");
     port_forward_method_.clear();
@@ -7426,7 +7458,7 @@ void BlazeBackend::createPlayitVoiceTunnel() {
                 }
                 server_voice_tunnel_error_.clear();
                 AppendServerLog("[PLAYIT] Voice Chat UDP tunnel ready: " + vt.display_address +
-                                " -> 127.0.0.1:" + std::to_string(udp_port));
+                                " -> 127.0.0.1:" + std::to_string(udp_port), srv_id);
                 notice_banner_ = QString("Voice Chat UDP tunnel ready: %1 (paste into voice_host).").arg(QString::fromStdString(vt.display_address));
                 emit serversChanged();
                 emit stateChanged();
@@ -7447,18 +7479,25 @@ void BlazeBackend::setHideServerNetworkGuide(bool hide) {
 
 void BlazeBackend::sendServerCommand(const QString& command) {
     QString trimmed = command.trimmed();
-    if (!server_running_ || trimmed.isEmpty()) return;
+    const auto* srv = servers_.SelectedServer();
+    if (!server_running_ || !srv || trimmed.isEmpty()) return;
+    if (running_server_id_.toStdString() != srv->id) return;
     if (trimmed.startsWith('/')) trimmed.remove(0, 1);
-    AppendServerLog("> " + trimmed.toStdString());
+    AppendServerLog("> " + trimmed.toStdString(), srv->id);
     server_process_.WriteStdin(trimmed.toStdString());
 }
 
 void BlazeBackend::clearServerLogs() {
+    const std::string sel_id = servers_.SelectedServer() ? servers_.SelectedServer()->id : std::string{};
+    if (sel_id.empty()) return;
     {
         std::lock_guard<std::mutex> lock(pending_logs_mutex_);
-        pending_server_logs_.clear();
+        pending_server_logs_.erase(
+            std::remove_if(pending_server_logs_.begin(), pending_server_logs_.end(),
+                           [&](const PendingLogEntry& e) { return e.instance_id == sel_id; }),
+            pending_server_logs_.end());
     }
-    server_logs_.clear();
+    server_logs_by_id_.erase(sel_id);
     emit serverLogsChanged();
 }
 
@@ -7584,13 +7623,14 @@ void BlazeBackend::createServerFromInstance(const QString& instanceId,
     server_crash_mod_alert_.clear();
     AppendServerLog("[SERVER] Created dedicated " + srv.platform + " " + srv.mc_version +
                     " server '" + srv.name + "' from instance '" + inst->name +
-                    "' (" + std::to_string(mods_copied) + " mods, " + std::to_string(cfgs_copied) + " config files).");
+                    "' (" + std::to_string(mods_copied) + " mods, " + std::to_string(cfgs_copied) + " config files).", srv.id);
     notice_banner_ = QString("Created '%1' from '%2' (%3 server mods, %4 configs).")
                          .arg(QString::fromStdString(srv.name))
                          .arg(QString::fromStdString(inst->name))
                          .arg(mods_copied)
                          .arg(cfgs_copied);
     emit serversChanged();
+    emit serverLogsChanged();
     emit stateChanged();
     refreshSelectedServerPlayers();
     refreshSelectedServerContent();
@@ -9042,7 +9082,7 @@ void BlazeBackend::installServerHubProject(const QString& projectId,
                     }
                 }
                 notice_banner_ = QString::fromStdString("Installed '" + title_s + "' (" + file_name + ").");
-                AppendServerLog("[SERVER] Installed from Modrinth: " + title_s + " (" + file_name + ")");
+                AppendServerLog("[SERVER] Installed from Modrinth: " + title_s + " (" + file_name + ")", srv_id);
                 refreshSelectedServerContent();
                 refreshServerSnapshots();
                 if (snapshot_target_is_server_) {
@@ -12569,7 +12609,7 @@ void BlazeBackend::TryAutoSnapshotServer(const servers::ServerInstance& srv,
             label, trigger, true, backup_jars, storage_mode, max_auto, ignore_pat, meta, err)) {
         AppendServerLog("[SNAPSHOT] Auto-created '" + meta.label + "' (" +
                         std::to_string(meta.mod_count) + " mods/plugins, " +
-                        std::to_string(meta.config_file_count) + " configs)");
+                        std::to_string(meta.config_file_count) + " configs)", srv.id);
         refreshServerSnapshots();
         if (snapshot_target_is_server_) {
             refreshInstanceSnapshots();
@@ -12918,7 +12958,7 @@ void BlazeBackend::createInstanceSnapshotWithOptions(const QString& label,
                                      .arg(is_server ? "mods/plugins" : "mods")
                                      .arg(meta.config_file_count);
                 error_banner_.clear();
-                if (is_server) AppendServerLog("[SNAPSHOT] Created '" + meta.label + "'");
+                if (is_server) AppendServerLog("[SNAPSHOT] Created '" + meta.label + "'", target_id);
                 else AppendLog("[SNAPSHOT] Created '" + meta.label + "'", target_id);
             } else {
                 error_banner_ = QString::fromStdString(err);
@@ -13625,7 +13665,7 @@ void BlazeBackend::rollbackInstanceSnapshot(const QString& snapshotId,
                                      .arg(parts.join(", "))
                                      .arg(res.safety_snapshot_id.empty() ? "" : " Uncommitted changes saved to a safety backup.");
                 error_banner_.clear();
-                if (is_server) AppendServerLog("[SNAPSHOT] " + notice_banner_.toStdString());
+                if (is_server) AppendServerLog("[SNAPSHOT] " + notice_banner_.toStdString(), target_id);
                 else AppendLog("[SNAPSHOT] " + notice_banner_.toStdString(), target_id);
             } else {
                 error_banner_ = QString::fromStdString(err);

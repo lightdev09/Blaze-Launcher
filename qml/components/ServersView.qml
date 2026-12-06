@@ -2354,20 +2354,21 @@ Rectangle {
                 TextField {
                     id: cmdInput
                     Layout.fillWidth: true; implicitHeight: 40
-                    enabled: blaze.serverRunning
-                    placeholderText: blaze.serverRunning
+                    readonly property bool thisServerRunning: Boolean(blaze.selectedServerConfig.running)
+                    enabled: thisServerRunning
+                    placeholderText: thisServerRunning
                                      ? "Send command (op " + blaze.accountName + ", whitelist add <name>, gamemode creative, stop)..."
-                                     : "Start the server to type console commands..."
+                                     : "Start this server to type console commands..."
                     placeholderTextColor: "#62687A"; color: blaze.themeTextPrimary
                     font.family: blaze.monoFontFamily; font.pixelSize: 12; leftPadding: 14
                     onAccepted: {
-                        if (text.trim().length > 0) { blaze.sendServerCommand(text); text = "" }
+                        if (thisServerRunning && text.trim().length > 0) { blaze.sendServerCommand(text); text = "" }
                     }
                     background: OreFieldBg { focused: cmdInput.activeFocus }
                 }
                 TactileButton {
                     text: "Send"; variant: "primary"; fontSize: 11; implicitWidth: 96; implicitHeight: 40
-                    enabledButton: blaze.serverRunning && cmdInput.text.trim().length > 0
+                    enabledButton: Boolean(blaze.selectedServerConfig.running) && cmdInput.text.trim().length > 0
                     onClicked: { blaze.sendServerCommand(cmdInput.text); cmdInput.text = "" }
                 }
                 TactileButton {
