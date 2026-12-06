@@ -4,6 +4,7 @@ import QtQuick.Layouts
 
 Popup {
     id: guideModal
+    z: 100
     anchors.centerIn: Overlay.overlay
     width: Math.min(760, parent ? parent.width - 48 : 760)
     height: Math.min(680, parent ? parent.height - 48 : 680)
@@ -15,16 +16,21 @@ Popup {
 
     property string mode: "playit" // "playit", "port_forward", "localhost"
     property bool openedOnCreate: false
+    property bool requiresConsent: false
+    property bool consentChecked: false
     property int serverPort: 25565
     property string publicAddress: ""
     property int countdownRemaining: 0
     property bool neverShowAgainChecked: false
 
+    signal consentConfirmed()
+    signal consentSwitchToPlayit()
+
     Timer {
         id: createCountdownTimer
         interval: 1000
         repeat: true
-        running: guideModal.opened && guideModal.openedOnCreate && guideModal.countdownRemaining > 0
+        running: guideModal.opened && guideModal.openedOnCreate && !guideModal.requiresConsent && guideModal.countdownRemaining > 0
         onTriggered: {
             if (guideModal.countdownRemaining > 0) {
                 guideModal.countdownRemaining -= 1
@@ -35,10 +41,25 @@ Popup {
     function openForMode(targetMode, fromCreate, portNum, pubAddr) {
         mode = (targetMode === "port_forward" || targetMode === "localhost") ? targetMode : "playit"
         openedOnCreate = Boolean(fromCreate)
+        requiresConsent = false
+        consentChecked = false
         countdownRemaining = openedOnCreate ? 15 : 0
         neverShowAgainChecked = false
         serverPort = Number(portNum || blaze.selectedServerConfig.port || 25565)
         publicAddress = pubAddr || blaze.serverTunnelAddress || blaze.selectedServerConfig.playitPublicAddress || ""
+        guideFlick.contentY = 0
+        open()
+    }
+
+    function openPortForwardConsent(portNum) {
+        mode = "port_forward"
+        openedOnCreate = false
+        requiresConsent = true
+        consentChecked = false
+        countdownRemaining = 0
+        neverShowAgainChecked = false
+        serverPort = Number(portNum || blaze.selectedServerConfig.port || 25565)
+        publicAddress = ""
         guideFlick.contentY = 0
         open()
     }
@@ -112,19 +133,23 @@ Popup {
                     Layout.fillWidth: true
                     spacing: 3
                     Text {
-                        text: guideModal.mode === "playit"
-                              ? "How playit.gg Public Tunnel Works"
-                              : (guideModal.mode === "port_forward"
-                                 ? "How Direct Port Forwarding Works"
-                                 : "How Localhost-Only Mode Works")
-                        color: blaze.themeTextPrimary
+                        text: (guideModal.mode === "port_forward" && guideModal.requiresConsent)
+                              ? "Security Warning: Direct Port Forwarding"
+                              : (guideModal.mode === "playit"
+                                 ? "How playit.gg Public Tunnel Works"
+                                 : (guideModal.mode === "port_forward"
+                                    ? "How Direct Port Forwarding Works"
+                                    : "How Localhost-Only Mode Works"))
+                        color: (guideModal.mode === "port_forward" && guideModal.requiresConsent) ? "#FFAE63" : blaze.themeTextPrimary
                         font.family: blaze.pixelFontFamily
                         font.pixelSize: 16
                     }
                     Text {
-                        text: guideModal.openedOnCreate
-                              ? "Your server has been created. Here is a clear breakdown of how your connection works before you start."
-                              : "Plain-English guide for how Blaze Launcher connects this server."
+                        text: guideModal.requiresConsent
+                              ? "Please review the security risks and confirm consent before enabling direct port forwarding."
+                              : (guideModal.openedOnCreate
+                                 ? "Your server has been created. Here is a clear breakdown of how your connection works before you start."
+                                 : "Plain-English guide for how Blaze Launcher connects this server.")
                         color: blaze.themeTextMuted
                         font.family: blaze.uiFontFamily
                         font.pixelSize: 12
@@ -133,8 +158,11 @@ Popup {
                     }
                 }
 
+                Item { Layout.fillWidth: true }
+
                 TactileButton {
-                    visible: !(guideModal.openedOnCreate && guideModal.countdownRemaining > 0)
+                    Layout.alignment: Qt.AlignTop
+                    visible: guideModal.requiresConsent || !(guideModal.openedOnCreate && guideModal.countdownRemaining > 0)
                     text: ""
                     iconKind: "close"
                     variant: "ghost"
@@ -291,8 +319,8 @@ Popup {
 
                             GuideHeadingBlock {
                                 showDivider: false
-                                heading: "Security Risks & Important Disclaimer (Read Carefully)"
-                                bodyText: "WARNING: Direct Port Forwarding is high risk — especially if you share your server with strangers, public Discord servers, or anyone you do not personally trust.\n\nWhat can go wrong when you expose your real home IP:\n- DDoS attacks: Anyone who has your IP address can flood your home internet connection with traffic, knocking Wi-Fi and internet offline for your entire household.\n- Approximate location & ISP exposure: Public IP lookup tools reveal your ISP and approximate city/region.\n- Automated port scanners & griefing bots: Open Minecraft ports on the internet are constantly scanned by bots looking for un-whitelisted or offline-mode servers to grief. Always enable Whitelist and Online Mode.\n- Network & router risk: Opening ports directly on your router bypasses part of your home firewall for that port.\n\nPrivacy Protection in Blaze:\nBlaze Launcher hides your raw public IP in the server address bar (***.***.***.***:" + guideModal.serverPort + ") and console logs so you do not accidentally leak it on streams or screenshots, while still letting you copy it with the Copy button.\n\nNo Liability / User Responsibility:\nDirect Port Forwarding is an optional advanced feature that runs on your own router and internet connection. Blaze Launcher and its developers are NOT responsible or liable for any DDoS attacks, internet outages, IP leaks, griefing, unauthorized access, router issues, or any other damages caused by enabling Port Forwarding or sharing your IP. If you want to play with strangers or keep your home IP hidden, switch to playit.gg."
+                                heading: "Security Warning: Direct Port Forwarding"
+                                bodyText: "Hosting via direct port forwarding exposes your real home public IP address to anyone who connects.\n\n- DDoS Attacks: Your IP can be targeted to knock your home internet offline.\n- Location Exposure: Reveals your ISP and approximate city-level location.\n- Automated Bots: Open ports are routinely swept by scanners looking for unprotected servers to grief.\n\nOnly share your address with people you fully trust (and turn on your server whitelist). If you're playing with strangers or hosting publicly, use playit.gg instead to keep your IP hidden.\n\nDisclaimer: Blaze Launcher and its developers are not responsible or liable for IP exposure, network outages, attacks, or any resulting damages."
                             }
 
                             GuideHeadingBlock {
@@ -344,8 +372,85 @@ Popup {
                 }
             }
 
-            // Footer Buttons
+            // Port Forwarding Consent Checkbox (Confirmation Mode Only)
+            CheckBox {
+                id: pfConsentChk
+                visible: guideModal.requiresConsent
+                Layout.fillWidth: true
+                checked: guideModal.consentChecked
+                onToggled: guideModal.consentChecked = checked
+                text: "I understand that my home IP will be exposed, accept full responsibility for the risks, and agree that Blaze Launcher is not liable."
+                indicator: Rectangle {
+                    implicitWidth: 18; implicitHeight: 18
+                    y: parent.height / 2 - height / 2
+                    color: blaze.themeBgFrame
+                    Rectangle {
+                        anchors.fill: parent; anchors.margins: blaze.themeFrameWidth
+                        radius: blaze.themeRadiusControl
+                        color: pfConsentChk.checked ? blaze.accentColor : blaze.themeBgPopup
+                        border.color: pfConsentChk.checked ? blaze.accentSoft : blaze.themeBorderStrong
+                        border.width: 1
+                        Canvas {
+                            visible: pfConsentChk.checked
+                            anchors.centerIn: parent
+                            width: 10; height: 8
+                            onPaint: {
+                                var ctx = getContext("2d")
+                                ctx.fillStyle = "#FFFFFF"
+                                ctx.fillRect(0, 4, 2, 2); ctx.fillRect(2, 6, 2, 2)
+                                ctx.fillRect(4, 4, 2, 2); ctx.fillRect(6, 2, 2, 2); ctx.fillRect(8, 0, 2, 2)
+                            }
+                        }
+                    }
+                }
+                contentItem: Text {
+                    text: pfConsentChk.text
+                    leftPadding: pfConsentChk.indicator.width + 8
+                    color: blaze.themeTextPrimary
+                    font.family: blaze.uiFontFamily
+                    font.pixelSize: 12
+                    wrapMode: Text.WordWrap
+                    verticalAlignment: Text.AlignVCenter
+                }
+            }
+
+            // Footer Buttons (Confirmation Mode: Use playit.gg Instead [Primary] | Enable Direct Hosting [Warning, disabled until checked])
             RowLayout {
+                visible: guideModal.requiresConsent
+                Layout.fillWidth: true
+                spacing: 10
+
+                Item { Layout.fillWidth: true }
+
+                TactileButton {
+                    text: "Use playit.gg Instead"
+                    variant: "primary"
+                    fontSize: 11
+                    implicitWidth: 196
+                    implicitHeight: 38
+                    onClicked: {
+                        guideModal.close()
+                        guideModal.consentSwitchToPlayit()
+                    }
+                }
+
+                TactileButton {
+                    text: "Enable Direct Hosting"
+                    variant: "danger"
+                    fontSize: 11
+                    implicitWidth: 196
+                    implicitHeight: 38
+                    enabledButton: guideModal.consentChecked
+                    onClicked: {
+                        guideModal.close()
+                        guideModal.consentConfirmed()
+                    }
+                }
+            }
+
+            // Footer Buttons (Standard Guide Mode)
+            RowLayout {
+                visible: !guideModal.requiresConsent
                 Layout.fillWidth: true
                 spacing: 12
 

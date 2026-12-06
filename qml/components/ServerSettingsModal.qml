@@ -19,8 +19,9 @@ Popup {
     property bool eulaAcceptedDraft: true
     property string networkModeDraft: "localhost"
     property bool wasPortForwardOriginally: false
-    property bool pfRiskAcceptedDraft: false
     property bool playitAutoStartDraft: false
+
+    signal requestPortForwardConsent(int serverPort)
     property bool confirmingPlayitUnlink: false
     property int propRev: 0
     property string playerFilterText: ""
@@ -212,7 +213,6 @@ Popup {
         eulaAcceptedDraft = (c.eulaAccepted !== undefined) ? Boolean(c.eulaAccepted) : true
         networkModeDraft = c.networkMode || (c.playitAutoStart ? "playit" : "localhost")
         wasPortForwardOriginally = (networkModeDraft === "port_forward")
-        pfRiskAcceptedDraft = wasPortForwardOriginally
         playitAutoStartDraft = (networkModeDraft === "playit")
         confirmingPlayitUnlink = false
 
@@ -254,18 +254,17 @@ Popup {
         open()
     }
 
-    function openNetworkWithMode(targetMode) {
-        activeSection = "network"
-        loadFromBackend()
-        blaze.refreshServerNetworkInfo()
-        if (targetMode === "playit" || targetMode === "port_forward" || targetMode === "localhost") {
-            networkModeDraft = targetMode
-            playitAutoStartDraft = (targetMode === "playit")
-            if (targetMode === "port_forward" && !wasPortForwardOriginally) {
-                pfRiskAcceptedDraft = false
-            }
-        }
-        open()
+    function confirmAndSavePortForward() {
+        wasPortForwardOriginally = true
+        networkModeDraft = "port_forward"
+        playitAutoStartDraft = false
+        saveAll()
+    }
+
+    function switchToPlayitAndSave() {
+        networkModeDraft = "playit"
+        playitAutoStartDraft = true
+        saveAll()
     }
 
     function saveAll() {
@@ -1126,7 +1125,6 @@ Popup {
                                             onClicked: {
                                                 modal.networkModeDraft = "port_forward"
                                                 modal.playitAutoStartDraft = false
-                                                if (!modal.wasPortForwardOriginally) modal.pfRiskAcceptedDraft = false
                                             }
                                         }
                                         TactileButton {
@@ -1143,89 +1141,16 @@ Popup {
                                     }
 
                                     Text {
-                                        visible: modal.networkModeDraft !== "port_forward"
                                         Layout.fillWidth: true
                                         wrapMode: Text.WordWrap
                                         text: modal.networkModeDraft === "playit"
                                               ? "playit.gg starts and stops automatically with this server. You can also manually start or stop the agent anytime from the server's three-dot (...) menu."
-                                              : "Private server for this PC (localhost:" + modal.pStr("server-port", "25565") + ") and devices on your same Wi-Fi/LAN."
+                                              : (modal.networkModeDraft === "port_forward"
+                                                 ? "Direct router port forwarding (TCP port " + modal.pStr("server-port", "25565") + "). Security confirmation is required before enabling."
+                                                 : "Private server for this PC (localhost:" + modal.pStr("server-port", "25565") + ") and devices on your same Wi-Fi/LAN.")
                                         color: blaze.themeTextMuted
                                         font.family: blaze.uiFontFamily
                                         font.pixelSize: 11
-                                    }
-
-                                    // Port Forwarding Risk & No-Liability Consent Box
-                                    Rectangle {
-                                        visible: modal.networkModeDraft === "port_forward"
-                                        Layout.fillWidth: true
-                                        implicitHeight: settingsPfWarnCol.implicitHeight + 18
-                                        radius: blaze.themeRadiusControl
-                                        color: "#241712"
-                                        border.color: "#D9772B"
-                                        border.width: 1
-
-                                        ColumnLayout {
-                                            id: settingsPfWarnCol
-                                            anchors.fill: parent
-                                            anchors.margins: 9
-                                            spacing: 6
-                                            Text {
-                                                Layout.fillWidth: true
-                                                text: "SECURITY WARNING — PORT FORWARDING EXPOSES YOUR HOME IP"
-                                                color: "#FFAE63"
-                                                font.family: blaze.pixelFontFamily
-                                                font.pixelSize: 9
-                                                wrapMode: Text.WordWrap
-                                            }
-                                            Text {
-                                                Layout.fillWidth: true
-                                                wrapMode: Text.WordWrap
-                                                text: "Port forwarding is high risk if shared with strangers. Anyone given your address receives your real home public IP, which can lead to DDoS attacks knocking your home internet offline, approximate location lookup, and automated port-scanning/griefing bots. Your public IP is kept hidden in the address bar (still copyable). Blaze Launcher and its developers are not responsible or liable for any attacks, outages, IP exposure, or damages — use playit.gg instead for untrusted players."
-                                                color: blaze.themeTextSecondary
-                                                font.family: blaze.uiFontFamily
-                                                font.pixelSize: 11
-                                            }
-                                            CheckBox {
-                                                id: settingsPfConsentChk
-                                                visible: !modal.wasPortForwardOriginally
-                                                Layout.fillWidth: true
-                                                checked: modal.pfRiskAcceptedDraft
-                                                onToggled: modal.pfRiskAcceptedDraft = checked
-                                                text: "I understand the risks of exposing my home IP and accept full responsibility (Blaze Launcher is not liable)."
-                                                indicator: Rectangle {
-                                                    implicitWidth: 18; implicitHeight: 18
-                                                    y: parent.height / 2 - height / 2
-                                                    color: blaze.themeBgFrame
-                                                    Rectangle {
-                                                        anchors.fill: parent; anchors.margins: blaze.themeFrameWidth
-                                                        radius: blaze.themeRadiusControl
-                                                        color: settingsPfConsentChk.checked ? blaze.accentColor : blaze.themeBgPopup
-                                                        border.color: settingsPfConsentChk.checked ? blaze.accentSoft : blaze.themeBorderStrong
-                                                        border.width: 1
-                                                        Canvas {
-                                                            visible: settingsPfConsentChk.checked
-                                                            anchors.centerIn: parent
-                                                            width: 10; height: 8
-                                                            onPaint: {
-                                                                var ctx = getContext("2d")
-                                                                ctx.fillStyle = "#FFFFFF"
-                                                                ctx.fillRect(0, 4, 2, 2); ctx.fillRect(2, 6, 2, 2)
-                                                                ctx.fillRect(4, 4, 2, 2); ctx.fillRect(6, 2, 2, 2); ctx.fillRect(8, 0, 2, 2)
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                                contentItem: Text {
-                                                    text: settingsPfConsentChk.text
-                                                    leftPadding: settingsPfConsentChk.indicator.width + 8
-                                                    color: blaze.themeTextPrimary
-                                                    font.family: blaze.uiFontFamily
-                                                    font.pixelSize: 11
-                                                    wrapMode: Text.WordWrap
-                                                    verticalAlignment: Text.AlignVCenter
-                                                }
-                                            }
-                                        }
                                     }
 
                                     RowLayout {
@@ -2084,8 +2009,13 @@ Popup {
                     text: "Save All Settings"
                     variant: "primary"
                     fontSize: 11; implicitWidth: 180; implicitHeight: 38
-                    enabledButton: modal.networkModeDraft !== "port_forward" || modal.wasPortForwardOriginally || modal.pfRiskAcceptedDraft
-                    onClicked: modal.saveAll()
+                    onClicked: {
+                        if (modal.networkModeDraft === "port_forward" && !modal.wasPortForwardOriginally) {
+                            modal.requestPortForwardConsent(parseInt(modal.pStr("server-port", "25565")) || 25565)
+                        } else {
+                            modal.saveAll()
+                        }
+                    }
                 }
             }
         }
