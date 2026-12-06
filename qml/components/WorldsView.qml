@@ -8,6 +8,7 @@ Rectangle {
     color: blaze.themeBgPage
 
     signal requestBrowseDatapacks(string instanceId, string worldFolder)
+    signal requestHostWorldInServer(string instanceId, string worldFolder)
 
     property string searchQuery: ""
     property var collapsedInstances: ({})
@@ -34,6 +35,12 @@ Rectangle {
     property bool actInstanceRunning: false
     property bool actConfirmDelete: false
 
+    // Active Server Action Menu state
+    property string srvActInstanceId: ""
+    property string srvActName: ""
+    property string srvActAddress: ""
+    property bool srvActInstanceRunning: false
+
     function isInstanceCollapsed(instId) {
         return Boolean(collapsedInstances[instId])
     }
@@ -54,17 +61,28 @@ Rectangle {
 
         var ov = Overlay.overlay
         if (ov && anchorItem) {
-            var pt = anchorItem.mapToItem(ov, anchorItem.width + 6, 4)
-            var estH = 248
-            if (pt.x + worldActionMenu.width > ov.width - 10) {
-                var leftPt = anchorItem.mapToItem(ov, -worldActionMenu.width - 6, 4)
-                worldActionMenu.x = Math.max(8, leftPt.x)
-            } else {
-                worldActionMenu.x = Math.max(8, pt.x)
-            }
+            var pt = anchorItem.mapToItem(ov, anchorItem.width - worldActionMenu.width, anchorItem.height + 6)
+            var estH = 228
+            worldActionMenu.x = Math.max(8, Math.min(ov.width - worldActionMenu.width - 8, pt.x))
             worldActionMenu.y = Math.max(8, Math.min(ov.height - estH - 8, pt.y))
         }
         worldActionMenu.open()
+    }
+
+    function openServerActionMenu(anchorItem, grp, s) {
+        srvActInstanceId = s.instanceId || grp.instanceId || ""
+        srvActName = s.name || s.address || "Server"
+        srvActAddress = s.address || ""
+        srvActInstanceRunning = Boolean(grp.running)
+
+        var ov = Overlay.overlay
+        if (ov && anchorItem) {
+            var pt = anchorItem.mapToItem(ov, anchorItem.width - serverActionMenu.width, anchorItem.height + 6)
+            var estH = 132
+            serverActionMenu.x = Math.max(8, Math.min(ov.width - serverActionMenu.width - 8, pt.x))
+            serverActionMenu.y = Math.max(8, Math.min(ov.height - estH - 8, pt.y))
+        }
+        serverActionMenu.open()
     }
 
     function modeShortTag(mode) {
@@ -244,8 +262,35 @@ Rectangle {
         return false
     }
 
+    function matchesServerFilter(group, srv) {
+        var q = rootWrap.searchQuery.trim().toLowerCase()
+        if (q.length === 0) return true
+        if ((group.instanceName || "").toLowerCase().indexOf(q) >= 0) return true
+        if (srv && (srv.name || "").toLowerCase().indexOf(q) >= 0) return true
+        if (srv && (srv.address || "").toLowerCase().indexOf(q) >= 0) return true
+        if (srv && (srv.motd || "").toLowerCase().indexOf(q) >= 0) return true
+        return false
+    }
+
+    readonly property var quickPlayTotals: {
+        var groups = blaze.worldGroups || []
+        var wCount = 0
+        var sCount = 0
+        var instCount = 0
+        for (var i = 0; i < groups.length; ++i) {
+            var wc = groups[i].worlds ? groups[i].worlds.length : 0
+            var sc = groups[i].servers ? groups[i].servers.length : 0
+            if (wc > 0 || sc > 0) {
+                instCount++
+                wCount += wc
+                sCount += sc
+            }
+        }
+        return { worlds: wCount, servers: sCount, instances: instCount }
+    }
+
     // =========================================================================
-    // MAIN SCROLLABLE INSTANCE-GROUPED WORLDS GRID (Matches HomeDashboardView)
+    // MAIN SCROLLABLE QUICK PLAY VIEW (Instance-Grouped Worlds & Servers)
     // =========================================================================
     ScrollView {
         id: root
@@ -259,17 +304,17 @@ Rectangle {
             width: Math.max(400, root.availableWidth - 52)
             x: 26
             y: 20
-            spacing: 22
+            spacing: 20
 
-            // Minimal Top Filter & Refresh Row (matching HomeDashboardView's airy top bar)
+            // Top Summary, Filter & Refresh Row
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 10
 
                 Text {
-                    text: blaze.totalWorldCount + (blaze.totalWorldCount === 1 ? " world" : " worlds") +
-                          " across " + blaze.worldGroups.length + (blaze.worldGroups.length === 1 ? " instance" : " instances") +
-                          "  |  Click a world for actions, double-click to launch"
+                    text: rootWrap.quickPlayTotals.worlds + (rootWrap.quickPlayTotals.worlds === 1 ? " world" : " worlds") +
+                          "  |  " + rootWrap.quickPlayTotals.servers + (rootWrap.quickPlayTotals.servers === 1 ? " server" : " servers") +
+                          " across " + rootWrap.quickPlayTotals.instances + (rootWrap.quickPlayTotals.instances === 1 ? " instance" : " instances")
                     color: "#7E869B"
                     font.family: blaze.monoFontFamily
                     font.pixelSize: 11
@@ -279,9 +324,9 @@ Rectangle {
 
                 TextField {
                     id: searchBox
-                    Layout.preferredWidth: 236
+                    Layout.preferredWidth: 256
                     implicitHeight: 34
-                    placeholderText: "Filter worlds or instances..."
+                    placeholderText: "Filter worlds, servers, or instances..."
                     placeholderTextColor: blaze.themeTextDim
                     color: blaze.themeTextPrimary
                     font.family: blaze.monoFontFamily
@@ -309,7 +354,41 @@ Rectangle {
                 }
             }
 
-            // Collapsible Instance Groups (each Instance is a Home-style collapsible group!)
+            // Empty state when no instance has any worlds or servers yet
+            Rectangle {
+                visible: rootWrap.quickPlayTotals.instances === 0
+                Layout.fillWidth: true
+                implicitHeight: 112
+                color: blaze.themeBgFrame
+                Rectangle {
+                    anchors.fill: parent
+                    anchors.margins: blaze.themeFrameWidth
+                    radius: blaze.themeRadiusCard
+                    color: blaze.themeBgCard
+                    border.color: blaze.themeBorderSubtle
+                    border.width: 1
+                }
+                ColumnLayout {
+                    anchors.centerIn: parent
+                    spacing: 6
+                    Text {
+                        Layout.alignment: Qt.AlignHCenter
+                        text: "No worlds or saved servers yet"
+                        color: blaze.themeTextPrimary
+                        font.family: blaze.pixelFontFamily
+                        font.pixelSize: 13
+                    }
+                    Text {
+                        Layout.alignment: Qt.AlignHCenter
+                        text: "Create a singleplayer world or add a multiplayer server inside any Minecraft instance to quick-launch it here."
+                        color: blaze.themeTextMuted
+                        font.family: blaze.uiFontFamily
+                        font.pixelSize: 12
+                    }
+                }
+            }
+
+            // Collapsible Instance Groups (hides instances with 0 worlds and 0 servers)
             Repeater {
                 model: blaze.worldGroups
 
@@ -327,6 +406,7 @@ Rectangle {
                         }
                         return "qrc:/qt/qml/BlazeLauncher/assets/icons/default_mc_icon.png"
                     }
+                    readonly property int rawTotalCount: (grp.worlds ? grp.worlds.length : 0) + (grp.servers ? grp.servers.length : 0)
                     readonly property var filteredWorlds: {
                         var res = []
                         var list = grp.worlds || []
@@ -335,16 +415,26 @@ Rectangle {
                         }
                         return res
                     }
+                    readonly property var filteredServers: {
+                        var res = []
+                        var list = grp.servers || []
+                        for (var i = 0; i < list.length; ++i) {
+                            if (rootWrap.matchesServerFilter(grp, list[i])) res.push(list[i])
+                        }
+                        return res
+                    }
+                    readonly property int filteredTotalCount: filteredWorlds.length + filteredServers.length
                     readonly property bool groupVisible: {
+                        if (rawTotalCount === 0) return false
                         var q = rootWrap.searchQuery.trim().toLowerCase()
                         if (q.length === 0) return true
                         if (instName.toLowerCase().indexOf(q) >= 0) return true
-                        return filteredWorlds.length > 0
+                        return filteredTotalCount > 0
                     }
 
                     visible: groupVisible
                     Layout.fillWidth: true
-                    spacing: 14
+                    spacing: 12
 
                     // Home-style collapsible group header: [v] [icon] Instance Name [count] (Loader MC) ------- Import | Folder | Launch
                     Item {
@@ -435,7 +525,7 @@ Rectangle {
                                     Text {
                                         id: wCntTxt
                                         anchors.centerIn: parent
-                                        text: String(instGroupBlock.filteredWorlds.length)
+                                        text: String(instGroupBlock.filteredTotalCount)
                                         color: "#9AA3B8"
                                         font.family: blaze.monoFontFamily
                                         font.pixelSize: 10
@@ -516,239 +606,399 @@ Rectangle {
                         }
                     }
 
-                    // Squared World Icon Grid (matching HomeDashboardView's instance tile grid!)
-                    Flow {
-                        visible: !instGroupBlock.isCollapsed && instGroupBlock.filteredWorlds.length > 0
+                    // Horizontal Quick Play Rows: Worlds + Servers from this Instance
+                    ColumnLayout {
+                        visible: !instGroupBlock.isCollapsed && instGroupBlock.filteredTotalCount > 0
                         Layout.fillWidth: true
-                        spacing: 16
+                        spacing: 8
 
+                        // Singleplayer Worlds
                         Repeater {
                             model: instGroupBlock.filteredWorlds
 
                             delegate: Item {
-                                id: worldTile
+                                id: worldRowCard
                                 property var w: modelData
-                                width: 162
-                                height: tileCol.implicitHeight + 20
+                                Layout.fillWidth: true
+                                implicitHeight: 74
 
-                                readonly property bool tileHovered: tileMouse.containsMouse || quickPlayMouse.containsMouse
+                                HoverHandler { id: worldRowHover }
 
-                                // Subtle Blaze OreUI hover / highlight plate (pixel-sharp, zero blurry scale)
                                 Rectangle {
                                     anchors.fill: parent
-                                    color: worldTile.tileHovered ? "#050608" : "transparent"
-                                    Behavior on color { ColorAnimation { duration: 95 } }
+                                    color: blaze.themeBgFrame
+                                    radius: blaze.themeRadiusCard
 
                                     Rectangle {
                                         anchors.fill: parent
                                         anchors.margins: blaze.themeFrameWidth
                                         radius: blaze.themeRadiusCard
-                                        color: worldTile.tileHovered ? "#191E2B" : "transparent"
-                                        border.width: worldTile.tileHovered ? 1 : 0
-                                        border.color: blaze.accentBright
-                                        Behavior on color { ColorAnimation { duration: 95 } }
+                                        color: worldRowHover.hovered ? blaze.themeBgCardHover : blaze.themeBgCard
+                                        border.width: 1
+                                        border.color: worldRowHover.hovered ? blaze.themeBorderStrong : blaze.themeBorderSubtle
+                                        Behavior on color { ColorAnimation { duration: 100 } }
+                                        Behavior on border.color { ColorAnimation { duration: 100 } }
                                     }
                                 }
 
                                 MouseArea {
-                                    id: tileMouse
                                     anchors.fill: parent
-                                    hoverEnabled: true
                                     acceptedButtons: Qt.LeftButton | Qt.RightButton
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: rootWrap.openWorldActionMenu(worldTile, instGroupBlock.grp, worldTile.w)
                                     onDoubleClicked: {
                                         if (!blaze.isBusy && !instGroupBlock.isRunning) {
-                                            worldActionMenu.close()
-                                            blaze.playWorld(worldTile.w.instanceId, worldTile.w.folderName)
+                                            blaze.playWorld(worldRowCard.w.instanceId, worldRowCard.w.folderName)
+                                        }
+                                    }
+                                    onClicked: function(mouse) {
+                                        if (mouse.button === Qt.RightButton) {
+                                            rootWrap.openWorldActionMenu(worldDotsBtn, instGroupBlock.grp, worldRowCard.w)
                                         }
                                     }
                                 }
 
-                                ColumnLayout {
-                                    id: tileCol
-                                    anchors.left: parent.left
-                                    anchors.right: parent.right
-                                    anchors.top: parent.top
-                                    anchors.margins: 10
-                                    spacing: 9
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 12
+                                    anchors.rightMargin: 12
+                                    spacing: 14
 
-                                    // Crisp 120x120 Squared World Icon Box
+                                    // Left: Square World Icon (52x52)
                                     Rectangle {
-                                        Layout.preferredWidth: 120
-                                        Layout.preferredHeight: 120
-                                        Layout.alignment: Qt.AlignHCenter
+                                        Layout.preferredWidth: 52
+                                        Layout.preferredHeight: 52
+                                        Layout.alignment: Qt.AlignVCenter
                                         color: blaze.themeBgFrame
-
                                         Rectangle {
                                             anchors.fill: parent
                                             anchors.margins: blaze.themeFrameWidth
-                                            radius: blaze.themeRadiusCard
-                                            color: worldTile.tileHovered ? "#212738" : "#161A25"
+                                            radius: blaze.themeRadiusSmall
+                                            color: "#161A25"
+                                            border.color: blaze.themeBorder
                                             border.width: 1
-                                            border.color: worldTile.tileHovered ? blaze.accentBright : blaze.themeBorder
-                                            Behavior on color { ColorAnimation { duration: 95 } }
-                                            Behavior on border.color { ColorAnimation { duration: 95 } }
                                             clip: true
 
-                                            // World icon.png
                                             Image {
-                                                visible: Boolean(worldTile.w.hasIcon)
+                                                visible: Boolean(worldRowCard.w.hasIcon)
                                                 anchors.fill: parent
-                                                anchors.margins: 1
-                                                source: worldTile.w.hasIcon ? worldTile.w.iconUrl : ""
-                                                sourceSize: Qt.size(192, 192)
+                                                source: worldRowCard.w.hasIcon ? worldRowCard.w.iconUrl : ""
+                                                sourceSize: Qt.size(96, 96)
                                                 cache: false
                                                 asynchronous: true
                                                 smooth: false
                                                 fillMode: Image.PreserveAspectCrop
                                             }
 
-                                            // Fallback crisp grass-block voxel icon when no icon.png exists
                                             Column {
-                                                visible: !Boolean(worldTile.w.hasIcon)
+                                                visible: !Boolean(worldRowCard.w.hasIcon)
                                                 anchors.fill: parent
-                                                anchors.margins: 1
-                                                Rectangle { width: parent.width; height: 34; color: "#52BA47" }
-                                                Rectangle { width: parent.width; height: 6; color: "#3A8F32" }
-                                                Rectangle { width: parent.width; height: parent.height - 40; color: "#6E4C32" }
-                                            }
-
-                                            // Top 2px OreUI specular highlight edge
-                                            Rectangle {
-                                                anchors.left: parent.left
-                                                anchors.right: parent.right
-                                                anchors.top: parent.top
-                                                height: 2
-                                                color: worldTile.tileHovered ? "#44FFFFFF" : "#22FFFFFF"
+                                                Rectangle { width: parent.width; height: 15; color: "#52BA47" }
+                                                Rectangle { width: parent.width; height: 3; color: "#3A8F32" }
+                                                Rectangle { width: parent.width; height: parent.height - 18; color: "#6E4C32" }
                                             }
                                         }
+                                    }
 
-                                        // Compact Game Mode Corner Badge (matching HomeDashboardView's UPD badge)
-                                        Rectangle {
-                                            anchors.right: parent.right
-                                            anchors.top: parent.top
-                                            width: modeTagTxt.implicitWidth + 10
-                                            height: 17
-                                            color: blaze.themeBgWindow
-                                            border.color: rootWrap.modeColor(worldTile.w.gameMode)
-                                            border.width: 1
+                                    // Middle: World Title + Compact Game Mode tag (never overlaps right side)
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        Layout.minimumWidth: 100
+                                        Layout.alignment: Qt.AlignVCenter
+                                        spacing: 4
+                                        clip: true
+
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 8
+
                                             Text {
-                                                id: modeTagTxt
-                                                anchors.centerIn: parent
-                                                text: rootWrap.modeShortTag(worldTile.w.gameMode)
-                                                color: rootWrap.modeColor(worldTile.w.gameMode)
-                                                font.family: blaze.monoFontFamily
-                                                font.pixelSize: 8
-                                                font.weight: Font.Bold
+                                                text: worldRowCard.w.displayName || worldRowCard.w.folderName
+                                                color: blaze.themeTextPrimary
+                                                font.family: blaze.pixelFontFamily
+                                                font.pixelSize: 13
+                                                font.hintingPreference: Font.PreferFullHinting
+                                                elide: Text.ElideRight
+                                                Layout.maximumWidth: Math.max(80, parent.width - 68)
                                             }
-                                        }
-
-                                        // Quick-Launch Play Corner Button on hover
-                                        Rectangle {
-                                            visible: worldTile.tileHovered && !blaze.isBusy && !instGroupBlock.isRunning
-                                            anchors.right: parent.right
-                                            anchors.bottom: parent.bottom
-                                            width: 26
-                                            height: 26
-                                            color: blaze.themeBgFrame
 
                                             Rectangle {
-                                                anchors.fill: parent
-                                                anchors.margins: blaze.themeFrameWidth
-                                                radius: blaze.themeRadiusControl
-                                                color: quickPlayMouse.containsMouse ? "#28BE56" : "#1FA347"
-                                                border.color: "#5CE083"
+                                                Layout.alignment: Qt.AlignVCenter
+                                                implicitWidth: wModeTag.implicitWidth + 10
+                                                implicitHeight: 17
+                                                radius: blaze.themeRadiusSmall
+                                                color: blaze.themeBgInput
+                                                border.color: rootWrap.modeColor(worldRowCard.w.gameMode)
                                                 border.width: 1
-
-                                                Canvas {
+                                                Text {
+                                                    id: wModeTag
                                                     anchors.centerIn: parent
-                                                    width: 8
-                                                    height: 10
-                                                    onPaint: {
-                                                        var ctx = getContext("2d")
-                                                        ctx.clearRect(0, 0, width, height)
-                                                        ctx.fillStyle = "#FFFFFF"
-                                                        ctx.fillRect(1, 0, 2, 10)
-                                                        ctx.fillRect(3, 2, 2, 6)
-                                                        ctx.fillRect(5, 4, 2, 2)
+                                                    text: rootWrap.modeShortTag(worldRowCard.w.gameMode)
+                                                    color: rootWrap.modeColor(worldRowCard.w.gameMode)
+                                                    font.family: blaze.monoFontFamily
+                                                    font.pixelSize: 8
+                                                    font.weight: Font.Bold
+                                                }
+                                            }
+
+                                            Item { Layout.fillWidth: true }
+                                        }
+                                    }
+
+                                    // Right-middle: <Time Played> | Last Played
+                                    Text {
+                                        Layout.alignment: Qt.AlignVCenter
+                                        Layout.maximumWidth: 220
+                                        text: {
+                                            var pt = worldRowCard.w.playTime || ""
+                                            var lp = worldRowCard.w.lastPlayed || "Unknown"
+                                            return pt.length > 0 ? (pt + "  |  " + lp) : lp
+                                        }
+                                        color: blaze.themeTextMuted
+                                        font.family: blaze.monoFontFamily
+                                        font.pixelSize: 11
+                                        elide: Text.ElideRight
+                                    }
+
+                                    // Right: [ > Play ] + [ ... ]
+                                    RowLayout {
+                                        Layout.alignment: Qt.AlignVCenter
+                                        spacing: 8
+
+                                        TactileButton {
+                                            text: "Play"
+                                            showPlayTriangle: true
+                                            variant: "emerald"
+                                            fontSize: 10
+                                            implicitWidth: 96
+                                            implicitHeight: 36
+                                            enabledButton: !blaze.isBusy && !instGroupBlock.isRunning
+                                            onClicked: blaze.playWorld(worldRowCard.w.instanceId, worldRowCard.w.folderName)
+                                        }
+
+                                        TactileButton {
+                                            id: worldDotsBtn
+                                            text: ""
+                                            iconKind: "dots"
+                                            variant: "ghost"
+                                            implicitWidth: 36
+                                            implicitHeight: 36
+                                            onClicked: rootWrap.openWorldActionMenu(worldDotsBtn, instGroupBlock.grp, worldRowCard.w)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Saved Multiplayer Servers from Instance (servers.dat)
+                        Repeater {
+                            model: instGroupBlock.filteredServers
+
+                            delegate: Item {
+                                id: srvRowCard
+                                property var s: modelData
+                                Layout.fillWidth: true
+                                implicitHeight: 78
+
+                                HoverHandler { id: srvRowHover }
+
+                                Rectangle {
+                                    anchors.fill: parent
+                                    color: blaze.themeBgFrame
+                                    radius: blaze.themeRadiusCard
+
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        anchors.margins: blaze.themeFrameWidth
+                                        radius: blaze.themeRadiusCard
+                                        color: srvRowHover.hovered ? blaze.themeBgCardHover : blaze.themeBgCard
+                                        border.width: 1
+                                        border.color: srvRowHover.hovered ? blaze.themeBorderStrong : blaze.themeBorderSubtle
+                                        Behavior on color { ColorAnimation { duration: 100 } }
+                                        Behavior on border.color { ColorAnimation { duration: 100 } }
+                                    }
+                                }
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                    onDoubleClicked: {
+                                        if (!blaze.isBusy && !instGroupBlock.isRunning) {
+                                            blaze.playMultiplayerServer(srvRowCard.s.instanceId, srvRowCard.s.address, srvRowCard.s.name)
+                                        }
+                                    }
+                                    onClicked: function(mouse) {
+                                        if (mouse.button === Qt.RightButton) {
+                                            rootWrap.openServerActionMenu(srvDotsBtn, instGroupBlock.grp, srvRowCard.s)
+                                        }
+                                    }
+                                }
+
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 12
+                                    anchors.rightMargin: 12
+                                    spacing: 14
+
+                                    // Left: Square Server Icon (52x52)
+                                    Rectangle {
+                                        Layout.preferredWidth: 52
+                                        Layout.preferredHeight: 52
+                                        Layout.alignment: Qt.AlignVCenter
+                                        color: blaze.themeBgFrame
+                                        Rectangle {
+                                            anchors.fill: parent
+                                            anchors.margins: blaze.themeFrameWidth
+                                            radius: blaze.themeRadiusSmall
+                                            color: "#141824"
+                                            border.color: blaze.themeBorder
+                                            border.width: 1
+                                            clip: true
+
+                                            Image {
+                                                visible: Boolean(srvRowCard.s.hasIcon)
+                                                anchors.fill: parent
+                                                source: srvRowCard.s.hasIcon ? srvRowCard.s.iconUrl : ""
+                                                sourceSize: Qt.size(96, 96)
+                                                cache: false
+                                                asynchronous: true
+                                                smooth: false
+                                                fillMode: Image.PreserveAspectCrop
+                                            }
+
+                                            // Fallback crisp server rack icon when server has no icon
+                                            Canvas {
+                                                visible: !Boolean(srvRowCard.s.hasIcon)
+                                                anchors.centerIn: parent
+                                                width: 26
+                                                height: 26
+                                                onPaint: {
+                                                    var ctx = getContext("2d")
+                                                    ctx.clearRect(0, 0, width, height)
+                                                    ctx.strokeStyle = "#8C95AD"
+                                                    ctx.fillStyle = "#8C95AD"
+                                                    ctx.lineWidth = 1.6
+                                                    ctx.strokeRect(3, 3, 20, 7)
+                                                    ctx.strokeRect(3, 14, 20, 7)
+                                                    ctx.fillRect(6, 5.5, 3, 2)
+                                                    ctx.fillRect(6, 16.5, 3, 2)
+                                                    ctx.fillRect(14, 5.5, 6, 2)
+                                                    ctx.fillRect(14, 16.5, 6, 2)
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // Middle: Server Name + MOTD (strictly bounded by RowLayout so MOTD never overlaps)
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        Layout.minimumWidth: 120
+                                        Layout.alignment: Qt.AlignVCenter
+                                        spacing: 3
+                                        clip: true
+
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 8
+
+                                            Text {
+                                                text: srvRowCard.s.name || srvRowCard.s.address
+                                                color: blaze.themeTextPrimary
+                                                font.family: blaze.pixelFontFamily
+                                                font.pixelSize: 13
+                                                font.hintingPreference: Font.PreferFullHinting
+                                                elide: Text.ElideRight
+                                                Layout.maximumWidth: Math.max(80, parent.width - 82)
+                                            }
+
+                                            Rectangle {
+                                                Layout.alignment: Qt.AlignVCenter
+                                                implicitWidth: srvTagRow.implicitWidth + 10
+                                                implicitHeight: 17
+                                                radius: blaze.themeRadiusSmall
+                                                color: blaze.themeBgInput
+                                                border.color: Boolean(srvRowCard.s.online) ? "#2D8A56" : blaze.themeBorder
+                                                border.width: 1
+                                                RowLayout {
+                                                    id: srvTagRow
+                                                    anchors.centerIn: parent
+                                                    spacing: 4
+                                                    Rectangle {
+                                                        width: 6; height: 6; radius: 3
+                                                        color: Boolean(srvRowCard.s.online) ? "#2AE86E" : "#646D82"
+                                                    }
+                                                    Text {
+                                                        text: "SERVER"
+                                                        color: Boolean(srvRowCard.s.online) ? "#6CF5A8" : blaze.themeTextMuted
+                                                        font.family: blaze.monoFontFamily
+                                                        font.pixelSize: 8
+                                                        font.weight: Font.Bold
                                                     }
                                                 }
                                             }
 
-                                            MouseArea {
-                                                id: quickPlayMouse
-                                                anchors.fill: parent
-                                                hoverEnabled: true
-                                                cursorShape: Qt.PointingHandCursor
-                                                onClicked: function(mouse) {
-                                                    mouse.accepted = true
-                                                    blaze.playWorld(worldTile.w.instanceId, worldTile.w.folderName)
-                                                }
-                                            }
+                                            Item { Layout.fillWidth: true }
+                                        }
 
-                                            ToolTip.visible: quickPlayMouse.containsMouse
-                                            ToolTip.delay: 200
-                                            ToolTip.text: "Launch directly into " + (worldTile.w.displayName || worldTile.w.folderName)
+                                        Text {
+                                            Layout.fillWidth: true
+                                            text: (srvRowCard.s.motd && srvRowCard.s.motd.length > 0)
+                                                  ? srvRowCard.s.motd
+                                                  : (srvRowCard.s.address || "")
+                                            color: blaze.themeTextMuted
+                                            font.family: blaze.uiFontFamily
+                                            font.pixelSize: 11
+                                            wrapMode: Text.Wrap
+                                            maximumLineCount: 2
+                                            lineHeight: 1.15
+                                            elide: Text.ElideRight
                                         }
                                     }
 
-                                    // World Display Name (centered under squared icon, wraps cleanly up to 2 lines)
+                                    // Right-middle: <Time Played> | Last Played (falls back to address/status)
                                     Text {
-                                        Layout.fillWidth: true
-                                        text: worldTile.w.displayName || worldTile.w.folderName
-                                        color: worldTile.tileHovered ? blaze.themeTextPrimary : blaze.themeTextPrimary
-                                        Behavior on color { ColorAnimation { duration: 90 } }
-                                        font.family: blaze.pixelFontFamily
+                                        Layout.alignment: Qt.AlignVCenter
+                                        Layout.maximumWidth: 220
+                                        text: {
+                                            var pt = srvRowCard.s.playTime || ""
+                                            var lp = srvRowCard.s.lastPlayed || ""
+                                            if (pt.length > 0 && lp.length > 0) return pt + "  |  " + lp
+                                            if (lp.length > 0) return lp
+                                            if (srvRowCard.s.motd && srvRowCard.s.motd.length > 0) return srvRowCard.s.address || ""
+                                            return "Not played yet"
+                                        }
+                                        color: blaze.themeTextMuted
+                                        font.family: blaze.monoFontFamily
                                         font.pixelSize: 11
-                                        font.hintingPreference: Font.PreferFullHinting
-                                        horizontalAlignment: Text.AlignHCenter
-                                        wrapMode: Text.Wrap
-                                        maximumLineCount: 2
                                         elide: Text.ElideRight
                                     }
 
-                                    // Subtle MC Version + Last Played sublabel
-                                    Text {
-                                        Layout.fillWidth: true
-                                        text: "MC " + (worldTile.w.mcVersion || instGroupBlock.grp.mcVersion) +
-                                              (worldTile.w.lastPlayed ? (" | " + worldTile.w.lastPlayed) : "")
-                                        color: worldTile.tileHovered ? blaze.accentSoft : "#7E869B"
-                                        Behavior on color { ColorAnimation { duration: 90 } }
-                                        font.family: blaze.monoFontFamily
-                                        font.pixelSize: 9
-                                        horizontalAlignment: Text.AlignHCenter
-                                        elide: Text.ElideRight
+                                    // Right: [ > Play ] + [ ... ]
+                                    RowLayout {
+                                        Layout.alignment: Qt.AlignVCenter
+                                        spacing: 8
+
+                                        TactileButton {
+                                            text: "Play"
+                                            showPlayTriangle: true
+                                            variant: "emerald"
+                                            fontSize: 10
+                                            implicitWidth: 96
+                                            implicitHeight: 36
+                                            enabledButton: !blaze.isBusy && !instGroupBlock.isRunning
+                                            onClicked: blaze.playMultiplayerServer(srvRowCard.s.instanceId, srvRowCard.s.address, srvRowCard.s.name)
+                                        }
+
+                                        TactileButton {
+                                            id: srvDotsBtn
+                                            text: ""
+                                            iconKind: "dots"
+                                            variant: "ghost"
+                                            implicitWidth: 36
+                                            implicitHeight: 36
+                                            onClicked: rootWrap.openServerActionMenu(srvDotsBtn, instGroupBlock.grp, srvRowCard.s)
+                                        }
                                     }
                                 }
-
-                                ToolTip.visible: tileMouse.containsMouse && !quickPlayMouse.containsMouse
-                                ToolTip.delay: 350
-                                ToolTip.text: (worldTile.w.displayName || worldTile.w.folderName) + " (" +
-                                              (worldTile.w.gameMode || "Survival") + " | MC " +
-                                              (worldTile.w.mcVersion || instGroupBlock.grp.mcVersion) +
-                                              " | Last played: " + (worldTile.w.lastPlayed || "Unknown") + ")"
                             }
-                        }
-                    }
-
-                    // Compact Empty Instance Hint (matching HomeDashboardView's empty group box)
-                    Rectangle {
-                        visible: !instGroupBlock.isCollapsed && instGroupBlock.filteredWorlds.length === 0
-                        Layout.fillWidth: true
-                        implicitHeight: 42
-                        color: blaze.themeBgInput
-                        border.color: blaze.themeBgCardHover
-                        border.width: 1
-
-                        Text {
-                            anchors.verticalCenter: parent.verticalCenter
-                            anchors.left: parent.left
-                            anchors.leftMargin: 14
-                            text: "No saved worlds in " + instGroupBlock.instName + " yet."
-                            color: "#6B7388"
-                            font.family: blaze.monoFontFamily
-                            font.pixelSize: 11
                         }
                     }
                 }
@@ -804,28 +1054,19 @@ Rectangle {
             Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: blaze.themeBorder; Layout.bottomMargin: 2 }
 
             WorldMenuRow {
-                label: "Play World"
+                label: "Host in a Server"
                 accentItem: true
-                enabledRow: !blaze.isBusy && !rootWrap.actInstanceRunning
                 onTriggered: {
                     worldActionMenu.close()
-                    blaze.playWorld(rootWrap.actInstanceId, rootWrap.actWorldFolder)
+                    rootWrap.requestHostWorldInServer(rootWrap.actInstanceId, rootWrap.actWorldFolder)
                 }
             }
 
             WorldMenuRow {
-                label: "Backups & Restore"
+                label: "Backup and Restore"
                 onTriggered: {
                     worldActionMenu.close()
                     rootWrap.openWorldBackups(rootWrap.actInstanceId, rootWrap.actInstanceName, rootWrap.actWorldFolder, rootWrap.actWorldDisplay, rootWrap.actInstanceRunning)
-                }
-            }
-
-            WorldMenuRow {
-                label: "Data Packs"
-                onTriggered: {
-                    worldActionMenu.close()
-                    rootWrap.openWorldDatapacks(rootWrap.actInstanceId, rootWrap.actInstanceName, rootWrap.actWorldFolder, rootWrap.actWorldDisplay)
                 }
             }
 
@@ -838,7 +1079,7 @@ Rectangle {
             }
 
             WorldMenuRow {
-                label: "Export World (.zip)"
+                label: "Export World"
                 enabledRow: !blaze.worldsBusy
                 onTriggered: {
                     worldActionMenu.close()
@@ -865,6 +1106,69 @@ Rectangle {
                     rootWrap.actConfirmDelete = false
                     worldActionMenu.close()
                     blaze.deleteWorld(rootWrap.actInstanceId, rootWrap.actWorldFolder)
+                }
+            }
+        }
+    }
+
+    // Server Row Action Popup (Copy Address, Open Instance Folder)
+    Popup {
+        id: serverActionMenu
+        parent: Overlay.overlay
+        width: 224
+        padding: 6
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        enter: Transition {
+            NumberAnimation { property: "opacity"; from: 0.0; to: 1.0; duration: 105; easing.type: Easing.OutCubic }
+        }
+        exit: Transition {
+            NumberAnimation { property: "opacity"; from: 1.0; to: 0.0; duration: 80; easing.type: Easing.InQuad }
+        }
+
+        background: Rectangle {
+            color: blaze.themeBgFrame
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: blaze.themeFrameWidth
+                radius: blaze.themeRadiusCard
+                color: blaze.themeBgPopup
+                border.color: blaze.themeBorderStrong
+                border.width: 1
+            }
+        }
+
+        contentItem: ColumnLayout {
+            spacing: 2
+
+            Text {
+                Layout.fillWidth: true
+                Layout.leftMargin: 10
+                Layout.rightMargin: 10
+                Layout.topMargin: 4
+                Layout.bottomMargin: 4
+                text: rootWrap.srvActName
+                color: blaze.themeTextMuted
+                font.family: blaze.monoFontFamily
+                font.pixelSize: 10
+                font.weight: Font.Bold
+                elide: Text.ElideRight
+            }
+
+            Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: blaze.themeBorder; Layout.bottomMargin: 2 }
+
+            WorldMenuRow {
+                label: "Copy Server Address"
+                onTriggered: {
+                    serverActionMenu.close()
+                    blaze.copyToClipboard(rootWrap.srvActAddress)
+                }
+            }
+
+            WorldMenuRow {
+                label: "Open Instance Folder"
+                onTriggered: {
+                    serverActionMenu.close()
+                    blaze.openInstanceFolder(rootWrap.srvActInstanceId)
                 }
             }
         }

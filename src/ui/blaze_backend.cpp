@@ -153,6 +153,7 @@ BlazeBackend::~BlazeBackend() {
     }
     if (worlds_thread_.joinable()) worlds_thread_.join();
     if (worlds_scan_thread_.joinable()) worlds_scan_thread_.join();
+    if (worlds_ping_thread_.joinable()) worlds_ping_thread_.join();
     if (screenshots_thread_.joinable()) screenshots_thread_.join();
     if (external_import_thread_.joinable()) external_import_thread_.join();
     if (storage_thread_.joinable()) storage_thread_.join();
@@ -1343,6 +1344,7 @@ QVariantList BlazeBackend::worldGroups() const {
             wm["displayName"] = QString::fromStdString(w.display_name);
             wm["gameMode"] = QString::fromStdString(w.game_mode);
             wm["mcVersion"] = QString::fromStdString(w.mc_version);
+            wm["playTime"] = QString::fromStdString(w.play_time_label);
             wm["lastPlayed"] = QString::fromStdString(w.last_played_label);
             wm["hasIcon"] = w.has_icon;
             wm["iconUrl"] = QString::fromStdString(w.icon_file_url);
@@ -1350,6 +1352,25 @@ QVariantList BlazeBackend::worldGroups() const {
         }
         gm["worlds"] = wlist;
         gm["worldCount"] = static_cast<int>(g.worlds.size());
+
+        QVariantList slist;
+        for (const auto& s : g.servers) {
+            QVariantMap sm;
+            sm["instanceId"] = QString::fromStdString(s.instance_id);
+            sm["name"] = QString::fromStdString(s.name);
+            sm["address"] = QString::fromStdString(s.address);
+            sm["hasIcon"] = s.has_icon;
+            sm["iconUrl"] = QString::fromStdString(s.icon_data_url);
+            sm["motd"] = QString::fromStdString(s.motd);
+            sm["online"] = s.online;
+            sm["playersOnline"] = s.players_online;
+            sm["playersMax"] = s.players_max;
+            sm["playTime"] = QString::fromStdString(s.play_time_label);
+            sm["lastPlayed"] = QString::fromStdString(s.last_played_label);
+            slist.append(sm);
+        }
+        gm["servers"] = slist;
+        gm["serverCount"] = static_cast<int>(g.servers.size());
         out.append(gm);
     }
     return out;
@@ -2250,12 +2271,78 @@ void BlazeBackend::stopAllInstances() {
     }
 }
 
+namespace {
+
+struct QuickPlayServerStat {
+    int64_t play_time_seconds = 0;
+    int64_t last_played_ms = 0;
+};
+
+std::string QuickPlayStatKey(const std::string& instance_id, const std::string& address) {
+    std::string low = address;
+    for (char& c : low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return instance_id + "|" + low;
+}
+
+std::unordered_map<std::string, QuickPlayServerStat> LoadQuickPlayServerStats() {
+    std::unordered_map<std::string, QuickPlayServerStat> out;
+    auto path = paths::DataDir() / "quickplay_stats.json";
+    std::ifstream ifs(path, std::ios::binary);
+    if (!ifs) return out;
+    try {
+        auto j = nlohmann::json::parse(ifs);
+        if (j.is_object()) {
+            for (auto& [k, v] : j.items()) {
+                if (!v.is_object()) continue;
+                QuickPlayServerStat st;
+                st.play_time_seconds = v.value("play_time_seconds", int64_t{0});
+                st.last_played_ms = v.value("last_played_ms", int64_t{0});
+                out[k] = st;
+            }
+        }
+    } catch (...) {
+    }
+    return out;
+}
+
+void RecordQuickPlayServerStats(const std::string& instance_id, const std::string& address, int64_t delta_seconds) {
+    if (instance_id.empty() || address.empty()) return;
+    auto stats = LoadQuickPlayServerStats();
+    const std::string key = QuickPlayStatKey(instance_id, address);
+    auto& st = stats[key];
+    if (delta_seconds > 0) st.play_time_seconds += delta_seconds;
+    st.last_played_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                            std::chrono::system_clock::now().time_since_epoch())
+                            .count();
+    nlohmann::json root = nlohmann::json::object();
+    for (const auto& [k, v] : stats) {
+        root[k] = {{"play_time_seconds", v.play_time_seconds}, {"last_played_ms", v.last_played_ms}};
+    }
+    auto path = paths::DataDir() / "quickplay_stats.json";
+    std::ofstream ofs(path, std::ios::binary | std::ios::trunc);
+    if (ofs) ofs << root.dump(2);
+}
+
+} // namespace
+
 void BlazeBackend::playWorld(const QString& instanceId, const QString& worldFolder) {
     const std::string sid = instanceId.toStdString();
     if (is_busy_ || IsInstanceRunning(sid)) return;
     instances_.SetSelectedInstanceId(sid);
     emit stateChanged();
     StartLaunchWorkflow(sid, worldFolder.toStdString());
+}
+
+void BlazeBackend::playMultiplayerServer(const QString& instanceId,
+                                         const QString& serverAddress,
+                                         const QString& serverName) {
+    const std::string sid = instanceId.toStdString();
+    const std::string addr = serverAddress.trimmed().toStdString();
+    if (is_busy_ || IsInstanceRunning(sid) || addr.empty()) return;
+    instances_.SetSelectedInstanceId(sid);
+    RecordQuickPlayServerStats(sid, addr, 0);
+    emit stateChanged();
+    StartLaunchWorkflow(sid, "", true, addr);
 }
 
 void BlazeBackend::refreshWorlds() {
@@ -2281,6 +2368,7 @@ void BlazeBackend::refreshWorlds() {
     worlds_scan_in_flight_ = true;
     pending_worlds_rescan_ = false;
     worlds_scan_thread_ = std::thread([this, snap = std::move(snap)]() {
+        const auto qp_stats = LoadQuickPlayServerStats();
         std::vector<mojang::InstanceWorldsGroup> groups;
         groups.reserve(snap.size());
         for (const auto& s : snap) {
@@ -2291,16 +2379,133 @@ void BlazeBackend::refreshWorlds() {
             g.loader = s.inst.loader;
             g.badge = s.inst.badge;
             g.worlds = mojang::WorldScanner::ScanInstanceWorlds(s.inst, s.game_dir);
+            g.servers = mojang::WorldScanner::ScanInstanceServers(s.inst, s.game_dir);
+            for (auto& srv : g.servers) {
+                auto it = qp_stats.find(QuickPlayStatKey(srv.instance_id, srv.address));
+                if (it != qp_stats.end()) {
+                    srv.play_time_seconds = it->second.play_time_seconds;
+                    srv.play_time_label = mojang::WorldScanner::FormatPlayTime(srv.play_time_seconds);
+                    srv.last_played_ms = it->second.last_played_ms;
+                    srv.last_played_label = mojang::WorldScanner::FormatLastPlayedMs(srv.last_played_ms);
+                }
+            }
             groups.push_back(std::move(g));
         }
 
         QMetaObject::invokeMethod(this, [this, groups = std::move(groups)]() mutable {
+            // Preserve previously pinged MOTDs for unchanged server addresses while refreshing
+            std::unordered_map<std::string, mojang::InstanceServerEntry> prev_ping;
+            for (const auto& old_g : world_groups_) {
+                for (const auto& old_s : old_g.servers) {
+                    if (old_s.online || !old_s.motd.empty()) {
+                        prev_ping[ToLowerAscii(old_s.address)] = old_s;
+                    }
+                }
+            }
+            for (auto& g : groups) {
+                for (auto& s : g.servers) {
+                    auto pit = prev_ping.find(ToLowerAscii(s.address));
+                    if (pit != prev_ping.end()) {
+                        s.motd = pit->second.motd;
+                        s.online = pit->second.online;
+                        s.players_online = pit->second.players_online;
+                        s.players_max = pit->second.players_max;
+                        if (!s.has_icon && pit->second.has_icon) {
+                            s.has_icon = true;
+                            s.icon_data_url = pit->second.icon_data_url;
+                        }
+                    }
+                }
+            }
             world_groups_ = std::move(groups);
             worlds_scan_in_flight_ = false;
             emit worldsChanged();
+            PingScannedServersAsync();
             if (pending_worlds_rescan_) {
                 pending_worlds_rescan_ = false;
                 refreshWorlds();
+            }
+        }, Qt::QueuedConnection);
+    });
+}
+
+void BlazeBackend::PingScannedServersAsync() {
+    std::vector<std::string> unique_addrs;
+    std::unordered_set<std::string> seen;
+    for (const auto& g : world_groups_) {
+        for (const auto& s : g.servers) {
+            std::string low = ToLowerAscii(s.address);
+            if (!low.empty() && seen.insert(low).second) {
+                unique_addrs.push_back(s.address);
+            }
+        }
+    }
+    if (unique_addrs.empty()) return;
+
+    const uint64_t gen = ++worlds_ping_gen_;
+    if (worlds_ping_thread_.joinable()) {
+        worlds_ping_thread_.join();
+    }
+
+    worlds_ping_thread_ = std::thread([this, gen, addrs = std::move(unique_addrs)]() {
+        struct PingRes {
+            std::string addr_low;
+            bool online = false;
+            std::string motd;
+            std::string favicon;
+            int players_online = -1;
+            int players_max = -1;
+        };
+
+        std::vector<PingRes> results(addrs.size());
+        std::vector<std::thread> workers;
+        const size_t max_workers = std::min<size_t>(addrs.size(), 6);
+        std::atomic<size_t> next_idx{0};
+        workers.reserve(max_workers);
+        for (size_t w = 0; w < max_workers; ++w) {
+            workers.emplace_back([&]() {
+                for (;;) {
+                    size_t i = next_idx.fetch_add(1);
+                    if (i >= addrs.size()) break;
+                    PingRes r;
+                    r.addr_low = ToLowerAscii(addrs[i]);
+                    r.online = mojang::WorldScanner::PingMinecraftServer(
+                        addrs[i], r.motd, r.favicon, r.players_online, r.players_max);
+                    results[i] = std::move(r);
+                }
+            });
+        }
+        for (auto& t : workers) {
+            if (t.joinable()) t.join();
+        }
+
+        QMetaObject::invokeMethod(this, [this, gen, results = std::move(results)]() mutable {
+            if (gen != worlds_ping_gen_) return;
+            std::unordered_map<std::string, PingRes> by_addr;
+            for (auto& r : results) {
+                by_addr[r.addr_low] = std::move(r);
+            }
+            bool any_changed = false;
+            for (auto& g : world_groups_) {
+                for (auto& s : g.servers) {
+                    auto it = by_addr.find(ToLowerAscii(s.address));
+                    if (it == by_addr.end()) continue;
+                    const auto& pr = it->second;
+                    if (pr.online) {
+                        s.online = true;
+                        if (!pr.motd.empty()) s.motd = pr.motd;
+                        s.players_online = pr.players_online;
+                        s.players_max = pr.players_max;
+                        if (!s.has_icon && !pr.favicon.empty()) {
+                            s.has_icon = true;
+                            s.icon_data_url = pr.favicon;
+                        }
+                        any_changed = true;
+                    }
+                }
+            }
+            if (any_changed) {
+                emit worldsChanged();
             }
         }, Qt::QueuedConnection);
     });
@@ -3405,7 +3610,8 @@ void BlazeBackend::exportInstanceToFile(const QString& destFileUrlOrPath, bool i
 
 void BlazeBackend::StartLaunchWorkflow(const std::string& instance_id,
                                        const std::string& quick_play_world,
-                                       bool launch_after) {
+                                       bool launch_after,
+                                       const std::string& quick_play_multiplayer) {
     if (is_busy_) return;
 
     auto* inst_ptr = instances_.FindById(instance_id);
@@ -3459,10 +3665,12 @@ void BlazeBackend::StartLaunchWorkflow(const std::string& instance_id,
     emit launchProgressChanged();
 
     AppendLog("[BLAZE] Preparing resources for '" + inst_copy.name + "' (Minecraft " + inst_copy.mc_version + ")" +
-              (quick_play_world.empty() ? "..." : (" -> World: " + quick_play_world + "...")),
+              (!quick_play_world.empty()
+                   ? (" -> World: " + quick_play_world + "...")
+                   : (!quick_play_multiplayer.empty() ? (" -> Server: " + quick_play_multiplayer + "...") : "...")),
               inst_copy.id);
 
-    launch_thread_ = std::thread([this, inst_copy, acc_copy, client_id, custom_java, runtimes_copy, manifest_copy, quick_play_world, launch_after]() mutable {
+    launch_thread_ = std::thread([this, inst_copy, acc_copy, client_id, custom_java, runtimes_copy, manifest_copy, quick_play_world, quick_play_multiplayer, launch_after]() mutable {
         auto last_status_emit = std::chrono::steady_clock::now() - std::chrono::seconds(1);
         int last_status_pct = -1;
         auto set_status = [this, &last_status_emit, &last_status_pct](const std::string& msg, int pct) {
@@ -3674,7 +3882,7 @@ void BlazeBackend::StartLaunchWorkflow(const std::string& instance_id,
 
         set_status("Starting Minecraft " + details.id + "...", 98);
         instances::LaunchCommand cmd;
-        if (!instances_.BuildLaunchCommand(inst_copy, details, acc_copy, runtimes_copy, cmd, err, quick_play_world)) {
+        if (!instances_.BuildLaunchCommand(inst_copy, details, acc_copy, runtimes_copy, cmd, err, quick_play_world, quick_play_multiplayer)) {
             fail(err);
             return;
         }
@@ -3727,7 +3935,7 @@ void BlazeBackend::StartLaunchWorkflow(const std::string& instance_id,
                 }
                 AppendLog("[" + iname + "] " + line, iid);
             },
-            [this, inst_id = inst_copy.id, inst_name = inst_copy.name, post_cmd = effective_post_cmd, gdir = cmd.game_dir, runner, last_err_line, last_err_mtx, launch_started_at](int exit_code) {
+            [this, inst_id = inst_copy.id, inst_name = inst_copy.name, post_cmd = effective_post_cmd, gdir = cmd.game_dir, runner, last_err_line, last_err_mtx, launch_started_at, quick_play_world, quick_play_multiplayer](int exit_code) {
                 int64_t session_secs = std::max<int64_t>(1, std::chrono::duration_cast<std::chrono::seconds>(
                     std::chrono::steady_clock::now() - launch_started_at).count());
                 AppendLog("[BLAZE] '" + inst_name + "' exited with code " + std::to_string(exit_code), inst_id);
@@ -3742,12 +3950,18 @@ void BlazeBackend::StartLaunchWorkflow(const std::string& instance_id,
                     std::lock_guard<std::mutex> lk(*last_err_mtx);
                     captured = *last_err_line;
                 }
-                QMetaObject::invokeMethod(this, [this, inst_id, inst_name, runner, session_secs, exit_code, captured]() {
+                QMetaObject::invokeMethod(this, [this, inst_id, inst_name, runner, session_secs, exit_code, captured, quick_play_world, quick_play_multiplayer]() {
                     auto it = running_processes_.find(inst_id);
                     if (it != running_processes_.end() && it->second == runner) {
                         running_processes_.erase(it);
                     }
                     instances_.AddPlayTime(inst_id, session_secs);
+                    if (!quick_play_multiplayer.empty()) {
+                        RecordQuickPlayServerStats(inst_id, quick_play_multiplayer, session_secs);
+                        refreshWorlds();
+                    } else if (!quick_play_world.empty()) {
+                        refreshWorlds();
+                    }
                     UpdateRunningStatusText();
                     if (exit_code != 0) {
                         if (running_processes_.empty() && !is_busy_) {
@@ -7065,7 +7279,15 @@ void BlazeBackend::startPlayitTunnel() {
     server_tunnel_existing_tunnels_.clear();
     emit serverTunnelChanged();
 
-    playit_thread_ = std::thread([this, srv_id, srv_name, srv_port, saved_tunnel_id]() {
+    const bool auto_reuse_tunnel = instances_.Config().auto_reuse_playit_tunnel;
+    std::unordered_set<std::string> other_server_tunnels;
+    for (const auto& other : servers_.Servers()) {
+        if (other.id != srv_id && !other.playit_tunnel_id.empty()) {
+            other_server_tunnels.insert(other.playit_tunnel_id);
+        }
+    }
+
+    playit_thread_ = std::thread([this, srv_id, srv_name, srv_port, saved_tunnel_id, auto_reuse_tunnel, other_server_tunnels = std::move(other_server_tunnels)]() {
         auto set_state = [this](const QString& st, const QString& msg, const QString& claim = QString()) {
             QMetaObject::invokeMethod(this, [this, st, msg, claim]() {
                 server_tunnel_state_ = st;
@@ -7299,7 +7521,7 @@ void BlazeBackend::startPlayitTunnel() {
         servers::PlayitTunnelInfo tunnel_info;
         bool limit_reached = false;
         std::vector<servers::PlayitTunnelInfo> existing_tunnels;
-        if (!servers::PlayitManager::EnsureMinecraftJavaTunnel(
+        bool tunnel_ok = servers::PlayitManager::EnsureMinecraftJavaTunnel(
                 acc.secret_key,
                 run_data.agent_id,
                 srv_name,
@@ -7310,7 +7532,43 @@ void BlazeBackend::startPlayitTunnel() {
                 tunnel_info,
                 limit_reached,
                 existing_tunnels,
-                err)) {
+                err);
+
+        if (!tunnel_ok && limit_reached && !existing_tunnels.empty() && auto_reuse_tunnel && !cancel_playit_.load()) {
+            const servers::PlayitTunnelInfo* chosen = &existing_tunnels.front();
+            for (const auto& t : existing_tunnels) {
+                if (other_server_tunnels.count(t.id) == 0) {
+                    chosen = &t;
+                    break;
+                }
+            }
+            AppendServerLog("[PLAYIT] Free tunnel quota exhausted — automatically reusing available tunnel '" +
+                            (chosen->name.empty() ? "Minecraft Java Tunnel" : chosen->name) +
+                            "' (" + chosen->display_address + ").", srv_id);
+            set_state(QStringLiteral("configuring"), QStringLiteral("Reusing available playit.gg tunnel..."), QString());
+
+            bool retry_limit = false;
+            std::vector<servers::PlayitTunnelInfo> retry_existing;
+            std::string retry_err;
+            if (servers::PlayitManager::EnsureMinecraftJavaTunnel(
+                    acc.secret_key,
+                    run_data.agent_id,
+                    srv_name,
+                    srv_port,
+                    chosen->id,
+                    cancel_playit_,
+                    [&](const std::string& msg) { set_state(QStringLiteral("configuring"), QString::fromStdString(msg), QString()); },
+                    tunnel_info,
+                    retry_limit,
+                    retry_existing,
+                    retry_err)) {
+                tunnel_ok = true;
+            } else {
+                err = retry_err.empty() ? err : retry_err;
+            }
+        }
+
+        if (!tunnel_ok) {
             playit_process_.Stop();
             if (limit_reached && !existing_tunnels.empty()) {
                 AppendServerLog("[PLAYIT] Free tunnel limit reached (" + std::to_string(existing_tunnels.size()) +
@@ -7743,6 +8001,12 @@ void BlazeBackend::setHideServerNetworkGuide(bool hide) {
     emit stateChanged();
 }
 
+void BlazeBackend::setAutoReusePlayitTunnel(bool enabled) {
+    instances_.Config().auto_reuse_playit_tunnel = enabled;
+    instances_.Save();
+    emit settingsChanged();
+}
+
 void BlazeBackend::sendServerCommand(const QString& command) {
     QString trimmed = command.trimmed();
     const auto* srv = servers_.SelectedServer();
@@ -7826,7 +8090,8 @@ void BlazeBackend::createServerFromInstance(const QString& instanceId,
                                             bool copyConfigs,
                                             const QStringList& includedModFiles,
                                             const QString& networkMode,
-                                            bool autoSyncFromInstance) {
+                                            bool autoSyncFromInstance,
+                                            const QString& sourceWorldFolder) {
     const auto* inst = instances_.FindById(instanceId.toStdString());
     if (!inst) {
         error_banner_ = QStringLiteral("Source instance not found.");
@@ -7858,6 +8123,25 @@ void BlazeBackend::createServerFromInstance(const QString& instanceId,
     int cfgs_copied = 0;
     std::string err;
     servers::ServerManager::SyncFilesFromInstance(inst_dir, srv_dir, mod_set, copyConfigs, false, mods_copied, cfgs_copied, err);
+
+    std::string copied_world_name;
+    const std::string wf = sourceWorldFolder.trimmed().toStdString();
+    if (!wf.empty() && wf.find("..") == std::string::npos &&
+        wf.find('/') == std::string::npos && wf.find('\\') == std::string::npos) {
+        std::error_code wec;
+        const auto src_world_dir = inst_dir / "saves" / wf;
+        if (std::filesystem::exists(src_world_dir, wec) && std::filesystem::is_directory(src_world_dir, wec)) {
+            const auto dst_world_dir = srv_dir / "world";
+            std::filesystem::remove_all(dst_world_dir, wec);
+            std::filesystem::create_directories(dst_world_dir, wec);
+            std::filesystem::copy(src_world_dir, dst_world_dir,
+                                  std::filesystem::copy_options::recursive |
+                                      std::filesystem::copy_options::overwrite_existing,
+                                  wec);
+            std::filesystem::remove(dst_world_dir / "session.lock", wec);
+            if (!wec) copied_world_name = wf;
+        }
+    }
 
     // Create an automatic initial server snapshot so changes & updates can always be rolled back
     {
@@ -7892,12 +8176,20 @@ void BlazeBackend::createServerFromInstance(const QString& instanceId,
     AppendServerLog("[SERVER] Created dedicated " + srv.platform + " " + srv.mc_version +
                     " server '" + srv.name + "' from instance '" + inst->name +
                     "' (" + std::to_string(mods_copied) + " mods, " + std::to_string(cfgs_copied) + " config files" +
+                    (copied_world_name.empty() ? "" : (", world '" + copied_world_name + "'")) +
                     (srv.auto_sync_from_instance ? ", auto-sync enabled" : "") + ").", srv.id);
-    notice_banner_ = QString("Created '%1' from '%2' (%3 server mods, %4 configs).")
-                         .arg(QString::fromStdString(srv.name))
-                         .arg(QString::fromStdString(inst->name))
-                         .arg(mods_copied)
-                         .arg(cfgs_copied);
+    notice_banner_ = copied_world_name.empty()
+                         ? QString("Created '%1' from '%2' (%3 server mods, %4 configs).")
+                               .arg(QString::fromStdString(srv.name))
+                               .arg(QString::fromStdString(inst->name))
+                               .arg(mods_copied)
+                               .arg(cfgs_copied)
+                         : QString("Created '%1' from '%2' with world '%3' (%4 mods, %5 configs).")
+                               .arg(QString::fromStdString(srv.name))
+                               .arg(QString::fromStdString(inst->name))
+                               .arg(QString::fromStdString(copied_world_name))
+                               .arg(mods_copied)
+                               .arg(cfgs_copied);
     emit serversChanged();
     emit serverLogsChanged();
     emit stateChanged();
@@ -10992,6 +11284,7 @@ QVariantList BlazeBackend::getWorldsForInstance(const QString& instanceId) const
         wm["displayName"] = QString::fromStdString(w.display_name);
         wm["gameMode"] = QString::fromStdString(w.game_mode);
         wm["mcVersion"] = QString::fromStdString(w.mc_version);
+        wm["playTime"] = QString::fromStdString(w.play_time_label);
         wm["lastPlayed"] = QString::fromStdString(w.last_played_label);
         wm["hasIcon"] = w.has_icon;
         wm["iconUrl"] = QString::fromStdString(w.icon_file_url);

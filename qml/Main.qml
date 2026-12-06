@@ -21,7 +21,26 @@ ApplicationWindow {
     property bool projectDetailScopedToInstance: true
     property bool projectDetailScopedToServer: false
     property string pendingHostServerInstanceId: ""
+    property string pendingHostServerWorldFolder: ""
     property var projectNavStack: []
+
+    function openHostServerModal(instanceId, worldFolder) {
+        win.pendingHostServerInstanceId = instanceId || ""
+        win.pendingHostServerWorldFolder = worldFolder || ""
+        win.projectNavStack = []
+        win.browsingInstanceContent = false
+        win.viewingInstancePage = false
+        win.activeTab = "servers"
+        if (serversViewLoader.item && win.pendingHostServerInstanceId.length > 0) {
+            var idToHost = win.pendingHostServerInstanceId
+            var wfToHost = win.pendingHostServerWorldFolder
+            win.pendingHostServerInstanceId = ""
+            win.pendingHostServerWorldFolder = ""
+            Qt.callLater(function() {
+                if (serversViewLoader.item) serversViewLoader.item.openCreateFromInstance(idToHost, wfToHost)
+            })
+        }
+    }
     readonly property bool viewingProjectDetail: projectNavStack.length > 0
     readonly property bool isMaximized: win.visibility === Window.Maximized
 
@@ -141,7 +160,7 @@ ApplicationWindow {
         }
         if (activeTab === "mods")     return "DISCOVER CONTENT"
         if (activeTab === "skins")    return "SKIN & CAPE SELECTOR"
-        if (activeTab === "worlds")   return "SINGLEPLAYER WORLDS"
+        if (activeTab === "worlds")   return "QUICK PLAY"
         if (activeTab === "servers")  return "LOCAL SERVERS"
         if (activeTab === "console")  return "LIVE CONSOLE"
         if (activeTab === "settings") return "LAUNCHER SETTINGS"
@@ -987,9 +1006,9 @@ ApplicationWindow {
                     spacing: 6
 
                     RailNavButton { tabId: "home";    tipText: "Home";                  iconKind: "home" }
+                    RailNavButton { tabId: "worlds";  tipText: "Quick Play";            iconKind: "worlds" }
                     RailNavButton { tabId: "mods";    tipText: "Discover Mods & Packs"; iconKind: "mods" }
                     RailNavButton { tabId: "skins";   tipText: "Skin & Cape Selector";  iconKind: "skins" }
-                    RailNavButton { tabId: "worlds";  tipText: "Singleplayer Worlds";   iconKind: "worlds" }
                     RailNavButton { tabId: "servers"; tipText: "Local Servers";         iconKind: "servers" }
                     RailNavButton { tabId: "console"; tipText: "Launcher Console";      iconKind: "console" }
 
@@ -1445,18 +1464,7 @@ ApplicationWindow {
                                     crashDiagnosisModal.open()
                                 }
                                 function onRequestHostInstanceAsServer(instanceId) {
-                                    win.pendingHostServerInstanceId = instanceId
-                                    win.projectNavStack = []
-                                    win.browsingInstanceContent = false
-                                    win.viewingInstancePage = false
-                                    win.activeTab = "servers"
-                                    if (serversViewLoader.item && win.pendingHostServerInstanceId.length > 0) {
-                                        var idToHost = win.pendingHostServerInstanceId
-                                        win.pendingHostServerInstanceId = ""
-                                        Qt.callLater(function() {
-                                            if (serversViewLoader.item) serversViewLoader.item.openCreateFromInstance(idToHost)
-                                        })
-                                    }
+                                    win.openHostServerModal(instanceId, "")
                                 }
                             }
                         }
@@ -1549,6 +1557,9 @@ ApplicationWindow {
                                     blaze.selectInstance(instanceId)
                                     win.openInstanceContentBrowser("datapack", worldFolder || "")
                                 }
+                                function onRequestHostWorldInServer(instanceId, worldFolder) {
+                                    win.openHostServerModal(instanceId, worldFolder)
+                                }
                             }
                         }
 
@@ -1561,9 +1572,11 @@ ApplicationWindow {
                             onLoaded: {
                                 if (item && win.pendingHostServerInstanceId.length > 0) {
                                     var idToHost = win.pendingHostServerInstanceId
+                                    var wfToHost = win.pendingHostServerWorldFolder
                                     win.pendingHostServerInstanceId = ""
+                                    win.pendingHostServerWorldFolder = ""
                                     Qt.callLater(function() {
-                                        if (serversViewLoader.item) serversViewLoader.item.openCreateFromInstance(idToHost)
+                                        if (serversViewLoader.item) serversViewLoader.item.openCreateFromInstance(idToHost, wfToHost)
                                     })
                                 }
                             }

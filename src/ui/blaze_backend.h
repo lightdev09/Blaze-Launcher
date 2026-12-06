@@ -300,6 +300,7 @@ class BlazeBackend : public QObject {
     Q_PROPERTY(QVariantList serverTunnelExistingTunnels READ serverTunnelExistingTunnels NOTIFY serverTunnelChanged)
     Q_PROPERTY(QVariantMap serverNetworkInfo READ serverNetworkInfo NOTIFY serverTunnelChanged)
     Q_PROPERTY(bool hideServerNetworkGuide READ hideServerNetworkGuide NOTIFY stateChanged)
+    Q_PROPERTY(bool autoReusePlayitTunnel READ autoReusePlayitTunnel NOTIFY settingsChanged)
 
 public:
     explicit BlazeBackend(PlayerHeadProvider* head_provider, QObject* parent = nullptr);
@@ -564,6 +565,7 @@ public:
     QVariantList serverTunnelExistingTunnels() const { return server_tunnel_existing_tunnels_; }
     QVariantMap serverNetworkInfo() const;
     bool hideServerNetworkGuide() const { return instances_.Config().hide_server_network_guide; }
+    bool autoReusePlayitTunnel() const { return instances_.Config().auto_reuse_playit_tunnel; }
 
     QVariantMap crashDiagnosis() const { return crash_diagnosis_; }
     bool crashAnalysisBusy() const { return crash_analysis_busy_; }
@@ -581,6 +583,9 @@ public:
     Q_INVOKABLE void stopInstance(const QString& id);
     Q_INVOKABLE void stopAllInstances();
     Q_INVOKABLE void playWorld(const QString& instanceId, const QString& worldFolder);
+    Q_INVOKABLE void playMultiplayerServer(const QString& instanceId,
+                                           const QString& serverAddress,
+                                           const QString& serverName = QString());
     Q_INVOKABLE void refreshWorlds();
     Q_INVOKABLE void openWorldFolder(const QString& instanceId, const QString& worldFolder);
     Q_INVOKABLE void deleteWorld(const QString& instanceId, const QString& worldFolder);
@@ -936,6 +941,7 @@ public:
     Q_INVOKABLE void dismissPortForwardBanner();
     Q_INVOKABLE void createPlayitVoiceTunnel();
     Q_INVOKABLE void setHideServerNetworkGuide(bool hide);
+    Q_INVOKABLE void setAutoReusePlayitTunnel(bool enabled);
     Q_INVOKABLE void sendServerCommand(const QString& command);
     Q_INVOKABLE void clearServerLogs();
     Q_INVOKABLE void openServerSubfolder(const QString& subfolder);
@@ -950,7 +956,8 @@ public:
                                               bool copyConfigs,
                                               const QStringList& includedModFiles,
                                               const QString& networkMode = QStringLiteral("playit"),
-                                              bool autoSyncFromInstance = false);
+                                              bool autoSyncFromInstance = false,
+                                              const QString& sourceWorldFolder = QString());
     Q_INVOKABLE void syncSelectedServerFromSourceInstance(bool copyConfigs,
                                                           const QStringList& includedModFiles);
     Q_INVOKABLE void disableCrashModAndRestart();
@@ -1079,7 +1086,9 @@ private:
     void RefreshManifestAsync(bool force_online);
     void StartLaunchWorkflow(const std::string& instance_id,
                              const std::string& quick_play_world = "",
-                             bool launch_after = true);
+                             bool launch_after = true,
+                             const std::string& quick_play_multiplayer = "");
+    void PingScannedServersAsync();
 
     PlayerHeadProvider* head_provider_ = nullptr;
     QQmlEngine* qml_engine_ = nullptr;
@@ -1122,6 +1131,8 @@ private:
     std::thread server_thread_;
     std::thread worlds_thread_;
     std::thread worlds_scan_thread_;
+    std::thread worlds_ping_thread_;
+    uint64_t worlds_ping_gen_ = 0;
     std::thread screenshots_thread_;
     std::thread external_import_thread_;
     std::thread storage_thread_;

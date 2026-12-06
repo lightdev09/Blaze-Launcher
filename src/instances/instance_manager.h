@@ -54,6 +54,7 @@ struct LauncherConfig {
     bool server_snapshot_ignore_customized = false;
     std::string server_snapshot_ignore_patterns;
     bool hide_server_network_guide = false;
+    bool auto_reuse_playit_tunnel = true;
 
     std::string EffectiveMsClientId() const {
         if constexpr (blaze::build_config::kIsOfficialRelease) {
@@ -169,7 +170,8 @@ public:
                             const std::vector<mojang::JavaRuntime>& runtimes,
                             LaunchCommand& out_cmd,
                             std::string& out_error,
-                            const std::string& quick_play_world = "") const;
+                            const std::string& quick_play_world = "",
+                            const std::string& quick_play_multiplayer = "") const;
 
 private:
     void RegisterCustomGroupIfNeeded(const std::string& canonical_name);

@@ -2,6 +2,12 @@
 #include "core/zip_util.h"
 
 #include <miniz.h>
+#include <nlohmann/json.hpp>
+
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#endif
 
 #include <algorithm>
 #include <cctype>
@@ -163,6 +169,7 @@ struct LevelDatMeta {
     int32_t game_type = 0;
     bool hardcore = false;
     int64_t last_played_ms = 0;
+    int64_t time_ticks = 0;
     std::string version_name;
 };
 
@@ -196,6 +203,8 @@ void ParseDataCompound(NbtReader& r, LevelDatMeta& meta) {
             if (r.ReadU8(b)) meta.hardcore = (b != 0);
         } else if (t == 4 && key == "LastPlayed") {
             r.ReadI64BE(meta.last_played_ms);
+        } else if (t == 4 && key == "Time") {
+            r.ReadI64BE(meta.time_ticks);
         } else if (t == 10 && key == "Version") {
             ParseVersionCompound(r, meta);
         } else {
@@ -284,7 +293,158 @@ std::string PathToFileUrl(const std::filesystem::path& p) {
     return "file:///" + encoded;
 }
 
+int64_t ReadWorldStatsPlayTimeSeconds(const std::filesystem::path& world_dir) {
+    std::error_code ec;
+    const auto stats_dir = world_dir / "stats";
+    if (!std::filesystem::exists(stats_dir, ec) || !std::filesystem::is_directory(stats_dir, ec)) {
+        return 0;
+    }
+    int64_t max_ticks = 0;
+    for (const auto& entry : std::filesystem::directory_iterator(stats_dir, ec)) {
+        if (!entry.is_regular_file(ec) || entry.path().extension() != ".json") continue;
+        try {
+            std::ifstream ifs(entry.path(), std::ios::binary);
+            if (!ifs) continue;
+            auto j = nlohmann::json::parse(ifs);
+            if (!j.is_object()) continue;
+            int64_t ticks = 0;
+            if (j.contains("stats") && j["stats"].is_object()) {
+                const auto& st = j["stats"];
+                if (st.contains("minecraft:custom") && st["minecraft:custom"].is_object()) {
+                    const auto& c = st["minecraft:custom"];
+                    if (c.contains("minecraft:play_time") && c["minecraft:play_time"].is_number_integer()) {
+                        ticks = c["minecraft:play_time"].get<int64_t>();
+                    } else if (c.contains("minecraft:play_one_minute") && c["minecraft:play_one_minute"].is_number_integer()) {
+                        ticks = c["minecraft:play_one_minute"].get<int64_t>();
+                    }
+                }
+            } else if (j.contains("stat.playOneMinute") && j["stat.playOneMinute"].is_number_integer()) {
+                ticks = j["stat.playOneMinute"].get<int64_t>();
+            }
+            if (ticks > max_ticks) max_ticks = ticks;
+        } catch (...) {
+        }
+    }
+    return max_ticks > 0 ? (max_ticks / 20) : 0;
+}
+
+std::string CleanBase64Icon(const std::string& raw) {
+    std::string out;
+    out.reserve(raw.size());
+    for (unsigned char c : raw) {
+        if (!std::isspace(c)) out.push_back(static_cast<char>(c));
+    }
+    return out;
+}
+
+void ExtractMotdText(const nlohmann::json& node, std::string& out) {
+    if (node.is_string()) {
+        out += node.get<std::string>();
+    } else if (node.is_array()) {
+        for (const auto& elem : node) {
+            ExtractMotdText(elem, out);
+        }
+    } else if (node.is_object()) {
+        if (node.contains("text") && node["text"].is_string()) {
+            out += node["text"].get<std::string>();
+        }
+        if (node.contains("extra")) {
+            ExtractMotdText(node["extra"], out);
+        }
+    }
+}
+
+std::string StripMinecraftFormattingCodes(const std::string& raw) {
+    std::string out;
+    out.reserve(raw.size());
+    for (size_t i = 0; i < raw.size(); ++i) {
+        unsigned char c = static_cast<unsigned char>(raw[i]);
+        // UTF-8 section sign § is 0xC2 0xA7
+        if (c == 0xC2 && i + 1 < raw.size() && static_cast<unsigned char>(raw[i + 1]) == 0xA7) {
+            i += (i + 2 < raw.size()) ? 2 : 1;
+            continue;
+        }
+        if (c == '\r') continue;
+        out.push_back(static_cast<char>(c));
+    }
+    // Trim leading/trailing whitespace on each line and collapse excess spaces
+    std::string clean;
+    clean.reserve(out.size());
+    bool prev_space = false;
+    bool line_start = true;
+    for (char ch : out) {
+        if (ch == '\n') {
+            while (!clean.empty() && clean.back() == ' ') clean.pop_back();
+            if (!clean.empty() && clean.back() != '\n') clean.push_back('\n');
+            line_start = true;
+            prev_space = false;
+        } else if (ch == ' ' || ch == '\t') {
+            if (!line_start && !prev_space) {
+                clean.push_back(' ');
+                prev_space = true;
+            }
+        } else {
+            clean.push_back(ch);
+            line_start = false;
+            prev_space = false;
+        }
+    }
+    while (!clean.empty() && (clean.back() == ' ' || clean.back() == '\n')) clean.pop_back();
+    return clean;
+}
+
+void WriteVarInt(std::vector<uint8_t>& buf, int32_t value) {
+    uint32_t v = static_cast<uint32_t>(value);
+    do {
+        uint8_t b = static_cast<uint8_t>(v & 0x7F);
+        v >>= 7;
+        if (v != 0) b |= 0x80;
+        buf.push_back(b);
+    } while (v != 0);
+}
+
+#ifdef _WIN32
+bool RecvExact(SOCKET s, uint8_t* dst, size_t len) {
+    size_t got = 0;
+    while (got < len) {
+        int n = ::recv(s, reinterpret_cast<char*>(dst + got), static_cast<int>(len - got), 0);
+        if (n <= 0) return false;
+        got += static_cast<size_t>(n);
+    }
+    return true;
+}
+
+bool ReadVarIntSocket(SOCKET s, int32_t& out) {
+    int32_t num_read = 0;
+    int32_t result = 0;
+    for (;;) {
+        uint8_t b = 0;
+        if (!RecvExact(s, &b, 1)) return false;
+        result |= static_cast<int32_t>(b & 0x7F) << (7 * num_read);
+        if (++num_read > 5) return false;
+        if ((b & 0x80) == 0) break;
+    }
+    out = result;
+    return true;
+}
+#endif
+
 } // namespace
+
+std::string WorldScanner::FormatPlayTime(int64_t seconds) {
+    if (seconds <= 0) return {};
+    if (seconds < 60) return "< 1m";
+    int64_t mins = seconds / 60;
+    if (mins < 60) return std::to_string(mins) + "m";
+    int64_t hrs = mins / 60;
+    int64_t rem_m = mins % 60;
+    if (rem_m == 0) return std::to_string(hrs) + "h";
+    return std::to_string(hrs) + "h " + std::to_string(rem_m) + "m";
+}
+
+std::string WorldScanner::FormatLastPlayedMs(int64_t ms) {
+    return FormatLastPlayed(ms);
+}
 
 std::vector<WorldInfo> WorldScanner::ScanInstanceWorlds(const instances::Instance& inst,
                                                         const std::filesystem::path& game_dir) {
@@ -315,6 +475,13 @@ std::vector<WorldInfo> WorldScanner::ScanInstanceWorlds(const instances::Instanc
             info.last_played_ms = meta.last_played_ms;
             if (!meta.version_name.empty()) info.mc_version = meta.version_name;
         }
+        int64_t stats_sec = ReadWorldStatsPlayTimeSeconds(entry.path());
+        if (stats_sec > 0) {
+            info.play_time_seconds = stats_sec;
+        } else if (meta.time_ticks > 0) {
+            info.play_time_seconds = meta.time_ticks / 20;
+        }
+        info.play_time_label = FormatPlayTime(info.play_time_seconds);
         info.last_played_label = FormatLastPlayed(info.last_played_ms);
 
         auto icon_path = entry.path() / "icon.png";
@@ -334,6 +501,235 @@ std::vector<WorldInfo> WorldScanner::ScanInstanceWorlds(const instances::Instanc
     return worlds;
 }
 
+std::vector<InstanceServerEntry> WorldScanner::ScanInstanceServers(const instances::Instance& inst,
+                                                                   const std::filesystem::path& game_dir) {
+    std::vector<InstanceServerEntry> out;
+    const auto servers_dat = game_dir / "servers.dat";
+    std::error_code ec;
+    if (!std::filesystem::exists(servers_dat, ec)) return out;
+
+    std::ifstream ifs(servers_dat, std::ios::binary);
+    if (!ifs) return out;
+    std::vector<uint8_t> raw((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+    if (raw.empty()) return out;
+
+    std::vector<uint8_t> decoded;
+    if (DecompressGzip(raw, decoded)) {
+        raw = std::move(decoded);
+    }
+
+    NbtReader r{raw.data(), raw.size(), 0};
+    uint8_t root_type = 0;
+    std::string root_name;
+    if (!r.ReadU8(root_type) || root_type != 10 || !r.ReadString(root_name)) return out;
+
+    for (;;) {
+        uint8_t t = 0;
+        if (!r.ReadU8(t) || t == 0) break;
+        std::string key;
+        if (!r.ReadString(key)) break;
+        if (t == 9 && key == "servers") {
+            uint8_t elem_type = 0;
+            int32_t count = 0;
+            if (!r.ReadU8(elem_type) || !r.ReadI32BE(count) || count < 0) break;
+            if (elem_type != 10) {
+                for (int32_t i = 0; i < count; ++i) {
+                    if (!r.SkipPayload(elem_type)) break;
+                }
+                break;
+            }
+            for (int32_t i = 0; i < count; ++i) {
+                std::string s_name, s_ip, s_icon;
+                bool hidden = false;
+                for (;;) {
+                    uint8_t ft = 0;
+                    if (!r.ReadU8(ft) || ft == 0) break;
+                    std::string fkey;
+                    if (!r.ReadString(fkey)) break;
+                    if (ft == 8 && fkey == "name") {
+                        r.ReadString(s_name);
+                    } else if (ft == 8 && fkey == "ip") {
+                        r.ReadString(s_ip);
+                    } else if (ft == 8 && fkey == "icon") {
+                        r.ReadString(s_icon);
+                    } else if (ft == 1 && fkey == "hidden") {
+                        uint8_t b = 0;
+                        if (r.ReadU8(b)) hidden = (b != 0);
+                    } else {
+                        if (!r.SkipPayload(ft)) break;
+                    }
+                }
+                if (hidden || s_ip.empty()) continue;
+                InstanceServerEntry e;
+                e.instance_id = inst.id;
+                e.name = s_name.empty() ? s_ip : s_name;
+                e.address = s_ip;
+                std::string clean_b64 = CleanBase64Icon(s_icon);
+                if (!clean_b64.empty()) {
+                    e.has_icon = true;
+                    e.icon_data_url = "data:image/png;base64," + clean_b64;
+                }
+                out.push_back(std::move(e));
+            }
+            break;
+        }
+        if (!r.SkipPayload(t)) break;
+    }
+
+    return out;
+}
+
+bool WorldScanner::PingMinecraftServer(const std::string& address,
+                                       std::string& out_motd,
+                                       std::string& out_favicon_data_url,
+                                       int& out_players_online,
+                                       int& out_players_max) {
+    out_motd.clear();
+    out_favicon_data_url.clear();
+    out_players_online = -1;
+    out_players_max = -1;
+
+#ifdef _WIN32
+    if (address.empty()) return false;
+    std::string host = address;
+    uint16_t port = 25565;
+    if (host.front() == '[') {
+        auto rb = host.find(']');
+        if (rb != std::string::npos) {
+            std::string h = host.substr(1, rb - 1);
+            if (rb + 2 <= host.size() && host[rb + 1] == ':') {
+                try { port = static_cast<uint16_t>(std::stoi(host.substr(rb + 2))); } catch (...) {}
+            }
+            host = h;
+        }
+    } else {
+        auto colon = host.rfind(':');
+        if (colon != std::string::npos) {
+            try {
+                int p = std::stoi(host.substr(colon + 1));
+                if (p > 0 && p <= 65535) port = static_cast<uint16_t>(p);
+            } catch (...) {}
+            host = host.substr(0, colon);
+        }
+    }
+    if (host.empty()) return false;
+
+    static const bool wsa_ok = []() {
+        WSADATA wsa{};
+        return ::WSAStartup(MAKEWORD(2, 2), &wsa) == 0;
+    }();
+    if (!wsa_ok) return false;
+
+    addrinfo hints{};
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    hints.ai_protocol = IPPROTO_TCP;
+    addrinfo* res = nullptr;
+    const std::string port_str = std::to_string(port);
+    if (::getaddrinfo(host.c_str(), port_str.c_str(), &hints, &res) != 0 || !res) {
+        return false;
+    }
+
+    SOCKET sock = INVALID_SOCKET;
+    for (addrinfo* rp = res; rp != nullptr; rp = rp->ai_next) {
+        SOCKET s = ::socket(rp->ai_family, rp->ai_socktype, rp->ai_protocol);
+        if (s == INVALID_SOCKET) continue;
+
+        u_long nb = 1;
+        ::ioctlsocket(s, FIONBIO, &nb);
+        int rc = ::connect(s, rp->ai_addr, static_cast<int>(rp->ai_addrlen));
+        bool connected = (rc == 0);
+        if (!connected && ::WSAGetLastError() == WSAEWOULDBLOCK) {
+            fd_set wfds;
+            FD_ZERO(&wfds);
+            FD_SET(s, &wfds);
+            timeval tv{};
+            tv.tv_sec = 1;
+            tv.tv_usec = 200000;
+            if (::select(0, nullptr, &wfds, nullptr, &tv) > 0) {
+                int so_err = 0;
+                int optlen = sizeof(so_err);
+                if (::getsockopt(s, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&so_err), &optlen) == 0 && so_err == 0) {
+                    connected = true;
+                }
+            }
+        }
+        if (connected) {
+            nb = 0;
+            ::ioctlsocket(s, FIONBIO, &nb);
+            DWORD timeout_ms = 1200;
+            ::setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout_ms), sizeof(timeout_ms));
+            ::setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&timeout_ms), sizeof(timeout_ms));
+            sock = s;
+            break;
+        }
+        ::closesocket(s);
+    }
+    ::freeaddrinfo(res);
+    if (sock == INVALID_SOCKET) return false;
+
+    // Build Handshake packet (ID 0x00) + Status Request packet (0x01, 0x00)
+    std::vector<uint8_t> hs_body;
+    WriteVarInt(hs_body, 0);    // Packet ID: Handshake
+    WriteVarInt(hs_body, 767);  // Protocol version (1.21.x compatible)
+    WriteVarInt(hs_body, static_cast<int32_t>(host.size()));
+    hs_body.insert(hs_body.end(), host.begin(), host.end());
+    hs_body.push_back(static_cast<uint8_t>((port >> 8) & 0xFF));
+    hs_body.push_back(static_cast<uint8_t>(port & 0xFF));
+    WriteVarInt(hs_body, 1);    // Next state: Status
+
+    std::vector<uint8_t> pkt;
+    WriteVarInt(pkt, static_cast<int32_t>(hs_body.size()));
+    pkt.insert(pkt.end(), hs_body.begin(), hs_body.end());
+    pkt.push_back(0x01); // Status request length
+    pkt.push_back(0x00); // Status request ID
+
+    int sent = ::send(sock, reinterpret_cast<const char*>(pkt.data()), static_cast<int>(pkt.size()), 0);
+    if (sent != static_cast<int>(pkt.size())) {
+        ::closesocket(sock);
+        return false;
+    }
+
+    int32_t pkt_len = 0, pkt_id = -1, json_len = 0;
+    if (!ReadVarIntSocket(sock, pkt_len) || pkt_len <= 0 || pkt_len > 262144 ||
+        !ReadVarIntSocket(sock, pkt_id) || pkt_id != 0 ||
+        !ReadVarIntSocket(sock, json_len) || json_len <= 0 || json_len > 262144) {
+        ::closesocket(sock);
+        return false;
+    }
+
+    std::string json_str(static_cast<size_t>(json_len), '\0');
+    bool ok = RecvExact(sock, reinterpret_cast<uint8_t*>(json_str.data()), static_cast<size_t>(json_len));
+    ::closesocket(sock);
+    if (!ok) return false;
+
+    try {
+        auto j = nlohmann::json::parse(json_str);
+        if (!j.is_object()) return false;
+        if (j.contains("description")) {
+            std::string raw_motd;
+            ExtractMotdText(j["description"], raw_motd);
+            out_motd = StripMinecraftFormattingCodes(raw_motd);
+        }
+        if (j.contains("favicon") && j["favicon"].is_string()) {
+            std::string fav = j["favicon"].get<std::string>();
+            if (fav.rfind("data:image/", 0) == 0) {
+                out_favicon_data_url = std::move(fav);
+            }
+        }
+        if (j.contains("players") && j["players"].is_object()) {
+            out_players_online = j["players"].value("online", -1);
+            out_players_max = j["players"].value("max", -1);
+        }
+        return true;
+    } catch (...) {
+        return false;
+    }
+#else
+    return false;
+#endif
+}
+
 std::vector<InstanceWorldsGroup> WorldScanner::ScanAllGrouped(const instances::InstanceManager& manager) {
     std::vector<InstanceWorldsGroup> groups;
     for (const auto& inst : manager.Instances()) {
@@ -343,7 +739,9 @@ std::vector<InstanceWorldsGroup> WorldScanner::ScanAllGrouped(const instances::I
         g.mc_version = inst.mc_version;
         g.loader = inst.loader;
         g.badge = inst.badge;
-        g.worlds = ScanInstanceWorlds(inst, manager.InstanceGameDir(inst));
+        const auto gdir = manager.InstanceGameDir(inst);
+        g.worlds = ScanInstanceWorlds(inst, gdir);
+        g.servers = ScanInstanceServers(inst, gdir);
         groups.push_back(std::move(g));
     }
     return groups;

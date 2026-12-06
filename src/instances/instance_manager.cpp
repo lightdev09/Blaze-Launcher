@@ -304,6 +304,7 @@ void InstanceManager::Load() {
                 config_.server_snapshot_ignore_patterns = SnapshotManager::DefaultServerIgnorePatterns();
             }
             config_.hide_server_network_guide = cj.value("hide_server_network_guide", false);
+            config_.auto_reuse_playit_tunnel = cj.value("auto_reuse_playit_tunnel", true);
         } catch (...) {}
     }
     if (!config_.snapshot_ignore_customized && config_.snapshot_ignore_patterns.empty()) {
@@ -437,7 +438,8 @@ void InstanceManager::SaveConfig() const {
         {"server_snapshot_storage_mode", config_.server_snapshot_storage_mode},
         {"server_snapshot_ignore_customized", config_.server_snapshot_ignore_customized},
         {"server_snapshot_ignore_patterns", config_.server_snapshot_ignore_patterns},
-        {"hide_server_network_guide", config_.hide_server_network_guide}
+        {"hide_server_network_guide", config_.hide_server_network_guide},
+        {"auto_reuse_playit_tunnel", config_.auto_reuse_playit_tunnel}
     };
     std::ofstream ofs(paths::ConfigFile(), std::ios::trunc);
     if (ofs) ofs << cj.dump(2);
@@ -688,7 +690,8 @@ bool InstanceManager::BuildLaunchCommand(const Instance& inst,
                                          const std::vector<mojang::JavaRuntime>& runtimes,
                                          LaunchCommand& out_cmd,
                                          std::string& out_error,
-                                         const std::string& quick_play_world) const {
+                                         const std::string& quick_play_world,
+                                         const std::string& quick_play_multiplayer) const {
     std::string java_override = !inst.java_path_override.empty() ? inst.java_path_override : config_.custom_java_path;
     auto selected_java = mojang::JavaFinder::SelectBest(runtimes, details.java_major_version, java_override);
     if (!selected_java) {
@@ -828,10 +831,37 @@ bool InstanceManager::BuildLaunchCommand(const Instance& inst,
         }
     }
 
-    // Optional Quick-Play directly into a saved singleplayer world (MC 1.20+ / 26.x+)
+    // Optional Quick-Play directly into a saved singleplayer world or multiplayer server
     if (!quick_play_world.empty() && SupportsQuickPlay(details.id)) {
         out_cmd.args.push_back("--quickPlaySingleplayer");
         out_cmd.args.push_back(quick_play_world);
+    } else if (!quick_play_multiplayer.empty()) {
+        if (SupportsQuickPlay(details.id)) {
+            out_cmd.args.push_back("--quickPlayMultiplayer");
+            out_cmd.args.push_back(quick_play_multiplayer);
+        } else {
+            std::string host = quick_play_multiplayer;
+            std::string port = "25565";
+            if (!host.empty() && host.front() == '[') {
+                auto rb = host.find(']');
+                if (rb != std::string::npos) {
+                    if (rb + 2 <= host.size() && host[rb + 1] == ':') port = host.substr(rb + 2);
+                    host = host.substr(1, rb - 1);
+                }
+            } else {
+                auto colon = host.rfind(':');
+                if (colon != std::string::npos) {
+                    port = host.substr(colon + 1);
+                    host = host.substr(0, colon);
+                }
+            }
+            if (!host.empty()) {
+                out_cmd.args.push_back("--server");
+                out_cmd.args.push_back(host);
+                out_cmd.args.push_back("--port");
+                out_cmd.args.push_back(port.empty() ? "25565" : port);
+            }
+        }
     }
 
     return true;

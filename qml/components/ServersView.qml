@@ -44,8 +44,8 @@ Rectangle {
     property var selectedLogLines: []
     property string logSearchText: ""
 
-    function openCreateFromInstance(instanceId) {
-        createSrvModal.openFromInstance(instanceId || "")
+    function openCreateFromInstance(instanceId, worldFolder) {
+        createSrvModal.openFromInstance(instanceId || "", worldFolder || "")
     }
 
     function openServerDetail(serverId) {
@@ -3957,7 +3957,7 @@ Rectangle {
                 root.refreshFilesTab()
                 root.refreshLogsTab()
             } else if (act.kind === "create_instance") {
-                blaze.createServerFromInstance(act.instId, act.name, act.ramMb, act.port, act.eula, act.copyConfigs, act.files, "port_forward", Boolean(act.autoSync))
+                blaze.createServerFromInstance(act.instId, act.name, act.ramMb, act.port, act.eula, act.copyConfigs, act.files, "port_forward", Boolean(act.autoSync), act.worldFolder || "")
                 createSrvModal.close()
                 root.viewingServerDetail = true
                 root.activePane = "console"
@@ -3984,7 +3984,7 @@ Rectangle {
                     serverNetworkGuideModal.openForMode("playit", true, act.port, "")
                 }
             } else if (act.kind === "create_instance") {
-                blaze.createServerFromInstance(act.instId, act.name, act.ramMb, act.port, act.eula, act.copyConfigs, act.files, "playit", Boolean(act.autoSync))
+                blaze.createServerFromInstance(act.instId, act.name, act.ramMb, act.port, act.eula, act.copyConfigs, act.files, "playit", Boolean(act.autoSync), act.worldFolder || "")
                 createSrvModal.close()
                 root.viewingServerDetail = true
                 root.activePane = "console"
@@ -4006,7 +4006,9 @@ Rectangle {
         id: createSrvModal
         anchors.centerIn: Overlay.overlay
         width: createMode === "blank" ? 560 : 720
-        height: createMode === "blank" ? Math.min(720, blankModeCol.implicitHeight + 148) : (createMode === "instance" ? 715 : 685)
+        height: createMode === "blank"
+                ? Math.min(720, blankModeCol.implicitHeight + 148)
+                : Math.min(createMode === "instance" ? 760 : 685, Overlay.overlay ? Overlay.overlay.height - 40 : 740)
         modal: true
         focus: true
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
@@ -4017,6 +4019,9 @@ Rectangle {
         property string preferredBlankVersion: ""
         property string selectedNetworkMode: "playit" // "playit", "port_forward", "localhost"
         property string chosenInstId: ""
+        property var availableInstWorlds: []
+        property string selectedWorldFolder: ""
+        property var selectedWorldObj: null
         property string modFilterText: ""
         property var checkedMap: ({})
         property int includeCount: 0
@@ -4103,16 +4108,41 @@ Rectangle {
             return out
         }
 
-        function selectInstanceIndex(idx) {
+        function selectWorldByFolder(folderName) {
+            var target = folderName || ""
+            if (target.length === 0) {
+                selectedWorldFolder = ""
+                selectedWorldObj = null
+                return
+            }
+            var list = availableInstWorlds || []
+            for (var i = 0; i < list.length; ++i) {
+                if (list[i].folderName === target) {
+                    selectedWorldFolder = target
+                    selectedWorldObj = list[i]
+                    return
+                }
+            }
+            selectedWorldFolder = ""
+            selectedWorldObj = null
+        }
+
+        function selectInstanceIndex(idx, preselectWorldFolder) {
             var arr = blaze.instances || []
             if (idx < 0 || idx >= arr.length) return
             var inst = arr[idx]
             chosenInstId = inst.id
-            if (createMode === "instance") instSrvNameField.text = (inst.name || "Modded") + " Server"
+            availableInstWorlds = blaze.getWorldsForInstance(inst.id) || []
+            selectWorldByFolder(preselectWorldFolder || "")
+            if (createMode === "instance") {
+                instSrvNameField.text = (selectedWorldObj && selectedWorldObj.displayName)
+                                        ? (selectedWorldObj.displayName + " Server")
+                                        : ((inst.name || "Modded") + " Server")
+            }
             blaze.analyzeInstanceForServer(inst.id)
         }
 
-        function switchToInstanceMode(targetInstId) {
+        function switchToInstanceMode(targetInstId, targetWorldFolder) {
             createMode = "instance"
             modFilterText = ""; instModSearch.text = ""
             instSrvPortField.text = "25565"; instSrvRamSlider.value = 4096
@@ -4125,11 +4155,11 @@ Rectangle {
                 }
             }
             instPickerCombo.currentIndex = pickIdx
-            selectInstanceIndex(pickIdx)
+            selectInstanceIndex(pickIdx, targetWorldFolder || "")
         }
 
         function openBlank() { createMode = "blank"; resetBlankFields(); open() }
-        function openFromInstance(targetInstId) { resetBlankFields(); open(); switchToInstanceMode(targetInstId || "") }
+        function openFromInstance(targetInstId, targetWorldFolder) { resetBlankFields(); open(); switchToInstanceMode(targetInstId || "", targetWorldFolder || "") }
         function openForSync() {
             createMode = "sync"; modFilterText = ""; instModSearch.text = ""; instCopyConfigsCheck.checked = true
             chosenInstId = blaze.selectedServerConfig.sourceInstanceId || ""
@@ -4398,6 +4428,234 @@ Rectangle {
                         }
                     }
 
+                    // World Selector Dropdown (with visible world icons)
+                    ColumnLayout {
+                        visible: createSrvModal.createMode === "instance"
+                        Layout.fillWidth: true
+                        spacing: 4
+
+                        Text {
+                            text: "INSTALL WORLD FROM INSTANCE"
+                            color: blaze.themeTextMuted
+                            font.family: blaze.pixelFontFamily
+                            font.pixelSize: 10
+                        }
+
+                        Item {
+                            id: instWorldSelectorBtn
+                            Layout.fillWidth: true
+                            implicitHeight: 44
+
+                            Rectangle {
+                                anchors.fill: parent
+                                color: blaze.themeBgFrame
+                                radius: blaze.themeRadiusControl
+                                Rectangle {
+                                    anchors.fill: parent
+                                    anchors.margins: blaze.themeFrameWidth
+                                    radius: blaze.themeRadiusControl
+                                    color: instWorldBtnHover.containsMouse ? blaze.themeBgCardHover : blaze.themeBgInput
+                                    border.color: (instWorldMenuPopup.opened || instWorldBtnHover.containsMouse) ? blaze.accentBright : blaze.themeBorder
+                                    border.width: 1
+                                }
+                            }
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 10
+                                anchors.rightMargin: 12
+                                spacing: 10
+
+                                // Selected World Icon (28x28)
+                                Rectangle {
+                                    Layout.preferredWidth: 28
+                                    Layout.preferredHeight: 28
+                                    Layout.alignment: Qt.AlignVCenter
+                                    color: blaze.themeBgFrame
+                                    Rectangle {
+                                        anchors.fill: parent; anchors.margins: 1
+                                        color: "#141822"; border.color: blaze.themeBorder; border.width: 1; clip: true
+                                        Image {
+                                            visible: Boolean(createSrvModal.selectedWorldObj && createSrvModal.selectedWorldObj.hasIcon)
+                                            anchors.fill: parent
+                                            source: (createSrvModal.selectedWorldObj && createSrvModal.selectedWorldObj.hasIcon)
+                                                    ? createSrvModal.selectedWorldObj.iconUrl : ""
+                                            sourceSize: Qt.size(56, 56)
+                                            smooth: false
+                                            fillMode: Image.PreserveAspectCrop
+                                        }
+                                        Column {
+                                            visible: !Boolean(createSrvModal.selectedWorldObj && createSrvModal.selectedWorldObj.hasIcon)
+                                            anchors.fill: parent
+                                            Rectangle { width: parent.width; height: 8; color: "#52BA47" }
+                                            Rectangle { width: parent.width; height: 2; color: "#3A8F32" }
+                                            Rectangle { width: parent.width; height: parent.height - 10; color: "#6E4C32" }
+                                        }
+                                    }
+                                }
+
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 1
+                                    Text {
+                                        text: createSrvModal.selectedWorldObj
+                                              ? (createSrvModal.selectedWorldObj.displayName || createSrvModal.selectedWorldObj.folderName)
+                                              : "New Blank World (Default)"
+                                        color: blaze.themeTextPrimary
+                                        font.family: blaze.uiFontFamily
+                                        font.pixelSize: 12
+                                        font.weight: Font.Medium
+                                        elide: Text.ElideRight
+                                        Layout.fillWidth: true
+                                    }
+                                    Text {
+                                        text: createSrvModal.selectedWorldObj
+                                              ? ((createSrvModal.selectedWorldObj.gameMode || "Survival") +
+                                                 (createSrvModal.selectedWorldObj.playTime ? ("  |  " + createSrvModal.selectedWorldObj.playTime) : "") +
+                                                 (createSrvModal.selectedWorldObj.lastPlayed ? ("  |  " + createSrvModal.selectedWorldObj.lastPlayed) : ""))
+                                              : (createSrvModal.availableInstWorlds.length > 0
+                                                 ? ("Generate a fresh world (" + createSrvModal.availableInstWorlds.length + " saved world" + (createSrvModal.availableInstWorlds.length === 1 ? "" : "s") + " available)")
+                                                 : "Generate a fresh world (no saved worlds found in this instance)")
+                                        color: blaze.themeTextMuted
+                                        font.family: blaze.monoFontFamily
+                                        font.pixelSize: 10
+                                        elide: Text.ElideRight
+                                        Layout.fillWidth: true
+                                    }
+                                }
+
+                                Text {
+                                    text: instWorldMenuPopup.opened ? "\u25B4" : "\u25BE"
+                                    color: blaze.themeTextMuted
+                                    font.pixelSize: 12
+                                }
+                            }
+
+                            MouseArea {
+                                id: instWorldBtnHover
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    if (instWorldMenuPopup.opened) instWorldMenuPopup.close()
+                                    else instWorldMenuPopup.open()
+                                }
+                            }
+
+                            Popup {
+                                id: instWorldMenuPopup
+                                y: instWorldSelectorBtn.height + 4
+                                width: instWorldSelectorBtn.width
+                                padding: 6
+                                closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+
+                                background: Rectangle {
+                                    color: blaze.themeBgFrame
+                                    Rectangle {
+                                        anchors.fill: parent; anchors.margins: blaze.themeFrameWidth
+                                        radius: blaze.themeRadiusCard
+                                        color: blaze.themeBgPopup
+                                        border.color: blaze.themeBorderStrong
+                                        border.width: 1
+                                    }
+                                }
+
+                                contentItem: ListView {
+                                    implicitHeight: Math.min(260, contentHeight)
+                                    clip: true
+                                    spacing: 4
+                                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                                    model: {
+                                        var items = [{ isBlank: true, folderName: "", displayName: "New Blank World (Default)", hasIcon: false, iconUrl: "", gameMode: "", playTime: "", lastPlayed: "" }]
+                                        var ws = createSrvModal.availableInstWorlds || []
+                                        for (var i = 0; i < ws.length; ++i) items.push(ws[i])
+                                        return items
+                                    }
+                                    delegate: Rectangle {
+                                        id: wOptRow
+                                        width: ListView.view ? ListView.view.width : 400
+                                        height: 44
+                                        radius: blaze.themeRadiusSmall
+                                        readonly property bool isSel: (modelData.folderName || "") === createSrvModal.selectedWorldFolder
+                                        color: isSel ? blaze.accentTint : (wOptMa.containsMouse ? blaze.themeBgCardHover : "transparent")
+                                        border.width: isSel ? 1 : 0
+                                        border.color: blaze.accentBright
+
+                                        RowLayout {
+                                            anchors.fill: parent
+                                            anchors.leftMargin: 8
+                                            anchors.rightMargin: 10
+                                            spacing: 10
+
+                                            Rectangle {
+                                                Layout.preferredWidth: 32
+                                                Layout.preferredHeight: 32
+                                                Layout.alignment: Qt.AlignVCenter
+                                                color: blaze.themeBgFrame
+                                                Rectangle {
+                                                    anchors.fill: parent; anchors.margins: 1
+                                                    color: "#141822"; border.color: blaze.themeBorder; border.width: 1; clip: true
+                                                    Image {
+                                                        visible: Boolean(modelData.hasIcon)
+                                                        anchors.fill: parent
+                                                        source: modelData.hasIcon ? modelData.iconUrl : ""
+                                                        sourceSize: Qt.size(64, 64)
+                                                        smooth: false
+                                                        fillMode: Image.PreserveAspectCrop
+                                                    }
+                                                    Column {
+                                                        visible: !Boolean(modelData.hasIcon)
+                                                        anchors.fill: parent
+                                                        Rectangle { width: parent.width; height: 9; color: "#52BA47" }
+                                                        Rectangle { width: parent.width; height: 2; color: "#3A8F32" }
+                                                        Rectangle { width: parent.width; height: parent.height - 11; color: "#6E4C32" }
+                                                    }
+                                                }
+                                            }
+
+                                            ColumnLayout {
+                                                Layout.fillWidth: true
+                                                spacing: 1
+                                                Text {
+                                                    text: modelData.displayName || modelData.folderName
+                                                    color: blaze.themeTextPrimary
+                                                    font.family: blaze.uiFontFamily
+                                                    font.pixelSize: 12
+                                                    font.weight: isSel ? Font.DemiBold : Font.Medium
+                                                    elide: Text.ElideRight
+                                                    Layout.fillWidth: true
+                                                }
+                                                Text {
+                                                    text: modelData.isBlank
+                                                          ? "Generate a fresh world on first server start"
+                                                          : ((modelData.gameMode || "Survival") +
+                                                             (modelData.playTime ? ("  |  " + modelData.playTime) : "") +
+                                                             (modelData.lastPlayed ? ("  |  " + modelData.lastPlayed) : ""))
+                                                    color: blaze.themeTextMuted
+                                                    font.family: blaze.monoFontFamily
+                                                    font.pixelSize: 10
+                                                    elide: Text.ElideRight
+                                                    Layout.fillWidth: true
+                                                }
+                                            }
+                                        }
+
+                                        MouseArea {
+                                            id: wOptMa
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: {
+                                                createSrvModal.selectWorldByFolder(modelData.folderName || "")
+                                                instWorldMenuPopup.close()
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     RowLayout {
                         Layout.fillWidth: true; spacing: 8
                         Rectangle {
@@ -4542,7 +4800,8 @@ Rectangle {
                                             eula: instEulaCheck.checked,
                                             copyConfigs: instCopyConfigsCheck.checked,
                                             files: files,
-                                            autoSync: instAutoSyncCheck.checked
+                                            autoSync: instAutoSyncCheck.checked,
+                                            worldFolder: createSrvModal.selectedWorldFolder
                                         }
                                         serverNetworkGuideModal.openPortForwardConsent(chosenPort)
                                         return
@@ -4551,7 +4810,7 @@ Rectangle {
                                         createSrvModal.chosenInstId, instSrvNameField.text,
                                         Math.round(instSrvRamSlider.value), chosenPort,
                                         instEulaCheck.checked, instCopyConfigsCheck.checked, files, chosenMode,
-                                        instAutoSyncCheck.checked)
+                                        instAutoSyncCheck.checked, createSrvModal.selectedWorldFolder)
                                     root.viewingServerDetail = true
                                     root.activePane = "console"
                                     root.refreshFilesTab()

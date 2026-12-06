@@ -15,11 +15,29 @@ struct WorldInfo {
     std::string display_name;
     std::string game_mode;        // "Survival", "Creative", "Hardcore", "Adventure", "Spectator"
     std::string mc_version;       // Version read from level.dat (if present)
+    int64_t play_time_seconds = 0;
+    std::string play_time_label;
     int64_t last_played_ms = 0;
     std::string last_played_label;
     std::filesystem::path world_dir;
     std::string icon_file_url;    // file:/// URL to icon.png if present
     bool has_icon = false;
+};
+
+struct InstanceServerEntry {
+    std::string instance_id;
+    std::string name;
+    std::string address;
+    std::string icon_data_url;    // data:image/png;base64,... if present
+    bool has_icon = false;
+    std::string motd;             // Live MOTD from SLP ping (may contain § codes or plain text)
+    bool online = false;
+    int players_online = -1;
+    int players_max = -1;
+    int64_t play_time_seconds = 0;
+    std::string play_time_label;
+    int64_t last_played_ms = 0;
+    std::string last_played_label;
 };
 
 struct InstanceWorldsGroup {
@@ -29,6 +47,7 @@ struct InstanceWorldsGroup {
     std::string loader;
     std::string badge;
     std::vector<WorldInfo> worlds;
+    std::vector<InstanceServerEntry> servers;
 };
 
 struct WorldBackupInfo {
@@ -44,6 +63,18 @@ class WorldScanner {
 public:
     static std::vector<WorldInfo> ScanInstanceWorlds(const instances::Instance& inst,
                                                      const std::filesystem::path& game_dir);
+
+    static std::vector<InstanceServerEntry> ScanInstanceServers(const instances::Instance& inst,
+                                                                const std::filesystem::path& game_dir);
+
+    static bool PingMinecraftServer(const std::string& address,
+                                    std::string& out_motd,
+                                    std::string& out_favicon_data_url,
+                                    int& out_players_online,
+                                    int& out_players_max);
+
+    static std::string FormatPlayTime(int64_t seconds);
+    static std::string FormatLastPlayedMs(int64_t ms);
 
     static std::vector<InstanceWorldsGroup> ScanAllGrouped(const instances::InstanceManager& manager);
 

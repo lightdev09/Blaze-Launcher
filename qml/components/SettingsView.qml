@@ -1365,6 +1365,42 @@ Rectangle {
                             }
                         }
 
+                        // Local Servers & Tunneling Card
+                        Rectangle {
+                            Layout.fillWidth: true
+                            implicitHeight: behSrvCol.implicitHeight + 36
+                            color: blaze.themeBgFrame
+                            radius: blaze.themeRadiusCard
+                            Rectangle {
+                                anchors.fill: parent; anchors.margins: blaze.themeFrameWidth
+                                radius: blaze.themeRadiusCard
+                                color: blaze.themeBgCard; border.color: blaze.themeBorder; border.width: 1
+                            }
+
+                            ColumnLayout {
+                                id: behSrvCol
+                                anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                                anchors.margins: 18
+                                spacing: 14
+
+                                Text {
+                                    text: "Local Servers & Tunneling"
+                                    color: blaze.themeTextPrimary
+                                    font.family: blaze.pixelFontFamily
+                                    font.pixelSize: 13
+                                }
+
+                                SettingsToggleRow {
+                                    title: "Automatically Reuse Available Tunnel"
+                                    subtitle: "Automatically reuse an available playit.gg tunnel when your free tunnel quota is exhausted."
+                                    checked: blaze.autoReusePlayitTunnel
+                                    onToggled: function(v) {
+                                        blaze.setAutoReusePlayitTunnel(v)
+                                    }
+                                }
+                            }
+                        }
+
                         // Storage & Data Directory Relocation Card
                         Rectangle {
                             Layout.fillWidth: true
