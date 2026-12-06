@@ -166,10 +166,26 @@ Popup {
                     spacing: 10
                     ColumnLayout {
                         Layout.fillWidth: true; spacing: 2
-                        Text { text: "YOUR PUBLIC PLAYIT.GG ADDRESS"; color: "#5CE083"; font.family: blaze.pixelFontFamily; font.pixelSize: 9 }
-                        Text { text: guideModal.publicAddress; color: "#FFFFFF"; font.family: blaze.monoFontFamily; font.pixelSize: 12; font.weight: Font.Bold }
+                        Text {
+                            Layout.fillWidth: true
+                            text: "YOUR PUBLIC PLAYIT.GG ADDRESS"
+                            color: "#5CE083"
+                            font.family: blaze.pixelFontFamily
+                            font.pixelSize: 9
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            elide: Text.ElideRight
+                            text: guideModal.publicAddress
+                            color: "#FFFFFF"
+                            font.family: blaze.monoFontFamily
+                            font.pixelSize: 12
+                            font.weight: Font.Bold
+                        }
                     }
+                    Item { Layout.fillWidth: true }
                     TactileButton {
+                        Layout.alignment: Qt.AlignVCenter | Qt.AlignRight
                         text: "Copy Address"
                         variant: "emerald"
                         fontSize: 10

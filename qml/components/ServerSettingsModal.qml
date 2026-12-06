@@ -474,12 +474,16 @@ Popup {
                     Layout.fillWidth: true
                     spacing: 2
                     Text {
+                        Layout.fillWidth: true
+                        elide: Text.ElideRight
                         text: (blaze.selectedServerConfig.name || "Server") + " - Server Settings"
                         color: blaze.themeTextPrimary
                         font.family: blaze.pixelFontFamily
                         font.pixelSize: 15
                     }
                     Text {
+                        Layout.fillWidth: true
+                        elide: Text.ElideRight
                         text: (blaze.selectedServerConfig.platform || "") + " " + (blaze.selectedServerConfig.mcVersion || "") + "  |  Full server.properties & MOTD editor"
                         color: blaze.themeTextMuted
                         font.family: blaze.monoFontFamily
@@ -487,7 +491,10 @@ Popup {
                     }
                 }
 
+                Item { Layout.fillWidth: true }
+
                 TactileButton {
+                    Layout.alignment: Qt.AlignTop
                     text: ""; iconKind: "close"; variant: "ghost"; implicitWidth: 34; implicitHeight: 34
                     onClicked: modal.close()
                 }
