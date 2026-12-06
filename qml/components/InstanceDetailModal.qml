@@ -2967,7 +2967,8 @@ Popup {
             }
         }
 
-        contentItem: ColumnLayout {
+        contentItem: Item {
+        ColumnLayout {
             anchors.fill: parent
             anchors.margins: 20
             spacing: 12
@@ -3204,6 +3205,7 @@ Popup {
                     }
                 }
             }
+        }
         }
     }
 }

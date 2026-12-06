@@ -1969,10 +1969,11 @@ Rectangle {
 
                                         MenuRowItem {
                                             visible: Boolean(blaze.selectedInstanceConfig.syncOriginUrl)
+                                            enabled: !blaze.syncBusy && !blaze.selectedRunning
+                                            opacity: enabled ? 1.0 : 0.45
                                             label: Boolean(blaze.selectedInstanceConfig.hasSyncUpdate)
                                                    ? "Sync from Origin (Update)"
                                                    : "Sync from Origin"
-                                            enabledRow: !blaze.syncBusy && !blaze.selectedRunning
                                             onTriggered: { moreActionsPopup.close(); blaze.pullInstanceFromOrigin(blaze.selectedId) }
                                         }
                                         MenuRowItem {
