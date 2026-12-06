@@ -303,17 +303,18 @@ ApplicationWindow {
                                 ctx.closePath()
                                 ctx.stroke()
                             } else if (rbtn.iconKind === "worlds") {
-                                // Volcanic angular voxel globe
+                                // Volcanic Quick Play: angular octagon with crisp centered play triangle
                                 ctx.beginPath()
                                 ctx.moveTo(6.6, 3.0); ctx.lineTo(13.4, 3.0); ctx.lineTo(17.0, 6.6); ctx.lineTo(17.0, 13.4)
                                 ctx.lineTo(13.4, 17.0); ctx.lineTo(6.6, 17.0); ctx.lineTo(3.0, 13.4); ctx.lineTo(3.0, 6.6)
                                 ctx.closePath()
                                 ctx.stroke()
                                 ctx.beginPath()
-                                ctx.moveTo(3.4, 10.0); ctx.lineTo(16.6, 10.0)
-                                ctx.moveTo(8.5, 3.4); ctx.lineTo(7.4, 10.0); ctx.lineTo(8.5, 16.6)
-                                ctx.moveTo(11.5, 3.4); ctx.lineTo(12.6, 10.0); ctx.lineTo(11.5, 16.6)
-                                ctx.stroke()
+                                ctx.moveTo(8.2, 6.6)
+                                ctx.lineTo(13.8, 10.0)
+                                ctx.lineTo(8.2, 13.4)
+                                ctx.closePath()
+                                ctx.fill()
                             } else if (rbtn.iconKind === "servers") {
                                 ctx.strokeRect(3, 3.5, 14, 5)
                                 ctx.strokeRect(3, 11.5, 14, 5)
@@ -385,15 +386,16 @@ ApplicationWindow {
                                 ctx.closePath()
                                 ctx.stroke()
                             } else if (rbtn.iconKind === "worlds") {
-                                // Clean globe icon
+                                // Clean Quick Play icon: circle with centered play triangle
                                 ctx.beginPath()
                                 ctx.arc(10, 10, 7.0, 0, Math.PI * 2)
                                 ctx.stroke()
                                 ctx.beginPath()
-                                ctx.moveTo(3.2, 10); ctx.lineTo(16.8, 10)
-                                ctx.moveTo(10, 3.0); ctx.quadraticCurveTo(13.4, 10, 10, 17.0)
-                                ctx.moveTo(10, 3.0); ctx.quadraticCurveTo(6.6, 10, 10, 17.0)
-                                ctx.stroke()
+                                ctx.moveTo(8.3, 6.8)
+                                ctx.lineTo(13.7, 10.0)
+                                ctx.lineTo(8.3, 13.2)
+                                ctx.closePath()
+                                ctx.fill()
                             } else if (rbtn.iconKind === "servers") {
                                 // Rounded stacked server blades with circular LEDs
                                 ctx.beginPath()
@@ -982,9 +984,9 @@ ApplicationWindow {
                     readonly property int topRailIndex: {
                         if (win.viewingProjectDetail) return -1
                         if (win.activeTab === "home") return (!win.viewingInstancePage && !win.browsingInstanceContent) ? 0 : -1
-                        if (win.activeTab === "mods") return 1
-                        if (win.activeTab === "skins") return 2
-                        if (win.activeTab === "worlds") return 3
+                        if (win.activeTab === "worlds") return 1
+                        if (win.activeTab === "mods") return 2
+                        if (win.activeTab === "skins") return 3
                         if (win.activeTab === "servers") return 4
                         if (win.activeTab === "console") return 5
                         return -1
