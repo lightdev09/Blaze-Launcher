@@ -317,10 +317,53 @@ Popup {
                             Layout.fillWidth: true
                             spacing: 10
 
-                            GuideHeadingBlock {
-                                showDivider: false
-                                heading: "Security Warning: Direct Port Forwarding"
-                                bodyText: "Hosting via direct port forwarding exposes your real home public IP address to anyone who connects.\n\n- DDoS Attacks: Your IP can be targeted to knock your home internet offline.\n- Location Exposure: Reveals your ISP and approximate city-level location.\n- Automated Bots: Open ports are routinely swept by scanners looking for unprotected servers to grief.\n\nOnly share your address with people you fully trust (and turn on your server whitelist). If you're playing with strangers or hosting publicly, use playit.gg instead to keep your IP hidden.\n\nDisclaimer: Blaze Launcher and its developers are not responsible or liable for IP exposure, network outages, attacks, or any resulting damages."
+                            // Highlighted Yellow Security Warning Callout
+                            Rectangle {
+                                Layout.fillWidth: true
+                                implicitHeight: pfSecWarnCol.implicitHeight + 24
+                                radius: blaze.themeRadiusControl
+                                color: "#362A0C"
+                                border.color: "#E5B724"
+                                border.width: 1
+
+                                Rectangle {
+                                    anchors.left: parent.left
+                                    anchors.top: parent.top
+                                    anchors.bottom: parent.bottom
+                                    width: 4
+                                    radius: blaze.isModernTheme ? 2 : 0
+                                    color: "#FFD54A"
+                                }
+
+                                ColumnLayout {
+                                    id: pfSecWarnCol
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 16
+                                    anchors.rightMargin: 14
+                                    anchors.topMargin: 12
+                                    anchors.bottomMargin: 12
+                                    spacing: 6
+
+                                    Text {
+                                        text: "Security Warning: Direct Port Forwarding"
+                                        color: "#FFE066"
+                                        font.family: blaze.pixelFontFamily
+                                        font.pixelSize: 12
+                                        Layout.fillWidth: true
+                                        wrapMode: Text.WordWrap
+                                    }
+
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: "Hosting via direct port forwarding exposes your real home public IP address to anyone who connects.\n\n- DDoS Attacks: Your IP can be targeted to knock your home internet offline.\n- Location Exposure: Reveals your ISP and approximate city-level location.\n- Automated Bots: Open ports are routinely swept by scanners looking for unprotected servers to grief.\n\nOnly share your address with people you fully trust (and turn on your server whitelist). If you're playing with strangers or hosting publicly, use playit.gg instead to keep your IP hidden.\n\nDisclaimer: Blaze Launcher and its developers are not responsible or liable for IP exposure, network outages, attacks, or any resulting damages."
+                                        textFormat: Text.PlainText
+                                        color: "#F7ECCB"
+                                        font.family: blaze.uiFontFamily
+                                        font.pixelSize: 12
+                                        lineHeight: 1.45
+                                        wrapMode: Text.WordWrap
+                                    }
+                                }
                             }
 
                             GuideHeadingBlock {
