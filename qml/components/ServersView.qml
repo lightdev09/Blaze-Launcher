@@ -1282,12 +1282,12 @@ Rectangle {
                                     }
 
                                     Text {
-                                        readonly property string directAddr: (addrRow.pfMappedHere && addrRow.publicIpStr.length > 0)
-                                                                             ? (addrRow.publicIpStr + ":" + addrRow.srvPort)
-                                                                             : (addrRow.lanIpStr.length > 0
-                                                                                ? (addrRow.lanIpStr + ":" + addrRow.srvPort)
-                                                                                : ("localhost:" + addrRow.srvPort))
-                                        text: directAddr
+                                        readonly property string maskedDirectAddr: (addrRow.pfMappedHere && addrRow.publicIpStr.length > 0)
+                                                                                   ? ("***.***.***.***:" + addrRow.srvPort)
+                                                                                   : (addrRow.lanIpStr.length > 0
+                                                                                      ? (addrRow.lanIpStr + ":" + addrRow.srvPort)
+                                                                                      : ("localhost:" + addrRow.srvPort))
+                                        text: maskedDirectAddr
                                         color: addrRow.pfMappedHere ? "#5CE083" : blaze.themeTextSecondary
                                         font.family: blaze.monoFontFamily
                                         font.pixelSize: 11
@@ -1335,7 +1335,7 @@ Rectangle {
                                         }
                                         ToolTip.visible: copyPfMa.containsMouse
                                         ToolTip.delay: 250
-                                        ToolTip.text: addrRow.pfMappedHere ? "Copy direct public IP address" : "Copy local address"
+                                        ToolTip.text: addrRow.pfMappedHere ? "Copy hidden public IP address to clipboard" : "Copy local address"
                                     }
 
                                     Rectangle {
@@ -1920,7 +1920,7 @@ Rectangle {
                                 variant: "ghost"
                                 fontSize: 10
                                 implicitHeight: 30
-                                onClicked: blaze.setSelectedServerNetworkMode("port_forward")
+                                onClicked: serverSettingsModal.openNetworkWithMode("port_forward")
                             }
                             TactileButton {
                                 text: "Switch to Localhost"
@@ -3942,7 +3942,9 @@ Rectangle {
         id: createSrvModal
         anchors.centerIn: Overlay.overlay
         width: createMode === "blank" ? 560 : 720
-        height: createMode === "blank" ? Math.min(720, blankModeCol.implicitHeight + 148) : 685
+        height: createMode === "blank"
+                ? Math.min(Overlay.overlay ? Overlay.overlay.height - 36 : 760, blankModeCol.implicitHeight + 150)
+                : Math.min(Overlay.overlay ? Overlay.overlay.height - 36 : 760, selectedNetworkMode === "port_forward" ? 745 : 685)
         modal: true
         focus: true
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
@@ -3952,6 +3954,7 @@ Rectangle {
         property string selectedBlankPlatform: "Paper"
         property string preferredBlankVersion: ""
         property string selectedNetworkMode: "playit" // "playit", "port_forward", "localhost"
+        property bool portForwardRiskAccepted: false
         property string chosenInstId: ""
         property string modFilterText: ""
         property var checkedMap: ({})
@@ -3966,6 +3969,7 @@ Rectangle {
             selectedBlankPlatform = "Paper"
             preferredBlankVersion = ""
             selectedNetworkMode = "playit"
+            portForwardRiskAccepted = false
             newSrvPlatCombo.currentIndex = 0
             newSrvVer.currentIndex = 0
             blaze.fetchServerPlatformVersions("Paper")
@@ -4202,34 +4206,78 @@ Rectangle {
                                 text: "playit.gg"
                                 variant: createSrvModal.selectedNetworkMode === "playit" ? "primary" : "ghost"
                                 fontSize: 10; implicitHeight: 34
-                                onClicked: createSrvModal.selectedNetworkMode = "playit"
+                                onClicked: {
+                                    createSrvModal.selectedNetworkMode = "playit"
+                                    createSrvModal.portForwardRiskAccepted = false
+                                }
                             }
                             TactileButton {
                                 Layout.fillWidth: true
                                 text: "Port Forwarding"
                                 variant: createSrvModal.selectedNetworkMode === "port_forward" ? "primary" : "ghost"
                                 fontSize: 10; implicitHeight: 34
-                                onClicked: createSrvModal.selectedNetworkMode = "port_forward"
+                                onClicked: {
+                                    createSrvModal.selectedNetworkMode = "port_forward"
+                                    createSrvModal.portForwardRiskAccepted = false
+                                }
                             }
                             TactileButton {
                                 Layout.fillWidth: true
                                 text: "Localhost"
                                 variant: createSrvModal.selectedNetworkMode === "localhost" ? "primary" : "ghost"
                                 fontSize: 10; implicitHeight: 34
-                                onClicked: createSrvModal.selectedNetworkMode = "localhost"
+                                onClicked: {
+                                    createSrvModal.selectedNetworkMode = "localhost"
+                                    createSrvModal.portForwardRiskAccepted = false
+                                }
                             }
                         }
                         Text {
+                            visible: createSrvModal.selectedNetworkMode !== "port_forward"
                             Layout.fillWidth: true
                             wrapMode: Text.WordWrap
                             text: createSrvModal.selectedNetworkMode === "playit"
                                   ? "Free public Minecraft address (no router setup, hides your home IP). Full guide shown after creating."
-                                  : (createSrvModal.selectedNetworkMode === "port_forward"
-                                     ? "Direct router port forwarding for lowest ping and zero account limits. Setup guide shown after creating."
-                                     : "Private server for this PC (and same Wi-Fi/LAN). You can make it public anytime later.")
+                                  : "Private server for this PC (and same Wi-Fi/LAN). You can make it public anytime later."
                             color: blaze.themeTextMuted
                             font.family: blaze.uiFontFamily
                             font.pixelSize: 11
+                        }
+                        Rectangle {
+                            visible: createSrvModal.selectedNetworkMode === "port_forward"
+                            Layout.fillWidth: true
+                            implicitHeight: blankPfWarnCol.implicitHeight + 18
+                            radius: blaze.themeRadiusControl
+                            color: "#241712"
+                            border.color: "#D9772B"
+                            border.width: 1
+                            ColumnLayout {
+                                id: blankPfWarnCol
+                                anchors.fill: parent
+                                anchors.margins: 9
+                                spacing: 6
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: "SECURITY WARNING — HIGH RISK IF SHARED WITH STRANGERS"
+                                    color: "#FFAE63"
+                                    font.family: blaze.pixelFontFamily
+                                    font.pixelSize: 9
+                                    wrapMode: Text.WordWrap
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.WordWrap
+                                    text: "Direct port forwarding exposes your real home public IP address. Sharing it with strangers can result in DDoS attacks knocking your home internet offline, approximate location lookup, and automated griefing/port scans. Only share with people you fully trust (use playit.gg instead for public/stranger play). Blaze Launcher and its developers are not responsible or liable for any attacks, outages, IP exposure, or damages."
+                                    color: blaze.themeTextSecondary
+                                    font.family: blaze.uiFontFamily
+                                    font.pixelSize: 11
+                                }
+                                OreCheck {
+                                    checked: createSrvModal.portForwardRiskAccepted
+                                    onToggled: createSrvModal.portForwardRiskAccepted = checked
+                                    text: "I understand the risks and accept full responsibility (Blaze Launcher is not liable)."
+                                }
+                            }
                         }
                     }
 
@@ -4240,7 +4288,9 @@ Rectangle {
                         TactileButton { text: "Cancel"; variant: "ghost"; fontSize: 11; onClicked: createSrvModal.close() }
                         TactileButton {
                             text: "Create Server"; variant: "emerald"; fontSize: 11; implicitWidth: 164
-                            enabledButton: newSrvEula.checked && !blaze.serverPlatformVersionsBusy &&
+                            enabledButton: newSrvEula.checked &&
+                                           (createSrvModal.selectedNetworkMode !== "port_forward" || createSrvModal.portForwardRiskAccepted) &&
+                                           !blaze.serverPlatformVersionsBusy &&
                                            (blaze.serverPlatformVersions || []).length > 0 &&
                                            newSrvVer.currentIndex >= 0 && newSrvVer.currentIndex < (blaze.serverPlatformVersions || []).length
                             onClicked: {
@@ -4406,21 +4456,59 @@ Rectangle {
                             text: "playit.gg"
                             variant: createSrvModal.selectedNetworkMode === "playit" ? "primary" : "ghost"
                             fontSize: 9; implicitHeight: 28
-                            onClicked: createSrvModal.selectedNetworkMode = "playit"
+                            onClicked: {
+                                createSrvModal.selectedNetworkMode = "playit"
+                                createSrvModal.portForwardRiskAccepted = false
+                            }
                         }
                         TactileButton {
                             text: "Port Forwarding"
                             variant: createSrvModal.selectedNetworkMode === "port_forward" ? "primary" : "ghost"
                             fontSize: 9; implicitHeight: 28
-                            onClicked: createSrvModal.selectedNetworkMode = "port_forward"
+                            onClicked: {
+                                createSrvModal.selectedNetworkMode = "port_forward"
+                                createSrvModal.portForwardRiskAccepted = false
+                            }
                         }
                         TactileButton {
                             text: "Localhost"
                             variant: createSrvModal.selectedNetworkMode === "localhost" ? "primary" : "ghost"
                             fontSize: 9; implicitHeight: 28
-                            onClicked: createSrvModal.selectedNetworkMode = "localhost"
+                            onClicked: {
+                                createSrvModal.selectedNetworkMode = "localhost"
+                                createSrvModal.portForwardRiskAccepted = false
+                            }
                         }
                         Item { Layout.fillWidth: true }
+                    }
+
+                    Rectangle {
+                        visible: createSrvModal.createMode === "instance" && createSrvModal.selectedNetworkMode === "port_forward"
+                        Layout.fillWidth: true
+                        implicitHeight: instPfWarnCol.implicitHeight + 16
+                        radius: blaze.themeRadiusControl
+                        color: "#241712"
+                        border.color: "#D9772B"
+                        border.width: 1
+                        ColumnLayout {
+                            id: instPfWarnCol
+                            anchors.fill: parent
+                            anchors.margins: 8
+                            spacing: 4
+                            Text {
+                                Layout.fillWidth: true
+                                wrapMode: Text.WordWrap
+                                text: "WARNING: Port forwarding exposes your real home public IP (high risk of DDoS attacks, IP location lookup, and automated scans if shared with strangers). Use playit.gg instead for public/stranger play. Blaze Launcher is not responsible or liable for any attacks or damages."
+                                color: "#FFAE63"
+                                font.family: blaze.uiFontFamily
+                                font.pixelSize: 10
+                            }
+                            OreCheck {
+                                checked: createSrvModal.portForwardRiskAccepted
+                                onToggled: createSrvModal.portForwardRiskAccepted = checked
+                                text: "I understand the risks of exposing my home IP and accept full responsibility (Blaze Launcher is not liable)."
+                            }
+                        }
                     }
 
                     RowLayout {
@@ -4435,7 +4523,10 @@ Rectangle {
                         TactileButton {
                             text: createSrvModal.createMode === "sync" ? "Sync Server (Auto-Snapshot)" : "Create Dedicated Server"
                             variant: "emerald"; fontSize: 11; implicitWidth: 230
-                            enabledButton: !blaze.serverAnalysisBusy && (createSrvModal.createMode === "sync" || instEulaCheck.checked) && createSrvModal.chosenInstId.length > 0
+                            enabledButton: !blaze.serverAnalysisBusy &&
+                                           (createSrvModal.createMode === "sync" ||
+                                            (instEulaCheck.checked && (createSrvModal.selectedNetworkMode !== "port_forward" || createSrvModal.portForwardRiskAccepted))) &&
+                                           createSrvModal.chosenInstId.length > 0
                             onClicked: {
                                 var files = createSrvModal.selectedIncludedFiles()
                                 if (createSrvModal.createMode === "sync") {

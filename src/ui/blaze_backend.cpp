@@ -7292,9 +7292,9 @@ void BlazeBackend::startPortForwarding() {
             AppendServerLog("[NET] CGNAT detected: " + result.cgnat_reason);
         } else if (result.mapped) {
             std::string proto_lbl = (result.method == "upnp") ? "UPnP" : "NAT-PMP";
-            AppendServerLog("[NET] Port forwarding active via " + proto_lbl + ": " +
-                            (result.public_ip.empty() ? result.router_wan_ip : result.public_ip) + ":" + std::to_string(srv_port) +
-                            " -> " + result.lan_ip + ":" + std::to_string(srv_port));
+            AppendServerLog("[NET] Port forwarding active via " + proto_lbl + ": ***.***.***.***:" +
+                            std::to_string(srv_port) + " -> " + result.lan_ip + ":" + std::to_string(srv_port) +
+                            " (public IP hidden — use the Copy button in the header).");
             if (result.voice_udp_mapped) {
                 AppendServerLog("[NET] Forwarded " + result.voice_plugin_name + " UDP port " +
                                 std::to_string(result.voice_udp_port) + " via " + proto_lbl + ".");

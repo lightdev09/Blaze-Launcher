@@ -789,19 +789,17 @@ PortForwardResult ServerNetworkManager::OpenPortForwarding(int mc_port,
     }
 #endif
 
-    // 3. CGNAT Detection (comparing router WAN IP with observed internet Public IP)
+    // 3. CGNAT Detection (comparing router WAN IP with observed internet Public IP; keep public IP hidden on screen)
     if (!res.router_wan_ip.empty()) {
         if (IsCgnatOrPrivateIpv4(res.router_wan_ip)) {
             res.cgnat_detected = true;
             res.cgnat_reason = "Your router's WAN IP (" + res.router_wan_ip +
-                               ") is a private/CGNAT address instead of your public internet IP" +
-                               (res.public_ip.empty() ? "." : (" (" + res.public_ip + ").")) +
-                               " Friends outside your home network cannot reach direct port forwarding behind CGNAT — switch to playit.gg instead.";
+                               ") is a private/CGNAT address instead of a public internet IP. "
+                               "Friends outside your home network cannot reach direct port forwarding behind CGNAT — switch to playit.gg instead.";
         } else if (!res.public_ip.empty() && res.router_wan_ip != res.public_ip) {
             res.cgnat_detected = true;
-            res.cgnat_reason = "Your router's WAN IP (" + res.router_wan_ip +
-                               ") does not match your public internet IP (" + res.public_ip +
-                               "), indicating ISP CGNAT or double NAT. Switch to playit.gg so friends can join without router issues.";
+            res.cgnat_reason = "Your router's WAN IP does not match your public internet IP, indicating ISP CGNAT or double NAT. "
+                               "Switch to playit.gg so friends can join without router issues.";
         }
     }
 
