@@ -6948,6 +6948,9 @@ void BlazeBackend::startPlayitTunnel() {
             if (auto* s = servers_.FindById(srv_id)) {
                 s->playit_tunnel_id = tid;
                 s->playit_public_address = addr;
+                if (s->network_mode == "playit") {
+                    s->playit_auto_start = true;
+                }
                 servers_.Save();
             }
             server_tunnel_state_ = QStringLiteral("online");
@@ -6989,12 +6992,13 @@ void BlazeBackend::resetPlayitAccount() {
     server_tunnel_is_guest_ = false;
     server_tunnel_address_.clear();
     server_tunnel_server_id_.clear();
-    if (auto* srv = servers_.SelectedServer()) {
-        srv->playit_tunnel_id.clear();
-        srv->playit_public_address.clear();
-        servers_.Save();
+    for (auto& srv : servers_.Servers()) {
+        srv.playit_auto_start = false;
+        srv.playit_tunnel_id.clear();
+        srv.playit_public_address.clear();
     }
-    notice_banner_ = QStringLiteral("Unlinked playit.gg account. Click Go Public to claim a new agent.");
+    servers_.Save();
+    notice_banner_ = QStringLiteral("Removed playit.gg agent. Use Go Public (playit.gg) to link a new agent.");
     emit serversChanged();
     emit serverTunnelChanged();
     emit stateChanged();

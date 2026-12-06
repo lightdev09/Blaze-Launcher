@@ -1038,14 +1038,18 @@ Rectangle {
                             readonly property bool tunnelOnlineHere: tunnelForThisServer && blaze.serverTunnelState === "online" && blaze.serverTunnelAddress.length > 0
                             readonly property bool tunnelBusyHere: tunnelForThisServer && (blaze.serverTunnelState === "downloading" || blaze.serverTunnelState === "configuring" || blaze.serverTunnelState === "connecting")
                             readonly property bool tunnelClaimingHere: tunnelForThisServer && blaze.serverTunnelState === "claiming"
+                            readonly property bool playitAutoManaged: Boolean(blaze.selectedServerConfig.playitAutoStart)
 
+                            // Hide localhost when connected to playit.gg
                             Text {
+                                visible: !addrRow.tunnelOnlineHere
                                 text: "localhost:" + (blaze.selectedServerConfig.port || 25565)
                                 color: blaze.serverRunning ? "#5AF094" : blaze.themeTextMuted
                                 font.family: blaze.monoFontFamily
                                 font.pixelSize: 11
                             }
                             Rectangle {
+                                visible: !addrRow.tunnelOnlineHere
                                 width: 24; height: 22; radius: blaze.themeRadiusSmall
                                 color: copyAddrMa.containsMouse ? blaze.themeBgCardHover : blaze.themeBgInput
                                 border.color: copyAddrMa.containsMouse ? blaze.accentSoft : blaze.themeBorder
@@ -1077,13 +1081,14 @@ Rectangle {
                             }
 
                             Rectangle {
+                                visible: !addrRow.tunnelOnlineHere && (!addrRow.playitAutoManaged || addrRow.tunnelBusyHere || addrRow.tunnelClaimingHere)
                                 width: 1; height: 14
                                 color: blaze.themeBorder
                             }
 
-                            // Offline / idle -> Go Public button
+                            // Offline / idle -> Go Public button (hidden when playit.gg auto-manages this server; reappears if agent is removed in Settings)
                             TactileButton {
-                                visible: !addrRow.tunnelOnlineHere && !addrRow.tunnelBusyHere && !addrRow.tunnelClaimingHere
+                                visible: !addrRow.playitAutoManaged && !addrRow.tunnelOnlineHere && !addrRow.tunnelBusyHere && !addrRow.tunnelClaimingHere
                                 text: "Go Public (playit.gg)"
                                 variant: "ghost"
                                 fontSize: 10
@@ -1133,7 +1138,7 @@ Rectangle {
                                 }
                             }
 
-                            // Online -> Live public shareable address + Copy + Stop
+                            // Online -> Live public shareable address + Copy + [i] (+ Stop Tunnel only if manually started)
                             RowLayout {
                                 visible: addrRow.tunnelOnlineHere
                                 spacing: 6
@@ -1221,6 +1226,7 @@ Rectangle {
                                 }
 
                                 TactileButton {
+                                    visible: !addrRow.playitAutoManaged
                                     text: "Stop Tunnel"
                                     variant: "ghost"
                                     fontSize: 9
