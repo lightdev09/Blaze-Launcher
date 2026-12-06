@@ -76,6 +76,7 @@ struct SyncPullConfigOption {
 
 struct SyncPullPreview {
     bool ok = false;
+    bool has_full_manifest = false;
     std::string commit_message;
     int mods_to_add = 0;
     int mods_to_remove = 0;
@@ -220,12 +221,14 @@ public:
     static SyncCheckResult CheckOriginUpdate(const std::string& origin_url,
                                              const std::string& branch,
                                              const std::string& local_manifest_hash,
-                                             const std::string& optional_token = "");
+                                             const std::string& optional_token = "",
+                                             bool full_instance_mode = false);
 
     static SyncPullPreview PreviewPullFromOrigin(const std::filesystem::path& instance_game_dir,
                                                  const std::string& origin_url,
                                                  const std::string& branch,
-                                                 const std::string& optional_token = "");
+                                                 const std::string& optional_token = "",
+                                                 bool full_instance_mode = false);
 
     static SyncPullResult PullFromOrigin(const Instance& inst,
                                          const std::filesystem::path& instance_game_dir,
@@ -236,7 +239,8 @@ public:
                                          const std::atomic<bool>& cancel_flag,
                                          SyncStatusCallback on_status,
                                          const std::set<std::string>& override_config_paths = {},
-                                         bool install_missing_sync_configs = false);
+                                         bool install_missing_sync_configs = false,
+                                         bool full_instance_mode = false);
 };
 
 } // namespace blaze::instances

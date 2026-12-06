@@ -933,6 +933,7 @@ public:
     Q_INVOKABLE void createGithubSyncRepoAndSetOrigin(const QString& repoName, bool isPrivate);
     Q_INVOKABLE void setSelectedInstanceSyncOrigin(const QString& originUrl, bool autoSync);
     Q_INVOKABLE void setSelectedInstanceSyncAuto(bool autoSync);
+    Q_INVOKABLE void setSelectedInstanceSyncMode(const QString& syncMode);
     Q_INVOKABLE void disconnectSelectedInstanceSyncOrigin();
     Q_INVOKABLE void analyzeSelectedInstanceForSync();
     Q_INVOKABLE void pushSelectedInstanceToOrigin(const QString& commitMessage,
@@ -940,9 +941,10 @@ public:
                                                   const QStringList& includedConfigPaths,
                                                   bool includeFullShare = true);
     Q_INVOKABLE void pullInstanceFromOrigin(const QString& instanceId = QString());
-    Q_INVOKABLE void previewSelectedInstancePull();
+    Q_INVOKABLE void previewSelectedInstancePull(const QString& syncMode = QString());
     Q_INVOKABLE void pullInstanceFromOriginWithConfigs(const QString& instanceId,
-                                                       const QStringList& overrideConfigPaths);
+                                                       const QStringList& overrideConfigPaths,
+                                                       const QString& syncMode = QString());
     Q_INVOKABLE void checkAllSyncOriginUpdates();
     Q_INVOKABLE void refreshSelectedInstanceSyncStatus();
     Q_INVOKABLE void previewGithubOriginForImport(const QString& originUrl);

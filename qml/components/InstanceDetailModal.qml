@@ -2571,7 +2571,8 @@ Popup {
                                 // Auto-Sync Toggle
                                 OreCheck {
                                     id: syncAutoCheck
-                                    text: "Auto-Sync whenever a new update is available (startup & before launch)"
+                                    text: "Auto-Sync whenever a new update is available (" +
+                                          (blaze.selectedInstanceConfig.syncMode === "full" ? "Full Instance" : "Server-Required Only") + ")"
                                     checked: Boolean(blaze.selectedInstanceConfig.syncAutoEnabled)
                                     onClicked: blaze.setSelectedInstanceSyncAuto(checked)
                                 }
@@ -2944,7 +2945,6 @@ Popup {
         function openForSelected() {
             activeReviewTab = "mods"
             syncCommitMsgField.text = ""
-            publishFullShareCheck.checked = true
             modCheckedMap = ({})
             cfgCheckedMap = ({})
             includedModCount = 0
@@ -2987,13 +2987,13 @@ Popup {
                     Layout.fillWidth: true
                     spacing: 2
                     Text {
-                        text: "Upload Sync Update to GitHub"
+                        text: "Upload Instance Update to GitHub"
                         color: blaze.themeTextPrimary
                         font.family: blaze.pixelFontFamily
                         font.pixelSize: 15
                     }
                     Text {
-                        text: "Client-only mods, shaders, and personal settings are automatically excluded. World-only configs are unchecked by default."
+                        text: "Pushes all selected mods, resource packs, shaders, and configs. Friends can choose Server-Required Only or Full Instance when syncing."
                         color: blaze.themeTextMuted
                         font.family: blaze.uiFontFamily
                         font.pixelSize: 11
@@ -3015,7 +3015,7 @@ Popup {
                     onClicked: publishSyncModal.activeReviewTab = "mods"
                 }
                 TactileButton {
-                    text: "Gameplay Configs (" + publishSyncModal.includedCfgCount + " / " + (blaze.syncConfigCandidates ? blaze.syncConfigCandidates.length : 0) + ")"
+                    text: "Configs (" + publishSyncModal.includedCfgCount + " / " + (blaze.syncConfigCandidates ? blaze.syncConfigCandidates.length : 0) + ")"
                     variant: publishSyncModal.activeReviewTab === "configs" ? "primary" : "ghost"
                     fontSize: 10
                     implicitHeight: 32
@@ -3091,7 +3091,7 @@ Popup {
                                 border.width: 1
                                 Text {
                                     id: mCatTxt; anchors.centerIn: parent
-                                    text: modelData.category === "gameplay" ? "REQUIRED" : (modelData.category === "client_only" ? "CLIENT-ONLY" : (modelData.category === "server_only" ? "SERVER-ONLY" : "LOCAL"))
+                                    text: modelData.category === "gameplay" ? "SERVER-REQUIRED" : (modelData.category === "client_only" ? "CLIENT-ONLY" : (modelData.category === "server_only" ? "SERVER-ONLY" : "LOCAL"))
                                     color: modelData.category === "gameplay" ? "#6CF5A8" : (modelData.category === "client_only" ? "#FFCA63" : "#89B4FF")
                                     font.family: blaze.pixelFontFamily; font.pixelSize: 8
                                 }
@@ -3141,13 +3141,13 @@ Popup {
                             }
                             Rectangle {
                                 implicitWidth: cCatTxt.implicitWidth + 10; implicitHeight: 18; radius: 3
-                                color: modelData.category === "gameplay" ? "#14291E" : "#302312"
-                                border.color: modelData.category === "gameplay" ? "#2D8053" : "#B87A2A"
+                                color: modelData.category === "gameplay" ? "#14291E" : (modelData.category === "client" ? "#182236" : "#302312")
+                                border.color: modelData.category === "gameplay" ? "#2D8053" : (modelData.category === "client" ? "#3E63A8" : "#B87A2A")
                                 border.width: 1
                                 Text {
                                     id: cCatTxt; anchors.centerIn: parent
-                                    text: modelData.category === "gameplay" ? "GAMEPLAY" : "WORLD-ONLY"
-                                    color: modelData.category === "gameplay" ? "#6CF5A8" : "#FFCA63"
+                                    text: modelData.category === "gameplay" ? "GAMEPLAY" : (modelData.category === "client" ? "CLIENT / VISUAL" : "WORLD-ONLY")
+                                    color: modelData.category === "gameplay" ? "#6CF5A8" : (modelData.category === "client" ? "#89B4FF" : "#FFCA63")
                                     font.family: blaze.pixelFontFamily; font.pixelSize: 8
                                 }
                             }
@@ -3159,12 +3159,6 @@ Popup {
                         }
                     }
                 }
-            }
-
-            OreCheck {
-                id: publishFullShareCheck
-                checked: true
-                text: "Also update full instance share manifest (all mods, resource packs, shaders & configs for new friends)"
             }
 
             RowLayout {
@@ -3214,7 +3208,7 @@ Popup {
                                 cfgsOut.push(clist[j].relPath)
                             }
                         }
-                        blaze.pushSelectedInstanceToOrigin(syncCommitMsgField.text, modsOut, cfgsOut, publishFullShareCheck.checked)
+                        blaze.pushSelectedInstanceToOrigin(syncCommitMsgField.text, modsOut, cfgsOut, true)
                         publishSyncModal.close()
                     }
                 }
@@ -3236,12 +3230,20 @@ Popup {
         focus: true
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
+        property string selectedSyncMode: "server" // "server" | "full"
         property var overrideCfgMap: ({})
         property int selectedOverrideCount: 0
 
         function resetSelection() {
             overrideCfgMap = ({})
             selectedOverrideCount = 0
+        }
+
+        function switchSyncMode(mode) {
+            if (selectedSyncMode === mode && !blaze.syncPullPreviewBusy) return
+            selectedSyncMode = mode
+            resetSelection()
+            blaze.previewSelectedInstancePull(mode)
         }
 
         function toggleOverride(relPath) {
@@ -3269,8 +3271,9 @@ Popup {
         }
 
         function openForSelected() {
+            selectedSyncMode = (blaze.selectedInstanceConfig && blaze.selectedInstanceConfig.syncMode === "full") ? "full" : "server"
             resetSelection()
-            blaze.previewSelectedInstancePull()
+            blaze.previewSelectedInstancePull(selectedSyncMode)
             open()
         }
 
@@ -3316,6 +3319,90 @@ Popup {
                         implicitWidth: 30
                         implicitHeight: 30
                         onClicked: pullSyncModal.close()
+                    }
+                }
+
+                // 2-Option Sync Mode Selector (Saved per instance for Auto-Sync too)
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+
+                    Rectangle {
+                        id: serverModeCard
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: 1
+                        implicitHeight: 56
+                        radius: 5
+                        readonly property bool isActive: pullSyncModal.selectedSyncMode === "server"
+                        color: isActive ? "#14291E" : blaze.themeBgFrame
+                        border.color: isActive ? "#2D8053" : blaze.themeBorderSubtle
+                        border.width: isActive ? 2 : 1
+
+                        ColumnLayout {
+                            anchors.fill: parent
+                            anchors.margins: 8
+                            spacing: 2
+                            Text {
+                                text: "SERVER-REQUIRED ONLY"
+                                color: serverModeCard.isActive ? "#6CF5A8" : blaze.themeTextPrimary
+                                font.family: blaze.pixelFontFamily
+                                font.pixelSize: 10
+                            }
+                            Text {
+                                text: "Only required server mods. Keeps your client mods, packs & configs."
+                                color: blaze.themeTextMuted
+                                font.family: blaze.uiFontFamily
+                                font.pixelSize: 10
+                                elide: Text.ElideRight
+                                Layout.fillWidth: true
+                            }
+                        }
+
+                        MouseArea {
+                            anchors.fill: parent
+                            enabled: !blaze.syncPullPreviewBusy
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: pullSyncModal.switchSyncMode("server")
+                        }
+                    }
+
+                    Rectangle {
+                        id: fullModeCard
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: 1
+                        implicitHeight: 56
+                        radius: 5
+                        readonly property bool isActive: pullSyncModal.selectedSyncMode === "full"
+                        color: isActive ? "#14291E" : blaze.themeBgFrame
+                        border.color: isActive ? "#2D8053" : blaze.themeBorderSubtle
+                        border.width: isActive ? 2 : 1
+
+                        ColumnLayout {
+                            anchors.fill: parent
+                            anchors.margins: 8
+                            spacing: 2
+                            Text {
+                                text: "FULL INSTANCE"
+                                color: fullModeCard.isActive ? "#6CF5A8" : blaze.themeTextPrimary
+                                font.family: blaze.pixelFontFamily
+                                font.pixelSize: 10
+                            }
+                            Text {
+                                text: "All mods, resource packs & shaders. Local configs stay safe unless checked."
+                                color: blaze.themeTextMuted
+                                font.family: blaze.uiFontFamily
+                                font.pixelSize: 10
+                                elide: Text.ElideRight
+                                Layout.fillWidth: true
+                            }
+                        }
+
+                        MouseArea {
+                            anchors.fill: parent
+                            enabled: !blaze.syncPullPreviewBusy
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: pullSyncModal.switchSyncMode("full")
+                        }
                     }
                 }
 
@@ -3379,12 +3466,14 @@ Popup {
                                     Text { id: mRemTxt; anchors.centerIn: parent; text: "-" + pullCountsRow.mRem + " Removed"; color: "#FF8A94"; font.family: blaze.monoFontFamily; font.pixelSize: 11; font.weight: Font.DemiBold }
                                 }
                                 Rectangle {
+                                    visible: pullSyncModal.selectedSyncMode === "full"
                                     implicitWidth: rpAddTxt.implicitWidth + 14; implicitHeight: 24; radius: 4
                                     color: pullCountsRow.rpAdd > 0 ? "#14291E" : blaze.themeBgInput
                                     border.color: pullCountsRow.rpAdd > 0 ? "#2D8053" : blaze.themeBorderSubtle; border.width: 1
                                     Text { id: rpAddTxt; anchors.centerIn: parent; text: "+" + pullCountsRow.rpAdd + " Resource Packs"; color: pullCountsRow.rpAdd > 0 ? "#6CF5A8" : blaze.themeTextMuted; font.family: blaze.monoFontFamily; font.pixelSize: 11; font.weight: Font.DemiBold }
                                 }
                                 Rectangle {
+                                    visible: pullSyncModal.selectedSyncMode === "full"
                                     implicitWidth: spAddTxt.implicitWidth + 14; implicitHeight: 24; radius: 4
                                     color: pullCountsRow.spAdd > 0 ? "#14291E" : blaze.themeBgInput
                                     border.color: pullCountsRow.spAdd > 0 ? "#2D8053" : blaze.themeBorderSubtle; border.width: 1
@@ -3573,7 +3662,7 @@ Popup {
                                     overrides.push(list[i].relPath)
                                 }
                             }
-                            blaze.pullInstanceFromOriginWithConfigs(blaze.selectedId, overrides)
+                            blaze.pullInstanceFromOriginWithConfigs(blaze.selectedId, overrides, pullSyncModal.selectedSyncMode)
                             pullSyncModal.close()
                         }
                     }

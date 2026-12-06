@@ -109,7 +109,8 @@ struct Instance {
     std::string sync_origin_url;                       // GitHub remote sync repo URL
     std::string sync_origin_branch = "main";           // GitHub branch (default "main")
     bool sync_auto_enabled = false;                    // Auto-sync on launch/update when available
-    std::string sync_last_manifest_hash;               // Last synced blaze-sync.json SHA-1
+    std::string sync_mode = "server";                  // "server" (required only) | "full" (full instance)
+    std::string sync_last_manifest_hash;               // Last synced manifest SHA-1
 };
 
 struct LaunchCommand {
