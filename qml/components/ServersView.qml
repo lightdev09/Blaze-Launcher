@@ -1282,21 +1282,11 @@ Rectangle {
                                         }
                                     }
 
-                                    Text {
-                                        readonly property string maskedDirectAddr: (addrRow.pfMappedHere && addrRow.publicIpStr.length > 0)
-                                                                                   ? ("***.***.***.***:" + addrRow.srvPort)
-                                                                                   : (addrRow.lanIpStr.length > 0
-                                                                                      ? (addrRow.lanIpStr + ":" + addrRow.srvPort)
-                                                                                      : ("localhost:" + addrRow.srvPort))
-                                        text: maskedDirectAddr
-                                        color: addrRow.pfMappedHere ? "#5CE083" : blaze.themeTextSecondary
-                                        font.family: blaze.monoFontFamily
-                                        font.pixelSize: 11
-                                        font.weight: addrRow.pfMappedHere ? Font.Bold : Font.Normal
-                                    }
-
+                                    // Never display raw IP in Port Forwarding mode — copy button only
                                     Rectangle {
-                                        width: 24; height: 22; radius: blaze.themeRadiusSmall
+                                        implicitWidth: copyPfRow.implicitWidth + 14
+                                        height: 22
+                                        radius: blaze.themeRadiusSmall
                                         color: addrRow.pfMappedHere
                                                ? (copyPfMa.containsMouse ? "#1B3A26" : "#12291B")
                                                : (copyPfMa.containsMouse ? blaze.themeBgCardHover : blaze.themeBgInput)
@@ -1304,20 +1294,33 @@ Rectangle {
                                                       ? (copyPfMa.containsMouse ? "#5CE083" : "#27B85A")
                                                       : (copyPfMa.containsMouse ? blaze.accentSoft : blaze.themeBorder)
                                         border.width: 1
-                                        Canvas {
+                                        RowLayout {
+                                            id: copyPfRow
                                             anchors.centerIn: parent
-                                            width: 12; height: 12
-                                            property color fg: addrRow.pfMappedHere
-                                                               ? (copyPfMa.containsMouse ? "#FFFFFF" : "#5CE083")
-                                                               : (copyPfMa.containsMouse ? blaze.themeTextPrimary : blaze.themeTextMuted)
-                                            onFgChanged: requestPaint()
-                                            onPaint: {
-                                                var ctx = getContext("2d")
-                                                ctx.clearRect(0, 0, width, height)
-                                                ctx.strokeStyle = fg
-                                                ctx.lineWidth = 1.3
-                                                ctx.strokeRect(4, 1.5, 6.5, 7)
-                                                ctx.strokeRect(1.5, 4, 6.5, 7)
+                                            spacing: 6
+                                            Canvas {
+                                                width: 12; height: 12
+                                                property color fg: addrRow.pfMappedHere
+                                                                   ? (copyPfMa.containsMouse ? "#FFFFFF" : "#5CE083")
+                                                                   : (copyPfMa.containsMouse ? blaze.themeTextPrimary : blaze.themeTextMuted)
+                                                onFgChanged: requestPaint()
+                                                onPaint: {
+                                                    var ctx = getContext("2d")
+                                                    ctx.clearRect(0, 0, width, height)
+                                                    ctx.strokeStyle = fg
+                                                    ctx.lineWidth = 1.3
+                                                    ctx.strokeRect(4, 1.5, 6.5, 7)
+                                                    ctx.strokeRect(1.5, 4, 6.5, 7)
+                                                }
+                                            }
+                                            Text {
+                                                text: "Copy Address"
+                                                color: addrRow.pfMappedHere
+                                                       ? (copyPfMa.containsMouse ? "#FFFFFF" : "#5CE083")
+                                                       : (copyPfMa.containsMouse ? blaze.themeTextPrimary : blaze.themeTextSecondary)
+                                                font.family: blaze.monoFontFamily
+                                                font.pixelSize: 10
+                                                font.weight: addrRow.pfMappedHere ? Font.Bold : Font.Normal
                                             }
                                         }
                                         MouseArea {
@@ -1336,7 +1339,7 @@ Rectangle {
                                         }
                                         ToolTip.visible: copyPfMa.containsMouse
                                         ToolTip.delay: 250
-                                        ToolTip.text: addrRow.pfMappedHere ? "Copy hidden public IP address to clipboard" : "Copy local address"
+                                        ToolTip.text: addrRow.pfMappedHere ? "Copy hidden public IP address to clipboard" : "Copy hidden IP address to clipboard"
                                     }
 
                                     Rectangle {
