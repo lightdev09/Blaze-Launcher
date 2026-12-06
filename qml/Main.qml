@@ -1446,13 +1446,16 @@ ApplicationWindow {
                                 }
                                 function onRequestHostInstanceAsServer(instanceId) {
                                     win.pendingHostServerInstanceId = instanceId
-                                    win.viewingProjectDetail = false
+                                    win.projectNavStack = []
                                     win.browsingInstanceContent = false
+                                    win.viewingInstancePage = false
                                     win.activeTab = "servers"
-                                    if (serversViewLoader.item) {
+                                    if (serversViewLoader.item && win.pendingHostServerInstanceId.length > 0) {
                                         var idToHost = win.pendingHostServerInstanceId
                                         win.pendingHostServerInstanceId = ""
-                                        serversViewLoader.item.openCreateFromInstance(idToHost)
+                                        Qt.callLater(function() {
+                                            if (serversViewLoader.item) serversViewLoader.item.openCreateFromInstance(idToHost)
+                                        })
                                     }
                                 }
                             }
@@ -1559,7 +1562,9 @@ ApplicationWindow {
                                 if (item && win.pendingHostServerInstanceId.length > 0) {
                                     var idToHost = win.pendingHostServerInstanceId
                                     win.pendingHostServerInstanceId = ""
-                                    item.openCreateFromInstance(idToHost)
+                                    Qt.callLater(function() {
+                                        if (serversViewLoader.item) serversViewLoader.item.openCreateFromInstance(idToHost)
+                                    })
                                 }
                             }
                             onActiveChanged: if (!active) gcTimer.restart()
