@@ -507,6 +507,8 @@ void ServerManager::Load() {
                 s.playit_auto_start = it.value("playit_auto_start", false);
                 s.playit_tunnel_id = it.value("playit_tunnel_id", "");
                 s.playit_public_address = it.value("playit_public_address", "");
+                s.playit_voice_tunnel_id = it.value("playit_voice_tunnel_id", "");
+                s.playit_voice_address = it.value("playit_voice_address", "");
 
                 if (!s.id.empty()) {
                     servers_.push_back(std::move(s));
@@ -562,7 +564,9 @@ void ServerManager::Save() const {
             {"network_mode", s.network_mode},
             {"playit_auto_start", s.playit_auto_start},
             {"playit_tunnel_id", s.playit_tunnel_id},
-            {"playit_public_address", s.playit_public_address}
+            {"playit_public_address", s.playit_public_address},
+            {"playit_voice_tunnel_id", s.playit_voice_tunnel_id},
+            {"playit_voice_address", s.playit_voice_address}
         });
     }
     json root = {

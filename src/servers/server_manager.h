@@ -60,6 +60,8 @@ struct ServerInstance {
     bool playit_auto_start = false;
     std::string playit_tunnel_id;
     std::string playit_public_address;
+    std::string playit_voice_tunnel_id;
+    std::string playit_voice_address;
 };
 
 struct ModServerAnalysis {

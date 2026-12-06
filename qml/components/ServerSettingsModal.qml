@@ -246,6 +246,7 @@ Popup {
         loadFromBackend()
         if (activeSection === "players" || activeSection === "whitelists") blaze.refreshSelectedServerPlayers()
         if (activeSection === "snapshots") blaze.refreshServerSnapshots()
+        if (activeSection === "network") blaze.refreshServerNetworkInfo()
         open()
     }
 
@@ -558,6 +559,7 @@ Popup {
                                     modal.activeSection = modelData.id
                                     if (modelData.id === "players" || modelData.id === "whitelists") blaze.refreshSelectedServerPlayers()
                                     if (modelData.id === "snapshots") blaze.refreshServerSnapshots()
+                                    if (modelData.id === "network") blaze.refreshServerNetworkInfo()
                                 }
                             }
                         }
@@ -1194,6 +1196,137 @@ Popup {
                                             onClicked: modal.confirmingPlayitUnlink = false
                                         }
                                         Item { Layout.fillWidth: true }
+                                    }
+
+                                    // LAN & Tailscale Detected Addresses (Localhost & Port Forwarding modes)
+                                    ColumnLayout {
+                                        id: lanTsSection
+                                        readonly property var ni: blaze.serverNetworkInfo || ({})
+                                        readonly property string curPort: modal.pStr("server-port", "25565")
+                                        visible: modal.networkModeDraft !== "playit" && (String(ni.lanIp || "").length > 0 || String(ni.tailscaleIp || "").length > 0)
+                                        Layout.fillWidth: true
+                                        spacing: 6
+
+                                        Rectangle { Layout.fillWidth: true; height: 1; color: blaze.themeBorderSubtle }
+
+                                        RowLayout {
+                                            visible: String(lanTsSection.ni.lanIp || "").length > 0
+                                            Layout.fillWidth: true
+                                            spacing: 8
+                                            Text { text: "LAN IPv4:"; color: blaze.themeTextMuted; font.family: blaze.uiFontFamily; font.pixelSize: 11 }
+                                            Text {
+                                                text: String(lanTsSection.ni.lanIp || "") + ":" + lanTsSection.curPort
+                                                color: blaze.themeTextPrimary
+                                                font.family: blaze.monoFontFamily; font.pixelSize: 11; font.weight: Font.Bold
+                                                Layout.fillWidth: true
+                                            }
+                                            TactileButton {
+                                                text: "Copy"; variant: "ghost"; fontSize: 9; implicitHeight: 26
+                                                onClicked: blaze.copyToClipboard(String(lanTsSection.ni.lanIp || "") + ":" + lanTsSection.curPort)
+                                            }
+                                        }
+
+                                        RowLayout {
+                                            visible: String(lanTsSection.ni.tailscaleIp || "").length > 0
+                                            Layout.fillWidth: true
+                                            spacing: 8
+                                            Text { text: "Tailscale IP:"; color: blaze.themeTextMuted; font.family: blaze.uiFontFamily; font.pixelSize: 11 }
+                                            Text {
+                                                text: String(lanTsSection.ni.tailscaleIp || "") + ":" + lanTsSection.curPort
+                                                color: "#7AC2FF"
+                                                font.family: blaze.monoFontFamily; font.pixelSize: 11; font.weight: Font.Bold
+                                                Layout.fillWidth: true
+                                            }
+                                            TactileButton {
+                                                text: "Copy"; variant: "ghost"; fontSize: 9; implicitHeight: 26
+                                                onClicked: blaze.copyToClipboard(String(lanTsSection.ni.tailscaleIp || "") + ":" + lanTsSection.curPort)
+                                            }
+                                        }
+                                    }
+
+                                    // Proximity Voice Chat UDP Support (auto-detected Simple Voice Chat / Plasmo Voice)
+                                    ColumnLayout {
+                                        id: voiceChatSection
+                                        readonly property var ni: blaze.serverNetworkInfo || ({})
+                                        readonly property string vcAddr: String(ni.voiceTunnelAddress || blaze.selectedServerConfig.playitVoiceAddress || "")
+                                        visible: Boolean(ni.voiceDetected)
+                                        Layout.fillWidth: true
+                                        spacing: 6
+
+                                        Rectangle { Layout.fillWidth: true; height: 1; color: blaze.themeBorderSubtle }
+
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 8
+                                            Text {
+                                                text: "PROXIMITY VOICE CHAT DETECTED (" + String(voiceChatSection.ni.voicePluginName || "Voice Chat") + " — UDP " + (voiceChatSection.ni.voiceUdpPort || 24454) + ")"
+                                                color: blaze.accentSoft
+                                                font.family: blaze.pixelFontFamily
+                                                font.pixelSize: 9
+                                                Layout.fillWidth: true
+                                                wrapMode: Text.WordWrap
+                                            }
+                                        }
+
+                                        Text {
+                                            visible: modal.networkModeDraft === "port_forward"
+                                            Layout.fillWidth: true
+                                            wrapMode: Text.WordWrap
+                                            text: "Blaze automatically forwards UDP port " + (voiceChatSection.ni.voiceUdpPort || 24454) + " alongside your Minecraft TCP port via UPnP / NAT-PMP when this server starts."
+                                            color: blaze.themeTextMuted
+                                            font.family: blaze.uiFontFamily
+                                            font.pixelSize: 11
+                                        }
+
+                                        RowLayout {
+                                            visible: modal.networkModeDraft === "playit" && voiceChatSection.vcAddr.length > 0
+                                            Layout.fillWidth: true
+                                            spacing: 8
+                                            Text { text: "Voice UDP (voice_host):"; color: blaze.themeTextMuted; font.family: blaze.uiFontFamily; font.pixelSize: 11 }
+                                            Text {
+                                                text: voiceChatSection.vcAddr
+                                                color: "#5CE083"
+                                                font.family: blaze.monoFontFamily; font.pixelSize: 11; font.weight: Font.Bold
+                                                Layout.fillWidth: true; elide: Text.ElideRight
+                                            }
+                                            TactileButton {
+                                                text: "Copy"; variant: "ghost"; fontSize: 9; implicitHeight: 26
+                                                onClicked: blaze.copyToClipboard(voiceChatSection.vcAddr)
+                                            }
+                                        }
+
+                                        RowLayout {
+                                            visible: modal.networkModeDraft === "playit" && voiceChatSection.vcAddr.length === 0
+                                            Layout.fillWidth: true
+                                            spacing: 8
+                                            Text {
+                                                Layout.fillWidth: true
+                                                wrapMode: Text.WordWrap
+                                                text: "Optional: create a dedicated playit.gg UDP tunnel for UDP port " + (voiceChatSection.ni.voiceUdpPort || 24454) + " (uses 1 tunnel slot)."
+                                                color: blaze.themeTextMuted
+                                                font.family: blaze.uiFontFamily
+                                                font.pixelSize: 11
+                                            }
+                                            BlazeSpinner { visible: Boolean(voiceChatSection.ni.voiceTunnelBusy); size: 16 }
+                                            TactileButton {
+                                                enabledButton: !Boolean(voiceChatSection.ni.voiceTunnelBusy)
+                                                text: Boolean(voiceChatSection.ni.voiceTunnelBusy) ? "Creating..." : "Create Voice UDP Tunnel"
+                                                variant: "primary"
+                                                fontSize: 9
+                                                implicitHeight: 28
+                                                onClicked: blaze.createPlayitVoiceTunnel()
+                                            }
+                                        }
+
+                                        Text {
+                                            visible: modal.networkModeDraft === "playit" && String(voiceChatSection.ni.voiceTunnelError || "").length > 0
+                                            Layout.fillWidth: true
+                                            wrapMode: Text.WordWrap
+                                            text: String(voiceChatSection.ni.voiceTunnelError || "")
+                                            color: "#FF8A96"
+                                            font.family: blaze.monoFontFamily
+                                            font.pixelSize: 10
+                                        }
                                     }
                                 }
                             }

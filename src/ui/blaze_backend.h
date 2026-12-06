@@ -14,6 +14,7 @@
 #include "mojang/version_manifest.h"
 #include "mojang/world_scanner.h"
 #include "servers/server_manager.h"
+#include "servers/server_network_manager.h"
 
 #include <QObject>
 #include <QString>
@@ -297,6 +298,7 @@ class BlazeBackend : public QObject {
     Q_PROPERTY(bool serverTunnelIsGuest READ serverTunnelIsGuest NOTIFY serverTunnelChanged)
     Q_PROPERTY(QString serverTunnelServerId READ serverTunnelServerId NOTIFY serverTunnelChanged)
     Q_PROPERTY(QVariantList serverTunnelExistingTunnels READ serverTunnelExistingTunnels NOTIFY serverTunnelChanged)
+    Q_PROPERTY(QVariantMap serverNetworkInfo READ serverNetworkInfo NOTIFY serverTunnelChanged)
     Q_PROPERTY(bool hideServerNetworkGuide READ hideServerNetworkGuide NOTIFY stateChanged)
 
 public:
@@ -560,6 +562,7 @@ public:
     bool serverTunnelIsGuest() const { return server_tunnel_is_guest_; }
     QString serverTunnelServerId() const { return server_tunnel_server_id_; }
     QVariantList serverTunnelExistingTunnels() const { return server_tunnel_existing_tunnels_; }
+    QVariantMap serverNetworkInfo() const;
     bool hideServerNetworkGuide() const { return instances_.Config().hide_server_network_guide; }
 
     QVariantMap crashDiagnosis() const { return crash_diagnosis_; }
@@ -927,6 +930,11 @@ public:
     Q_INVOKABLE void openPlayitClaimUrl();
     Q_INVOKABLE void reuseExistingPlayitTunnel(const QString& tunnelId);
     Q_INVOKABLE void setSelectedServerNetworkMode(const QString& mode);
+    Q_INVOKABLE void refreshServerNetworkInfo();
+    Q_INVOKABLE void startPortForwarding();
+    Q_INVOKABLE void stopPortForwarding();
+    Q_INVOKABLE void dismissPortForwardBanner();
+    Q_INVOKABLE void createPlayitVoiceTunnel();
     Q_INVOKABLE void setHideServerNetworkGuide(bool hide);
     Q_INVOKABLE void sendServerCommand(const QString& command);
     Q_INVOKABLE void clearServerLogs();
@@ -1197,6 +1205,30 @@ private:
     bool server_tunnel_is_guest_ = false;
     QString server_tunnel_server_id_;
     QVariantList server_tunnel_existing_tunnels_;
+
+    // Phase 2: Direct Port Forwarding (UPnP / NAT-PMP), CGNAT, LAN/Tailscale & Voice Chat UDP
+    std::atomic<bool> cancel_port_forward_{false};
+    std::thread port_forward_thread_;
+    std::thread voice_tunnel_thread_;
+    std::mutex port_mappings_mutex_;
+    std::vector<servers::PortForwardMapping> active_port_mappings_;
+    QString server_lan_ip_;
+    QString server_gateway_ip_;
+    QString server_tailscale_ip_;
+    QString server_public_ip_;
+    QString server_router_wan_ip_;
+    QString port_forward_state_ = QStringLiteral("idle"); // "idle", "mapping", "mapped", "cgnat", "unavailable"
+    QString port_forward_method_;
+    QString port_forward_status_;
+    QString port_forward_error_;
+    QString port_forward_server_id_;
+    bool server_cgnat_detected_ = false;
+    bool server_voice_detected_ = false;
+    QString server_voice_plugin_name_;
+    int server_voice_udp_port_ = 0;
+    bool server_voice_udp_mapped_ = false;
+    bool server_voice_tunnel_busy_ = false;
+    QString server_voice_tunnel_error_;
     std::vector<std::string> server_session_logs_;
     std::mutex server_session_logs_mutex_;
     QString active_skin_path_;

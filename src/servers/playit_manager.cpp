@@ -751,4 +751,153 @@ bool PlayitManager::EnsureMinecraftJavaTunnel(const std::string& secret_key,
     return false;
 }
 
+bool PlayitManager::EnsureVoiceUdpTunnel(const std::string& secret_key,
+                                         const std::string& agent_id,
+                                         const std::string& server_name,
+                                         int local_udp_port,
+                                         const std::string& preferred_tunnel_id,
+                                         const std::atomic<bool>& cancel_flag,
+                                         PlayitStatusCallback on_status,
+                                         PlayitTunnelInfo& out_tunnel,
+                                         std::string& out_error) {
+    out_tunnel = {};
+    out_error.clear();
+
+    auto find_by_id = [](const std::vector<PlayitTunnelInfo>& list, const std::string& tid) -> const PlayitTunnelInfo* {
+        if (tid.empty()) return nullptr;
+        for (const auto& t : list) {
+            if (t.id == tid) return &t;
+        }
+        return nullptr;
+    };
+
+    if (on_status) on_status("Checking playit.gg voice UDP tunnel...");
+    std::vector<PlayitTunnelInfo> acct_tunnels;
+    std::string list_err;
+    FetchAccountTunnels(secret_key, acct_tunnels, list_err);
+
+    PlayitRunData rdata;
+    bool auth_bad = false;
+    std::string run_err;
+    FetchRunData(secret_key, rdata, auth_bad, run_err);
+
+    std::vector<PlayitTunnelInfo> merged = rdata.tunnels;
+    for (auto& mt : merged) {
+        if (mt.display_address.empty()) {
+            for (const auto& at : acct_tunnels) {
+                if (at.id == mt.id && !at.display_address.empty()) {
+                    mt.display_address = at.display_address;
+                    break;
+                }
+            }
+        }
+    }
+    if (merged.empty()) merged = acct_tunnels;
+
+    if (const auto* existing = find_by_id(merged, preferred_tunnel_id)) {
+        out_tunnel = *existing;
+        if (out_tunnel.local_port != local_udp_port || (out_tunnel.local_ip != "127.0.0.1" && out_tunnel.local_ip != "localhost")) {
+            std::string cfg_err;
+            if (UpdateTunnelLocalTarget(secret_key, out_tunnel.id, local_udp_port, cfg_err)) {
+                out_tunnel.local_ip = "127.0.0.1";
+                out_tunnel.local_port = local_udp_port;
+            }
+        }
+        if (!out_tunnel.display_address.empty()) return true;
+    } else {
+        if (on_status) on_status("Creating playit.gg UDP tunnel for voice chat (port " + std::to_string(local_udp_port) + ")...");
+        std::string tname = (Trim(server_name).empty() ? "Minecraft" : Trim(server_name)) + " Voice";
+        if (tname.size() > 48) tname.resize(48);
+
+        json create_req = {
+            {"name", tname},
+            {"protocol", {
+                {"type", "port-type"},
+                {"details", "udp"}
+            }},
+            {"origin", {
+                {"type", "agent"},
+                {"data", {
+                    {"agent_id", agent_id},
+                    {"config", {
+                        {"fields", json::array({
+                            {{"name", "local_ip"}, {"value", "127.0.0.1"}},
+                            {{"name", "local_port"}, {"value", std::to_string(local_udp_port)}}
+                        })}
+                    }}
+                }}
+            }},
+            {"endpoint", {
+                {"type", "region"},
+                {"details", {
+                    {"region", "global"},
+                    {"port", nullptr}
+                }}
+            }},
+            {"enabled", true},
+            {"firewall_id", nullptr}
+        };
+
+        auto cresp = http::Client::PostJson(std::string(kPlayitApiBase) + "/v1/tunnels/create",
+                                            create_req.dump(),
+                                            AgentHeaders(secret_key));
+        if (!cresp.Ok()) {
+            out_error = !cresp.error.empty()
+                            ? cresp.error
+                            : ("Could not create voice UDP tunnel (HTTP " + std::to_string(cresp.status_code) + ").");
+            return false;
+        }
+        try {
+            auto cj = json::parse(cresp.body);
+            if (Lower(JStr(cj, "status")) != "success") {
+                out_error = "playit.gg could not create voice UDP tunnel (check your free 4-tunnel limit on playit.gg).";
+                return false;
+            }
+            if (cj.contains("data") && cj["data"].is_object()) {
+                out_tunnel.id = Trim(JStr(cj["data"], "id"));
+            }
+        } catch (const std::exception& e) {
+            out_error = std::string("Invalid playit.gg voice tunnel response: ") + e.what();
+            return false;
+        }
+    }
+
+    const std::string target_id = out_tunnel.id;
+    for (int attempt = 0; attempt < 10; ++attempt) {
+        if (cancel_flag.load()) {
+            out_error = "Cancelled.";
+            return false;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1000));
+        std::vector<PlayitTunnelInfo> polled;
+        std::string perr;
+        const bool list_ok = FetchAccountTunnels(secret_key, polled, perr);
+        if (list_ok) {
+            if (const auto* found = find_by_id(polled, target_id); found && !found->display_address.empty()) {
+                out_tunnel = *found;
+                return true;
+            }
+            if (attempt >= 3) {
+                bool still_present = false;
+                for (const auto& t : polled) {
+                    if (t.id == target_id) { still_present = true; break; }
+                }
+                if (!still_present) {
+                    out_error = "playit.gg could not allocate the voice UDP tunnel (likely free 4-tunnel limit reached).";
+                    return false;
+                }
+            }
+        }
+    }
+
+    if (!target_id.empty()) {
+        json del_req = {{"tunnel_id", target_id}};
+        http::Client::PostJson(std::string(kPlayitApiBase) + "/v1/tunnels/delete",
+                               del_req.dump(),
+                               AgentHeaders(secret_key));
+    }
+    out_error = "playit.gg voice UDP tunnel did not receive an address (check your free 4-tunnel limit on playit.gg).";
+    return false;
+}
+
 } // namespace blaze::servers

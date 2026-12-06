@@ -100,6 +100,18 @@ public:
                                           bool& out_limit_reached,
                                           std::vector<PlayitTunnelInfo>& out_existing_tunnels,
                                           std::string& out_error);
+
+    // Creates or syncs an optional custom UDP tunnel on this agent for proximity voice chat
+    // (Simple Voice Chat / Plasmo Voice, default UDP port 24454).
+    static bool EnsureVoiceUdpTunnel(const std::string& secret_key,
+                                     const std::string& agent_id,
+                                     const std::string& server_name,
+                                     int local_udp_port,
+                                     const std::string& preferred_tunnel_id,
+                                     const std::atomic<bool>& cancel_flag,
+                                     PlayitStatusCallback on_status,
+                                     PlayitTunnelInfo& out_tunnel,
+                                     std::string& out_error);
 };
 
 } // namespace blaze::servers

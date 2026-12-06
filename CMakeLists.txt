@@ -153,6 +153,7 @@ qt_add_executable(BlazeLauncher
     src/instances/snapshot_manager.cpp
     src/servers/server_manager.cpp
     src/servers/playit_manager.cpp
+    src/servers/server_network_manager.cpp
     src/ui/hero_scene_3d.h
     src/ui/hero_scene_3d.cpp
     src/ui/mod_icon_provider.h
@@ -278,6 +279,7 @@ if(WIN32)
         ole32
         uuid
         ws2_32
+        iphlpapi
         advapi32
         opengl32
         windowscodecs

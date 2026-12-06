@@ -292,12 +292,12 @@ Popup {
                             GuideHeadingBlock {
                                 showDivider: false
                                 heading: "How Direct Port Forwarding Works"
-                                bodyText: "Port forwarding tells your home Wi-Fi router: 'Whenever someone connects to my home internet on TCP port " + guideModal.serverPort + ", send that traffic directly to my PC.'\n\nBecause there is no middleman relay server, your friends connect straight to your computer with the lowest possible ping, no third-party account, and no agent or tunnel limits."
+                                bodyText: "Port forwarding tells your home Wi-Fi router: 'Whenever someone connects to my home internet on TCP port " + guideModal.serverPort + ", send that traffic directly to my PC.'\n\nWhen you start a Port Forwarding server, Blaze Launcher automatically attempts UPnP IGD and NAT-PMP on your router to open TCP port " + guideModal.serverPort + " (plus UDP port 24454 automatically if Simple Voice Chat or Plasmo Voice is installed), fetches your public IP, and checks for ISP CGNAT. When your server stops, Blaze cleanly removes the temporary port mappings."
                             }
 
                             GuideHeadingBlock {
-                                heading: "What You Need to Set Up on Your Router"
-                                bodyText: "1. Find your PC's local IP address (for example 192.168.1.42) by running 'ipconfig' in Command Prompt (look for IPv4 Address).\n2. Open your router's admin page in a web browser (usually 192.168.0.1 or 192.168.1.1) and log in.\n3. Open Port Forwarding / Virtual Server / NAT settings and add a new rule:\n   - Protocol: TCP (or TCP/UDP)\n   - External & Internal Port: " + guideModal.serverPort + "\n   - Internal / Local IP: your PC's local IPv4 address\n4. Allow Java through Windows Defender Firewall when prompted.\n5. Look up your public IP (search 'what is my ip') and share <your-public-ip>:" + guideModal.serverPort + " with your friends."
+                                heading: "Manual Router Setup (Only If UPnP / NAT-PMP Is Disabled)"
+                                bodyText: "If your router has UPnP and NAT-PMP turned off, Blaze will let you know and display your PC's LAN IPv4 address. To forward manually:\n1. Open your router's admin page in a web browser (usually 192.168.0.1 or 192.168.1.1) and log in.\n2. Open Port Forwarding / Virtual Server / NAT settings and add a new rule:\n   - Protocol: TCP (or TCP/UDP)\n   - External & Internal Port: " + guideModal.serverPort + "\n   - Internal / Local IP: your PC's LAN IPv4 shown in Server Settings -> Network & Ports\n3. Allow Java through Windows Defender Firewall when prompted.\n4. Share <your-public-ip>:" + guideModal.serverPort + " with your friends."
                             }
 
                             GuideHeadingBlock {

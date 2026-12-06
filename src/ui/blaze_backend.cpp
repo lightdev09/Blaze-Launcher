@@ -105,6 +105,7 @@ BlazeBackend::~BlazeBackend() {
     cancel_auth_.store(true);
     cancel_server_.store(true);
     cancel_playit_.store(true);
+    cancel_port_forward_.store(true);
     for (auto& [id, runner] : running_processes_) {
         if (runner) runner->Stop();
     }
@@ -136,6 +137,18 @@ BlazeBackend::~BlazeBackend() {
     if (server_content_sync_thread_.joinable()) server_content_sync_thread_.join();
     if (server_platform_versions_thread_.joinable()) server_platform_versions_thread_.join();
     if (playit_thread_.joinable()) playit_thread_.join();
+    if (port_forward_thread_.joinable()) port_forward_thread_.join();
+    if (voice_tunnel_thread_.joinable()) voice_tunnel_thread_.join();
+    {
+        std::vector<servers::PortForwardMapping> to_close;
+        {
+            std::lock_guard<std::mutex> lk(port_mappings_mutex_);
+            to_close.swap(active_port_mappings_);
+        }
+        if (!to_close.empty()) {
+            servers::ServerNetworkManager::ClosePortForwarding(to_close);
+        }
+    }
     if (worlds_thread_.joinable()) worlds_thread_.join();
     if (worlds_scan_thread_.joinable()) worlds_scan_thread_.join();
     if (screenshots_thread_.joinable()) screenshots_thread_.join();
@@ -182,6 +195,7 @@ void BlazeBackend::Initialize() {
     refreshSelectedServerPlayers();
     refreshSelectedServerContent();
     refreshServerSnapshots();
+    refreshServerNetworkInfo();
 
     refreshWorlds();
     SyncInstalledContentAsync();
@@ -1480,6 +1494,34 @@ QVariantMap BlazeBackend::selectedServerConfig() const {
         m["playitAutoStart"] = s->playit_auto_start;
         m["playitTunnelId"] = QString::fromStdString(s->playit_tunnel_id);
         m["playitPublicAddress"] = QString::fromStdString(s->playit_public_address);
+        m["playitVoiceAddress"] = QString::fromStdString(s->playit_voice_address);
+    }
+    return m;
+}
+
+QVariantMap BlazeBackend::serverNetworkInfo() const {
+    QVariantMap m;
+    m["lanIp"] = server_lan_ip_;
+    m["gatewayIp"] = server_gateway_ip_;
+    m["tailscaleIp"] = server_tailscale_ip_;
+    m["publicIp"] = server_public_ip_;
+    m["routerWanIp"] = server_router_wan_ip_;
+    m["portForwardState"] = port_forward_state_;
+    m["portForwardMethod"] = port_forward_method_;
+    m["portForwardStatus"] = port_forward_status_;
+    m["portForwardError"] = port_forward_error_;
+    m["portForwardServerId"] = port_forward_server_id_;
+    m["cgnatDetected"] = server_cgnat_detected_;
+    m["voiceDetected"] = server_voice_detected_;
+    m["voicePluginName"] = server_voice_plugin_name_;
+    m["voiceUdpPort"] = server_voice_udp_port_;
+    m["voiceUdpMapped"] = server_voice_udp_mapped_;
+    m["voiceTunnelBusy"] = server_voice_tunnel_busy_;
+    m["voiceTunnelError"] = server_voice_tunnel_error_;
+    if (const auto* s = servers_.SelectedServer()) {
+        m["voiceTunnelAddress"] = QString::fromStdString(s->playit_voice_address);
+    } else {
+        m["voiceTunnelAddress"] = QString();
     }
     return m;
 }
@@ -5961,6 +6003,7 @@ void BlazeBackend::createServer(const QString& name,
     refreshSelectedServerPlayers();
     refreshSelectedServerContent();
     refreshServerSnapshots();
+    refreshServerNetworkInfo();
     if (snapshot_target_is_server_) {
         refreshInstanceSnapshots();
     }
@@ -6040,11 +6083,20 @@ void BlazeBackend::saveSelectedServerAllProperties(const QVariantMap& props, con
             srv->network_mode = nm;
             if (nm == "playit") {
                 srv->playit_auto_start = true;
+                if (port_forward_server_id_.toStdString() == srv->id &&
+                    port_forward_state_ != QStringLiteral("idle")) {
+                    stopPortForwarding();
+                }
             } else {
                 srv->playit_auto_start = false;
                 if (server_tunnel_server_id_.toStdString() == srv->id &&
                     server_tunnel_state_ != QStringLiteral("offline")) {
                     stopPlayitTunnel();
+                }
+                if (nm != "port_forward" &&
+                    port_forward_server_id_.toStdString() == srv->id &&
+                    port_forward_state_ != QStringLiteral("idle")) {
+                    stopPortForwarding();
                 }
             }
         }
@@ -6609,6 +6661,10 @@ void BlazeBackend::startSelectedServer() {
                         server_tunnel_state_ != QStringLiteral("offline")) {
                         stopPlayitTunnel();
                     }
+                    if (port_forward_server_id_.toStdString() == sid_exited &&
+                        port_forward_state_ != QStringLiteral("idle")) {
+                        stopPortForwarding();
+                    }
                     UpdateDiscordPresence();
                     emit serversChanged();
                     emit serverTelemetryChanged();
@@ -6629,7 +6685,7 @@ void BlazeBackend::startSelectedServer() {
             return;
         }
 
-        QMetaObject::invokeMethod(this, [this, sid = srv_copy.id, port = srv_copy.port, ram = srv_copy.ram_mb, maxp = srv_copy.max_players, auto_playit = (srv_copy.network_mode == "playit" || srv_copy.playit_auto_start)]() {
+        QMetaObject::invokeMethod(this, [this, sid = srv_copy.id, port = srv_copy.port, ram = srv_copy.ram_mb, maxp = srv_copy.max_players, net_mode = srv_copy.network_mode, auto_playit = (srv_copy.network_mode == "playit" || srv_copy.playit_auto_start)]() {
             server_busy_ = false;
             server_running_ = true;
             server_ready_for_players_ = false;
@@ -6651,8 +6707,11 @@ void BlazeBackend::startSelectedServer() {
             UpdateDiscordPresence();
             emit serversChanged();
             emit serverTelemetryChanged();
+            refreshServerNetworkInfo();
             if (auto_playit && server_tunnel_state_ == QStringLiteral("offline")) {
                 startPlayitTunnel();
+            } else if (net_mode == "port_forward") {
+                startPortForwarding();
             }
         }, Qt::QueuedConnection);
     });
@@ -7057,6 +7116,8 @@ void BlazeBackend::resetPlayitAccount() {
         srv.playit_auto_start = (srv.network_mode == "playit");
         srv.playit_tunnel_id.clear();
         srv.playit_public_address.clear();
+        srv.playit_voice_tunnel_id.clear();
+        srv.playit_voice_address.clear();
     }
     servers_.Save();
     notice_banner_ = QStringLiteral("Unlinked playit.gg account. Start a playit.gg server or use the three-dot menu to link a new agent.");
@@ -7101,14 +7162,21 @@ void BlazeBackend::setSelectedServerNetworkMode(const QString& mode) {
     std::string nm = ToLowerAscii(mode.trimmed().toStdString());
     if (nm != "playit" && nm != "port_forward" && nm != "localhost") return;
 
+    const std::string sid = srv->id;
     srv->network_mode = nm;
     srv->playit_auto_start = (nm == "playit");
     servers_.Save();
 
     if (nm != "playit") {
-        if (server_tunnel_server_id_.toStdString() == srv->id &&
+        if (server_tunnel_server_id_.toStdString() == sid &&
             server_tunnel_state_ != QStringLiteral("offline")) {
             stopPlayitTunnel();
+        }
+    }
+    if (nm != "port_forward") {
+        if (port_forward_server_id_.toStdString() == sid &&
+            port_forward_state_ != QStringLiteral("idle")) {
+            stopPortForwarding();
         }
     }
 
@@ -7119,6 +7187,256 @@ void BlazeBackend::setSelectedServerNetworkMode(const QString& mode) {
     error_banner_.clear();
     emit serversChanged();
     emit stateChanged();
+    refreshServerNetworkInfo();
+
+    const bool this_running = (server_running_ && running_server_id_.toStdString() == sid);
+    if (this_running) {
+        if (nm == "playit" && server_tunnel_state_ == QStringLiteral("offline")) {
+            startPlayitTunnel();
+        } else if (nm == "port_forward") {
+            startPortForwarding();
+        }
+    }
+}
+
+void BlazeBackend::refreshServerNetworkInfo() {
+    auto local = servers::ServerNetworkManager::DetectLocalNetworkInfo();
+    server_lan_ip_ = QString::fromStdString(local.lan_ip);
+    server_gateway_ip_ = QString::fromStdString(local.gateway_ip);
+    server_tailscale_ip_ = QString::fromStdString(local.tailscale_ip);
+
+    server_voice_detected_ = false;
+    server_voice_plugin_name_.clear();
+    server_voice_udp_port_ = 0;
+    server_voice_tunnel_error_.clear();
+
+    if (const auto* srv = servers_.SelectedServer()) {
+        auto vc = servers::ServerNetworkManager::DetectVoiceChatConfig(servers_.ServerDir(*srv));
+        server_voice_detected_ = vc.detected;
+        server_voice_plugin_name_ = QString::fromStdString(vc.plugin_name);
+        server_voice_udp_port_ = vc.udp_port;
+    }
+    emit serverTunnelChanged();
+}
+
+void BlazeBackend::startPortForwarding() {
+    const auto* srv = servers_.SelectedServer();
+    if (!srv) return;
+
+    cancel_port_forward_.store(true);
+    if (port_forward_thread_.joinable()) {
+        port_forward_thread_.join();
+    }
+
+    // Release any previous port mappings before creating new ones
+    {
+        std::vector<servers::PortForwardMapping> old_maps;
+        {
+            std::lock_guard<std::mutex> lk(port_mappings_mutex_);
+            old_maps.swap(active_port_mappings_);
+        }
+        if (!old_maps.empty()) {
+            servers::ServerNetworkManager::ClosePortForwarding(old_maps);
+        }
+    }
+
+    const std::string srv_id = srv->id;
+    const int srv_port = srv->port;
+    const auto srv_dir = servers_.ServerDir(*srv);
+    auto vc = servers::ServerNetworkManager::DetectVoiceChatConfig(srv_dir);
+
+    cancel_port_forward_.store(false);
+    port_forward_server_id_ = QString::fromStdString(srv_id);
+    port_forward_state_ = QStringLiteral("mapping");
+    port_forward_method_.clear();
+    port_forward_status_ = QStringLiteral("Mapping port via UPnP / NAT-PMP...");
+    port_forward_error_.clear();
+    server_cgnat_detected_ = false;
+    server_voice_detected_ = vc.detected;
+    server_voice_plugin_name_ = QString::fromStdString(vc.plugin_name);
+    server_voice_udp_port_ = vc.udp_port;
+    server_voice_udp_mapped_ = false;
+    emit serverTunnelChanged();
+
+    AppendServerLog("[NET] Attempting automatic UPnP / NAT-PMP port forwarding for TCP " + std::to_string(srv_port) +
+                    (vc.detected ? (" + " + vc.plugin_name + " UDP " + std::to_string(vc.udp_port)) : "") + "...");
+
+    port_forward_thread_ = std::thread([this, srv_id, srv_port, vc]() {
+        auto result = servers::ServerNetworkManager::OpenPortForwarding(
+            srv_port,
+            vc.detected ? vc.udp_port : 0,
+            vc.plugin_name,
+            cancel_port_forward_,
+            [this](const std::string& st) {
+                QMetaObject::invokeMethod(this, [this, qst = QString::fromStdString(st)]() {
+                    if (port_forward_state_ == QStringLiteral("mapping")) {
+                        port_forward_status_ = qst;
+                        emit serverTunnelChanged();
+                    }
+                }, Qt::QueuedConnection);
+            });
+
+        if (cancel_port_forward_.load()) {
+            if (!result.active_mappings.empty()) {
+                servers::ServerNetworkManager::ClosePortForwarding(result.active_mappings);
+            }
+            return;
+        }
+
+        {
+            std::lock_guard<std::mutex> lk(port_mappings_mutex_);
+            active_port_mappings_ = result.active_mappings;
+        }
+
+        if (result.cgnat_detected) {
+            AppendServerLog("[NET] CGNAT detected: " + result.cgnat_reason);
+        } else if (result.mapped) {
+            std::string proto_lbl = (result.method == "upnp") ? "UPnP" : "NAT-PMP";
+            AppendServerLog("[NET] Port forwarding active via " + proto_lbl + ": " +
+                            (result.public_ip.empty() ? result.router_wan_ip : result.public_ip) + ":" + std::to_string(srv_port) +
+                            " -> " + result.lan_ip + ":" + std::to_string(srv_port));
+            if (result.voice_udp_mapped) {
+                AppendServerLog("[NET] Forwarded " + result.voice_plugin_name + " UDP port " +
+                                std::to_string(result.voice_udp_port) + " via " + proto_lbl + ".");
+            }
+        } else if (!result.error.empty()) {
+            AppendServerLog("[NET] " + result.error);
+        }
+
+        QMetaObject::invokeMethod(this, [this, srv_id, result]() {
+            if (port_forward_server_id_.toStdString() != srv_id) return;
+            if (!result.lan_ip.empty()) server_lan_ip_ = QString::fromStdString(result.lan_ip);
+            if (!result.gateway_ip.empty()) server_gateway_ip_ = QString::fromStdString(result.gateway_ip);
+            server_public_ip_ = QString::fromStdString(result.public_ip.empty() ? result.router_wan_ip : result.public_ip);
+            server_router_wan_ip_ = QString::fromStdString(result.router_wan_ip);
+            server_cgnat_detected_ = result.cgnat_detected;
+            port_forward_method_ = QString::fromStdString(result.method);
+            server_voice_udp_mapped_ = result.voice_udp_mapped;
+
+            if (result.cgnat_detected) {
+                port_forward_state_ = QStringLiteral("cgnat");
+                port_forward_status_.clear();
+                port_forward_error_ = QString::fromStdString(result.cgnat_reason);
+            } else if (result.mapped) {
+                port_forward_state_ = QStringLiteral("mapped");
+                port_forward_status_ = (result.method == "upnp")
+                                           ? QStringLiteral("Forwarded via UPnP")
+                                           : QStringLiteral("Forwarded via NAT-PMP");
+                port_forward_error_.clear();
+            } else {
+                port_forward_state_ = QStringLiteral("unavailable");
+                port_forward_status_.clear();
+                port_forward_error_ = QString::fromStdString(result.error);
+            }
+            emit serverTunnelChanged();
+        }, Qt::QueuedConnection);
+    });
+}
+
+void BlazeBackend::stopPortForwarding() {
+    cancel_port_forward_.store(true);
+    std::vector<servers::PortForwardMapping> to_close;
+    {
+        std::lock_guard<std::mutex> lk(port_mappings_mutex_);
+        to_close.swap(active_port_mappings_);
+    }
+    if (!to_close.empty()) {
+        std::thread([to_close = std::move(to_close)]() {
+            servers::ServerNetworkManager::ClosePortForwarding(to_close);
+        }).detach();
+        AppendServerLog("[NET] Released UPnP / NAT-PMP port mappings.");
+    }
+    port_forward_state_ = QStringLiteral("idle");
+    port_forward_method_.clear();
+    port_forward_status_.clear();
+    port_forward_error_.clear();
+    server_cgnat_detected_ = false;
+    server_voice_udp_mapped_ = false;
+    emit serverTunnelChanged();
+}
+
+void BlazeBackend::dismissPortForwardBanner() {
+    if (port_forward_state_ == QStringLiteral("cgnat") ||
+        port_forward_state_ == QStringLiteral("unavailable")) {
+        port_forward_state_ = QStringLiteral("idle");
+        port_forward_error_.clear();
+        emit serverTunnelChanged();
+    }
+}
+
+void BlazeBackend::createPlayitVoiceTunnel() {
+    if (server_voice_tunnel_busy_) return;
+    const auto* srv = servers_.SelectedServer();
+    if (!srv) return;
+
+    auto vc = servers::ServerNetworkManager::DetectVoiceChatConfig(servers_.ServerDir(*srv));
+    if (!vc.detected || vc.udp_port <= 0) {
+        server_voice_tunnel_error_ = QStringLiteral("No Simple Voice Chat or Plasmo Voice plugin/mod detected on this server.");
+        emit serverTunnelChanged();
+        return;
+    }
+
+    servers::PlayitStoredAccount acc;
+    if (!servers::PlayitManager::LoadStoredAccount(acc) || acc.secret_key.empty()) {
+        server_voice_tunnel_error_ = QStringLiteral("Link your playit.gg account first by starting a playit.gg server.");
+        emit serverTunnelChanged();
+        return;
+    }
+
+    if (voice_tunnel_thread_.joinable()) {
+        voice_tunnel_thread_.join();
+    }
+
+    const std::string srv_id = srv->id;
+    const std::string srv_name = srv->name;
+    const std::string saved_vtid = srv->playit_voice_tunnel_id;
+    const int udp_port = vc.udp_port;
+
+    server_voice_tunnel_busy_ = true;
+    server_voice_tunnel_error_.clear();
+    emit serverTunnelChanged();
+
+    voice_tunnel_thread_ = std::thread([this, srv_id, srv_name, saved_vtid, udp_port, acc]() mutable {
+        std::string err;
+        servers::PlayitRunData rdata;
+        bool auth_bad = false;
+        if (acc.agent_id.empty()) {
+            servers::PlayitManager::FetchRunData(acc.secret_key, rdata, auth_bad, err);
+            acc.agent_id = rdata.agent_id;
+        }
+        servers::PlayitTunnelInfo vt;
+        bool ok = !acc.agent_id.empty() && servers::PlayitManager::EnsureVoiceUdpTunnel(
+            acc.secret_key,
+            acc.agent_id,
+            srv_name,
+            udp_port,
+            saved_vtid,
+            cancel_playit_,
+            nullptr,
+            vt,
+            err);
+
+        QMetaObject::invokeMethod(this, [this, srv_id, ok, vt, err, udp_port]() {
+            server_voice_tunnel_busy_ = false;
+            if (ok && !vt.display_address.empty()) {
+                if (auto* s = servers_.FindById(srv_id)) {
+                    s->playit_voice_tunnel_id = vt.id;
+                    s->playit_voice_address = vt.display_address;
+                    servers_.Save();
+                }
+                server_voice_tunnel_error_.clear();
+                AppendServerLog("[PLAYIT] Voice Chat UDP tunnel ready: " + vt.display_address +
+                                " -> 127.0.0.1:" + std::to_string(udp_port));
+                notice_banner_ = QString("Voice Chat UDP tunnel ready: %1 (paste into voice_host).").arg(QString::fromStdString(vt.display_address));
+                emit serversChanged();
+                emit stateChanged();
+            } else {
+                server_voice_tunnel_error_ = QString::fromStdString(
+                    err.empty() ? "Could not create playit.gg voice UDP tunnel." : err);
+            }
+            emit serverTunnelChanged();
+        }, Qt::QueuedConnection);
+    });
 }
 
 void BlazeBackend::setHideServerNetworkGuide(bool hide) {
@@ -7277,6 +7595,7 @@ void BlazeBackend::createServerFromInstance(const QString& instanceId,
     refreshSelectedServerPlayers();
     refreshSelectedServerContent();
     refreshServerSnapshots();
+    refreshServerNetworkInfo();
     if (snapshot_target_is_server_) {
         refreshInstanceSnapshots();
     }

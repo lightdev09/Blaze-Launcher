@@ -1030,11 +1030,23 @@ Rectangle {
                             elide: Text.ElideRight
                         }
 
-                        // Address + Copy Icon Button + Playit.gg Public Share Controls
+                        // Address + Copy Icon Button + Playit.gg / Port Forwarding / LAN / Tailscale Share Controls
                         RowLayout {
                             id: addrRow
                             spacing: 8
-                            readonly property bool isPlayitServer: (blaze.selectedServerConfig.networkMode || "localhost") === "playit"
+                            readonly property string netMode: blaze.selectedServerConfig.networkMode || "localhost"
+                            readonly property bool isPlayitServer: netMode === "playit"
+                            readonly property bool isPortForwardServer: netMode === "port_forward"
+                            readonly property bool isLocalhostServer: !isPlayitServer && !isPortForwardServer
+                            readonly property int srvPort: Number(blaze.selectedServerConfig.port || 25565)
+                            readonly property var netInfo: blaze.serverNetworkInfo || ({})
+                            readonly property string lanIpStr: String(netInfo.lanIp || "")
+                            readonly property string tailscaleIpStr: String(netInfo.tailscaleIp || "")
+                            readonly property string publicIpStr: String(netInfo.publicIp || "")
+                            readonly property bool pfForThisServer: String(netInfo.portForwardServerId || "") === (blaze.selectedServerConfig.id || "")
+                            readonly property bool pfMappingHere: isPortForwardServer && pfForThisServer && (netInfo.portForwardState === "mapping")
+                            readonly property bool pfMappedHere: isPortForwardServer && pfForThisServer && (netInfo.portForwardState === "mapped") && publicIpStr.length > 0
+                            readonly property bool pfCgnatHere: isPortForwardServer && pfForThisServer && (netInfo.portForwardState === "cgnat")
                             readonly property bool tunnelForThisServer: blaze.serverTunnelServerId === (blaze.selectedServerConfig.id || "")
                             readonly property bool tunnelOnlineHere: tunnelForThisServer && blaze.serverTunnelState === "online" && blaze.serverTunnelAddress.length > 0
                             readonly property bool tunnelBusyHere: tunnelForThisServer && (blaze.serverTunnelState === "downloading" || blaze.serverTunnelState === "configuring" || blaze.serverTunnelState === "connecting")
@@ -1044,50 +1056,326 @@ Rectangle {
                                                                            ? blaze.serverTunnelAddress
                                                                            : (blaze.selectedServerConfig.playitPublicAddress || "")
 
-                            // Never show localhost on playit.gg servers
-                            Text {
-                                visible: !addrRow.isPlayitServer && !addrRow.tunnelOnlineHere
-                                text: "localhost:" + (blaze.selectedServerConfig.port || 25565)
-                                color: blaze.serverRunning ? "#5AF094" : blaze.themeTextMuted
-                                font.family: blaze.monoFontFamily
-                                font.pixelSize: 11
-                            }
-                            Rectangle {
-                                visible: !addrRow.isPlayitServer && !addrRow.tunnelOnlineHere
-                                width: 24; height: 22; radius: blaze.themeRadiusSmall
-                                color: copyAddrMa.containsMouse ? blaze.themeBgCardHover : blaze.themeBgInput
-                                border.color: copyAddrMa.containsMouse ? blaze.accentSoft : blaze.themeBorder
-                                border.width: 1
-                                Canvas {
-                                    anchors.centerIn: parent
-                                    width: 12; height: 12
-                                    property color fg: copyAddrMa.containsMouse ? blaze.themeTextPrimary : blaze.themeTextMuted
-                                    onFgChanged: requestPaint()
-                                    onPaint: {
-                                        var ctx = getContext("2d")
-                                        ctx.clearRect(0, 0, width, height)
-                                        ctx.strokeStyle = fg
-                                        ctx.lineWidth = 1.3
-                                        ctx.strokeRect(4, 1.5, 6.5, 7)
-                                        ctx.strokeRect(1.5, 4, 6.5, 7)
+                            // Localhost Mode: localhost:<port> + LAN + optional Tailscale + [i]
+                            RowLayout {
+                                visible: addrRow.isLocalhostServer && !addrRow.tunnelOnlineHere
+                                spacing: 6
+
+                                Text {
+                                    text: "localhost:" + addrRow.srvPort
+                                    color: blaze.serverRunning ? "#5AF094" : blaze.themeTextMuted
+                                    font.family: blaze.monoFontFamily
+                                    font.pixelSize: 11
+                                }
+                                Rectangle {
+                                    width: 24; height: 22; radius: blaze.themeRadiusSmall
+                                    color: copyAddrMa.containsMouse ? blaze.themeBgCardHover : blaze.themeBgInput
+                                    border.color: copyAddrMa.containsMouse ? blaze.accentSoft : blaze.themeBorder
+                                    border.width: 1
+                                    Canvas {
+                                        anchors.centerIn: parent
+                                        width: 12; height: 12
+                                        property color fg: copyAddrMa.containsMouse ? blaze.themeTextPrimary : blaze.themeTextMuted
+                                        onFgChanged: requestPaint()
+                                        onPaint: {
+                                            var ctx = getContext("2d")
+                                            ctx.clearRect(0, 0, width, height)
+                                            ctx.strokeStyle = fg
+                                            ctx.lineWidth = 1.3
+                                            ctx.strokeRect(4, 1.5, 6.5, 7)
+                                            ctx.strokeRect(1.5, 4, 6.5, 7)
+                                        }
+                                    }
+                                    MouseArea {
+                                        id: copyAddrMa
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: blaze.copyToClipboard("localhost:" + addrRow.srvPort)
+                                    }
+                                    ToolTip.visible: copyAddrMa.containsMouse
+                                    ToolTip.delay: 250
+                                    ToolTip.text: "Copy local address"
+                                }
+
+                                Rectangle {
+                                    visible: addrRow.lanIpStr.length > 0
+                                    width: 1; height: 14; color: blaze.themeBorder
+                                }
+                                Rectangle {
+                                    visible: addrRow.lanIpStr.length > 0
+                                    implicitWidth: lanBadgeTxt.implicitWidth + 10
+                                    implicitHeight: 20
+                                    radius: blaze.themeRadiusSmall
+                                    color: blaze.themeBgPopup
+                                    border.color: blaze.themeBorderStrong
+                                    border.width: 1
+                                    Text {
+                                        id: lanBadgeTxt
+                                        anchors.centerIn: parent
+                                        text: "LAN"
+                                        color: blaze.themeTextMuted
+                                        font.family: blaze.pixelFontFamily
+                                        font.pixelSize: 8
                                     }
                                 }
-                                MouseArea {
-                                    id: copyAddrMa
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: blaze.copyToClipboard("localhost:" + (blaze.selectedServerConfig.port || 25565))
+                                Text {
+                                    visible: addrRow.lanIpStr.length > 0
+                                    text: addrRow.lanIpStr + ":" + addrRow.srvPort
+                                    color: blaze.themeTextSecondary
+                                    font.family: blaze.monoFontFamily
+                                    font.pixelSize: 11
                                 }
-                                ToolTip.visible: copyAddrMa.containsMouse
-                                ToolTip.delay: 250
-                                ToolTip.text: "Copy local address"
+                                Rectangle {
+                                    visible: addrRow.lanIpStr.length > 0
+                                    width: 24; height: 22; radius: blaze.themeRadiusSmall
+                                    color: copyLanMa.containsMouse ? blaze.themeBgCardHover : blaze.themeBgInput
+                                    border.color: copyLanMa.containsMouse ? blaze.accentSoft : blaze.themeBorder
+                                    border.width: 1
+                                    Canvas {
+                                        anchors.centerIn: parent
+                                        width: 12; height: 12
+                                        property color fg: copyLanMa.containsMouse ? blaze.themeTextPrimary : blaze.themeTextMuted
+                                        onFgChanged: requestPaint()
+                                        onPaint: {
+                                            var ctx = getContext("2d")
+                                            ctx.clearRect(0, 0, width, height)
+                                            ctx.strokeStyle = fg
+                                            ctx.lineWidth = 1.3
+                                            ctx.strokeRect(4, 1.5, 6.5, 7)
+                                            ctx.strokeRect(1.5, 4, 6.5, 7)
+                                        }
+                                    }
+                                    MouseArea {
+                                        id: copyLanMa
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: blaze.copyToClipboard(addrRow.lanIpStr + ":" + addrRow.srvPort)
+                                    }
+                                    ToolTip.visible: copyLanMa.containsMouse
+                                    ToolTip.delay: 250
+                                    ToolTip.text: "Copy LAN IPv4 address for same Wi-Fi friends"
+                                }
+
+                                Rectangle {
+                                    visible: addrRow.tailscaleIpStr.length > 0
+                                    width: 1; height: 14; color: blaze.themeBorder
+                                }
+                                Rectangle {
+                                    visible: addrRow.tailscaleIpStr.length > 0
+                                    implicitWidth: tsBadgeTxt.implicitWidth + 10
+                                    implicitHeight: 20
+                                    radius: blaze.themeRadiusSmall
+                                    color: "#142230"
+                                    border.color: "#3B82C4"
+                                    border.width: 1
+                                    Text {
+                                        id: tsBadgeTxt
+                                        anchors.centerIn: parent
+                                        text: "TAILSCALE"
+                                        color: "#7AC2FF"
+                                        font.family: blaze.pixelFontFamily
+                                        font.pixelSize: 8
+                                    }
+                                }
+                                Text {
+                                    visible: addrRow.tailscaleIpStr.length > 0
+                                    text: addrRow.tailscaleIpStr + ":" + addrRow.srvPort
+                                    color: "#7AC2FF"
+                                    font.family: blaze.monoFontFamily
+                                    font.pixelSize: 11
+                                }
+                                Rectangle {
+                                    visible: addrRow.tailscaleIpStr.length > 0
+                                    width: 24; height: 22; radius: blaze.themeRadiusSmall
+                                    color: copyTsMa.containsMouse ? "#1D3347" : "#142230"
+                                    border.color: copyTsMa.containsMouse ? "#7AC2FF" : "#3B82C4"
+                                    border.width: 1
+                                    Canvas {
+                                        anchors.centerIn: parent
+                                        width: 12; height: 12
+                                        property color fg: copyTsMa.containsMouse ? "#FFFFFF" : "#7AC2FF"
+                                        onFgChanged: requestPaint()
+                                        onPaint: {
+                                            var ctx = getContext("2d")
+                                            ctx.clearRect(0, 0, width, height)
+                                            ctx.strokeStyle = fg
+                                            ctx.lineWidth = 1.3
+                                            ctx.strokeRect(4, 1.5, 6.5, 7)
+                                            ctx.strokeRect(1.5, 4, 6.5, 7)
+                                        }
+                                    }
+                                    MouseArea {
+                                        id: copyTsMa
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: blaze.copyToClipboard(addrRow.tailscaleIpStr + ":" + addrRow.srvPort)
+                                    }
+                                    ToolTip.visible: copyTsMa.containsMouse
+                                    ToolTip.delay: 250
+                                    ToolTip.text: "Copy Tailscale mesh IPv4 address"
+                                }
+
+                                Rectangle {
+                                    width: 24; height: 22; radius: blaze.themeRadiusSmall
+                                    color: locInfoMa.containsMouse ? blaze.themeBgCardHover : blaze.themeBgInput
+                                    border.color: locInfoMa.containsMouse ? blaze.accentSoft : blaze.themeBorderStrong
+                                    border.width: 1
+                                    Text {
+                                        anchors.centerIn: parent; text: "i"
+                                        color: locInfoMa.containsMouse ? blaze.themeTextPrimary : blaze.accentSoft
+                                        font.family: blaze.monoFontFamily; font.pixelSize: 11; font.weight: Font.Bold
+                                    }
+                                    MouseArea {
+                                        id: locInfoMa
+                                        anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                        onClicked: serverNetworkGuideModal.openForMode("localhost", false, addrRow.srvPort, "")
+                                    }
+                                    ToolTip.visible: locInfoMa.containsMouse
+                                    ToolTip.delay: 250
+                                    ToolTip.text: "How Localhost & LAN mode works"
+                                }
                             }
 
-                            Rectangle {
-                                visible: !addrRow.isPlayitServer && !addrRow.tunnelOnlineHere && (addrRow.tunnelBusyHere || addrRow.tunnelClaimingHere)
-                                width: 1; height: 14
-                                color: blaze.themeBorder
+                            // Port Forwarding Mode: UPnP / NAT-PMP mapping status, Direct Public IP + Voice UDP badge + [i]
+                            RowLayout {
+                                visible: addrRow.isPortForwardServer && !addrRow.tunnelOnlineHere
+                                spacing: 6
+
+                                RowLayout {
+                                    visible: addrRow.pfMappingHere
+                                    spacing: 6
+                                    BlazeSpinner { size: 14 }
+                                    Text {
+                                        text: addrRow.netInfo.portForwardStatus || "Mapping port via UPnP / NAT-PMP..."
+                                        color: "#FFCA63"
+                                        font.family: blaze.monoFontFamily
+                                        font.pixelSize: 11
+                                    }
+                                }
+
+                                RowLayout {
+                                    visible: !addrRow.pfMappingHere
+                                    spacing: 6
+
+                                    Rectangle {
+                                        implicitWidth: pfBadgeTxt.implicitWidth + 10
+                                        implicitHeight: 20
+                                        radius: blaze.themeRadiusSmall
+                                        color: addrRow.pfMappedHere ? "#12291B" : (addrRow.pfCgnatHere ? "#2B2112" : blaze.themeBgPopup)
+                                        border.color: addrRow.pfMappedHere ? "#27B85A" : (addrRow.pfCgnatHere ? "#C8942A" : blaze.themeBorderStrong)
+                                        border.width: 1
+                                        Text {
+                                            id: pfBadgeTxt
+                                            anchors.centerIn: parent
+                                            text: addrRow.pfCgnatHere
+                                                  ? "CGNAT DETECTED"
+                                                  : (addrRow.pfMappedHere
+                                                     ? ("DIRECT " + (addrRow.netInfo.portForwardMethod === "natpmp" ? "NAT-PMP" : "UPnP"))
+                                                     : "PORT FORWARD")
+                                            color: addrRow.pfMappedHere ? "#5CE083" : (addrRow.pfCgnatHere ? "#FFCA63" : blaze.themeTextMuted)
+                                            font.family: blaze.pixelFontFamily
+                                            font.pixelSize: 8
+                                        }
+                                    }
+
+                                    Text {
+                                        readonly property string directAddr: (addrRow.pfMappedHere && addrRow.publicIpStr.length > 0)
+                                                                             ? (addrRow.publicIpStr + ":" + addrRow.srvPort)
+                                                                             : (addrRow.lanIpStr.length > 0
+                                                                                ? (addrRow.lanIpStr + ":" + addrRow.srvPort)
+                                                                                : ("localhost:" + addrRow.srvPort))
+                                        text: directAddr
+                                        color: addrRow.pfMappedHere ? "#5CE083" : blaze.themeTextSecondary
+                                        font.family: blaze.monoFontFamily
+                                        font.pixelSize: 11
+                                        font.weight: addrRow.pfMappedHere ? Font.Bold : Font.Normal
+                                    }
+
+                                    Rectangle {
+                                        width: 24; height: 22; radius: blaze.themeRadiusSmall
+                                        color: addrRow.pfMappedHere
+                                               ? (copyPfMa.containsMouse ? "#1B3A26" : "#12291B")
+                                               : (copyPfMa.containsMouse ? blaze.themeBgCardHover : blaze.themeBgInput)
+                                        border.color: addrRow.pfMappedHere
+                                                      ? (copyPfMa.containsMouse ? "#5CE083" : "#27B85A")
+                                                      : (copyPfMa.containsMouse ? blaze.accentSoft : blaze.themeBorder)
+                                        border.width: 1
+                                        Canvas {
+                                            anchors.centerIn: parent
+                                            width: 12; height: 12
+                                            property color fg: addrRow.pfMappedHere
+                                                               ? (copyPfMa.containsMouse ? "#FFFFFF" : "#5CE083")
+                                                               : (copyPfMa.containsMouse ? blaze.themeTextPrimary : blaze.themeTextMuted)
+                                            onFgChanged: requestPaint()
+                                            onPaint: {
+                                                var ctx = getContext("2d")
+                                                ctx.clearRect(0, 0, width, height)
+                                                ctx.strokeStyle = fg
+                                                ctx.lineWidth = 1.3
+                                                ctx.strokeRect(4, 1.5, 6.5, 7)
+                                                ctx.strokeRect(1.5, 4, 6.5, 7)
+                                            }
+                                        }
+                                        MouseArea {
+                                            id: copyPfMa
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: {
+                                                var copyVal = (addrRow.pfMappedHere && addrRow.publicIpStr.length > 0)
+                                                              ? (addrRow.publicIpStr + ":" + addrRow.srvPort)
+                                                              : (addrRow.lanIpStr.length > 0
+                                                                 ? (addrRow.lanIpStr + ":" + addrRow.srvPort)
+                                                                 : ("localhost:" + addrRow.srvPort))
+                                                blaze.copyToClipboard(copyVal)
+                                            }
+                                        }
+                                        ToolTip.visible: copyPfMa.containsMouse
+                                        ToolTip.delay: 250
+                                        ToolTip.text: addrRow.pfMappedHere ? "Copy direct public IP address" : "Copy local address"
+                                    }
+
+                                    Rectangle {
+                                        visible: addrRow.pfMappedHere && Boolean(addrRow.netInfo.voiceUdpMapped)
+                                        implicitWidth: vcUdpTxt.implicitWidth + 10
+                                        implicitHeight: 20
+                                        radius: blaze.themeRadiusSmall
+                                        color: "#12291B"
+                                        border.color: "#27B85A"
+                                        border.width: 1
+                                        Text {
+                                            id: vcUdpTxt
+                                            anchors.centerIn: parent
+                                            text: "+ VOICE UDP " + (addrRow.netInfo.voiceUdpPort || 24454)
+                                            color: "#5CE083"
+                                            font.family: blaze.pixelFontFamily
+                                            font.pixelSize: 8
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        width: 24; height: 22; radius: blaze.themeRadiusSmall
+                                        color: pfInfoMa.containsMouse ? blaze.themeBgCardHover : blaze.themeBgInput
+                                        border.color: pfInfoMa.containsMouse ? blaze.accentSoft : blaze.themeBorderStrong
+                                        border.width: 1
+                                        Text {
+                                            anchors.centerIn: parent; text: "i"
+                                            color: pfInfoMa.containsMouse ? blaze.themeTextPrimary : blaze.accentSoft
+                                            font.family: blaze.monoFontFamily; font.pixelSize: 11; font.weight: Font.Bold
+                                        }
+                                        MouseArea {
+                                            id: pfInfoMa
+                                            anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                            onClicked: serverNetworkGuideModal.openForMode("port_forward", false, addrRow.srvPort, "")
+                                        }
+                                        ToolTip.visible: pfInfoMa.containsMouse
+                                        ToolTip.delay: 250
+                                        ToolTip.text: "How Direct Port Forwarding works"
+                                    }
+                                }
                             }
 
                             // Downloading / Configuring / Connecting
@@ -1689,6 +1977,96 @@ Rectangle {
                             fontSize: 10
                             implicitHeight: 30
                             onClicked: blaze.dismissPlayitError()
+                        }
+                    }
+                }
+
+                // Direct Port Forwarding (UPnP / NAT-PMP) CGNAT & Unavailable Diagnostic Banner
+                Rectangle {
+                    id: pfDiagBanner
+                    readonly property var ni: blaze.serverNetworkInfo || ({})
+                    readonly property bool isPfThis: (blaze.selectedServerConfig.networkMode || "") === "port_forward" &&
+                                                     String(ni.portForwardServerId || "") === (blaze.selectedServerConfig.id || "")
+                    readonly property bool isCgnat: ni.portForwardState === "cgnat"
+                    readonly property bool isUnavail: ni.portForwardState === "unavailable"
+                    visible: isPfThis && (isCgnat || isUnavail) && String(ni.portForwardError || "").length > 0
+                    Layout.fillWidth: true
+                    implicitHeight: pfDiagRow.implicitHeight + 20
+                    color: blaze.themeBgFrame
+                    radius: blaze.themeRadiusCard
+
+                    Rectangle {
+                        anchors.fill: parent
+                        anchors.margins: blaze.themeFrameWidth
+                        radius: blaze.themeRadiusCard
+                        color: "#221A10"
+                        border.color: "#C8942A"
+                        border.width: 1
+
+                        Rectangle {
+                            anchors.left: parent.left
+                            anchors.top: parent.top
+                            anchors.bottom: parent.bottom
+                            width: 3
+                            color: "#FFCA63"
+                        }
+                    }
+
+                    RowLayout {
+                        id: pfDiagRow
+                        anchors.fill: parent
+                        anchors.leftMargin: 16; anchors.rightMargin: 12
+                        anchors.topMargin: 10; anchors.bottomMargin: 10
+                        spacing: 10
+
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 2
+                            Text {
+                                text: pfDiagBanner.isCgnat
+                                      ? "CGNAT Detected — Direct Port Forwarding Blocked"
+                                      : "Automatic Port Forwarding (UPnP / NAT-PMP) Unavailable"
+                                color: "#FFCA63"
+                                font.family: blaze.pixelFontFamily
+                                font.pixelSize: 11
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                text: String(pfDiagBanner.ni.portForwardError || "")
+                                color: blaze.themeTextSecondary
+                                font.family: blaze.uiFontFamily
+                                font.pixelSize: 11
+                                wrapMode: Text.WordWrap
+                            }
+                        }
+
+                        TactileButton {
+                            text: "Switch to playit.gg"
+                            variant: "emerald"
+                            fontSize: 10
+                            implicitHeight: 32
+                            onClicked: blaze.setSelectedServerNetworkMode("playit")
+                        }
+                        TactileButton {
+                            text: "Router Guide"
+                            variant: "ghost"
+                            fontSize: 10
+                            implicitHeight: 32
+                            onClicked: serverNetworkGuideModal.openForMode("port_forward", false, blaze.selectedServerConfig.port || 25565, "")
+                        }
+                        TactileButton {
+                            text: "Retry"
+                            variant: "ghost"
+                            fontSize: 10
+                            implicitHeight: 32
+                            onClicked: blaze.startPortForwarding()
+                        }
+                        TactileButton {
+                            text: "Dismiss"
+                            variant: "ghost"
+                            fontSize: 10
+                            implicitHeight: 32
+                            onClicked: blaze.dismissPortForwardBanner()
                         }
                     }
                 }
