@@ -2944,6 +2944,7 @@ Popup {
         function openForSelected() {
             activeReviewTab = "mods"
             syncCommitMsgField.text = ""
+            publishFullShareCheck.checked = true
             modCheckedMap = ({})
             cfgCheckedMap = ({})
             includedModCount = 0
@@ -3160,6 +3161,12 @@ Popup {
                 }
             }
 
+            OreCheck {
+                id: publishFullShareCheck
+                checked: true
+                text: "Also update full instance share manifest (all mods, resource packs, shaders & configs for new friends)"
+            }
+
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 10
@@ -3207,7 +3214,7 @@ Popup {
                                 cfgsOut.push(clist[j].relPath)
                             }
                         }
-                        blaze.pushSelectedInstanceToOrigin(syncCommitMsgField.text, modsOut, cfgsOut)
+                        blaze.pushSelectedInstanceToOrigin(syncCommitMsgField.text, modsOut, cfgsOut, publishFullShareCheck.checked)
                         publishSyncModal.close()
                     }
                 }

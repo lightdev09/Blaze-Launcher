@@ -6,7 +6,7 @@ import QtQuick.Dialogs
 Popup {
     id: modal
     anchors.centerIn: Overlay.overlay
-    width: 600
+    width: 640
     modal: true
     focus: true
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
@@ -34,6 +34,8 @@ Popup {
     property string selectedExternalLauncherId: ""
     property bool importCopySaves: true
     property bool importCopyScreenshots: true
+    property bool ghUseFullManifest: true
+    property bool ghAutoSync: true
 
     function syncGroupCombo() {
         var idx = blaze.instanceGroupNames.indexOf(selectedGroupOpt)
@@ -71,6 +73,14 @@ Popup {
                 modal.selectedExternalLauncherId = blaze.detectedLaunchers[0].id
             }
         }
+        function onGithubSyncChanged() {
+            if (!modal.opened) return
+            var pv = blaze.githubImportPreview || ({})
+            if (pv.originUrl && pv.originUrl.length > 0) {
+                ghImportNameField.text = pv.instanceName || "Shared Instance"
+                modal.ghUseFullManifest = Boolean(pv.hasFullManifest)
+            }
+        }
     }
 
     onSelectedLoaderOptChanged: {
@@ -93,6 +103,11 @@ Popup {
         selectedExternalLauncherId = ""
         importCopySaves = true
         importCopyScreenshots = true
+        ghUseFullManifest = true
+        ghAutoSync = true
+        ghImportUrlField.text = ""
+        ghImportNameField.text = ""
+        blaze.clearGithubImportPreview()
         ramSlider.value = blaze.defaultRamMb
         if (versionCombo.count > 0) versionCombo.currentIndex = 0
         syncGroupCombo()
@@ -199,13 +214,21 @@ Popup {
 
         RowLayout {
             Layout.fillWidth: true; spacing: 8
-            OptionBtn { label: "Custom Instance"; activeOpt: modal.createMode === "custom"; onChosen: modal.createMode = "custom" }
+            OptionBtn { label: "Custom"; activeOpt: modal.createMode === "custom"; onChosen: modal.createMode = "custom" }
             OptionBtn {
                 label: "From Modpack"
                 activeOpt: modal.createMode === "modpack"
                 onChosen: {
                     modal.createMode = "modpack"
                     blaze.searchMods(modal.packPlatform, packQueryField.text, "modpack", "", "")
+                }
+            }
+            OptionBtn {
+                label: "From GitHub"
+                activeOpt: modal.createMode === "github"
+                onChosen: {
+                    modal.createMode = "github"
+                    ghImportUrlField.forceActiveFocus()
                 }
             }
             OptionBtn {
@@ -742,6 +765,291 @@ Popup {
                         color: blaze.themeTextMuted
                         font.family: blaze.uiFontFamily
                         font.pixelSize: 12
+                    }
+                }
+            }
+        }
+
+        // FROM GITHUB ORIGIN TAB (Full Instance Share + Ongoing Safe Server Sync)
+        ColumnLayout {
+            visible: modal.createMode === "github"
+            Layout.fillWidth: true
+            spacing: 12
+
+            Text {
+                text: "Paste a friend's Blaze GitHub repository link to install their shared instance in one click. Future updates automatically sync only server-required mods & gameplay configs without touching your personal settings."
+                color: blaze.themeTextMuted
+                font.family: blaze.uiFontFamily
+                font.pixelSize: 12
+                wrapMode: Text.WordWrap
+                Layout.fillWidth: true
+            }
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 4
+                Text { text: "GITHUB REPOSITORY URL OR OWNER/REPO"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 10 }
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+
+                    TextField {
+                        id: ghImportUrlField
+                        Layout.fillWidth: true
+                        implicitHeight: 38
+                        placeholderText: "https://github.com/username/my-adventure-sync"
+                        placeholderTextColor: blaze.themeTextDim
+                        color: blaze.themeTextPrimary
+                        font.family: blaze.monoFontFamily
+                        font.pixelSize: 12
+                        leftPadding: 12
+                        onAccepted: blaze.previewGithubOriginForImport(text)
+                        background: Rectangle {
+                            color: blaze.themeBgFrame
+                            Rectangle {
+                                anchors.fill: parent; anchors.margins: blaze.themeFrameWidth
+                                radius: blaze.themeRadiusCard
+                                color: blaze.themeBgInput
+                                border.color: ghImportUrlField.activeFocus ? blaze.accentBright : blaze.themeBorder
+                                border.width: 1
+                            }
+                        }
+                    }
+
+                    TactileButton {
+                        text: blaze.githubImportPreviewBusy ? "Checking..." : "Fetch"
+                        variant: "primary"
+                        fontSize: 10
+                        implicitWidth: 96
+                        implicitHeight: 38
+                        enabledButton: !blaze.githubImportPreviewBusy && ghImportUrlField.text.trim().length > 0
+                        onClicked: blaze.previewGithubOriginForImport(ghImportUrlField.text)
+                    }
+                }
+            }
+
+            Rectangle {
+                visible: blaze.githubImportPreviewBusy
+                Layout.fillWidth: true
+                implicitHeight: 54
+                color: blaze.themeBgFrame
+                Rectangle {
+                    anchors.fill: parent; anchors.margins: blaze.themeFrameWidth
+                    radius: blaze.themeRadiusCard; color: blaze.themeBgInput; border.color: blaze.themeBorder; border.width: 1
+                }
+                RowLayout {
+                    anchors.centerIn: parent
+                    spacing: 10
+                    BlazeSpinner { size: 20; running: blaze.githubImportPreviewBusy }
+                    Text { text: "Reading manifest from GitHub..."; color: blaze.themeTextMuted; font.family: blaze.monoFontFamily; font.pixelSize: 11 }
+                }
+            }
+
+            Rectangle {
+                visible: !blaze.githubImportPreviewBusy && blaze.githubImportPreviewError.length > 0
+                Layout.fillWidth: true
+                implicitHeight: ghPrevErrTxt.implicitHeight + 18
+                color: blaze.themeBgFrame
+                Rectangle {
+                    anchors.fill: parent; anchors.margins: blaze.themeFrameWidth
+                    radius: blaze.themeRadiusCard; color: "#2A1418"; border.color: "#C62D39"; border.width: 1
+                }
+                Text {
+                    id: ghPrevErrTxt
+                    anchors.fill: parent; anchors.margins: 9
+                    text: blaze.githubImportPreviewError
+                    color: "#FF9AA2"
+                    font.family: blaze.uiFontFamily
+                    font.pixelSize: 11
+                    wrapMode: Text.WordWrap
+                }
+            }
+
+            // Preview & Install Options Card
+            Rectangle {
+                visible: !blaze.githubImportPreviewBusy && Boolean(blaze.githubImportPreview.originUrl)
+                Layout.fillWidth: true
+                implicitHeight: ghPreviewCol.implicitHeight + 28
+                color: blaze.themeBgFrame
+                Rectangle {
+                    anchors.fill: parent; anchors.margins: blaze.themeFrameWidth
+                    radius: blaze.themeRadiusCard; color: blaze.themeBgCardAlt; border.color: blaze.themeBorderStrong; border.width: 1
+                }
+
+                ColumnLayout {
+                    id: ghPreviewCol
+                    anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                    anchors.margins: 14
+                    spacing: 10
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+                        Text {
+                            text: (blaze.githubImportPreview.loader || "Vanilla") + " " + (blaze.githubImportPreview.mcVersion || "")
+                            color: blaze.accentSoft
+                            font.family: blaze.pixelFontFamily
+                            font.pixelSize: 11
+                        }
+                        Rectangle {
+                            implicitWidth: ghBadgeTxt.implicitWidth + 10; implicitHeight: 18; radius: 3
+                            color: Boolean(blaze.githubImportPreview.hasFullManifest) ? "#14291E" : "#182236"
+                            border.color: Boolean(blaze.githubImportPreview.hasFullManifest) ? "#2D8053" : "#3E63A8"
+                            border.width: 1
+                            Text {
+                                id: ghBadgeTxt; anchors.centerIn: parent
+                                text: Boolean(blaze.githubImportPreview.hasFullManifest) ? "FULL SHARE + SYNC" : "SERVER SYNC ONLY"
+                                color: Boolean(blaze.githubImportPreview.hasFullManifest) ? "#6CF5A8" : "#89B4FF"
+                                font.family: blaze.pixelFontFamily; font.pixelSize: 8
+                            }
+                        }
+                        Item { Layout.fillWidth: true }
+                    }
+
+                    Text {
+                        visible: Boolean(blaze.githubImportPreview.message)
+                        text: "\"" + (blaze.githubImportPreview.message || "") + "\""
+                        color: blaze.themeTextMuted
+                        font.family: blaze.uiFontFamily
+                        font.pixelSize: 11
+                        elide: Text.ElideRight
+                        Layout.fillWidth: true
+                    }
+
+                    Text {
+                        text: Boolean(blaze.githubImportPreview.hasFullManifest)
+                              ? ("Full Share: " + blaze.githubImportPreview.fullModCount + " mods, " +
+                                 blaze.githubImportPreview.resourcepackCount + " resource packs, " +
+                                 blaze.githubImportPreview.shaderpackCount + " shaders, " +
+                                 blaze.githubImportPreview.fullConfigCount + " configs\n" +
+                                 "Ongoing Sync: " + blaze.githubImportPreview.syncModCount + " server mods, " +
+                                 blaze.githubImportPreview.syncConfigCount + " gameplay configs")
+                              : ("Server Sync: " + blaze.githubImportPreview.syncModCount + " server mods, " +
+                                 blaze.githubImportPreview.syncConfigCount + " gameplay configs")
+                        color: blaze.themeTextSecondary
+                        font.family: blaze.monoFontFamily
+                        font.pixelSize: 10
+                        wrapMode: Text.WordWrap
+                        Layout.fillWidth: true
+                    }
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 4
+                        Text { text: "LOCAL INSTANCE NAME"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 9 }
+                        TextField {
+                            id: ghImportNameField
+                            Layout.fillWidth: true
+                            implicitHeight: 36
+                            color: blaze.themeTextPrimary
+                            font.family: blaze.monoFontFamily
+                            font.pixelSize: 12
+                            leftPadding: 10
+                            background: Rectangle {
+                                color: blaze.themeBgFrame
+                                Rectangle {
+                                    anchors.fill: parent; anchors.margins: blaze.themeFrameWidth
+                                    radius: blaze.themeRadiusControl
+                                    color: blaze.themeBgInput
+                                    border.color: ghImportNameField.activeFocus ? blaze.accentBright : blaze.themeBorder
+                                    border.width: 1
+                                }
+                            }
+                        }
+                    }
+
+                    CheckBox {
+                        id: ghFullChk
+                        Layout.fillWidth: true
+                        visible: Boolean(blaze.githubImportPreview.hasFullManifest)
+                        checked: modal.ghUseFullManifest
+                        onToggled: modal.ghUseFullManifest = checked
+                        text: "Install full shared instance (all mods, resource packs, shaders & initial configs)"
+                        indicator: Rectangle {
+                            implicitWidth: 18; implicitHeight: 18
+                            y: parent.height / 2 - height / 2
+                            color: blaze.themeBgFrame
+                            Rectangle {
+                                anchors.fill: parent; anchors.margins: blaze.themeFrameWidth
+                                radius: blaze.themeRadiusSmall
+                                color: ghFullChk.checked ? blaze.accentColor : blaze.themeBgPopup
+                                border.color: ghFullChk.checked ? blaze.accentSoft : blaze.themeBorderStrong
+                                border.width: 1
+                                Text { anchors.centerIn: parent; visible: ghFullChk.checked; text: "\u2713"; color: "#FFFFFF"; font.pixelSize: 11; font.weight: Font.Bold }
+                            }
+                        }
+                        contentItem: Text {
+                            text: ghFullChk.text; color: blaze.themeTextPrimary
+                            font.family: blaze.uiFontFamily; font.pixelSize: 11
+                            leftPadding: 26; verticalAlignment: Text.AlignVCenter
+                            wrapMode: Text.WordWrap
+                        }
+                    }
+
+                    CheckBox {
+                        id: ghAutoChk
+                        Layout.fillWidth: true
+                        checked: modal.ghAutoSync
+                        onToggled: modal.ghAutoSync = checked
+                        text: "Auto-Sync future server updates (only updates server-required mods & gameplay configs)"
+                        indicator: Rectangle {
+                            implicitWidth: 18; implicitHeight: 18
+                            y: parent.height / 2 - height / 2
+                            color: blaze.themeBgFrame
+                            Rectangle {
+                                anchors.fill: parent; anchors.margins: blaze.themeFrameWidth
+                                radius: blaze.themeRadiusSmall
+                                color: ghAutoChk.checked ? blaze.accentColor : blaze.themeBgPopup
+                                border.color: ghAutoChk.checked ? blaze.accentSoft : blaze.themeBorderStrong
+                                border.width: 1
+                                Text { anchors.centerIn: parent; visible: ghAutoChk.checked; text: "\u2713"; color: "#FFFFFF"; font.pixelSize: 11; font.weight: Font.Bold }
+                            }
+                        }
+                        contentItem: Text {
+                            text: ghAutoChk.text; color: blaze.themeTextPrimary
+                            font.family: blaze.uiFontFamily; font.pixelSize: 11
+                            leftPadding: 26; verticalAlignment: Text.AlignVCenter
+                            wrapMode: Text.WordWrap
+                        }
+                    }
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                Item { Layout.fillWidth: true }
+                TactileButton {
+                    text: "Cancel"
+                    variant: "ghost"
+                    fontSize: 11
+                    implicitHeight: 38
+                    onClicked: modal.close()
+                }
+                TactileButton {
+                    text: "Create & Download Instance"
+                    variant: "emerald"
+                    fontSize: 11
+                    implicitWidth: 224
+                    implicitHeight: 38
+                    enabledButton: !blaze.githubImportPreviewBusy && !blaze.syncBusy && !blaze.modsBusy &&
+                                   Boolean(blaze.githubImportPreview.originUrl) &&
+                                   ghImportNameField.text.trim().length > 0
+                    onClicked: {
+                        var pv = blaze.githubImportPreview
+                        blaze.createInstanceFromGithubOrigin(
+                            pv.originUrl || ghImportUrlField.text,
+                            pv.branch || "main",
+                            ghImportNameField.text,
+                            pv.mcVersion || "1.21.4",
+                            pv.loader || "Vanilla",
+                            pv.loaderVersion || "",
+                            blaze.defaultRamMb,
+                            "",
+                            modal.ghUseFullManifest && Boolean(pv.hasFullManifest),
+                            modal.ghAutoSync
+                        )
+                        modal.close()
                     }
                 }
             }

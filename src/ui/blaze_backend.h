@@ -317,6 +317,9 @@ class BlazeBackend : public QObject {
     Q_PROPERTY(bool syncAnalyzeBusy READ syncAnalyzeBusy NOTIFY githubSyncChanged)
     Q_PROPERTY(QVariantList syncModCandidates READ syncModCandidates NOTIFY githubSyncChanged)
     Q_PROPERTY(QVariantList syncConfigCandidates READ syncConfigCandidates NOTIFY githubSyncChanged)
+    Q_PROPERTY(bool githubImportPreviewBusy READ githubImportPreviewBusy NOTIFY githubSyncChanged)
+    Q_PROPERTY(QVariantMap githubImportPreview READ githubImportPreview NOTIFY githubSyncChanged)
+    Q_PROPERTY(QString githubImportPreviewError READ githubImportPreviewError NOTIFY githubSyncChanged)
 
 public:
     explicit BlazeBackend(PlayerHeadProvider* head_provider, QObject* parent = nullptr);
@@ -596,6 +599,9 @@ public:
     bool syncAnalyzeBusy() const { return sync_analyze_busy_; }
     QVariantList syncModCandidates() const { return sync_mod_candidates_; }
     QVariantList syncConfigCandidates() const { return sync_config_candidates_; }
+    bool githubImportPreviewBusy() const { return github_import_preview_busy_; }
+    QVariantMap githubImportPreview() const { return github_import_preview_; }
+    QString githubImportPreviewError() const { return github_import_preview_error_; }
 
     QVariantMap crashDiagnosis() const { return crash_diagnosis_; }
     bool crashAnalysisBusy() const { return crash_analysis_busy_; }
@@ -923,10 +929,23 @@ public:
     Q_INVOKABLE void analyzeSelectedInstanceForSync();
     Q_INVOKABLE void pushSelectedInstanceToOrigin(const QString& commitMessage,
                                                   const QStringList& includedModFiles,
-                                                  const QStringList& includedConfigPaths);
+                                                  const QStringList& includedConfigPaths,
+                                                  bool includeFullShare = true);
     Q_INVOKABLE void pullInstanceFromOrigin(const QString& instanceId = QString());
     Q_INVOKABLE void checkAllSyncOriginUpdates();
     Q_INVOKABLE void refreshSelectedInstanceSyncStatus();
+    Q_INVOKABLE void previewGithubOriginForImport(const QString& originUrl);
+    Q_INVOKABLE void clearGithubImportPreview();
+    Q_INVOKABLE void createInstanceFromGithubOrigin(const QString& originUrl,
+                                                    const QString& branch,
+                                                    const QString& instanceName,
+                                                    const QString& mcVersion,
+                                                    const QString& loader,
+                                                    const QString& loaderVersion,
+                                                    int ramMb,
+                                                    const QString& group,
+                                                    bool useFullManifest,
+                                                    bool autoSync);
     Q_INVOKABLE void setMemoryAndWindowDefaults(int minRamMb,
                                                 int maxRamMb,
                                                 const QString& extraJvmArgs,
@@ -1500,6 +1519,10 @@ private:
     std::thread sync_thread_;
     std::thread sync_analyze_thread_;
     std::thread sync_update_check_thread_;
+    std::thread sync_preview_thread_;
+    bool github_import_preview_busy_ = false;
+    QVariantMap github_import_preview_;
+    QString github_import_preview_error_;
     bool github_auth_busy_ = false;
     QString github_user_code_;
     QString github_verification_url_;

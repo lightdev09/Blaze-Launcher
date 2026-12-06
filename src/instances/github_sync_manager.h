@@ -84,6 +84,40 @@ struct SyncPushResult {
     std::string manifest_hash;
     int mods_published = 0;
     int configs_published = 0;
+    int share_mods_published = 0;
+    int share_packs_published = 0;
+    int share_configs_published = 0;
+    std::string error;
+};
+
+struct GitHubOriginPreview {
+    bool ok = false;
+    std::string origin_url;
+    std::string branch;
+    std::string instance_name;
+    std::string mc_version;
+    std::string loader;
+    std::string loader_version;
+    std::string message;
+    bool has_full_manifest = false;
+    bool has_sync_manifest = false;
+    int full_mod_count = 0;
+    int resourcepack_count = 0;
+    int shaderpack_count = 0;
+    int full_config_count = 0;
+    int sync_mod_count = 0;
+    int sync_config_count = 0;
+    std::string error;
+};
+
+struct SyncImportResult {
+    bool ok = false;
+    int mods_installed = 0;
+    int resourcepacks_installed = 0;
+    int shaderpacks_installed = 0;
+    int configs_installed = 0;
+    int items_failed = 0;
+    std::string sync_manifest_hash;
     std::string error;
 };
 
@@ -146,7 +180,22 @@ public:
                                        const std::string& commit_message,
                                        const std::vector<SyncModCandidate>& selected_mods,
                                        const std::vector<std::string>& selected_config_paths,
+                                       bool include_full_share,
+                                       const std::vector<SyncModCandidate>& all_analyzed_mods,
                                        SyncStatusCallback on_status);
+
+    static GitHubOriginPreview PreviewOriginForImport(const std::string& origin_url,
+                                                      const std::string& optional_token = "");
+
+    static SyncImportResult ImportNewInstanceFromOrigin(const Instance& inst,
+                                                        const std::filesystem::path& instance_game_dir,
+                                                        const std::string& origin_url,
+                                                        const std::string& branch,
+                                                        bool use_full_manifest,
+                                                        const std::string& optional_token,
+                                                        const std::string& cf_api_key,
+                                                        const std::atomic<bool>& cancel_flag,
+                                                        SyncStatusCallback on_status);
 
     static SyncCheckResult CheckOriginUpdate(const std::string& origin_url,
                                              const std::string& branch,
