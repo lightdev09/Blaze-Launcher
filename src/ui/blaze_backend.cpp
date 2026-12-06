@@ -6034,7 +6034,24 @@ void BlazeBackend::saveSelectedServerAllProperties(const QVariantMap& props, con
     if (meta.contains("jvmPreset")) srv->jvm_preset = meta.value("jvmPreset").toString().toStdString();
     if (meta.contains("customJvmArgs")) srv->custom_jvm_args = meta.value("customJvmArgs").toString().toStdString();
     if (meta.contains("eulaAccepted")) srv->eula_accepted = meta.value("eulaAccepted").toBool();
-    if (meta.contains("playitAutoStart")) srv->playit_auto_start = meta.value("playitAutoStart").toBool();
+    if (meta.contains("networkMode")) {
+        std::string nm = ToLowerAscii(meta.value("networkMode").toString().trimmed().toStdString());
+        if (nm == "playit" || nm == "port_forward" || nm == "localhost") {
+            srv->network_mode = nm;
+            if (nm == "playit") {
+                srv->playit_auto_start = true;
+            } else {
+                srv->playit_auto_start = false;
+                if (server_tunnel_server_id_.toStdString() == srv->id &&
+                    server_tunnel_state_ != QStringLiteral("offline")) {
+                    stopPlayitTunnel();
+                }
+            }
+        }
+    }
+    if (meta.contains("playitAutoStart") && srv->network_mode == "playit") {
+        srv->playit_auto_start = meta.value("playitAutoStart").toBool();
+    }
 
     std::map<std::string, std::string> pmap;
     for (auto it = props.cbegin(); it != props.cend(); ++it) {
@@ -6612,7 +6629,7 @@ void BlazeBackend::startSelectedServer() {
             return;
         }
 
-        QMetaObject::invokeMethod(this, [this, sid = srv_copy.id, port = srv_copy.port, ram = srv_copy.ram_mb, maxp = srv_copy.max_players, auto_playit = srv_copy.playit_auto_start]() {
+        QMetaObject::invokeMethod(this, [this, sid = srv_copy.id, port = srv_copy.port, ram = srv_copy.ram_mb, maxp = srv_copy.max_players, auto_playit = (srv_copy.network_mode == "playit" || srv_copy.playit_auto_start)]() {
             server_busy_ = false;
             server_running_ = true;
             server_ready_for_players_ = false;
@@ -6993,12 +7010,12 @@ void BlazeBackend::resetPlayitAccount() {
     server_tunnel_address_.clear();
     server_tunnel_server_id_.clear();
     for (auto& srv : servers_.Servers()) {
-        srv.playit_auto_start = false;
+        srv.playit_auto_start = (srv.network_mode == "playit");
         srv.playit_tunnel_id.clear();
         srv.playit_public_address.clear();
     }
     servers_.Save();
-    notice_banner_ = QStringLiteral("Removed playit.gg agent. Use Go Public (playit.gg) to link a new agent.");
+    notice_banner_ = QStringLiteral("Unlinked playit.gg account. Start a playit.gg server or use the three-dot menu to link a new agent.");
     emit serversChanged();
     emit serverTunnelChanged();
     emit stateChanged();
@@ -7008,6 +7025,12 @@ void BlazeBackend::openPlayitClaimUrl() {
     if (!server_tunnel_claim_url_.isEmpty()) {
         proc::OpenUrlInBrowser(server_tunnel_claim_url_.toStdString());
     }
+}
+
+void BlazeBackend::setHideServerNetworkGuide(bool hide) {
+    instances_.Config().hide_server_network_guide = hide;
+    instances_.Save();
+    emit stateChanged();
 }
 
 void BlazeBackend::sendServerCommand(const QString& command) {

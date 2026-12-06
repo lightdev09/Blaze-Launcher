@@ -53,6 +53,7 @@ struct LauncherConfig {
     std::string server_snapshot_storage_mode = "hardlink"; // "hardlink", "redownload", "copy"
     bool server_snapshot_ignore_customized = false;
     std::string server_snapshot_ignore_patterns;
+    bool hide_server_network_guide = false;
 
     std::string EffectiveMsClientId() const {
         if constexpr (blaze::build_config::kIsOfficialRelease) {

@@ -17,6 +17,7 @@ Popup {
     property string srvJvmPreset: "aikar"
     property string srvRamAllocMode: "progressive"
     property bool eulaAcceptedDraft: true
+    property string networkModeDraft: "localhost"
     property bool playitAutoStartDraft: false
     property bool confirmingPlayitUnlink: false
     property int propRev: 0
@@ -207,7 +208,8 @@ Popup {
         srvJvmPreset = c.jvmPreset || "aikar"
         srvCustomJvmField.text = c.customJvmArgs || ""
         eulaAcceptedDraft = (c.eulaAccepted !== undefined) ? Boolean(c.eulaAccepted) : true
-        playitAutoStartDraft = Boolean(c.playitAutoStart)
+        networkModeDraft = c.networkMode || (c.playitAutoStart ? "playit" : "localhost")
+        playitAutoStartDraft = (networkModeDraft === "playit")
         confirmingPlayitUnlink = false
 
         var gmIdx = gamemodeValues.indexOf(String(copy["gamemode"] || "survival").toLowerCase())
@@ -268,7 +270,8 @@ Popup {
             jvmPreset: srvJvmPreset,
             customJvmArgs: srvCustomJvmField.text,
             eulaAccepted: eulaAcceptedDraft,
-            playitAutoStart: playitAutoStartDraft
+            networkMode: networkModeDraft,
+            playitAutoStart: (networkModeDraft === "playit")
         })
         blaze.saveSelectedServerSnapshotSettings({
             snapshotAutoMode: editSnapAutoMode,
@@ -1021,7 +1024,7 @@ Popup {
 
                             Text { text: "Network, Ports & Remote Access"; color: blaze.themeTextPrimary; font.family: blaze.pixelFontFamily; font.pixelSize: 14 }
 
-                            // Public Tunnel (playit.gg) Configuration Card
+                            // Server Access / Connection Mode Card
                             Rectangle {
                                 Layout.fillWidth: true
                                 implicitHeight: playitSettingsCol.implicitHeight + 22
@@ -1047,13 +1050,14 @@ Popup {
                                         Layout.fillWidth: true
                                         spacing: 8
                                         Text {
-                                            text: "PUBLIC TUNNEL (PLAYIT.GG)"
+                                            text: "SERVER ACCESS / CONNECTION MODE"
                                             color: blaze.accentSoft
                                             font.family: blaze.pixelFontFamily
                                             font.pixelSize: 10
                                             Layout.fillWidth: true
                                         }
                                         Rectangle {
+                                            visible: modal.networkModeDraft === "playit"
                                             implicitWidth: plLinkLbl.implicitWidth + 12
                                             implicitHeight: 18
                                             radius: blaze.themeRadiusSmall
@@ -1074,20 +1078,57 @@ Popup {
 
                                     RowLayout {
                                         Layout.fillWidth: true
-                                        spacing: 12
-                                        ColumnLayout {
-                                            Layout.fillWidth: true; spacing: 2
-                                            Text { text: "Auto-Start playit.gg Tunnel with Server"; color: blaze.themeTextPrimary; font.family: blaze.pixelFontFamily; font.pixelSize: 11 }
-                                            Text { text: "Automatically publish this server online whenever you click Start Server (stops automatically on server exit)."; color: blaze.themeTextMuted; font.family: blaze.uiFontFamily; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+                                        spacing: 8
+                                        TactileButton {
+                                            Layout.fillWidth: true
+                                            text: "playit.gg"
+                                            variant: modal.networkModeDraft === "playit" ? "primary" : "ghost"
+                                            fontSize: 10
+                                            implicitHeight: 34
+                                            onClicked: {
+                                                modal.networkModeDraft = "playit"
+                                                modal.playitAutoStartDraft = true
+                                            }
                                         }
-                                        OreThemeToggle {
-                                            checked: modal.playitAutoStartDraft
-                                            onToggled: function(v) { modal.playitAutoStartDraft = v }
+                                        TactileButton {
+                                            Layout.fillWidth: true
+                                            text: "Port Forwarding"
+                                            variant: modal.networkModeDraft === "port_forward" ? "primary" : "ghost"
+                                            fontSize: 10
+                                            implicitHeight: 34
+                                            onClicked: {
+                                                modal.networkModeDraft = "port_forward"
+                                                modal.playitAutoStartDraft = false
+                                            }
+                                        }
+                                        TactileButton {
+                                            Layout.fillWidth: true
+                                            text: "Localhost"
+                                            variant: modal.networkModeDraft === "localhost" ? "primary" : "ghost"
+                                            fontSize: 10
+                                            implicitHeight: 34
+                                            onClicked: {
+                                                modal.networkModeDraft = "localhost"
+                                                modal.playitAutoStartDraft = false
+                                            }
                                         }
                                     }
 
+                                    Text {
+                                        Layout.fillWidth: true
+                                        wrapMode: Text.WordWrap
+                                        text: modal.networkModeDraft === "playit"
+                                              ? "playit.gg starts and stops automatically with this server. You can also manually start or stop the agent anytime from the server's three-dot (...) menu."
+                                              : (modal.networkModeDraft === "port_forward"
+                                                 ? "Direct router port forwarding. Friends connect to your public IP on TCP port " + modal.pStr("server-port", "25565") + " with no relay tunnel."
+                                                 : "Private server for this PC (localhost:" + modal.pStr("server-port", "25565") + ") and devices on your same Wi-Fi/LAN.")
+                                        color: blaze.themeTextMuted
+                                        font.family: blaze.uiFontFamily
+                                        font.pixelSize: 11
+                                    }
+
                                     RowLayout {
-                                        visible: Boolean(blaze.selectedServerConfig.playitPublicAddress && blaze.selectedServerConfig.playitPublicAddress.length > 0)
+                                        visible: modal.networkModeDraft === "playit" && Boolean(blaze.selectedServerConfig.playitPublicAddress && blaze.selectedServerConfig.playitPublicAddress.length > 0)
                                         Layout.fillWidth: true
                                         spacing: 8
                                         Text {
@@ -1115,7 +1156,7 @@ Popup {
                                     }
 
                                     RowLayout {
-                                        visible: blaze.serverTunnelLinked
+                                        visible: modal.networkModeDraft === "playit" && blaze.serverTunnelLinked
                                         Layout.fillWidth: true
                                         spacing: 8
                                         TactileButton {

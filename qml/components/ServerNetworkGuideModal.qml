@@ -9,16 +9,34 @@ Popup {
     height: Math.min(680, parent ? parent.height - 48 : 680)
     modal: true
     focus: true
-    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+    closePolicy: (guideModal.openedOnCreate && guideModal.countdownRemaining > 0)
+                 ? Popup.NoAutoClose
+                 : (Popup.CloseOnEscape | Popup.CloseOnPressOutside)
 
     property string mode: "playit" // "playit", "port_forward", "localhost"
     property bool openedOnCreate: false
     property int serverPort: 25565
     property string publicAddress: ""
+    property int countdownRemaining: 0
+    property bool neverShowAgainChecked: false
+
+    Timer {
+        id: createCountdownTimer
+        interval: 1000
+        repeat: true
+        running: guideModal.opened && guideModal.openedOnCreate && guideModal.countdownRemaining > 0
+        onTriggered: {
+            if (guideModal.countdownRemaining > 0) {
+                guideModal.countdownRemaining -= 1
+            }
+        }
+    }
 
     function openForMode(targetMode, fromCreate, portNum, pubAddr) {
         mode = (targetMode === "port_forward" || targetMode === "localhost") ? targetMode : "playit"
         openedOnCreate = Boolean(fromCreate)
+        countdownRemaining = openedOnCreate ? 15 : 0
+        neverShowAgainChecked = false
         serverPort = Number(portNum || blaze.selectedServerConfig.port || 25565)
         publicAddress = pubAddr || blaze.serverTunnelAddress || blaze.selectedServerConfig.playitPublicAddress || ""
         guideFlick.contentY = 0
@@ -116,6 +134,7 @@ Popup {
                 }
 
                 TactileButton {
+                    visible: !(guideModal.openedOnCreate && guideModal.countdownRemaining > 0)
                     text: ""
                     iconKind: "close"
                     variant: "ghost"
@@ -272,7 +291,7 @@ Popup {
 
                             GuideHeadingBlock {
                                 heading: "Switching to playit.gg Later"
-                                bodyText: "If port forwarding does not work on your router or ISP, you do not need to recreate your server. Just click 'Go Public (playit.gg)' next to the server address in the server header at any time."
+                                bodyText: "If port forwarding does not work on your router or ISP, you do not need to recreate your server. Open Server Settings -> Network & Ports and change your Connection Mode to playit.gg at any time."
                             }
                         }
 
@@ -292,12 +311,12 @@ Popup {
 
                             GuideHeadingBlock {
                                 heading: "How to Join Your Server"
-                                bodyText: "- On this same PC: Open Minecraft -> Multiplayer -> Direct Connection -> type localhost:" + guideModal.serverPort + " and join.\n- Friends on the exact same Wi-Fi / LAN: Share your PC's local IPv4 address (like 192.168.1.42:" + guideModal.serverPort + ") and allow Java through Windows Firewall on Private networks.\n- Friends over the internet cannot join until you either click 'Go Public (playit.gg)' or configure Port Forwarding."
+                                bodyText: "- On this same PC: Open Minecraft -> Multiplayer -> Direct Connection -> type localhost:" + guideModal.serverPort + " and join.\n- Friends on the exact same Wi-Fi / LAN: Share your PC's local IPv4 address (like 192.168.1.42:" + guideModal.serverPort + ") and allow Java through Windows Firewall on Private networks.\n- Friends over the internet cannot join until you switch your Connection Mode to playit.gg or Port Forwarding in Server Settings -> Network & Ports."
                             }
 
                             GuideHeadingBlock {
                                 heading: "Making Your Server Public Later"
-                                bodyText: "You can turn this private server into a public server anytime without losing your world or plugins — just click 'Go Public (playit.gg)' next to the server address or enable Auto-Start in Server Settings -> Network & Ports."
+                                bodyText: "You can turn this private server into a public server anytime without losing your world or plugins — open Server Settings -> Network & Ports and change your Connection Mode to playit.gg or Port Forwarding."
                             }
                         }
                     }
@@ -307,7 +326,7 @@ Popup {
             // Footer Buttons
             RowLayout {
                 Layout.fillWidth: true
-                spacing: 8
+                spacing: 12
 
                 TactileButton {
                     visible: guideModal.mode === "playit"
@@ -320,13 +339,61 @@ Popup {
 
                 Item { Layout.fillWidth: true }
 
+                CheckBox {
+                    id: neverShowChk
+                    visible: guideModal.openedOnCreate
+                    checked: guideModal.neverShowAgainChecked
+                    onToggled: guideModal.neverShowAgainChecked = checked
+                    text: "Never show again"
+                    indicator: Rectangle {
+                        implicitWidth: 18; implicitHeight: 18
+                        y: parent.height / 2 - height / 2
+                        color: blaze.themeBgFrame
+                        Rectangle {
+                            anchors.fill: parent; anchors.margins: blaze.themeFrameWidth
+                            radius: blaze.themeRadiusControl
+                            color: neverShowChk.checked ? blaze.accentColor : blaze.themeBgPopup
+                            border.color: neverShowChk.checked ? blaze.accentSoft : blaze.themeBorderStrong
+                            border.width: 1
+                            Canvas {
+                                visible: neverShowChk.checked
+                                anchors.centerIn: parent
+                                width: 10; height: 8
+                                onPaint: {
+                                    var ctx = getContext("2d")
+                                    ctx.fillStyle = "#FFFFFF"
+                                    ctx.fillRect(0, 4, 2, 2); ctx.fillRect(2, 6, 2, 2)
+                                    ctx.fillRect(4, 4, 2, 2); ctx.fillRect(6, 2, 2, 2); ctx.fillRect(8, 0, 2, 2)
+                                }
+                            }
+                        }
+                    }
+                    contentItem: Text {
+                        text: neverShowChk.text
+                        leftPadding: neverShowChk.indicator.width + 8
+                        color: blaze.themeTextSecondary
+                        font.family: blaze.uiFontFamily
+                        font.pixelSize: 12
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                }
+
                 TactileButton {
-                    text: guideModal.openedOnCreate ? "Got It — Open Server" : "Close"
-                    variant: guideModal.openedOnCreate ? "emerald" : "primary"
+                    readonly property bool lockedByTimer: guideModal.openedOnCreate && guideModal.countdownRemaining > 0
+                    enabledButton: !lockedByTimer
+                    text: guideModal.openedOnCreate
+                          ? (lockedByTimer ? ("Continue in " + guideModal.countdownRemaining + "s") : "Got It — Open Server")
+                          : "Close"
+                    variant: guideModal.openedOnCreate ? (lockedByTimer ? "ghost" : "emerald") : "primary"
                     fontSize: 11
-                    implicitWidth: guideModal.openedOnCreate ? 186 : 112
+                    implicitWidth: guideModal.openedOnCreate ? 196 : 112
                     implicitHeight: 36
-                    onClicked: guideModal.close()
+                    onClicked: {
+                        if (guideModal.openedOnCreate && guideModal.neverShowAgainChecked) {
+                            blaze.setHideServerNetworkGuide(true)
+                        }
+                        guideModal.close()
+                    }
                 }
             }
         }

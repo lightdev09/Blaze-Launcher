@@ -296,6 +296,7 @@ class BlazeBackend : public QObject {
     Q_PROPERTY(bool serverTunnelLinked READ serverTunnelLinked NOTIFY serverTunnelChanged)
     Q_PROPERTY(bool serverTunnelIsGuest READ serverTunnelIsGuest NOTIFY serverTunnelChanged)
     Q_PROPERTY(QString serverTunnelServerId READ serverTunnelServerId NOTIFY serverTunnelChanged)
+    Q_PROPERTY(bool hideServerNetworkGuide READ hideServerNetworkGuide NOTIFY stateChanged)
 
 public:
     explicit BlazeBackend(PlayerHeadProvider* head_provider, QObject* parent = nullptr);
@@ -557,6 +558,7 @@ public:
     bool serverTunnelLinked() const { return server_tunnel_linked_; }
     bool serverTunnelIsGuest() const { return server_tunnel_is_guest_; }
     QString serverTunnelServerId() const { return server_tunnel_server_id_; }
+    bool hideServerNetworkGuide() const { return instances_.Config().hide_server_network_guide; }
 
     QVariantMap crashDiagnosis() const { return crash_diagnosis_; }
     bool crashAnalysisBusy() const { return crash_analysis_busy_; }
@@ -921,6 +923,7 @@ public:
     Q_INVOKABLE void dismissPlayitError();
     Q_INVOKABLE void resetPlayitAccount();
     Q_INVOKABLE void openPlayitClaimUrl();
+    Q_INVOKABLE void setHideServerNetworkGuide(bool hide);
     Q_INVOKABLE void sendServerCommand(const QString& command);
     Q_INVOKABLE void clearServerLogs();
     Q_INVOKABLE void openServerSubfolder(const QString& subfolder);

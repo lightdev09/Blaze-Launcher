@@ -303,6 +303,7 @@ void InstanceManager::Load() {
             } else {
                 config_.server_snapshot_ignore_patterns = SnapshotManager::DefaultServerIgnorePatterns();
             }
+            config_.hide_server_network_guide = cj.value("hide_server_network_guide", false);
         } catch (...) {}
     }
     if (!config_.snapshot_ignore_customized && config_.snapshot_ignore_patterns.empty()) {
@@ -435,7 +436,8 @@ void InstanceManager::SaveConfig() const {
         {"server_snapshot_backup_jars", config_.server_snapshot_backup_jars},
         {"server_snapshot_storage_mode", config_.server_snapshot_storage_mode},
         {"server_snapshot_ignore_customized", config_.server_snapshot_ignore_customized},
-        {"server_snapshot_ignore_patterns", config_.server_snapshot_ignore_patterns}
+        {"server_snapshot_ignore_patterns", config_.server_snapshot_ignore_patterns},
+        {"hide_server_network_guide", config_.hide_server_network_guide}
     };
     std::ofstream ofs(paths::ConfigFile(), std::ios::trunc);
     if (ofs) ofs << cj.dump(2);

@@ -1038,7 +1038,6 @@ Rectangle {
                             readonly property bool tunnelOnlineHere: tunnelForThisServer && blaze.serverTunnelState === "online" && blaze.serverTunnelAddress.length > 0
                             readonly property bool tunnelBusyHere: tunnelForThisServer && (blaze.serverTunnelState === "downloading" || blaze.serverTunnelState === "configuring" || blaze.serverTunnelState === "connecting")
                             readonly property bool tunnelClaimingHere: tunnelForThisServer && blaze.serverTunnelState === "claiming"
-                            readonly property bool playitAutoManaged: Boolean(blaze.selectedServerConfig.playitAutoStart)
 
                             // Hide localhost when connected to playit.gg
                             Text {
@@ -1081,22 +1080,9 @@ Rectangle {
                             }
 
                             Rectangle {
-                                visible: !addrRow.tunnelOnlineHere && (!addrRow.playitAutoManaged || addrRow.tunnelBusyHere || addrRow.tunnelClaimingHere)
+                                visible: !addrRow.tunnelOnlineHere && (addrRow.tunnelBusyHere || addrRow.tunnelClaimingHere)
                                 width: 1; height: 14
                                 color: blaze.themeBorder
-                            }
-
-                            // Offline / idle -> Go Public button (hidden when playit.gg auto-manages this server; reappears if agent is removed in Settings)
-                            TactileButton {
-                                visible: !addrRow.playitAutoManaged && !addrRow.tunnelOnlineHere && !addrRow.tunnelBusyHere && !addrRow.tunnelClaimingHere
-                                text: "Go Public (playit.gg)"
-                                variant: "ghost"
-                                fontSize: 10
-                                implicitHeight: 26
-                                ToolTip.visible: isHovered
-                                ToolTip.delay: 250
-                                ToolTip.text: "Create a free shareable playit.gg public address for friends (no port forwarding needed)"
-                                onClicked: blaze.startPlayitTunnel()
                             }
 
                             // Downloading / Configuring / Connecting
@@ -1224,15 +1210,6 @@ Rectangle {
                                     ToolTip.delay: 250
                                     ToolTip.text: "How playit.gg tunnel works, limits & troubleshooting"
                                 }
-
-                                TactileButton {
-                                    visible: !addrRow.playitAutoManaged
-                                    text: "Stop Tunnel"
-                                    variant: "ghost"
-                                    fontSize: 9
-                                    implicitHeight: 24
-                                    onClicked: blaze.stopPlayitTunnel()
-                                }
                             }
                         }
                     }
@@ -1341,6 +1318,19 @@ Rectangle {
                                         MenuRowItem {
                                             label: "Change Server Icon..."
                                             onTriggered: { srvMorePopup.close(); quickServerIconPicker.open() }
+                                        }
+                                        MenuRowItem {
+                                            readonly property bool playitRunningHere: blaze.serverTunnelServerId === (blaze.selectedServerConfig.id || "") &&
+                                                                                      blaze.serverTunnelState !== "offline" &&
+                                                                                      blaze.serverTunnelState !== "error"
+                                            visible: (blaze.selectedServerConfig.networkMode || "localhost") === "playit"
+                                            label: playitRunningHere ? "Stop playit.gg Agent" : "Start playit.gg Agent"
+                                            onTriggered: {
+                                                var runningNow = playitRunningHere
+                                                srvMorePopup.close()
+                                                if (runningNow) blaze.stopPlayitTunnel()
+                                                else blaze.startPlayitTunnel()
+                                            }
                                         }
                                         Rectangle { Layout.fillWidth: true; height: 1; color: blaze.themeBorderSubtle }
                                         MenuRowItem {
@@ -3698,7 +3688,9 @@ Rectangle {
                                 root.activePane = "console"
                                 root.refreshFilesTab()
                                 root.refreshLogsTab()
-                                serverNetworkGuideModal.openForMode(chosenMode, true, chosenPort, "")
+                                if (!blaze.hideServerNetworkGuide) {
+                                    serverNetworkGuideModal.openForMode(chosenMode, true, chosenPort, "")
+                                }
                             }
                         }
                     }
@@ -3888,7 +3880,9 @@ Rectangle {
                                     root.refreshFilesTab()
                                     root.refreshLogsTab()
                                     createSrvModal.close()
-                                    serverNetworkGuideModal.openForMode(chosenMode, true, chosenPort, "")
+                                    if (!blaze.hideServerNetworkGuide) {
+                                        serverNetworkGuideModal.openForMode(chosenMode, true, chosenPort, "")
+                                    }
                                 }
                             }
                         }
