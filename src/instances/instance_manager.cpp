@@ -373,6 +373,11 @@ void InstanceManager::Load() {
                         std::string im = LowerAscii(TrimAscii(it.value("snapshot_ignore_mode", "inherit")));
                         inst.snapshot_ignore_mode = (im == "extend" || im == "custom") ? im : "inherit";
                         inst.snapshot_ignore_patterns = it.value("snapshot_ignore_patterns", "");
+                        inst.sync_origin_url = it.value("sync_origin_url", "");
+                        inst.sync_origin_branch = it.value("sync_origin_branch", "main");
+                        if (inst.sync_origin_branch.empty()) inst.sync_origin_branch = "main";
+                        inst.sync_auto_enabled = it.value("sync_auto_enabled", false);
+                        inst.sync_last_manifest_hash = it.value("sync_last_manifest_hash", "");
                     }
                     if (inst.group.empty()) {
                         inst.group = DefaultGroupForInstance(inst);
@@ -484,7 +489,11 @@ void InstanceManager::Save() const {
             {"snapshot_max_auto_override", inst.snapshot_max_auto_override},
             {"snapshot_backup_jars_mode", inst.snapshot_backup_jars_mode},
             {"snapshot_ignore_mode", inst.snapshot_ignore_mode},
-            {"snapshot_ignore_patterns", inst.snapshot_ignore_patterns}
+            {"snapshot_ignore_patterns", inst.snapshot_ignore_patterns},
+            {"sync_origin_url", inst.sync_origin_url},
+            {"sync_origin_branch", inst.sync_origin_branch},
+            {"sync_auto_enabled", inst.sync_auto_enabled},
+            {"sync_last_manifest_hash", inst.sync_last_manifest_hash}
         });
     }
     json root = {

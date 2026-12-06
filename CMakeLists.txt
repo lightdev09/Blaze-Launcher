@@ -22,6 +22,7 @@ option(BLAZE_ENABLE_DEV_OFFLINE
 )
 set(BLAZE_DEFAULT_MS_CLIENT_ID "" CACHE STRING "Built-in Microsoft Entra Application (client) ID (Official Release only)")
 set(BLAZE_DEFAULT_CF_API_KEY "" CACHE STRING "Built-in CurseForge Eternal API key (Official Release only)")
+set(BLAZE_DEFAULT_GITHUB_CLIENT_ID "Ov23likdzACBHxKeP0lP" CACHE STRING "Built-in GitHub OAuth Device Flow Client ID")
 
 if(BLAZE_OFFICIAL_RELEASE)
     # Official release builds strictly disallow offline accounts.
@@ -151,6 +152,7 @@ qt_add_executable(BlazeLauncher
     src/instances/launcher_importer.cpp
     src/instances/settings_profile_manager.cpp
     src/instances/snapshot_manager.cpp
+    src/instances/github_sync_manager.cpp
     src/servers/server_manager.cpp
     src/servers/playit_manager.cpp
     src/servers/server_network_manager.cpp

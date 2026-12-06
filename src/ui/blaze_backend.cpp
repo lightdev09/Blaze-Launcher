@@ -107,6 +107,8 @@ BlazeBackend::~BlazeBackend() {
     cancel_server_.store(true);
     cancel_playit_.store(true);
     cancel_port_forward_.store(true);
+    cancel_github_auth_.store(true);
+    cancel_sync_.store(true);
     for (auto& [id, runner] : running_processes_) {
         if (runner) runner->Stop();
     }
@@ -159,6 +161,10 @@ BlazeBackend::~BlazeBackend() {
     if (storage_thread_.joinable()) storage_thread_.join();
     if (crash_analysis_thread_.joinable()) crash_analysis_thread_.join();
     if (quick_dep_thread_.joinable()) quick_dep_thread_.join();
+    if (github_auth_thread_.joinable()) github_auth_thread_.join();
+    if (sync_thread_.joinable()) sync_thread_.join();
+    if (sync_analyze_thread_.joinable()) sync_analyze_thread_.join();
+    if (sync_update_check_thread_.joinable()) sync_update_check_thread_.join();
 }
 
 void BlazeBackend::Initialize() {
@@ -167,6 +173,7 @@ void BlazeBackend::Initialize() {
     instances_.Load();
     settings_profiles_.Load();
     servers_.Load();
+    github_account_ = instances::GitHubSyncManager::LoadAccount();
     {
         servers::PlayitStoredAccount pacc;
         if (servers::PlayitManager::LoadStoredAccount(pacc)) {
@@ -204,6 +211,7 @@ void BlazeBackend::Initialize() {
     SyncInstalledContentAsync();
     BackfillModpackIconsAsync();
     CheckAllModpackUpdatesAsync();
+    CheckAllSyncOriginUpdatesAsync();
     if (selectedIsModpack()) {
         fetchSelectedModpackVersions();
     }
@@ -399,6 +407,13 @@ QVariantMap BlazeBackend::selectedInstanceConfig() const {
         m["snapshotBackupJarsMode"] = QString::fromStdString(s->snapshot_backup_jars_mode.empty() ? "inherit" : s->snapshot_backup_jars_mode);
         m["snapshotIgnoreMode"] = QString::fromStdString(s->snapshot_ignore_mode.empty() ? "inherit" : s->snapshot_ignore_mode);
         m["snapshotIgnorePatterns"] = QString::fromStdString(s->snapshot_ignore_patterns);
+        m["syncOriginUrl"] = QString::fromStdString(s->sync_origin_url);
+        m["syncOriginBranch"] = QString::fromStdString(s->sync_origin_branch.empty() ? "main" : s->sync_origin_branch);
+        m["syncAutoEnabled"] = s->sync_auto_enabled;
+        auto sit = sync_updates_.find(s->id);
+        const bool has_sync_upd = (sit != sync_updates_.end() && sit->second.has_update);
+        m["hasSyncUpdate"] = has_sync_upd;
+        m["syncUpdateMessage"] = has_sync_upd ? QString::fromStdString(sit->second.message) : QString();
     }
     return m;
 }
@@ -1263,6 +1278,12 @@ QVariantList BlazeBackend::instances() const {
         m["hasModpackUpdate"] = has_mp_upd;
         m["modpackLatestVersion"] = has_mp_upd ? QString::fromStdString(upd_it->second.latest_version_name) : QString();
         m["modpackLatestVersionId"] = has_mp_upd ? QString::fromStdString(upd_it->second.latest_version_id) : QString();
+        auto sit = sync_updates_.find(inst.id);
+        const bool has_sync_upd = (sit != sync_updates_.end() && sit->second.has_update);
+        m["syncOriginUrl"] = QString::fromStdString(inst.sync_origin_url);
+        m["syncAutoEnabled"] = inst.sync_auto_enabled;
+        m["hasSyncUpdate"] = has_sync_upd;
+        m["syncUpdateMessage"] = has_sync_upd ? QString::fromStdString(sit->second.message) : QString();
         list.append(m);
     }
     return list;
@@ -1312,6 +1333,12 @@ QVariantList BlazeBackend::groupedInstances() const {
             m["hasModpackUpdate"] = has_mp_upd;
             m["modpackLatestVersion"] = has_mp_upd ? QString::fromStdString(upd_it->second.latest_version_name) : QString();
             m["modpackLatestVersionId"] = has_mp_upd ? QString::fromStdString(upd_it->second.latest_version_id) : QString();
+            auto sit = sync_updates_.find(inst.id);
+            const bool has_sync_upd = (sit != sync_updates_.end() && sit->second.has_update);
+            m["syncOriginUrl"] = QString::fromStdString(inst.sync_origin_url);
+            m["syncAutoEnabled"] = inst.sync_auto_enabled;
+            m["hasSyncUpdate"] = has_sync_upd;
+            m["syncUpdateMessage"] = has_sync_upd ? QString::fromStdString(sit->second.message) : QString();
             members.append(m);
         }
 
@@ -3648,6 +3675,9 @@ void BlazeBackend::StartLaunchWorkflow(const std::string& instance_id,
     if (launch_thread_.joinable()) launch_thread_.join();
 
     instances::Instance inst_copy = *inst_ptr;
+    const auto launch_game_dir = instances_.InstanceGameDir(inst_copy);
+    const std::string launch_gh_token = github_account_.access_token;
+    const std::string launch_cf_key = instances_.Config().EffectiveCfApiKey();
     std::string client_id = instances_.Config().EffectiveMsClientId();
     std::string custom_java = instances_.Config().custom_java_path;
     auto runtimes_copy = java_runtimes_;
@@ -3670,7 +3700,7 @@ void BlazeBackend::StartLaunchWorkflow(const std::string& instance_id,
                    : (!quick_play_multiplayer.empty() ? (" -> Server: " + quick_play_multiplayer + "...") : "...")),
               inst_copy.id);
 
-    launch_thread_ = std::thread([this, inst_copy, acc_copy, client_id, custom_java, runtimes_copy, manifest_copy, quick_play_world, quick_play_multiplayer, launch_after]() mutable {
+    launch_thread_ = std::thread([this, inst_copy, launch_game_dir, launch_gh_token, launch_cf_key, acc_copy, client_id, custom_java, runtimes_copy, manifest_copy, quick_play_world, quick_play_multiplayer, launch_after]() mutable {
         auto last_status_emit = std::chrono::steady_clock::now() - std::chrono::seconds(1);
         int last_status_pct = -1;
         auto set_status = [this, &last_status_emit, &last_status_pct](const std::string& msg, int pct) {
@@ -3877,6 +3907,45 @@ void BlazeBackend::StartLaunchWorkflow(const std::string& instance_id,
                     hook_code)) {
                 fail("Pre-launch command failed with exit code " + std::to_string(hook_code));
                 return;
+            }
+        }
+
+        // Pre-launch Auto-Sync from GitHub Origin (when enabled on this instance)
+        if (launch_after && !inst_copy.sync_origin_url.empty() && inst_copy.sync_auto_enabled && !cancel_download_.load()) {
+            set_status("Checking remote sync origin for updates...", 94);
+            auto chk = instances::GitHubSyncManager::CheckOriginUpdate(
+                inst_copy.sync_origin_url, inst_copy.sync_origin_branch,
+                inst_copy.sync_last_manifest_hash, launch_gh_token);
+            if (chk.ok && chk.has_manifest && chk.has_update) {
+                AppendLog("[SYNC] Remote origin update found — syncing mods & gameplay configs before launch...", inst_copy.id);
+                set_status("Auto-syncing mods & configs from GitHub origin...", 95);
+                TryAutoSnapshot(inst_copy, "Auto-Snapshot before Origin Sync", "auto_update");
+                auto pull = instances::GitHubSyncManager::PullFromOrigin(
+                    inst_copy, launch_game_dir, inst_copy.sync_origin_url, inst_copy.sync_origin_branch,
+                    launch_gh_token, launch_cf_key, cancel_download_,
+                    [&](const std::string& msg, int /*pct*/) { set_status(msg, 96); });
+                if (pull.ok) {
+                    AppendLog("[SYNC] Auto-synced from origin (+" + std::to_string(pull.mods_added_or_updated) +
+                              " mods, -" + std::to_string(pull.mods_removed) + " removed, " +
+                              std::to_string(pull.configs_updated) + " configs updated).", inst_copy.id);
+                    const std::string new_hash = pull.manifest_hash;
+                    const std::string iid = inst_copy.id;
+                    QMetaObject::invokeMethod(this, [this, iid, new_hash]() {
+                        if (auto* inst = instances_.FindById(iid)) {
+                            inst->sync_last_manifest_hash = new_hash;
+                            instances_.Save();
+                        }
+                        sync_updates_.erase(iid);
+                        if (const auto* cur = instances_.SelectedInstance(); cur && cur->id == iid) {
+                            LoadTrackedContentFast();
+                            emit contentChanged();
+                        }
+                        emit stateChanged();
+                        emit githubSyncChanged();
+                    }, Qt::QueuedConnection);
+                } else {
+                    AppendLog("[SYNC WARN] Pre-launch auto-sync failed: " + pull.error, inst_copy.id);
+                }
             }
         }
 
@@ -14548,6 +14617,513 @@ void BlazeBackend::dismissPendingCheckoutJournal() {
     if (!target.valid) return;
     instances::SnapshotManager::ClearCheckoutJournal(target.game_dir);
     refreshInstanceSnapshots();
+}
+
+// =============================================================================
+// GitHub Remote Instance Sync (Device Flow Auth, Repo Creation, Push & Pull)
+// =============================================================================
+void BlazeBackend::startGithubDeviceLogin() {
+    if (github_auth_busy_) return;
+    if (github_auth_thread_.joinable()) github_auth_thread_.join();
+
+    cancel_github_auth_.store(false);
+    github_auth_busy_ = true;
+    github_user_code_.clear();
+    github_verification_url_ = QStringLiteral("https://github.com/login/device");
+    github_auth_status_ = QStringLiteral("Requesting GitHub login code...");
+    github_auth_error_.clear();
+    emit githubSyncChanged();
+
+    const std::string client_id = blaze::build_config::kDefaultGithubClientId;
+    github_auth_thread_ = std::thread([this, client_id]() {
+        instances::GitHubDeviceCode dc;
+        std::string err;
+        if (!instances::GitHubSyncManager::RequestDeviceCode(client_id, dc, err)) {
+            QMetaObject::invokeMethod(this, [this, err]() {
+                github_auth_busy_ = false;
+                github_auth_status_.clear();
+                github_auth_error_ = QString::fromStdString(err);
+                emit githubSyncChanged();
+            }, Qt::QueuedConnection);
+            return;
+        }
+
+        proc::OpenUrlInBrowser(dc.verification_uri);
+        QMetaObject::invokeMethod(this, [this, code = QString::fromStdString(dc.user_code), uri = QString::fromStdString(dc.verification_uri)]() {
+            github_user_code_ = code;
+            github_verification_url_ = uri;
+            github_auth_status_ = QStringLiteral("Enter the code in your browser to authorize Blaze Launcher...");
+            emit githubSyncChanged();
+        }, Qt::QueuedConnection);
+
+        int interval_sec = std::max(5, dc.interval);
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(std::min(900, dc.expires_in));
+        std::string token;
+        while (!cancel_github_auth_.load() && std::chrono::steady_clock::now() < deadline) {
+            for (int i = 0; i < interval_sec * 10 && !cancel_github_auth_.load(); ++i) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            }
+            if (cancel_github_auth_.load()) break;
+
+            bool pending = false;
+            bool slow_down = false;
+            std::string poll_err;
+            if (instances::GitHubSyncManager::PollDeviceToken(client_id, dc.device_code, token, pending, slow_down, poll_err)) {
+                break;
+            }
+            if (pending) {
+                if (slow_down) interval_sec += 5;
+                continue;
+            }
+            QMetaObject::invokeMethod(this, [this, poll_err]() {
+                github_auth_busy_ = false;
+                github_auth_status_.clear();
+                github_auth_error_ = QString::fromStdString(poll_err);
+                emit githubSyncChanged();
+            }, Qt::QueuedConnection);
+            return;
+        }
+
+        if (cancel_github_auth_.load() || token.empty()) {
+            QMetaObject::invokeMethod(this, [this]() {
+                github_auth_busy_ = false;
+                github_auth_status_.clear();
+                github_user_code_.clear();
+                if (!cancel_github_auth_.load()) {
+                    github_auth_error_ = QStringLiteral("GitHub login timed out. Please try again.");
+                }
+                emit githubSyncChanged();
+            }, Qt::QueuedConnection);
+            return;
+        }
+
+        std::string uname, avatar, uerr;
+        if (!instances::GitHubSyncManager::FetchAuthenticatedUser(token, uname, avatar, uerr)) {
+            QMetaObject::invokeMethod(this, [this, uerr]() {
+                github_auth_busy_ = false;
+                github_auth_status_.clear();
+                github_auth_error_ = QString::fromStdString(uerr);
+                emit githubSyncChanged();
+            }, Qt::QueuedConnection);
+            return;
+        }
+
+        instances::GitHubAccount acc;
+        acc.access_token = token;
+        acc.username = uname;
+        acc.avatar_url = avatar;
+        instances::GitHubSyncManager::SaveAccount(acc);
+
+        QMetaObject::invokeMethod(this, [this, acc]() {
+            github_account_ = acc;
+            github_auth_busy_ = false;
+            github_user_code_.clear();
+            github_auth_status_.clear();
+            github_auth_error_.clear();
+            notice_banner_ = QString("Signed in to GitHub as @%1.").arg(QString::fromStdString(acc.username));
+            emit githubSyncChanged();
+            emit stateChanged();
+            CheckAllSyncOriginUpdatesAsync();
+        }, Qt::QueuedConnection);
+    });
+}
+
+void BlazeBackend::cancelGithubDeviceLogin() {
+    cancel_github_auth_.store(true);
+    github_auth_busy_ = false;
+    github_user_code_.clear();
+    github_auth_status_.clear();
+    github_auth_error_.clear();
+    emit githubSyncChanged();
+}
+
+void BlazeBackend::signOutGithub() {
+    cancel_github_auth_.store(true);
+    instances::GitHubSyncManager::ClearAccount();
+    github_account_ = {};
+    github_user_code_.clear();
+    github_auth_status_.clear();
+    github_auth_error_.clear();
+    notice_banner_ = QStringLiteral("Signed out of GitHub.");
+    emit githubSyncChanged();
+    emit stateChanged();
+}
+
+void BlazeBackend::createGithubSyncRepoAndSetOrigin(const QString& repoName, bool isPrivate) {
+    if (sync_busy_) return;
+    if (!github_account_.IsSignedIn()) {
+        sync_error_ = QStringLiteral("Sign in with GitHub first to create a repository.");
+        emit githubSyncChanged();
+        return;
+    }
+    const auto* sel = instances_.SelectedInstance();
+    if (!sel) return;
+    if (sync_thread_.joinable()) sync_thread_.join();
+
+    const std::string inst_id = sel->id;
+    const std::string inst_name = sel->name;
+    const std::string token = github_account_.access_token;
+    const std::string rname = repoName.trimmed().toStdString();
+
+    sync_busy_ = true;
+    sync_error_.clear();
+    sync_status_ = QStringLiteral("Creating GitHub repository...");
+    emit githubSyncChanged();
+
+    sync_thread_ = std::thread([this, inst_id, inst_name, token, rname, isPrivate]() {
+        std::string html_url, def_branch, err;
+        bool ok = instances::GitHubSyncManager::CreateRepository(
+            token, rname, "Blaze Launcher sync origin for " + inst_name, isPrivate,
+            html_url, def_branch, err);
+        QMetaObject::invokeMethod(this, [this, inst_id, ok, html_url, def_branch, err]() {
+            sync_busy_ = false;
+            sync_status_.clear();
+            if (ok) {
+                if (auto* inst = instances_.FindById(inst_id)) {
+                    inst->sync_origin_url = html_url;
+                    inst->sync_origin_branch = def_branch.empty() ? "main" : def_branch;
+                    inst->sync_last_manifest_hash.clear();
+                    instances_.Save();
+                }
+                sync_error_.clear();
+                notice_banner_ = QString("Created GitHub repo and set as origin: %1").arg(QString::fromStdString(html_url));
+                emit stateChanged();
+            } else {
+                sync_error_ = QString::fromStdString(err);
+            }
+            emit githubSyncChanged();
+        }, Qt::QueuedConnection);
+    });
+}
+
+void BlazeBackend::setSelectedInstanceSyncOrigin(const QString& originUrl, bool autoSync) {
+    auto* inst = instances_.SelectedInstance();
+    if (!inst) return;
+    std::string owner, repo, branch;
+    if (!instances::GitHubSyncManager::ParseOriginUrl(originUrl.toStdString(), owner, repo, branch)) {
+        sync_error_ = QStringLiteral("Enter a valid GitHub URL (e.g. https://github.com/user/repo or user/repo).");
+        emit githubSyncChanged();
+        return;
+    }
+    const std::string norm = instances::GitHubSyncManager::NormalizeOriginUrl(owner, repo);
+    const bool url_changed = (inst->sync_origin_url != norm || inst->sync_origin_branch != branch);
+    inst->sync_origin_url = norm;
+    inst->sync_origin_branch = branch;
+    inst->sync_auto_enabled = autoSync;
+    if (url_changed) {
+        inst->sync_last_manifest_hash.clear();
+        sync_updates_.erase(inst->id);
+    }
+    instances_.Save();
+    sync_error_.clear();
+    notice_banner_ = QString("Set sync origin for '%1' to %2.")
+                         .arg(QString::fromStdString(inst->name))
+                         .arg(QString::fromStdString(norm));
+    emit stateChanged();
+    emit githubSyncChanged();
+    CheckAllSyncOriginUpdatesAsync();
+}
+
+void BlazeBackend::setSelectedInstanceSyncAuto(bool autoSync) {
+    auto* inst = instances_.SelectedInstance();
+    if (!inst) return;
+    inst->sync_auto_enabled = autoSync;
+    instances_.Save();
+    emit stateChanged();
+    emit githubSyncChanged();
+    if (autoSync && !inst->sync_origin_url.empty()) {
+        CheckAllSyncOriginUpdatesAsync();
+    }
+}
+
+void BlazeBackend::disconnectSelectedInstanceSyncOrigin() {
+    auto* inst = instances_.SelectedInstance();
+    if (!inst) return;
+    inst->sync_origin_url.clear();
+    inst->sync_origin_branch = "main";
+    inst->sync_auto_enabled = false;
+    inst->sync_last_manifest_hash.clear();
+    sync_updates_.erase(inst->id);
+    instances_.Save();
+    sync_error_.clear();
+    notice_banner_ = QString("Disconnected sync origin from '%1'.").arg(QString::fromStdString(inst->name));
+    emit stateChanged();
+    emit githubSyncChanged();
+}
+
+void BlazeBackend::analyzeSelectedInstanceForSync() {
+    if (sync_analyze_busy_) return;
+    const auto* inst = instances_.SelectedInstance();
+    if (!inst) return;
+    if (sync_analyze_thread_.joinable()) sync_analyze_thread_.join();
+
+    const auto game_dir = instances_.InstanceGameDir(*inst);
+    const std::string cf_key = instances_.Config().EffectiveCfApiKey();
+
+    sync_analyze_busy_ = true;
+    sync_mod_candidates_.clear();
+    sync_config_candidates_.clear();
+    raw_sync_mod_candidates_.clear();
+    sync_error_.clear();
+    emit githubSyncChanged();
+
+    sync_analyze_thread_ = std::thread([this, game_dir, cf_key]() {
+        std::vector<instances::SyncModCandidate> mods_c;
+        std::vector<instances::SyncConfigCandidate> cfgs_c;
+        instances::GitHubSyncManager::AnalyzeInstanceForSync(game_dir, cf_key, mods_c, cfgs_c);
+
+        QVariantList qmods;
+        qmods.reserve(static_cast<qsizetype>(mods_c.size()));
+        for (const auto& m : mods_c) {
+            QVariantMap mm;
+            mm["fileName"] = QString::fromStdString(m.file_name);
+            mm["displayName"] = QString::fromStdString(m.display_name);
+            mm["modId"] = QString::fromStdString(m.mod_id);
+            mm["category"] = QString::fromStdString(m.category);
+            mm["include"] = m.include;
+            mm["reason"] = QString::fromStdString(m.reason);
+            mm["downloadable"] = (m.category != "unresolvable");
+            qmods.append(std::move(mm));
+        }
+
+        QVariantList qcfgs;
+        qcfgs.reserve(static_cast<qsizetype>(cfgs_c.size()));
+        for (const auto& c : cfgs_c) {
+            QVariantMap cm;
+            cm["relPath"] = QString::fromStdString(c.rel_path);
+            cm["category"] = QString::fromStdString(c.category);
+            cm["include"] = c.include;
+            cm["reason"] = QString::fromStdString(c.reason);
+            cm["sizeLabel"] = FormatBytesCompact(c.size_bytes);
+            qcfgs.append(std::move(cm));
+        }
+
+        QMetaObject::invokeMethod(this, [this, mods_c = std::move(mods_c), qmods = std::move(qmods), qcfgs = std::move(qcfgs)]() mutable {
+            raw_sync_mod_candidates_ = std::move(mods_c);
+            sync_mod_candidates_ = std::move(qmods);
+            sync_config_candidates_ = std::move(qcfgs);
+            sync_analyze_busy_ = false;
+            emit githubSyncChanged();
+        }, Qt::QueuedConnection);
+    });
+}
+
+void BlazeBackend::pushSelectedInstanceToOrigin(const QString& commitMessage,
+                                                const QStringList& includedModFiles,
+                                                const QStringList& includedConfigPaths) {
+    if (sync_busy_) return;
+    const auto* inst = instances_.SelectedInstance();
+    if (!inst) return;
+    if (!github_account_.IsSignedIn()) {
+        sync_error_ = QStringLiteral("Sign in with GitHub first before uploading.");
+        emit githubSyncChanged();
+        return;
+    }
+    if (inst->sync_origin_url.empty()) {
+        sync_error_ = QStringLiteral("Set a GitHub origin repository first.");
+        emit githubSyncChanged();
+        return;
+    }
+    if (sync_thread_.joinable()) sync_thread_.join();
+
+    std::unordered_set<std::string> wanted_mods;
+    for (const QString& f : includedModFiles) {
+        std::string low = ToLowerAscii(f.trimmed().toStdString());
+        if (!low.empty()) wanted_mods.insert(std::move(low));
+    }
+    std::vector<instances::SyncModCandidate> sel_mods;
+    for (const auto& cand : raw_sync_mod_candidates_) {
+        if (wanted_mods.count(ToLowerAscii(cand.file_name)) > 0) {
+            sel_mods.push_back(cand);
+        }
+    }
+    std::vector<std::string> sel_cfgs;
+    for (const QString& cp : includedConfigPaths) {
+        std::string s = cp.trimmed().toStdString();
+        if (!s.empty()) sel_cfgs.push_back(std::move(s));
+    }
+
+    const instances::Instance inst_copy = *inst;
+    const auto game_dir = instances_.InstanceGameDir(*inst);
+    const std::string token = github_account_.access_token;
+    const std::string msg = commitMessage.trimmed().toStdString();
+
+    sync_busy_ = true;
+    sync_error_.clear();
+    sync_status_ = QStringLiteral("Uploading sync manifest & configs to GitHub...");
+    emit githubSyncChanged();
+
+    sync_thread_ = std::thread([this, inst_copy, game_dir, token, msg, sel_mods = std::move(sel_mods), sel_cfgs = std::move(sel_cfgs)]() mutable {
+        auto res = instances::GitHubSyncManager::PushToOrigin(
+            inst_copy, game_dir, token, inst_copy.sync_origin_url, inst_copy.sync_origin_branch,
+            msg, sel_mods, sel_cfgs,
+            [this](const std::string& st, int /*pct*/) {
+                QString qst = QString::fromStdString(st);
+                QMetaObject::invokeMethod(this, [this, qst]() {
+                    sync_status_ = qst;
+                    emit githubSyncChanged();
+                }, Qt::QueuedConnection);
+            });
+
+        QMetaObject::invokeMethod(this, [this, iid = inst_copy.id, iname = inst_copy.name, res = std::move(res)]() {
+            sync_busy_ = false;
+            sync_status_.clear();
+            if (res.ok) {
+                if (auto* inst = instances_.FindById(iid)) {
+                    inst->sync_last_manifest_hash = res.manifest_hash;
+                    instances_.Save();
+                }
+                sync_updates_.erase(iid);
+                sync_error_.clear();
+                notice_banner_ = QString("Published '%1' to GitHub (%2 mods, %3 gameplay configs).")
+                                     .arg(QString::fromStdString(iname))
+                                     .arg(res.mods_published)
+                                     .arg(res.configs_published);
+                AppendLog("[SYNC] Published '" + iname + "' to GitHub (" + std::to_string(res.mods_published) +
+                          " mods, " + std::to_string(res.configs_published) + " configs).", iid);
+                emit stateChanged();
+            } else {
+                sync_error_ = QString::fromStdString(res.error);
+                error_banner_ = sync_error_;
+                emit stateChanged();
+            }
+            emit githubSyncChanged();
+        }, Qt::QueuedConnection);
+    });
+}
+
+void BlazeBackend::pullInstanceFromOrigin(const QString& instanceId) {
+    if (sync_busy_) return;
+    const std::string target_id = instanceId.trimmed().isEmpty()
+                                      ? instances_.SelectedInstanceId()
+                                      : instanceId.trimmed().toStdString();
+    const auto* inst = instances_.FindById(target_id);
+    if (!inst) return;
+    if (inst->sync_origin_url.empty()) {
+        sync_error_ = QStringLiteral("No GitHub origin is configured for this instance.");
+        emit githubSyncChanged();
+        return;
+    }
+    if (IsInstanceRunning(inst->id)) {
+        error_banner_ = QStringLiteral("Close Minecraft before syncing this instance from origin.");
+        emit stateChanged();
+        return;
+    }
+    if (sync_thread_.joinable()) sync_thread_.join();
+
+    // Automatic local snapshot before modifying any files
+    TryAutoSnapshot(*inst, "Auto-Snapshot before Origin Sync", "auto_update");
+
+    const instances::Instance inst_copy = *inst;
+    const auto game_dir = instances_.InstanceGameDir(*inst);
+    const std::string token = github_account_.access_token;
+    const std::string cf_key = instances_.Config().EffectiveCfApiKey();
+
+    cancel_sync_.store(false);
+    sync_busy_ = true;
+    sync_error_.clear();
+    sync_status_ = QStringLiteral("Syncing mods & gameplay configs from GitHub...");
+    emit githubSyncChanged();
+
+    sync_thread_ = std::thread([this, inst_copy, game_dir, token, cf_key]() {
+        auto res = instances::GitHubSyncManager::PullFromOrigin(
+            inst_copy, game_dir, inst_copy.sync_origin_url, inst_copy.sync_origin_branch,
+            token, cf_key, cancel_sync_,
+            [this](const std::string& st, int /*pct*/) {
+                QString qst = QString::fromStdString(st);
+                QMetaObject::invokeMethod(this, [this, qst]() {
+                    sync_status_ = qst;
+                    emit githubSyncChanged();
+                }, Qt::QueuedConnection);
+            });
+
+        QMetaObject::invokeMethod(this, [this, iid = inst_copy.id, iname = inst_copy.name, res = std::move(res)]() {
+            sync_busy_ = false;
+            sync_status_.clear();
+            if (res.ok) {
+                if (auto* inst = instances_.FindById(iid)) {
+                    inst->sync_last_manifest_hash = res.manifest_hash;
+                    instances_.Save();
+                }
+                sync_updates_.erase(iid);
+                sync_error_.clear();
+                notice_banner_ = QString("Synced '%1' from origin (+%2 mods, -%3 removed, %4 configs updated).")
+                                     .arg(QString::fromStdString(iname))
+                                     .arg(res.mods_added_or_updated)
+                                     .arg(res.mods_removed)
+                                     .arg(res.configs_updated);
+                AppendLog("[SYNC] Synced '" + iname + "' from origin (+" + std::to_string(res.mods_added_or_updated) +
+                          " mods, -" + std::to_string(res.mods_removed) + " removed, " +
+                          std::to_string(res.configs_updated) + " configs).", iid);
+                if (const auto* cur = instances_.SelectedInstance(); cur && cur->id == iid) {
+                    LoadTrackedContentFast();
+                    emit contentChanged();
+                    emit modsChanged();
+                    emit filesChanged();
+                }
+                AutoSyncLinkedServersForInstance(iid);
+                emit stateChanged();
+            } else {
+                sync_error_ = QString::fromStdString(res.error);
+                error_banner_ = sync_error_;
+                emit stateChanged();
+            }
+            emit githubSyncChanged();
+        }, Qt::QueuedConnection);
+    });
+}
+
+void BlazeBackend::checkAllSyncOriginUpdates() {
+    CheckAllSyncOriginUpdatesAsync();
+}
+
+void BlazeBackend::CheckAllSyncOriginUpdatesAsync() {
+    struct SyncTarget {
+        std::string inst_id;
+        std::string origin_url;
+        std::string branch;
+        std::string local_hash;
+        bool auto_sync = false;
+    };
+    std::vector<SyncTarget> targets;
+    for (const auto& inst : instances_.Instances()) {
+        if (!inst.sync_origin_url.empty()) {
+            targets.push_back({inst.id, inst.sync_origin_url, inst.sync_origin_branch,
+                               inst.sync_last_manifest_hash, inst.sync_auto_enabled});
+        }
+    }
+    if (targets.empty()) return;
+
+    if (sync_update_check_thread_.joinable()) sync_update_check_thread_.join();
+    const std::string token = github_account_.access_token;
+
+    sync_update_check_thread_ = std::thread([this, token, targets = std::move(targets)]() {
+        std::unordered_map<std::string, SyncUpdateInfo> found;
+        std::string first_auto_sync_id;
+        for (const auto& t : targets) {
+            auto chk = instances::GitHubSyncManager::CheckOriginUpdate(
+                t.origin_url, t.branch, t.local_hash, token);
+            if (chk.ok && chk.has_manifest && chk.has_update) {
+                SyncUpdateInfo info;
+                info.has_update = true;
+                info.message = chk.message;
+                info.manifest_hash = chk.manifest_hash;
+                found[t.inst_id] = std::move(info);
+                if (t.auto_sync && first_auto_sync_id.empty()) {
+                    first_auto_sync_id = t.inst_id;
+                }
+            }
+        }
+
+        QMetaObject::invokeMethod(this, [this, found = std::move(found), first_auto_sync_id]() mutable {
+            sync_updates_ = std::move(found);
+            emit stateChanged();
+            emit githubSyncChanged();
+            if (!first_auto_sync_id.empty() && !sync_busy_ && !IsInstanceRunning(first_auto_sync_id)) {
+                pullInstanceFromOrigin(QString::fromStdString(first_auto_sync_id));
+            }
+        }, Qt::QueuedConnection);
+    });
 }
 
 } // namespace blaze::ui

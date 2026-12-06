@@ -4,6 +4,7 @@
 #include "auth/skin_cape_service.h"
 #include "core/discord_rpc.h"
 #include "core/process.h"
+#include "instances/github_sync_manager.h"
 #include "instances/instance_content.h"
 #include "instances/instance_manager.h"
 #include "instances/launcher_importer.h"
@@ -302,6 +303,21 @@ class BlazeBackend : public QObject {
     Q_PROPERTY(bool hideServerNetworkGuide READ hideServerNetworkGuide NOTIFY stateChanged)
     Q_PROPERTY(bool autoReusePlayitTunnel READ autoReusePlayitTunnel NOTIFY settingsChanged)
 
+    // GitHub Remote Instance Sync
+    Q_PROPERTY(bool githubSignedIn READ githubSignedIn NOTIFY githubSyncChanged)
+    Q_PROPERTY(QString githubUsername READ githubUsername NOTIFY githubSyncChanged)
+    Q_PROPERTY(bool githubAuthBusy READ githubAuthBusy NOTIFY githubSyncChanged)
+    Q_PROPERTY(QString githubUserCode READ githubUserCode NOTIFY githubSyncChanged)
+    Q_PROPERTY(QString githubVerificationUrl READ githubVerificationUrl NOTIFY githubSyncChanged)
+    Q_PROPERTY(QString githubAuthStatus READ githubAuthStatus NOTIFY githubSyncChanged)
+    Q_PROPERTY(QString githubAuthError READ githubAuthError NOTIFY githubSyncChanged)
+    Q_PROPERTY(bool syncBusy READ syncBusy NOTIFY githubSyncChanged)
+    Q_PROPERTY(QString syncStatus READ syncStatus NOTIFY githubSyncChanged)
+    Q_PROPERTY(QString syncError READ syncError NOTIFY githubSyncChanged)
+    Q_PROPERTY(bool syncAnalyzeBusy READ syncAnalyzeBusy NOTIFY githubSyncChanged)
+    Q_PROPERTY(QVariantList syncModCandidates READ syncModCandidates NOTIFY githubSyncChanged)
+    Q_PROPERTY(QVariantList syncConfigCandidates READ syncConfigCandidates NOTIFY githubSyncChanged)
+
 public:
     explicit BlazeBackend(PlayerHeadProvider* head_provider, QObject* parent = nullptr);
     ~BlazeBackend() override;
@@ -566,6 +582,20 @@ public:
     QVariantMap serverNetworkInfo() const;
     bool hideServerNetworkGuide() const { return instances_.Config().hide_server_network_guide; }
     bool autoReusePlayitTunnel() const { return instances_.Config().auto_reuse_playit_tunnel; }
+
+    bool githubSignedIn() const { return github_account_.IsSignedIn(); }
+    QString githubUsername() const { return QString::fromStdString(github_account_.username); }
+    bool githubAuthBusy() const { return github_auth_busy_; }
+    QString githubUserCode() const { return github_user_code_; }
+    QString githubVerificationUrl() const { return github_verification_url_; }
+    QString githubAuthStatus() const { return github_auth_status_; }
+    QString githubAuthError() const { return github_auth_error_; }
+    bool syncBusy() const { return sync_busy_; }
+    QString syncStatus() const { return sync_status_; }
+    QString syncError() const { return sync_error_; }
+    bool syncAnalyzeBusy() const { return sync_analyze_busy_; }
+    QVariantList syncModCandidates() const { return sync_mod_candidates_; }
+    QVariantList syncConfigCandidates() const { return sync_config_candidates_; }
 
     QVariantMap crashDiagnosis() const { return crash_diagnosis_; }
     bool crashAnalysisBusy() const { return crash_analysis_busy_; }
@@ -881,6 +911,21 @@ public:
                                               bool createRevertCommit = false);
     Q_INVOKABLE void recoverPendingCheckout(bool resumeTarget);
     Q_INVOKABLE void dismissPendingCheckoutJournal();
+
+    // GitHub Remote Instance Sync
+    Q_INVOKABLE void startGithubDeviceLogin();
+    Q_INVOKABLE void cancelGithubDeviceLogin();
+    Q_INVOKABLE void signOutGithub();
+    Q_INVOKABLE void createGithubSyncRepoAndSetOrigin(const QString& repoName, bool isPrivate);
+    Q_INVOKABLE void setSelectedInstanceSyncOrigin(const QString& originUrl, bool autoSync);
+    Q_INVOKABLE void setSelectedInstanceSyncAuto(bool autoSync);
+    Q_INVOKABLE void disconnectSelectedInstanceSyncOrigin();
+    Q_INVOKABLE void analyzeSelectedInstanceForSync();
+    Q_INVOKABLE void pushSelectedInstanceToOrigin(const QString& commitMessage,
+                                                  const QStringList& includedModFiles,
+                                                  const QStringList& includedConfigPaths);
+    Q_INVOKABLE void pullInstanceFromOrigin(const QString& instanceId = QString());
+    Q_INVOKABLE void checkAllSyncOriginUpdates();
     Q_INVOKABLE void setMemoryAndWindowDefaults(int minRamMb,
                                                 int maxRamMb,
                                                 const QString& extraJvmArgs,
@@ -1030,6 +1075,7 @@ signals:
     void serverHubChanged();
     void serverPlatformVersionsChanged();
     void serverTunnelChanged();
+    void githubSyncChanged();
     void requestAuthModal();
     void requestMinimizeWindow();
     void requestRefocusWindow();
@@ -1075,6 +1121,7 @@ private:
                                           const std::vector<std::string>& removed_files = {});
     void BackfillModpackIconsAsync();
     void CheckAllModpackUpdatesAsync();
+    void CheckAllSyncOriginUpdatesAsync();
     void StartBatchContentUpdate(const std::string& category_filter,
                                  const std::set<std::string>& only_files_lower);
     void LoadSelectedInstanceLogContent();
@@ -1443,6 +1490,33 @@ private:
     bool snapshots_busy_ = false;
     bool snapshot_target_is_server_ = false;
     std::thread snapshot_thread_;
+
+    // GitHub Remote Instance Sync state
+    instances::GitHubAccount github_account_;
+    std::atomic<bool> cancel_github_auth_{false};
+    std::atomic<bool> cancel_sync_{false};
+    std::thread github_auth_thread_;
+    std::thread sync_thread_;
+    std::thread sync_analyze_thread_;
+    std::thread sync_update_check_thread_;
+    bool github_auth_busy_ = false;
+    QString github_user_code_;
+    QString github_verification_url_;
+    QString github_auth_status_;
+    QString github_auth_error_;
+    bool sync_busy_ = false;
+    QString sync_status_;
+    QString sync_error_;
+    bool sync_analyze_busy_ = false;
+    QVariantList sync_mod_candidates_;
+    QVariantList sync_config_candidates_;
+    std::vector<instances::SyncModCandidate> raw_sync_mod_candidates_;
+    struct SyncUpdateInfo {
+        bool has_update = false;
+        std::string message;
+        std::string manifest_hash;
+    };
+    std::unordered_map<std::string, SyncUpdateInfo> sync_updates_;
 
     QStringList logs_;
 };

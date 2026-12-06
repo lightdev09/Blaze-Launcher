@@ -1968,6 +1968,14 @@ Rectangle {
                                         spacing: 2
 
                                         MenuRowItem {
+                                            visible: Boolean(blaze.selectedInstanceConfig.syncOriginUrl)
+                                            label: Boolean(blaze.selectedInstanceConfig.hasSyncUpdate)
+                                                   ? "Sync from Origin (Update)"
+                                                   : "Sync from Origin"
+                                            enabledRow: !blaze.syncBusy && !blaze.selectedRunning
+                                            onTriggered: { moreActionsPopup.close(); blaze.pullInstanceFromOrigin(blaze.selectedId) }
+                                        }
+                                        MenuRowItem {
                                             label: "Host as Dedicated Server..."
                                             onTriggered: { moreActionsPopup.close(); homeRoot.requestHostInstanceAsServer(blaze.selectedId) }
                                         }

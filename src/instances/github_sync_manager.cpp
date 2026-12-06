@@ -1,0 +1,1391 @@
+#include "instances/github_sync_manager.h"
+#include "core/crypto.h"
+#include "core/http_client.h"
+#include "core/paths.h"
+#include "mods/mod_platform.h"
+#include "servers/server_manager.h"
+
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <cctype>
+#include <chrono>
+#include <fstream>
+#include <map>
+#include <set>
+#include <unordered_map>
+#include <unordered_set>
+
+namespace blaze::instances {
+
+namespace {
+
+using json = nlohmann::json;
+
+std::string Lower(std::string s) {
+    for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+
+std::string Trim(std::string s) {
+    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front()))) s.erase(s.begin());
+    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) s.pop_back();
+    return s;
+}
+
+std::string StripDisabledLower(std::string s) {
+    s = Lower(std::move(s));
+    if (s.size() > 9 && s.compare(s.size() - 9, 9, ".disabled") == 0) {
+        s.resize(s.size() - 9);
+    }
+    return s;
+}
+
+std::string Base64Encode(const std::string& in) {
+    static const char kTbl[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    out.reserve(((in.size() + 2) / 3) * 4);
+    size_t i = 0;
+    while (i < in.size()) {
+        uint32_t a = static_cast<unsigned char>(in[i++]);
+        uint32_t b = (i < in.size()) ? static_cast<unsigned char>(in[i++]) : 0;
+        uint32_t c = (i < in.size()) ? static_cast<unsigned char>(in[i++]) : 0;
+        uint32_t triple = (a << 16) | (b << 8) | c;
+        out.push_back(kTbl[(triple >> 18) & 0x3F]);
+        out.push_back(kTbl[(triple >> 12) & 0x3F]);
+        out.push_back(kTbl[(triple >> 6) & 0x3F]);
+        out.push_back(kTbl[triple & 0x3F]);
+    }
+    const size_t mod = in.size() % 3;
+    if (mod == 1) {
+        out[out.size() - 1] = '=';
+        out[out.size() - 2] = '=';
+    } else if (mod == 2) {
+        out[out.size() - 1] = '=';
+    }
+    return out;
+}
+
+std::map<std::string, std::string> GitHubHeaders(const std::string& token, const std::string& accept = "application/vnd.github+json") {
+    std::map<std::string, std::string> h = {
+        {"Accept", accept},
+        {"User-Agent", "BlazeLauncher/0.2.0"},
+        {"X-GitHub-Api-Version", "2022-11-28"}
+    };
+    if (!token.empty()) {
+        h["Authorization"] = "Bearer " + token;
+    }
+    return h;
+}
+
+std::string ReadFileBytes(const std::filesystem::path& p) {
+    std::ifstream ifs(p, std::ios::binary);
+    if (!ifs) return {};
+    return std::string((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+}
+
+std::filesystem::path InstanceRootFromGameDir(const std::filesystem::path& game_dir) {
+    std::string leaf = Lower(game_dir.filename().string());
+    if (leaf == ".minecraft" || leaf == "minecraft") {
+        auto parent = game_dir.parent_path();
+        if (!parent.empty()) return parent;
+    }
+    return game_dir;
+}
+
+std::string NormalizeRelPath(std::string p) {
+    for (char& c : p) {
+        if (c == '\\') c = '/';
+    }
+    while (!p.empty() && p.front() == '/') p.erase(p.begin());
+    return p;
+}
+
+bool IsSafeRelPath(const std::string& rel) {
+    if (rel.empty()) return false;
+    if (rel.front() == '/' || rel.front() == '\\') return false;
+    if (rel.find("..") != std::string::npos) return false;
+    if (rel.find(':') != std::string::npos) return false;
+    return true;
+}
+
+// Known client-only visual/HUD/performance config prefixes that must NEVER leak or overwrite a friend's settings
+bool MatchesClientConfigKeyword(const std::string& low_path, const std::unordered_set<std::string>& excluded_mod_ids) {
+    static const std::vector<std::string> kClientConfigTokens = {
+        "iris", "sodium", "reeses_sodium", "reeses-sodium", "indium", "oculus", "rubidium", "embeddium",
+        "xaero", "voxelmap", "journeymap", "entityculling", "entity_culling", "immediatelyfast",
+        "modmenu", "dynamic_fps", "dynamicfps", "zoomify", "ok_zoomer", "lambdynlights",
+        "sound_physics", "soundphysics", "presencefootsteps", "ambientsounds", "visuality",
+        "citresewn", "continuity", "entity_model_features", "entity_texture_features",
+        "emf", "etf", "capes", "essential", "replaymod", "litematica", "minihud", "tweakeroo",
+        "malilib", "appleskin", "jade", "wthit", "emi", "roughlyenoughitems", "rei",
+        "jei-client", "distanthorizons", "bobby", "shader", "blur", "fpsreducer", "betterf3",
+        "chat_heads", "chatheads", "shulkerboxtooltip", "legendarytooltips", "prism",
+        "eatinganimation", "firstperson", "notenoughanimations", "skinlayers", "3dskinlayers",
+        "particlerain", "falling_leaves", "fallingleaves", "waveycapes", "camerautils",
+        "freecam", "fullbright", "gammautils", "mouse_tweaks", "mousetweaks", "controlling",
+        "searchables", "screenshot", "fabrishot", "borderlessmining", "cubes-without-borders",
+        "language-reload", "languagereload", "yacl", "cloth-config", "cloth_config"
+    };
+
+    // Extract filename stem & first subfolder under config/
+    std::string fname = low_path;
+    auto slash = low_path.rfind('/');
+    if (slash != std::string::npos) fname = low_path.substr(slash + 1);
+
+    if (fname.find("-client.") != std::string::npos ||
+        fname.find("_client.") != std::string::npos ||
+        fname == "client.toml" || fname == "client.json" || fname == "client.json5" ||
+        low_path.find("/client/") != std::string::npos) {
+        return true;
+    }
+
+    for (const auto& tok : kClientConfigTokens) {
+        if (fname.find(tok) != std::string::npos || low_path.find("config/" + tok) == 0) {
+            return true;
+        }
+    }
+
+    for (const auto& mid : excluded_mod_ids) {
+        if (mid.size() >= 3 && (fname.find(mid) != std::string::npos || low_path.find("config/" + mid + "/") == 0)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Configs that only affect world creation, biome generation, structures, or boss spawning (world-only, skip for players by default)
+bool MatchesWorldOnlyConfigKeyword(const std::string& low_path) {
+    static const std::vector<std::string> kWorldOnlyTokens = {
+        "worldgen", "world_gen", "world-gen", "biome", "biomes", "terrablender", "terralith",
+        "tectonic", "biomesoplenty", "biomes_o_plenty", "byg", "oh_the_biomes", "incendium",
+        "nullscape", "structory", "yungs", "dungeon", "dungeons", "structure", "structures",
+        "cataclysm", "boss", "bosses", "mowzie", "l_ender", "ender_cataclysm", "twilightforest",
+        "aether-server", "chunky", "spark", "lithium", "ferritecore", "c2me", "noisium",
+        "pregen", "chunkpregen", "oregen", "ore_gen", "-world.", "_world.", "-worldgen.",
+        "-server.", "_server."
+    };
+    std::string fname = low_path;
+    auto slash = low_path.rfind('/');
+    if (slash != std::string::npos) fname = low_path.substr(slash + 1);
+
+    for (const auto& tok : kWorldOnlyTokens) {
+        if (fname.find(tok) != std::string::npos || low_path.find("/" + tok) != std::string::npos) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool FetchRawFromGitHub(const std::string& owner,
+                        const std::string& repo,
+                        const std::string& branch,
+                        const std::string& path,
+                        const std::string& token,
+                        std::string& out_body,
+                        int& out_status,
+                        std::string& out_error) {
+    out_body.clear();
+    out_status = 0;
+
+    // Encode each path segment cleanly
+    std::string enc_path;
+    size_t pos = 0;
+    while (pos < path.size()) {
+        auto next = path.find('/', pos);
+        std::string seg = (next == std::string::npos) ? path.substr(pos) : path.substr(pos, next - pos);
+        if (!enc_path.empty()) enc_path.push_back('/');
+        enc_path += http::Client::UrlEncode(seg);
+        if (next == std::string::npos) break;
+        pos = next + 1;
+    }
+
+    if (!token.empty()) {
+        std::string api_url = "https://api.github.com/repos/" + http::Client::UrlEncode(owner) + "/" +
+                              http::Client::UrlEncode(repo) + "/contents/" + enc_path +
+                              "?ref=" + http::Client::UrlEncode(branch);
+        auto resp = http::Client::Get(api_url, GitHubHeaders(token, "application/vnd.github.raw+json"));
+        out_status = resp.status_code;
+        if (resp.Ok()) {
+            out_body = std::move(resp.body);
+            return true;
+        }
+        out_error = resp.error.empty() ? ("GitHub HTTP " + std::to_string(resp.status_code)) : resp.error;
+        if (resp.status_code == 404) return false;
+    }
+
+    // Public fast CDN path (zero API rate limit!)
+    std::string raw_url = "https://raw.githubusercontent.com/" + http::Client::UrlEncode(owner) + "/" +
+                          http::Client::UrlEncode(repo) + "/" + http::Client::UrlEncode(branch) + "/" + enc_path;
+    auto resp = http::Client::Get(raw_url, {{"User-Agent", "BlazeLauncher/0.2.0"}, {"Cache-Control", "no-cache"}});
+    out_status = resp.status_code;
+    if (resp.Ok()) {
+        out_body = std::move(resp.body);
+        return true;
+    }
+    out_error = resp.error.empty() ? ("GitHub HTTP " + std::to_string(resp.status_code)) : resp.error;
+    return false;
+}
+
+std::string ParseGitHubErrorMessage(const http::Response& resp) {
+    if (!resp.error.empty()) return resp.error;
+    try {
+        auto j = json::parse(resp.body);
+        if (j.is_object() && j.contains("message") && j["message"].is_string()) {
+            std::string m = j["message"].get<std::string>();
+            if (j.contains("errors") && j["errors"].is_array() && !j["errors"].empty() && j["errors"][0].is_object()) {
+                std::string em = j["errors"][0].value("message", "");
+                if (!em.empty()) m += " (" + em + ")";
+            }
+            return m;
+        }
+    } catch (...) {
+    }
+    return "GitHub HTTP " + std::to_string(resp.status_code);
+}
+
+struct SavedSyncRules {
+    std::unordered_map<std::string, bool> mod_overrides;
+    std::unordered_map<std::string, bool> config_overrides;
+};
+
+SavedSyncRules LoadSyncRules(const std::filesystem::path& instance_game_dir) {
+    SavedSyncRules r;
+    auto path = InstanceRootFromGameDir(instance_game_dir) / "blaze-sync-rules.json";
+    std::ifstream ifs(path, std::ios::binary);
+    if (!ifs) return r;
+    try {
+        auto j = json::parse(ifs);
+        if (j.contains("mods") && j["mods"].is_object()) {
+            for (auto& [k, v] : j["mods"].items()) {
+                if (v.is_boolean()) r.mod_overrides[Lower(k)] = v.get<bool>();
+            }
+        }
+        if (j.contains("configs") && j["configs"].is_object()) {
+            for (auto& [k, v] : j["configs"].items()) {
+                if (v.is_boolean()) r.config_overrides[Lower(k)] = v.get<bool>();
+            }
+        }
+    } catch (...) {
+    }
+    return r;
+}
+
+void SaveSyncRules(const std::filesystem::path& instance_game_dir,
+                   const std::vector<SyncModCandidate>& selected_mods,
+                   const std::vector<std::string>& selected_config_paths) {
+    auto path = InstanceRootFromGameDir(instance_game_dir) / "blaze-sync-rules.json";
+    json mods_obj = json::object();
+    for (const auto& m : selected_mods) {
+        if (!m.file_name.empty()) mods_obj[Lower(m.file_name)] = true;
+    }
+    json cfg_obj = json::object();
+    for (const auto& cp : selected_config_paths) {
+        if (!cp.empty()) cfg_obj[Lower(NormalizeRelPath(cp))] = true;
+    }
+    json root = {{"schema", 1}, {"mods", mods_obj}, {"configs", cfg_obj}};
+    std::ofstream ofs(path, std::ios::binary | std::ios::trunc);
+    if (ofs) ofs << root.dump(2);
+}
+
+struct SyncStateData {
+    std::string last_manifest_hash;
+    std::string last_commit_sha;
+    std::vector<std::string> managed_mod_files;
+};
+
+SyncStateData LoadSyncState(const std::filesystem::path& instance_game_dir) {
+    SyncStateData st;
+    auto path = InstanceRootFromGameDir(instance_game_dir) / "blaze-sync-state.json";
+    std::ifstream ifs(path, std::ios::binary);
+    if (!ifs) return st;
+    try {
+        auto j = json::parse(ifs);
+        st.last_manifest_hash = j.value("last_manifest_hash", "");
+        st.last_commit_sha = j.value("last_commit_sha", "");
+        if (j.contains("managed_mod_files") && j["managed_mod_files"].is_array()) {
+            for (const auto& f : j["managed_mod_files"]) {
+                if (f.is_string()) st.managed_mod_files.push_back(f.get<std::string>());
+            }
+        }
+    } catch (...) {
+    }
+    return st;
+}
+
+void SaveSyncState(const std::filesystem::path& instance_game_dir, const SyncStateData& st) {
+    auto path = InstanceRootFromGameDir(instance_game_dir) / "blaze-sync-state.json";
+    json root = {
+        {"schema", 1},
+        {"last_manifest_hash", st.last_manifest_hash},
+        {"last_commit_sha", st.last_commit_sha},
+        {"managed_mod_files", st.managed_mod_files}
+    };
+    std::ofstream ofs(path, std::ios::binary | std::ios::trunc);
+    if (ofs) ofs << root.dump(2);
+}
+
+} // namespace
+
+std::filesystem::path GitHubSyncManager::AuthFilePath() {
+    return paths::DataDir() / "github_auth.json";
+}
+
+GitHubAccount GitHubSyncManager::LoadAccount() {
+    GitHubAccount acc;
+    std::ifstream ifs(AuthFilePath(), std::ios::binary);
+    if (!ifs) return acc;
+    try {
+        auto j = json::parse(ifs);
+        std::string enc = j.value("access_token_dpapi", "");
+        if (!enc.empty()) {
+            acc.access_token = crypto::UnprotectSecret(enc);
+        } else {
+            acc.access_token = j.value("access_token", "");
+        }
+        acc.username = j.value("username", "");
+        acc.avatar_url = j.value("avatar_url", "");
+    } catch (...) {
+    }
+    return acc;
+}
+
+bool GitHubSyncManager::SaveAccount(const GitHubAccount& acc) {
+    json j = {
+        {"access_token_dpapi", acc.access_token.empty() ? "" : crypto::ProtectSecret(acc.access_token)},
+        {"username", acc.username},
+        {"avatar_url", acc.avatar_url}
+    };
+    std::ofstream ofs(AuthFilePath(), std::ios::binary | std::ios::trunc);
+    if (!ofs) return false;
+    ofs << j.dump(2);
+    return true;
+}
+
+void GitHubSyncManager::ClearAccount() {
+    std::error_code ec;
+    std::filesystem::remove(AuthFilePath(), ec);
+}
+
+bool GitHubSyncManager::RequestDeviceCode(const std::string& client_id,
+                                          GitHubDeviceCode& out_code,
+                                          std::string& out_error) {
+    if (client_id.empty()) {
+        out_error = "GitHub OAuth Client ID is not configured.";
+        return false;
+    }
+    auto resp = http::Client::PostForm(
+        "https://github.com/login/device/code",
+        {{"client_id", client_id}, {"scope", "repo"}},
+        {{"Accept", "application/json"}, {"User-Agent", "BlazeLauncher/0.2.0"}});
+    if (!resp.Ok()) {
+        out_error = ParseGitHubErrorMessage(resp);
+        return false;
+    }
+    try {
+        auto j = json::parse(resp.body);
+        if (j.contains("error")) {
+            out_error = j.value("error_description", j.value("error", "GitHub device code failed."));
+            return false;
+        }
+        out_code.device_code = j.value("device_code", "");
+        out_code.user_code = j.value("user_code", "");
+        out_code.verification_uri = j.value("verification_uri", "https://github.com/login/device");
+        out_code.expires_in = j.value("expires_in", 900);
+        out_code.interval = std::max(5, j.value("interval", 5));
+        if (out_code.device_code.empty() || out_code.user_code.empty()) {
+            out_error = "Invalid response from GitHub Device Flow.";
+            return false;
+        }
+        return true;
+    } catch (const std::exception& e) {
+        out_error = std::string("Failed to parse GitHub device code response: ") + e.what();
+        return false;
+    }
+}
+
+bool GitHubSyncManager::PollDeviceToken(const std::string& client_id,
+                                        const std::string& device_code,
+                                        std::string& out_access_token,
+                                        bool& out_pending,
+                                        bool& out_slow_down,
+                                        std::string& out_error) {
+    out_access_token.clear();
+    out_pending = false;
+    out_slow_down = false;
+
+    auto resp = http::Client::PostForm(
+        "https://github.com/login/oauth/access_token",
+        {
+            {"client_id", client_id},
+            {"device_code", device_code},
+            {"grant_type", "urn:ietf:params:oauth:grant-type:device_code"}
+        },
+        {{"Accept", "application/json"}, {"User-Agent", "BlazeLauncher/0.2.0"}});
+    if (!resp.Ok()) {
+        out_error = ParseGitHubErrorMessage(resp);
+        return false;
+    }
+    try {
+        auto j = json::parse(resp.body);
+        if (j.contains("access_token") && j["access_token"].is_string()) {
+            out_access_token = j["access_token"].get<std::string>();
+            return !out_access_token.empty();
+        }
+        std::string err = j.value("error", "");
+        if (err == "authorization_pending") {
+            out_pending = true;
+            return false;
+        }
+        if (err == "slow_down") {
+            out_pending = true;
+            out_slow_down = true;
+            return false;
+        }
+        out_error = j.value("error_description", err.empty() ? "GitHub authorization failed." : err);
+        return false;
+    } catch (...) {
+        out_error = "Failed to parse GitHub token response.";
+        return false;
+    }
+}
+
+bool GitHubSyncManager::FetchAuthenticatedUser(const std::string& access_token,
+                                               std::string& out_username,
+                                               std::string& out_avatar_url,
+                                               std::string& out_error) {
+    auto resp = http::Client::Get("https://api.github.com/user", GitHubHeaders(access_token));
+    if (!resp.Ok()) {
+        out_error = ParseGitHubErrorMessage(resp);
+        return false;
+    }
+    try {
+        auto j = json::parse(resp.body);
+        out_username = j.value("login", "");
+        out_avatar_url = j.value("avatar_url", "");
+        if (out_username.empty()) {
+            out_error = "Could not read GitHub username.";
+            return false;
+        }
+        return true;
+    } catch (...) {
+        out_error = "Failed to parse GitHub user profile.";
+        return false;
+    }
+}
+
+bool GitHubSyncManager::ParseOriginUrl(const std::string& raw,
+                                       std::string& out_owner,
+                                       std::string& out_repo,
+                                       std::string& out_branch) {
+    out_owner.clear();
+    out_repo.clear();
+    out_branch = "main";
+
+    std::string s = Trim(raw);
+    if (s.empty()) return false;
+
+    // Optional @branch suffix (e.g. "owner/repo@main")
+    auto at = s.rfind('@');
+    if (at != std::string::npos && at > s.rfind('/')) {
+        std::string br = Trim(s.substr(at + 1));
+        if (!br.empty()) out_branch = br;
+        s = s.substr(0, at);
+    }
+
+    // Strip scheme + github.com prefix
+    std::string low = Lower(s);
+    for (const char* pref : {"https://github.com/", "http://github.com/", "https://www.github.com/", "github.com/"}) {
+        std::string p(pref);
+        if (low.rfind(p, 0) == 0) {
+            s = s.substr(p.size());
+            break;
+        }
+    }
+    while (!s.empty() && s.front() == '/') s.erase(s.begin());
+    while (!s.empty() && s.back() == '/') s.pop_back();
+
+    // Split by '/'
+    std::vector<std::string> parts;
+    size_t pos = 0;
+    while (pos < s.size()) {
+        auto next = s.find('/', pos);
+        std::string seg = (next == std::string::npos) ? s.substr(pos) : s.substr(pos, next - pos);
+        if (!seg.empty()) parts.push_back(seg);
+        if (next == std::string::npos) break;
+        pos = next + 1;
+    }
+    if (parts.size() < 2) return false;
+
+    out_owner = parts[0];
+    out_repo = parts[1];
+    if (out_repo.size() > 4 && Lower(out_repo.substr(out_repo.size() - 4)) == ".git") {
+        out_repo.resize(out_repo.size() - 4);
+    }
+    if (parts.size() >= 4 && Lower(parts[2]) == "tree") {
+        out_branch = parts[3];
+    }
+    return !out_owner.empty() && !out_repo.empty();
+}
+
+std::string GitHubSyncManager::NormalizeOriginUrl(const std::string& owner, const std::string& repo) {
+    return "https://github.com/" + owner + "/" + repo;
+}
+
+bool GitHubSyncManager::CreateRepository(const std::string& access_token,
+                                         const std::string& repo_name,
+                                         const std::string& description,
+                                         bool is_private,
+                                         std::string& out_html_url,
+                                         std::string& out_default_branch,
+                                         std::string& out_error) {
+    if (access_token.empty()) {
+        out_error = "Sign in with GitHub first to create a repository.";
+        return false;
+    }
+    std::string clean_name = Trim(repo_name);
+    if (clean_name.empty()) {
+        out_error = "Enter a repository name.";
+        return false;
+    }
+    json body = {
+        {"name", clean_name},
+        {"description", description.empty() ? "Blaze Launcher Minecraft server sync repository" : description},
+        {"private", is_private},
+        {"auto_init", true}
+    };
+    auto resp = http::Client::PostJson("https://api.github.com/user/repos", body.dump(), GitHubHeaders(access_token));
+    if (!resp.Ok()) {
+        out_error = ParseGitHubErrorMessage(resp);
+        return false;
+    }
+    try {
+        auto j = json::parse(resp.body);
+        out_html_url = j.value("html_url", "");
+        out_default_branch = j.value("default_branch", "main");
+        return !out_html_url.empty();
+    } catch (...) {
+        out_error = "Repository was created, but response could not be parsed.";
+        return false;
+    }
+}
+
+bool GitHubSyncManager::IsHardBlockedPersonalPath(const std::string& rel_path) {
+    std::string low = Lower(NormalizeRelPath(rel_path));
+    if (!IsSafeRelPath(low)) return true;
+
+    static const std::vector<std::string> kBlockedPrefixes = {
+        "saves/", "screenshots/", "shaderpacks/", "resourcepacks/", "logs/", "crash-reports/",
+        "downloads/", ".blaze", "mods/"
+    };
+    for (const auto& bp : kBlockedPrefixes) {
+        if (low.rfind(bp, 0) == 0) return true;
+    }
+
+    static const std::vector<std::string> kBlockedExact = {
+        "options.txt", "optionsof.txt", "optionsshaders.txt", "servers.dat", "servers.dat_old",
+        "usercache.json", "realms_persistence.json", "hotbar.nbt", "command_history.txt"
+    };
+    for (const auto& ex : kBlockedExact) {
+        if (low == ex) return true;
+    }
+
+    // Only allow safe config/script roots
+    const bool in_allowed_root =
+        low.rfind("config/", 0) == 0 ||
+        low.rfind("defaultconfigs/", 0) == 0 ||
+        low.rfind("kubejs/", 0) == 0 ||
+        low.rfind("scripts/", 0) == 0;
+    if (!in_allowed_root) return true;
+
+    std::unordered_set<std::string> empty_ids;
+    return MatchesClientConfigKeyword(low, empty_ids);
+}
+
+void GitHubSyncManager::AnalyzeInstanceForSync(const std::filesystem::path& instance_game_dir,
+                                               const std::string& cf_api_key,
+                                               std::vector<SyncModCandidate>& out_mods,
+                                               std::vector<SyncConfigCandidate>& out_configs) {
+    out_mods.clear();
+    out_configs.clear();
+
+    const auto rules = LoadSyncRules(instance_game_dir);
+
+    // 1. Analyze all enabled mods using our 3-layer client-only scanner + manifest metadata
+    const auto analyzed_mods = servers::ServerManager::AnalyzeInstanceModsForServer(instance_game_dir, true);
+    const auto manifest = mods::ModPlatform::LoadContentManifest(instance_game_dir);
+    std::unordered_map<std::string, mods::InstalledContentMeta> meta_by_file;
+    for (const auto& m : manifest) {
+        if (m.category == "mods" && !m.file_name.empty()) {
+            meta_by_file[StripDisabledLower(m.file_name)] = m;
+        }
+    }
+
+    const auto mods_dir = instance_game_dir / "mods";
+    std::vector<SyncModCandidate> mods_list;
+    mods_list.reserve(analyzed_mods.size());
+    json hashes_arr = json::array();
+    std::unordered_map<std::string, size_t> sha1_to_idx;
+
+    for (const auto& am : analyzed_mods) {
+        SyncModCandidate c;
+        c.file_name = am.file_name;
+        c.display_name = am.display_name.empty() ? am.file_name : am.display_name;
+        c.mod_id = Lower(am.mod_id);
+        c.version_number = am.version;
+        if (auto mit = meta_by_file.find(StripDisabledLower(am.file_name)); mit != meta_by_file.end()) {
+            c.platform = mit->second.platform;
+            c.project_id = mit->second.project_id;
+            c.version_id = mit->second.version_id;
+            if (!mit->second.title.empty()) c.title = mit->second.title;
+            c.author = mit->second.author;
+            c.slug = mit->second.slug;
+            c.icon_url = mit->second.icon_url;
+            c.sha1 = Lower(mit->second.sha1);
+            if (!mit->second.version_number.empty()) c.version_number = mit->second.version_number;
+        }
+        if (c.sha1.empty()) {
+            if (auto h = crypto::Sha1FileHex(mods_dir / am.file_name)) {
+                c.sha1 = Lower(*h);
+            }
+        }
+        if (am.client_only) {
+            c.category = "client_only";
+            c.include = false;
+            c.reason = am.reason.empty() ? "Client-only mod (excluded)" : am.reason;
+        } else {
+            c.category = "gameplay";
+            c.include = true;
+            c.reason = am.reason.empty() ? "Required for server & players" : am.reason;
+        }
+
+        if (!c.sha1.empty()) {
+            sha1_to_idx[c.sha1] = mods_list.size();
+            hashes_arr.push_back(c.sha1);
+        }
+        mods_list.push_back(std::move(c));
+    }
+
+    // Batch resolve exact Modrinth download URLs & client_side/server_side flags via SHA-1
+    if (!hashes_arr.empty()) {
+        json req = {{"hashes", hashes_arr}, {"algorithm", "sha1"}};
+        auto vresp = http::Client::PostJson("https://api.modrinth.com/v2/version_files", req.dump());
+        std::set<std::string> proj_ids;
+        if (vresp.Ok()) {
+            try {
+                auto vj = json::parse(vresp.body);
+                if (vj.is_object()) {
+                    for (auto& [hkey, vobj] : vj.items()) {
+                        auto it = sha1_to_idx.find(Lower(hkey));
+                        if (it == sha1_to_idx.end() || !vobj.is_object()) continue;
+                        auto& c = mods_list[it->second];
+                        c.platform = "modrinth";
+                        c.project_id = vobj.value("project_id", c.project_id);
+                        c.version_id = vobj.value("id", c.version_id);
+                        if (vobj.contains("version_number") && vobj["version_number"].is_string()) {
+                            c.version_number = vobj["version_number"].get<std::string>();
+                        }
+                        if (vobj.contains("files") && vobj["files"].is_array()) {
+                            for (const auto& f : vobj["files"]) {
+                                if (!f.is_object()) continue;
+                                std::string u = f.value("url", "");
+                                bool prim = f.value("primary", false);
+                                if (c.download_url.empty() || prim) c.download_url = u;
+                            }
+                        }
+                        if (!c.project_id.empty()) proj_ids.insert(c.project_id);
+                    }
+                }
+            } catch (...) {
+            }
+        }
+
+        if (!proj_ids.empty()) {
+            json id_arr = json::array();
+            for (const auto& pid : proj_ids) id_arr.push_back(pid);
+            auto presp = http::Client::Get(
+                "https://api.modrinth.com/v2/projects?ids=" + http::Client::UrlEncode(id_arr.dump()));
+            if (presp.Ok()) {
+                try {
+                    auto parr = json::parse(presp.body);
+                    if (parr.is_array()) {
+                        std::unordered_map<std::string, json> by_id;
+                        for (const auto& p : parr) {
+                            if (p.is_object()) {
+                                std::string pid = p.value("id", "");
+                                if (!pid.empty()) by_id[pid] = p;
+                            }
+                        }
+                        for (auto& c : mods_list) {
+                            auto pit = by_id.find(c.project_id);
+                            if (pit == by_id.end()) continue;
+                            const auto& p = pit->second;
+                            if (c.title.empty()) c.title = p.value("title", "");
+                            if (!c.title.empty()) c.display_name = c.title;
+                            if (c.slug.empty()) c.slug = p.value("slug", "");
+                            if (c.icon_url.empty()) c.icon_url = p.value("icon_url", "");
+                            std::string cside = Lower(p.value("client_side", ""));
+                            std::string sside = Lower(p.value("server_side", ""));
+                            if (sside == "unsupported") {
+                                c.category = "client_only";
+                                c.include = false;
+                                c.reason = "Modrinth: client-only (server unsupported)";
+                            } else if (cside == "unsupported") {
+                                c.category = "server_only";
+                                c.include = false;
+                                c.reason = "Modrinth: server-only (not needed by players)";
+                            }
+                        }
+                    }
+                } catch (...) {
+                }
+            }
+        }
+    }
+
+    // For CurseForge mods without download_url, check if we have project_id + version_id (resolvable via CF API)
+    std::unordered_set<std::string> excluded_client_mod_ids;
+    for (auto& c : mods_list) {
+        const bool can_download = !c.download_url.empty() ||
+                                  (c.platform == "curseforge" && !c.project_id.empty() && !c.version_id.empty()) ||
+                                  (c.platform == "modrinth" && !c.version_id.empty());
+        if (c.category == "gameplay" && !can_download) {
+            c.category = "unresolvable";
+            c.include = false;
+            c.reason = "Local JAR not found on Modrinth/CurseForge (cannot auto-download)";
+        }
+        // Respect saved Admin rule overrides only for non-client-only downloadable mods
+        if (c.category != "client_only" && can_download) {
+            if (auto rit = rules.mod_overrides.find(Lower(c.file_name)); rit != rules.mod_overrides.end()) {
+                c.include = rit->second;
+            }
+        }
+        if (c.category == "client_only" && !c.mod_id.empty()) {
+            excluded_client_mod_ids.insert(c.mod_id);
+        }
+    }
+    (void)cf_api_key;
+
+    // Sort: gameplay included first, then server_only/unresolvable, then client_only
+    auto cat_rank = [](const std::string& cat) {
+        if (cat == "gameplay") return 0;
+        if (cat == "server_only") return 1;
+        if (cat == "unresolvable") return 2;
+        return 3;
+    };
+    std::sort(mods_list.begin(), mods_list.end(), [&](const SyncModCandidate& a, const SyncModCandidate& b) {
+        int ra = cat_rank(a.category), rb = cat_rank(b.category);
+        if (ra != rb) return ra < rb;
+        return Lower(a.display_name) < Lower(b.display_name);
+    });
+    out_mods = std::move(mods_list);
+
+    // 2. Scan safe config/script folders and classify Gameplay vs World-Only (hard-blocking personal/client/shader configs!)
+    static const char* kConfigRoots[] = {"config", "defaultconfigs", "kubejs", "scripts"};
+    std::error_code ec;
+    for (const char* root_name : kConfigRoots) {
+        auto root_dir = instance_game_dir / root_name;
+        if (!std::filesystem::exists(root_dir, ec) || !std::filesystem::is_directory(root_dir, ec)) continue;
+        for (const auto& entry : std::filesystem::recursive_directory_iterator(root_dir, ec)) {
+            if (!entry.is_regular_file(ec)) continue;
+            auto sz = entry.file_size(ec);
+            if (ec || sz == 0 || sz > 1024ULL * 1024ULL) continue; // Skip empty or >1MB binary blobs
+
+            auto rel = std::filesystem::relative(entry.path(), instance_game_dir, ec);
+            if (ec) continue;
+            std::string rel_s = NormalizeRelPath(rel.generic_string());
+            std::string low = Lower(rel_s);
+            if (!IsSafeRelPath(low)) continue;
+            if (IsHardBlockedPersonalPath(low) || MatchesClientConfigKeyword(low, excluded_client_mod_ids)) {
+                continue;
+            }
+            // Skip binary/cache extensions
+            std::string ext = Lower(entry.path().extension().string());
+            if (ext == ".png" || ext == ".jpg" || ext == ".jar" || ext == ".zip" || ext == ".gz" ||
+                ext == ".dat" || ext == ".lock" || ext == ".log" || ext == ".db" || ext == ".sqlite" ||
+                ext == ".bak" || ext == ".tmp") {
+                continue;
+            }
+
+            SyncConfigCandidate cc;
+            cc.rel_path = rel_s;
+            cc.size_bytes = sz;
+            if (MatchesWorldOnlyConfigKeyword(low)) {
+                cc.category = "world_only";
+                cc.include = false;
+                cc.reason = "World/biome/boss generation config (skipped for players by default)";
+            } else {
+                cc.category = "gameplay";
+                cc.include = true;
+                cc.reason = (low.rfind("kubejs/", 0) == 0 || low.rfind("scripts/", 0) == 0)
+                                ? "Gameplay script"
+                                : "Player/gameplay config";
+            }
+            if (auto rit = rules.config_overrides.find(low); rit != rules.config_overrides.end()) {
+                cc.include = rit->second;
+            }
+            out_configs.push_back(std::move(cc));
+        }
+    }
+
+    std::sort(out_configs.begin(), out_configs.end(), [](const SyncConfigCandidate& a, const SyncConfigCandidate& b) {
+        if (a.category != b.category) return a.category == "gameplay";
+        return Lower(a.rel_path) < Lower(b.rel_path);
+    });
+}
+
+SyncPushResult GitHubSyncManager::PushToOrigin(const Instance& inst,
+                                               const std::filesystem::path& instance_game_dir,
+                                               const std::string& access_token,
+                                               const std::string& origin_url,
+                                               const std::string& branch_in,
+                                               const std::string& commit_message,
+                                               const std::vector<SyncModCandidate>& selected_mods,
+                                               const std::vector<std::string>& selected_config_paths,
+                                               SyncStatusCallback on_status) {
+    SyncPushResult res;
+    if (access_token.empty()) {
+        res.error = "Sign in with GitHub first before publishing.";
+        return res;
+    }
+
+    std::string owner, repo, parsed_branch;
+    if (!ParseOriginUrl(origin_url, owner, repo, parsed_branch)) {
+        res.error = "Invalid GitHub repository URL.";
+        return res;
+    }
+    std::string branch = branch_in.empty() ? parsed_branch : branch_in;
+    const auto headers = GitHubHeaders(access_token);
+    const std::string repo_api = "https://api.github.com/repos/" + http::Client::UrlEncode(owner) + "/" + http::Client::UrlEncode(repo);
+
+    if (on_status) on_status("Connecting to GitHub repository...", 10);
+
+    // 1. Resolve HEAD commit SHA on target branch
+    auto ref_resp = http::Client::Get(repo_api + "/git/ref/heads/" + http::Client::UrlEncode(branch), headers);
+    if (!ref_resp.Ok() && ref_resp.status_code == 404) {
+        // Check repo's actual default branch
+        auto repo_resp = http::Client::Get(repo_api, headers);
+        if (repo_resp.Ok()) {
+            try {
+                auto rj = json::parse(repo_resp.body);
+                std::string def_br = rj.value("default_branch", "");
+                if (!def_br.empty() && def_br != branch) {
+                    branch = def_br;
+                    ref_resp = http::Client::Get(repo_api + "/git/ref/heads/" + http::Client::UrlEncode(branch), headers);
+                }
+            } catch (...) {
+            }
+        }
+    }
+    if (!ref_resp.Ok()) {
+        res.error = "Could not access branch '" + branch + "': " + ParseGitHubErrorMessage(ref_resp) +
+                    ". Make sure the repository exists and has at least one initial commit.";
+        return res;
+    }
+
+    std::string head_sha;
+    try {
+        auto rj = json::parse(ref_resp.body);
+        if (rj.contains("object") && rj["object"].is_object()) {
+            head_sha = rj["object"].value("sha", "");
+        }
+    } catch (...) {
+    }
+    if (head_sha.empty()) {
+        res.error = "Could not read HEAD commit SHA from GitHub.";
+        return res;
+    }
+
+    // 2. Build blaze-sync.json manifest + collect safe config files
+    if (on_status) on_status("Building sync manifest...", 25);
+
+    json mods_json = json::array();
+    std::vector<std::string> managed_files;
+    for (const auto& m : selected_mods) {
+        if (m.file_name.empty()) continue;
+        mods_json.push_back({
+            {"file_name", m.file_name},
+            {"title", m.title.empty() ? m.display_name : m.title},
+            {"author", m.author},
+            {"slug", m.slug},
+            {"icon_url", m.icon_url},
+            {"platform", m.platform},
+            {"project_id", m.project_id},
+            {"version_id", m.version_id},
+            {"version_number", m.version_number},
+            {"sha1", Lower(m.sha1)},
+            {"download_url", m.download_url}
+        });
+        managed_files.push_back(m.file_name);
+    }
+
+    struct BlobToUpload {
+        std::string repo_path;
+        std::string content_bytes;
+    };
+    std::vector<BlobToUpload> blobs;
+    json configs_json = json::array();
+    std::vector<std::string> clean_cfg_paths;
+    std::error_code ec;
+
+    for (const auto& raw_cp : selected_config_paths) {
+        std::string cp = NormalizeRelPath(raw_cp);
+        if (!IsSafeRelPath(cp) || IsHardBlockedPersonalPath(cp)) continue;
+        auto full = instance_game_dir / std::filesystem::path(cp);
+        if (!std::filesystem::exists(full, ec) || !std::filesystem::is_regular_file(full, ec)) continue;
+        std::string bytes = ReadFileBytes(full);
+        auto h = crypto::Sha1FileHex(full);
+        configs_json.push_back({
+            {"path", cp},
+            {"sha1", h ? Lower(*h) : ""}
+        });
+        blobs.push_back({cp, std::move(bytes)});
+        clean_cfg_paths.push_back(cp);
+    }
+
+    const int64_t now_epoch = std::chrono::duration_cast<std::chrono::seconds>(
+                                  std::chrono::system_clock::now().time_since_epoch())
+                                  .count();
+    std::string msg = Trim(commit_message);
+    if (msg.empty()) {
+        msg = "Sync update (" + std::to_string(mods_json.size()) + " mods, " +
+              std::to_string(configs_json.size()) + " configs)";
+    }
+
+    json manifest_obj = {
+        {"schema", 1},
+        {"instance_name", inst.name},
+        {"mc_version", inst.mc_version},
+        {"loader", inst.loader},
+        {"loader_version", inst.loader_version},
+        {"updated_at", now_epoch},
+        {"message", msg},
+        {"mods", mods_json},
+        {"configs", configs_json}
+    };
+    const std::string manifest_text = manifest_obj.dump(2);
+    const std::string manifest_hash = Lower(crypto::Sha1Hex(manifest_text));
+
+    blobs.insert(blobs.begin(), {"blaze-sync.json", manifest_text});
+
+    // 3. Upload all blobs to GitHub Git Data API
+    json tree_entries = json::array();
+    for (size_t i = 0; i < blobs.size(); ++i) {
+        int pct = 30 + static_cast<int>((i * 55) / std::max<size_t>(1, blobs.size()));
+        if (on_status) on_status("Uploading " + blobs[i].repo_path + "...", pct);
+
+        json blob_req = {
+            {"content", Base64Encode(blobs[i].content_bytes)},
+            {"encoding", "base64"}
+        };
+        auto bresp = http::Client::PostJson(repo_api + "/git/blobs", blob_req.dump(), headers);
+        if (!bresp.Ok()) {
+            res.error = "Failed uploading '" + blobs[i].repo_path + "': " + ParseGitHubErrorMessage(bresp);
+            return res;
+        }
+        std::string bsha;
+        try {
+            bsha = json::parse(bresp.body).value("sha", "");
+        } catch (...) {
+        }
+        if (bsha.empty()) {
+            res.error = "GitHub returned empty blob SHA for '" + blobs[i].repo_path + "'.";
+            return res;
+        }
+        tree_entries.push_back({
+            {"path", blobs[i].repo_path},
+            {"mode", "100644"},
+            {"type", "blob"},
+            {"sha", bsha}
+        });
+    }
+
+    // Preserve README.md from existing tree if present
+    auto head_commit_resp = http::Client::Get(repo_api + "/git/commits/" + head_sha, headers);
+    if (head_commit_resp.Ok()) {
+        try {
+            std::string base_tree = json::parse(head_commit_resp.body)["tree"].value("sha", "");
+            if (!base_tree.empty()) {
+                auto tr_resp = http::Client::Get(repo_api + "/git/trees/" + base_tree, headers);
+                if (tr_resp.Ok()) {
+                    auto trj = json::parse(tr_resp.body);
+                    if (trj.contains("tree") && trj["tree"].is_array()) {
+                        for (const auto& te : trj["tree"]) {
+                            std::string p = te.value("path", "");
+                            if (Lower(p) == "readme.md" && te.value("type", "") == "blob") {
+                                tree_entries.push_back({
+                                    {"path", p},
+                                    {"mode", te.value("mode", "100644")},
+                                    {"type", "blob"},
+                                    {"sha", te.value("sha", "")}
+                                });
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (...) {
+        }
+    }
+
+    // 4. Create new tree, commit, and move branch ref atomically
+    if (on_status) on_status("Creating commit on GitHub...", 90);
+    auto tree_resp = http::Client::PostJson(repo_api + "/git/trees", json({{"tree", tree_entries}}).dump(), headers);
+    if (!tree_resp.Ok()) {
+        res.error = "Failed to create GitHub tree: " + ParseGitHubErrorMessage(tree_resp);
+        return res;
+    }
+    std::string new_tree_sha;
+    try {
+        new_tree_sha = json::parse(tree_resp.body).value("sha", "");
+    } catch (...) {
+    }
+    if (new_tree_sha.empty()) {
+        res.error = "GitHub returned empty tree SHA.";
+        return res;
+    }
+
+    json commit_req = {
+        {"message", msg},
+        {"tree", new_tree_sha},
+        {"parents", json::array({head_sha})}
+    };
+    auto cresp = http::Client::PostJson(repo_api + "/git/commits", commit_req.dump(), headers);
+    if (!cresp.Ok()) {
+        res.error = "Failed to create GitHub commit: " + ParseGitHubErrorMessage(cresp);
+        return res;
+    }
+    std::string new_commit_sha;
+    try {
+        new_commit_sha = json::parse(cresp.body).value("sha", "");
+    } catch (...) {
+    }
+    if (new_commit_sha.empty()) {
+        res.error = "GitHub returned empty commit SHA.";
+        return res;
+    }
+
+    auto patch_resp = http::Client::PatchJson(
+        repo_api + "/git/refs/heads/" + http::Client::UrlEncode(branch),
+        json({{"sha", new_commit_sha}, {"force", false}}).dump(),
+        headers);
+    if (!patch_resp.Ok()) {
+        res.error = "Failed to update branch '" + branch + "': " + ParseGitHubErrorMessage(patch_resp);
+        return res;
+    }
+
+    // Save local rules & state so admin doesn't see false updates and remembers selections
+    SaveSyncRules(instance_game_dir, selected_mods, clean_cfg_paths);
+    SyncStateData st;
+    st.last_manifest_hash = manifest_hash;
+    st.last_commit_sha = new_commit_sha;
+    st.managed_mod_files = std::move(managed_files);
+    SaveSyncState(instance_game_dir, st);
+
+    if (on_status) on_status("Published update to GitHub!", 100);
+    res.ok = true;
+    res.commit_sha = new_commit_sha;
+    res.manifest_hash = manifest_hash;
+    res.mods_published = static_cast<int>(mods_json.size());
+    res.configs_published = static_cast<int>(configs_json.size());
+    return res;
+}
+
+SyncCheckResult GitHubSyncManager::CheckOriginUpdate(const std::string& origin_url,
+                                                     const std::string& branch_in,
+                                                     const std::string& local_manifest_hash,
+                                                     const std::string& optional_token) {
+    SyncCheckResult out;
+    std::string owner, repo, parsed_branch;
+    if (!ParseOriginUrl(origin_url, owner, repo, parsed_branch)) {
+        out.error = "Invalid GitHub origin URL.";
+        return out;
+    }
+    std::string branch = branch_in.empty() ? parsed_branch : branch_in;
+
+    std::string body;
+    int status = 0;
+    std::string err;
+    if (!FetchRawFromGitHub(owner, repo, branch, "blaze-sync.json", optional_token, body, status, err)) {
+        if (status == 404) {
+            out.ok = true;
+            out.has_manifest = false;
+            out.has_update = false;
+            return out;
+        }
+        out.error = err;
+        return out;
+    }
+
+    try {
+        auto j = json::parse(body);
+        if (!j.is_object()) {
+            out.error = "Invalid blaze-sync.json in origin repository.";
+            return out;
+        }
+        out.ok = true;
+        out.has_manifest = true;
+        out.manifest_hash = Lower(crypto::Sha1Hex(body));
+        out.message = j.value("message", "");
+        out.updated_at = j.value("updated_at", int64_t{0});
+        out.mod_count = (j.contains("mods") && j["mods"].is_array()) ? static_cast<int>(j["mods"].size()) : 0;
+        out.config_count = (j.contains("configs") && j["configs"].is_array()) ? static_cast<int>(j["configs"].size()) : 0;
+        out.has_update = (!out.manifest_hash.empty() && Lower(local_manifest_hash) != out.manifest_hash);
+        return out;
+    } catch (...) {
+        out.error = "Could not parse blaze-sync.json from origin.";
+        return out;
+    }
+}
+
+SyncPullResult GitHubSyncManager::PullFromOrigin(const Instance& inst,
+                                                 const std::filesystem::path& instance_game_dir,
+                                                 const std::string& origin_url,
+                                                 const std::string& branch_in,
+                                                 const std::string& optional_token,
+                                                 const std::string& cf_api_key,
+                                                 const std::atomic<bool>& cancel_flag,
+                                                 SyncStatusCallback on_status) {
+    SyncPullResult res;
+    std::string owner, repo, parsed_branch;
+    if (!ParseOriginUrl(origin_url, owner, repo, parsed_branch)) {
+        res.error = "Invalid GitHub origin URL.";
+        return res;
+    }
+    std::string branch = branch_in.empty() ? parsed_branch : branch_in;
+
+    if (on_status) on_status("Fetching sync manifest from GitHub...", 8);
+    std::string body;
+    int status = 0;
+    std::string err;
+    if (!FetchRawFromGitHub(owner, repo, branch, "blaze-sync.json", optional_token, body, status, err)) {
+        res.error = (status == 404)
+                        ? "No blaze-sync.json found in this repository yet. Ask the server admin to publish an update first."
+                        : ("Failed to fetch blaze-sync.json: " + err);
+        return res;
+    }
+
+    json j;
+    try {
+        j = json::parse(body);
+        if (!j.is_object()) {
+            res.error = "Malformed blaze-sync.json.";
+            return res;
+        }
+    } catch (...) {
+        res.error = "Failed to parse blaze-sync.json.";
+        return res;
+    }
+
+    const std::string remote_hash = Lower(crypto::Sha1Hex(body));
+    res.commit_message = j.value("message", "");
+    const auto prev_state = LoadSyncState(instance_game_dir);
+
+    std::error_code ec;
+    const auto mods_dir = instance_game_dir / "mods";
+    std::filesystem::create_directories(mods_dir, ec);
+
+    // 1. Build set of remote mods
+    struct RemoteMod {
+        std::string file_name;
+        std::string title;
+        std::string author;
+        std::string slug;
+        std::string icon_url;
+        std::string platform;
+        std::string project_id;
+        std::string version_id;
+        std::string version_number;
+        std::string sha1;
+        std::string download_url;
+    };
+    std::vector<RemoteMod> remote_mods;
+    std::unordered_set<std::string> remote_mod_bases;
+    if (j.contains("mods") && j["mods"].is_array()) {
+        for (const auto& mj : j["mods"]) {
+            if (!mj.is_object()) continue;
+            RemoteMod rm;
+            rm.file_name = mj.value("file_name", "");
+            if (rm.file_name.empty() || rm.file_name.find('/') != std::string::npos ||
+                rm.file_name.find('\\') != std::string::npos || rm.file_name.find("..") != std::string::npos) {
+                continue;
+            }
+            rm.title = mj.value("title", "");
+            rm.author = mj.value("author", "");
+            rm.slug = mj.value("slug", "");
+            rm.icon_url = mj.value("icon_url", "");
+            rm.platform = Lower(mj.value("platform", ""));
+            rm.project_id = mj.value("project_id", "");
+            rm.version_id = mj.value("version_id", "");
+            rm.version_number = mj.value("version_number", "");
+            rm.sha1 = Lower(mj.value("sha1", ""));
+            rm.download_url = mj.value("download_url", "");
+            remote_mod_bases.insert(StripDisabledLower(rm.file_name));
+            remote_mods.push_back(std::move(rm));
+        }
+    }
+
+    // 2. Remove ONLY previously origin-managed mods that were removed by the admin (leaves friend's personal client mods untouched!)
+    auto local_manifest = mods::ModPlatform::LoadContentManifest(instance_game_dir);
+    bool manifest_dirty = false;
+
+    for (const auto& old_fn : prev_state.managed_mod_files) {
+        std::string old_base = StripDisabledLower(old_fn);
+        if (remote_mod_bases.count(old_base) > 0) continue;
+        for (const auto& entry : std::filesystem::directory_iterator(mods_dir, ec)) {
+            if (!entry.is_regular_file(ec)) continue;
+            if (StripDisabledLower(entry.path().filename().string()) == old_base) {
+                std::filesystem::remove(entry.path(), ec);
+                if (!ec) ++res.mods_removed;
+            }
+        }
+        const size_t before = local_manifest.size();
+        local_manifest.erase(
+            std::remove_if(local_manifest.begin(), local_manifest.end(), [&](const mods::InstalledContentMeta& e) {
+                return e.category == "mods" && StripDisabledLower(e.file_name) == old_base;
+            }),
+            local_manifest.end());
+        if (local_manifest.size() != before) manifest_dirty = true;
+    }
+
+    // 3. Download missing or changed origin mods from Modrinth / CurseForge
+    std::vector<std::string> new_managed_files;
+    new_managed_files.reserve(remote_mods.size());
+    for (size_t i = 0; i < remote_mods.size(); ++i) {
+        if (cancel_flag.load()) {
+            res.error = "Sync cancelled.";
+            return res;
+        }
+        const auto& rm = remote_mods[i];
+        new_managed_files.push_back(rm.file_name);
+
+        const auto dst = mods_dir / rm.file_name;
+        bool already_matches = false;
+        if (std::filesystem::exists(dst, ec)) {
+            if (rm.sha1.empty()) {
+                already_matches = true;
+            } else if (auto local_h = crypto::Sha1FileHex(dst); local_h && Lower(*local_h) == rm.sha1) {
+                already_matches = true;
+            }
+        }
+
+        if (!already_matches) {
+            int pct = 15 + static_cast<int>((i * 55) / std::max<size_t>(1, remote_mods.size()));
+            if (on_status) on_status("Downloading " + (rm.title.empty() ? rm.file_name : rm.title) + "...", pct);
+
+            std::string url = rm.download_url;
+            if (url.empty() && rm.platform == "modrinth" && !rm.version_id.empty()) {
+                auto vr = http::Client::Get("https://api.modrinth.com/v2/version/" + http::Client::UrlEncode(rm.version_id));
+                if (vr.Ok()) {
+                    try {
+                        auto vj = json::parse(vr.body);
+                        if (vj.contains("files") && vj["files"].is_array()) {
+                            for (const auto& f : vj["files"]) {
+                                if (!f.is_object()) continue;
+                                std::string u = f.value("url", "");
+                                if (url.empty() || f.value("primary", false)) url = u;
+                            }
+                        }
+                    } catch (...) {
+                    }
+                }
+            } else if (url.empty() && rm.platform == "curseforge" && !rm.project_id.empty() && !rm.version_id.empty() && !cf_api_key.empty()) {
+                auto fr = http::Client::Get(
+                    "https://api.curseforge.com/v1/mods/" + rm.project_id + "/files/" + rm.version_id + "/download-url",
+                    {{"x-api-key", cf_api_key}});
+                if (fr.Ok()) {
+                    try {
+                        auto fj = json::parse(fr.body);
+                        if (fj.contains("data") && fj["data"].is_string()) url = fj["data"].get<std::string>();
+                    } catch (...) {
+                    }
+                }
+            }
+
+            std::string dl_err;
+            if (!url.empty() && http::Client::DownloadFile(url, dst, dl_err, nullptr, &cancel_flag)) {
+                ++res.mods_added_or_updated;
+            } else {
+                ++res.mods_failed;
+                continue;
+            }
+        }
+
+        // Keep local blaze-content.json updated so icons & titles show right away
+        const std::string base = StripDisabledLower(rm.file_name);
+        auto mit = std::find_if(local_manifest.begin(), local_manifest.end(), [&](const mods::InstalledContentMeta& e) {
+            return e.category == "mods" && StripDisabledLower(e.file_name) == base;
+        });
+        if (mit == local_manifest.end()) {
+            mods::InstalledContentMeta nm;
+            nm.category = "mods";
+            nm.file_name = rm.file_name;
+            nm.platform = rm.platform;
+            nm.project_id = rm.project_id;
+            nm.version_id = rm.version_id;
+            nm.version_number = rm.version_number;
+            nm.title = rm.title;
+            nm.author = rm.author;
+            nm.slug = rm.slug;
+            nm.icon_url = rm.icon_url;
+            nm.sha1 = rm.sha1;
+            nm.installed_loader = Lower(inst.loader);
+            local_manifest.push_back(std::move(nm));
+            manifest_dirty = true;
+        }
+    }
+
+    if (manifest_dirty) {
+        mods::ModPlatform::SaveContentManifest(instance_game_dir, local_manifest);
+    }
+
+    // 4. Sync gameplay configs explicitly listed in blaze-sync.json (NEVER touches personal/client/shader configs!)
+    if (j.contains("configs") && j["configs"].is_array()) {
+        const auto& cfgs = j["configs"];
+        for (size_t i = 0; i < cfgs.size(); ++i) {
+            if (cancel_flag.load()) {
+                res.error = "Sync cancelled.";
+                return res;
+            }
+            if (!cfgs[i].is_object()) continue;
+            std::string cp = NormalizeRelPath(cfgs[i].value("path", ""));
+            std::string expected_sha1 = Lower(cfgs[i].value("sha1", ""));
+            if (!IsSafeRelPath(cp) || IsHardBlockedPersonalPath(cp)) continue;
+
+            const auto dst = instance_game_dir / std::filesystem::path(cp);
+            if (!expected_sha1.empty() && std::filesystem::exists(dst, ec)) {
+                if (auto local_h = crypto::Sha1FileHex(dst); local_h && Lower(*local_h) == expected_sha1) {
+                    continue;
+                }
+            }
+
+            int pct = 72 + static_cast<int>((i * 25) / std::max<size_t>(1, cfgs.size()));
+            if (on_status) on_status("Syncing " + cp + "...", pct);
+
+            std::string cbody;
+            int cstat = 0;
+            std::string cerr;
+            if (FetchRawFromGitHub(owner, repo, branch, cp, optional_token, cbody, cstat, cerr)) {
+                std::filesystem::create_directories(dst.parent_path(), ec);
+                std::ofstream ofs(dst, std::ios::binary | std::ios::trunc);
+                if (ofs) {
+                    ofs.write(cbody.data(), static_cast<std::streamsize>(cbody.size()));
+                    ++res.configs_updated;
+                }
+            }
+        }
+    }
+
+    SyncStateData next_state;
+    next_state.last_manifest_hash = remote_hash;
+    next_state.managed_mod_files = std::move(new_managed_files);
+    SaveSyncState(instance_game_dir, next_state);
+
+    if (on_status) on_status("Synced with origin!", 100);
+    res.ok = true;
+    res.manifest_hash = remote_hash;
+    return res;
+}
+
+} // namespace blaze::instances

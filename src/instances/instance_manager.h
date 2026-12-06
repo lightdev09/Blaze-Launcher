@@ -106,6 +106,10 @@ struct Instance {
     std::string snapshot_backup_jars_mode = "inherit"; // "inherit", "always", "never"
     std::string snapshot_ignore_mode = "inherit";      // "inherit", "extend", "custom"
     std::string snapshot_ignore_patterns;
+    std::string sync_origin_url;                       // GitHub remote sync repo URL
+    std::string sync_origin_branch = "main";           // GitHub branch (default "main")
+    bool sync_auto_enabled = false;                    // Auto-sync on launch/update when available
+    std::string sync_last_manifest_hash;               // Last synced blaze-sync.json SHA-1
 };
 
 struct LaunchCommand {

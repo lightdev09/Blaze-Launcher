@@ -1039,7 +1039,7 @@ ApplicationWindow {
 
                             readonly property bool isSel: Boolean(modelData.selected) && win.activeTab === "home" && win.viewingInstancePage && !win.viewingProjectDetail
                             readonly property bool isRun: Boolean(modelData.running)
-                            readonly property bool hasMpUpd: Boolean(modelData.hasModpackUpdate)
+                            readonly property bool hasMpUpd: Boolean(modelData.hasModpackUpdate) || Boolean(modelData.hasSyncUpdate)
 
                             // Left active indicator bar for selected instance
                             Rectangle {

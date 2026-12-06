@@ -261,6 +261,21 @@ Response Client::PutJson(const std::string& url,
 #endif
 }
 
+Response Client::PatchJson(const std::string& url,
+                           const std::string& json_body,
+                           const std::map<std::string, std::string>& headers) {
+    auto all_headers = headers;
+    all_headers["Content-Type"] = "application/json";
+    all_headers["Accept"] = "application/json";
+#ifdef _WIN32
+    return PerformRequest(L"PATCH", url, json_body, all_headers);
+#else
+    Response r;
+    r.error = "HTTP client not implemented on this platform yet";
+    return r;
+#endif
+}
+
 Response Client::Delete(const std::string& url,
                         const std::map<std::string, std::string>& headers) {
     auto all_headers = headers;

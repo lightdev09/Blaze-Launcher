@@ -34,6 +34,10 @@ public:
                             const std::string& json_body,
                             const std::map<std::string, std::string>& headers = {});
 
+    static Response PatchJson(const std::string& url,
+                              const std::string& json_body,
+                              const std::map<std::string, std::string>& headers = {});
+
     static Response Delete(const std::string& url,
                            const std::map<std::string, std::string>& headers = {});
 

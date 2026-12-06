@@ -231,6 +231,8 @@ Rectangle {
                                 readonly property bool isRun: Boolean(modelData.running)
                                 readonly property bool hasCustom: Boolean(modelData.hasCustomIcon)
                                 readonly property bool hasMpUpd: Boolean(modelData.hasModpackUpdate)
+                                readonly property bool hasSyncUpd: Boolean(modelData.hasSyncUpdate)
+                                readonly property bool hasAnyUpd: hasMpUpd || hasSyncUpd
 
                                 // Subtle Blaze OreUI hover / highlight plate
                                 Rectangle {
@@ -310,9 +312,9 @@ Rectangle {
                                             border.width: 2
                                         }
 
-                                        // Modpack Update Available corner badge
+                                        // Modpack / Origin Sync Update Available corner badge
                                         Rectangle {
-                                            visible: instTile.hasMpUpd
+                                            visible: instTile.hasAnyUpd
                                             anchors.right: parent.right
                                             anchors.top: parent.top
                                             width: mpUpdTileTxt.implicitWidth + 10
@@ -373,7 +375,8 @@ Rectangle {
                                 ToolTip.text: (modelData.name || "") + " (" + (modelData.loader || "Vanilla") + " " +
                                               (modelData.mcVersion || "") +
                                               (blaze.showPlaytime ? (" | " + (modelData.playTime || "0m played")) : "") + ")" +
-                                              (instTile.hasMpUpd ? (" — Modpack update available: " + (modelData.modpackLatestVersion || "new version")) : "")
+                                              (instTile.hasMpUpd ? (" — Modpack update available: " + (modelData.modpackLatestVersion || "new version")) : "") +
+                                              (instTile.hasSyncUpd ? (" — Sync update available" + (modelData.syncUpdateMessage ? (": " + modelData.syncUpdateMessage) : "")) : "")
                             }
                         }
                     }

@@ -145,6 +145,10 @@ Popup {
         editSnapCustomPatterns = (editSnapIgnoreMode === "custom" && savedPat.trim().length > 0)
                                  ? savedPat : (blaze.snapshotIgnorePatterns || "")
         instSnapIgnoreEdit.text = (editSnapIgnoreMode === "custom") ? editSnapCustomPatterns : editSnapExtendPatterns
+        syncOriginInput.text = c.syncOriginUrl || ""
+        syncAutoCheck.checked = Boolean(c.syncAutoEnabled)
+        snapshotsSyncTab.syncShowCreateRepo = false
+        syncNewRepoNameField.text = (c.name || "my-server").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") + "-sync"
         blaze.refreshInstanceSnapshots()
 
         if (c.isModpack && blaze.modpackVersions.length === 0 && !blaze.modpackVersionsBusy) {
@@ -825,7 +829,7 @@ Popup {
                 ModalSidebarBtn { secId: "window";       label: "Window" }
                 ModalSidebarBtn { secId: "hooks";        label: "Launch Hooks" }
                 ModalSidebarBtn { secId: "profiles";     label: "Profiles" }
-                ModalSidebarBtn { secId: "snapshots";    label: "Snapshots" }
+                ModalSidebarBtn { secId: "snapshots";    label: "Snapshots & Sync" }
 
                 Item { Layout.fillHeight: true }
             }
@@ -2268,11 +2272,368 @@ Popup {
                         }
                     }
 
-                    // TAB 7: PER-INSTANCE SNAPSHOT SETTINGS
+                    // TAB 7: PER-INSTANCE SNAPSHOTS & REMOTE GITHUB SYNC
                     ColumnLayout {
+                        id: snapshotsSyncTab
                         visible: modal.currentSection === "snapshots"
                         Layout.fillWidth: true
                         spacing: 14
+
+                        property bool syncShowCreateRepo: false
+
+                        Connections {
+                            target: blaze
+                            function onStateChanged() {
+                                if (modal.opened) {
+                                    var c = blaze.selectedInstanceConfig || {}
+                                    if (!syncOriginInput.activeFocus) {
+                                        syncOriginInput.text = c.syncOriginUrl || ""
+                                    }
+                                    syncAutoCheck.checked = Boolean(c.syncAutoEnabled)
+                                }
+                            }
+                        }
+
+                        Text {
+                            text: "Remote Sync (GitHub Origin)"
+                            color: blaze.themeTextPrimary
+                            font.family: blaze.pixelFontFamily
+                            font.pixelSize: 13
+                        }
+
+                        Text {
+                            text: "Sync required server mods and player gameplay configs across friends using a GitHub repository. Personal client mods (Iris, Sodium, shaders) and local settings are never shared or overwritten."
+                            color: blaze.themeTextMuted
+                            font.family: blaze.uiFontFamily
+                            font.pixelSize: 12
+                            wrapMode: Text.WordWrap
+                            Layout.fillWidth: true
+                        }
+
+                        Rectangle {
+                            Layout.fillWidth: true
+                            implicitHeight: remoteSyncCol.implicitHeight + 28
+                            color: blaze.themeBgFrame
+                            radius: blaze.themeRadiusCard
+                            Rectangle {
+                                anchors.fill: parent
+                                anchors.margins: blaze.themeFrameWidth
+                                radius: blaze.themeRadiusCard
+                                color: blaze.themeBgCardAlt
+                                border.color: Boolean(blaze.selectedInstanceConfig.hasSyncUpdate) ? "#D98314" : blaze.themeBorder
+                                border.width: 1
+                            }
+
+                            ColumnLayout {
+                                id: remoteSyncCol
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.top: parent.top
+                                anchors.margins: 14
+                                spacing: 12
+
+                                // GitHub Account Status / Sign In Row
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 10
+
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 2
+                                        Text {
+                                            text: "GITHUB ACCOUNT (REQUIRED TO UPLOAD OR USE PRIVATE REPOS)"
+                                            color: blaze.themeTextMuted
+                                            font.family: blaze.pixelFontFamily
+                                            font.pixelSize: 9
+                                        }
+                                        Text {
+                                            text: blaze.githubSignedIn
+                                                  ? ("Signed in as @" + blaze.githubUsername)
+                                                  : "Not signed in (players can still sync public origins without signing in)"
+                                            color: blaze.githubSignedIn ? "#6CF5A8" : blaze.themeTextDim
+                                            font.family: blaze.monoFontFamily
+                                            font.pixelSize: 11
+                                            elide: Text.ElideRight
+                                            Layout.fillWidth: true
+                                        }
+                                    }
+
+                                    TactileButton {
+                                        visible: !blaze.githubSignedIn && !blaze.githubAuthBusy
+                                        text: "Sign in with GitHub"
+                                        variant: "primary"
+                                        fontSize: 10
+                                        implicitHeight: 32
+                                        onClicked: blaze.startGithubDeviceLogin()
+                                    }
+                                    TactileButton {
+                                        visible: blaze.githubAuthBusy
+                                        text: "Cancel Login"
+                                        variant: "ghost"
+                                        fontSize: 10
+                                        implicitHeight: 32
+                                        onClicked: blaze.cancelGithubDeviceLogin()
+                                    }
+                                    TactileButton {
+                                        visible: blaze.githubSignedIn
+                                        text: "Sign Out"
+                                        variant: "ghost"
+                                        fontSize: 10
+                                        implicitHeight: 32
+                                        onClicked: blaze.signOutGithub()
+                                    }
+                                }
+
+                                // Device Flow Code Box (shown while waiting for GitHub browser authorization)
+                                Rectangle {
+                                    visible: blaze.githubAuthBusy || blaze.githubAuthError.length > 0
+                                    Layout.fillWidth: true
+                                    implicitHeight: ghCodeCol.implicitHeight + 20
+                                    radius: blaze.themeRadiusSmall
+                                    color: blaze.githubAuthError.length > 0 ? "#2A1418" : blaze.themeBgInput
+                                    border.color: blaze.githubAuthError.length > 0 ? "#C62D39" : blaze.accentBright
+                                    border.width: 1
+
+                                    ColumnLayout {
+                                        id: ghCodeCol
+                                        anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                                        anchors.margins: 10
+                                        spacing: 8
+
+                                        Text {
+                                            visible: blaze.githubAuthError.length > 0
+                                            text: blaze.githubAuthError
+                                            color: "#FF9AA2"
+                                            font.family: blaze.uiFontFamily
+                                            font.pixelSize: 11
+                                            wrapMode: Text.WordWrap
+                                            Layout.fillWidth: true
+                                        }
+
+                                        RowLayout {
+                                            visible: blaze.githubAuthBusy
+                                            Layout.fillWidth: true
+                                            spacing: 10
+                                            Text {
+                                                text: blaze.githubUserCode.length > 0 ? blaze.githubUserCode : "Loading..."
+                                                color: blaze.accentSoft
+                                                font.family: blaze.monoFontFamily
+                                                font.pixelSize: 18
+                                                font.weight: Font.Bold
+                                                font.letterSpacing: 2
+                                            }
+                                            Item { Layout.fillWidth: true }
+                                            TactileButton {
+                                                visible: blaze.githubUserCode.length > 0
+                                                text: "Copy Code"
+                                                variant: "ghost"
+                                                fontSize: 10
+                                                implicitHeight: 30
+                                                onClicked: blaze.copyToClipboard(blaze.githubUserCode)
+                                            }
+                                            TactileButton {
+                                                visible: blaze.githubVerificationUrl.length > 0
+                                                text: "Open GitHub"
+                                                variant: "primary"
+                                                fontSize: 10
+                                                implicitHeight: 30
+                                                onClicked: blaze.openUrl(blaze.githubVerificationUrl)
+                                            }
+                                        }
+
+                                        Text {
+                                            visible: blaze.githubAuthBusy && blaze.githubAuthStatus.length > 0
+                                            text: blaze.githubAuthStatus
+                                            color: blaze.themeTextMuted
+                                            font.family: blaze.uiFontFamily
+                                            font.pixelSize: 11
+                                            wrapMode: Text.WordWrap
+                                            Layout.fillWidth: true
+                                        }
+                                    }
+                                }
+
+                                Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: blaze.themeDivider }
+
+                                // Origin Repository URL Row
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 6
+
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        Text {
+                                            text: "SYNC ORIGIN REPOSITORY (GITHUB URL OR OWNER/REPO)"
+                                            color: blaze.themeTextMuted
+                                            font.family: blaze.pixelFontFamily
+                                            font.pixelSize: 9
+                                            Layout.fillWidth: true
+                                        }
+                                        TactileButton {
+                                            visible: blaze.githubSignedIn
+                                            text: snapshotsSyncTab.syncShowCreateRepo ? "Hide New Repo" : "+ Create New Repo"
+                                            variant: "link"
+                                            fontSize: 10
+                                            onClicked: snapshotsSyncTab.syncShowCreateRepo = !snapshotsSyncTab.syncShowCreateRepo
+                                        }
+                                    }
+
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 8
+
+                                        TextField {
+                                            id: syncOriginInput
+                                            Layout.fillWidth: true
+                                            implicitHeight: 36
+                                            placeholderText: "https://github.com/username/my-smp-sync"
+                                            placeholderTextColor: blaze.themeTextDim
+                                            color: blaze.themeTextPrimary
+                                            font.family: blaze.monoFontFamily
+                                            font.pixelSize: 11
+                                            leftPadding: 10
+                                            background: OreFieldBg { focused: syncOriginInput.activeFocus }
+                                        }
+
+                                        TactileButton {
+                                            text: "Set Origin"
+                                            variant: "primary"
+                                            fontSize: 10
+                                            implicitHeight: 36
+                                            enabledButton: !blaze.syncBusy && syncOriginInput.text.trim().length > 0
+                                            onClicked: blaze.setSelectedInstanceSyncOrigin(syncOriginInput.text, syncAutoCheck.checked)
+                                        }
+
+                                        TactileButton {
+                                            visible: Boolean(blaze.selectedInstanceConfig.syncOriginUrl)
+                                            text: "Disconnect"
+                                            variant: "ghost"
+                                            fontSize: 10
+                                            implicitHeight: 36
+                                            enabledButton: !blaze.syncBusy
+                                            onClicked: blaze.disconnectSelectedInstanceSyncOrigin()
+                                        }
+                                    }
+
+                                    // Inline Create New Repository panel (Admin helper)
+                                    Rectangle {
+                                        visible: blaze.githubSignedIn && snapshotsSyncTab.syncShowCreateRepo
+                                        Layout.fillWidth: true
+                                        implicitHeight: createRepoRow.implicitHeight + 16
+                                        radius: blaze.themeRadiusSmall
+                                        color: blaze.themeBgInput
+                                        border.color: blaze.themeBorder
+                                        border.width: 1
+
+                                        RowLayout {
+                                            id: createRepoRow
+                                            anchors.left: parent.left; anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
+                                            anchors.margins: 8
+                                            spacing: 8
+
+                                            TextField {
+                                                id: syncNewRepoNameField
+                                                Layout.fillWidth: true
+                                                implicitHeight: 32
+                                                placeholderText: "new-repo-name"
+                                                placeholderTextColor: blaze.themeTextDim
+                                                color: blaze.themeTextPrimary
+                                                font.family: blaze.monoFontFamily
+                                                font.pixelSize: 11
+                                                leftPadding: 10
+                                                background: OreFieldBg { focused: syncNewRepoNameField.activeFocus }
+                                            }
+
+                                            OreCheck {
+                                                id: syncNewRepoPrivateCheck
+                                                text: "Private"
+                                                checked: false
+                                            }
+
+                                            TactileButton {
+                                                text: "Create & Set Origin"
+                                                variant: "emerald"
+                                                fontSize: 10
+                                                implicitHeight: 32
+                                                enabledButton: !blaze.syncBusy && syncNewRepoNameField.text.trim().length > 0
+                                                onClicked: {
+                                                    blaze.createGithubSyncRepoAndSetOrigin(syncNewRepoNameField.text, syncNewRepoPrivateCheck.checked)
+                                                    snapshotsSyncTab.syncShowCreateRepo = false
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // Auto-Sync Toggle
+                                OreCheck {
+                                    id: syncAutoCheck
+                                    text: "Auto-Sync whenever a new update is available (startup & before launch)"
+                                    checked: Boolean(blaze.selectedInstanceConfig.syncAutoEnabled)
+                                    onClicked: blaze.setSelectedInstanceSyncAuto(checked)
+                                }
+
+                                // Action Buttons when Origin is Connected
+                                RowLayout {
+                                    visible: Boolean(blaze.selectedInstanceConfig.syncOriginUrl)
+                                    Layout.fillWidth: true
+                                    spacing: 8
+
+                                    TactileButton {
+                                        text: Boolean(blaze.selectedInstanceConfig.hasSyncUpdate)
+                                              ? "Sync Update Now"
+                                              : "Sync from Origin"
+                                        variant: Boolean(blaze.selectedInstanceConfig.hasSyncUpdate) ? "emerald" : "ghost"
+                                        fontSize: 10
+                                        implicitHeight: 34
+                                        enabledButton: !blaze.syncBusy && !blaze.selectedRunning
+                                        onClicked: blaze.pullInstanceFromOrigin(blaze.selectedId)
+                                    }
+
+                                    TactileButton {
+                                        text: "Check Updates"
+                                        variant: "ghost"
+                                        fontSize: 10
+                                        implicitHeight: 34
+                                        enabledButton: !blaze.syncBusy
+                                        onClicked: blaze.checkAllSyncOriginUpdates()
+                                    }
+
+                                    Item { Layout.fillWidth: true }
+
+                                    TactileButton {
+                                        text: "Upload to Origin..."
+                                        variant: "primary"
+                                        fontSize: 10
+                                        implicitHeight: 34
+                                        enabledButton: !blaze.syncBusy && blaze.githubSignedIn
+                                        onClicked: publishSyncModal.openForSelected()
+                                    }
+                                }
+
+                                Text {
+                                    visible: blaze.syncBusy && blaze.syncStatus.length > 0
+                                    text: blaze.syncStatus
+                                    color: blaze.accentSoft
+                                    font.family: blaze.monoFontFamily
+                                    font.pixelSize: 11
+                                    elide: Text.ElideRight
+                                    Layout.fillWidth: true
+                                }
+
+                                Text {
+                                    visible: blaze.syncError.length > 0
+                                    text: blaze.syncError
+                                    color: "#FF8A94"
+                                    font.family: blaze.uiFontFamily
+                                    font.pixelSize: 11
+                                    wrapMode: Text.WordWrap
+                                    Layout.fillWidth: true
+                                }
+                            }
+                        }
+
+                        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: blaze.themeDivider }
 
                         Text {
                             text: "Instance Snapshot Settings"
@@ -2511,6 +2872,338 @@ Popup {
                 }
             }
         }
+        }
+    }
+
+    // =========================================================================
+    // PUBLISH TO GITHUB ORIGIN REVIEW MODAL (Smart Mod & Gameplay Config Filter)
+    // =========================================================================
+    Popup {
+        id: publishSyncModal
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: 720
+        height: Math.min(680, Overlay.overlay ? Overlay.overlay.height - 50 : 660)
+        modal: true
+        focus: true
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+
+        property string activeReviewTab: "mods" // "mods" | "configs"
+        property var modCheckedMap: ({})
+        property var cfgCheckedMap: ({})
+        property int includedModCount: 0
+        property int includedCfgCount: 0
+
+        function rebuildSelectionMaps() {
+            var mm = {}, mc = 0
+            var mlist = blaze.syncModCandidates || []
+            for (var i = 0; i < mlist.length; ++i) {
+                var inc = Boolean(mlist[i].include)
+                mm[mlist[i].fileName] = inc
+                if (inc) mc++
+            }
+            modCheckedMap = mm
+            includedModCount = mc
+
+            var cm = {}, cc = 0
+            var clist = blaze.syncConfigCandidates || []
+            for (var j = 0; j < clist.length; ++j) {
+                var cinc = Boolean(clist[j].include)
+                cm[clist[j].relPath] = cinc
+                if (cinc) cc++
+            }
+            cfgCheckedMap = cm
+            includedCfgCount = cc
+        }
+
+        function toggleMod(fname) {
+            var m = Object.assign({}, modCheckedMap)
+            m[fname] = !Boolean(m[fname])
+            modCheckedMap = m
+            var mc = 0, mlist = blaze.syncModCandidates || []
+            for (var i = 0; i < mlist.length; ++i) { if (Boolean(modCheckedMap[mlist[i].fileName])) mc++ }
+            includedModCount = mc
+        }
+
+        function toggleCfg(relPath) {
+            var m = Object.assign({}, cfgCheckedMap)
+            m[relPath] = !Boolean(m[relPath])
+            cfgCheckedMap = m
+            var cc = 0, clist = blaze.syncConfigCandidates || []
+            for (var i = 0; i < clist.length; ++i) { if (Boolean(cfgCheckedMap[clist[i].relPath])) cc++ }
+            includedCfgCount = cc
+        }
+
+        function openForSelected() {
+            activeReviewTab = "mods"
+            syncCommitMsgField.text = ""
+            modCheckedMap = ({})
+            cfgCheckedMap = ({})
+            includedModCount = 0
+            includedCfgCount = 0
+            blaze.analyzeSelectedInstanceForSync()
+            open()
+        }
+
+        Connections {
+            target: blaze
+            function onGithubSyncChanged() {
+                if (publishSyncModal.opened && !blaze.syncAnalyzeBusy) {
+                    publishSyncModal.rebuildSelectionMaps()
+                }
+            }
+        }
+
+        Overlay.modal: Rectangle { color: "#CC050608" }
+        background: Rectangle {
+            color: blaze.themeBgFrame
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: blaze.themeFrameWidth
+                radius: blaze.themeRadiusCard
+                color: blaze.themeBgCard
+                border.color: blaze.themeBorderStrong
+                border.width: 1
+            }
+        }
+
+        contentItem: ColumnLayout {
+            anchors.fill: parent
+            anchors.margins: 20
+            spacing: 12
+
+            RowLayout {
+                Layout.fillWidth: true
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 2
+                    Text {
+                        text: "Upload Sync Update to GitHub"
+                        color: blaze.themeTextPrimary
+                        font.family: blaze.pixelFontFamily
+                        font.pixelSize: 15
+                    }
+                    Text {
+                        text: "Client-only mods, shaders, and personal settings are automatically excluded. World-only configs are unchecked by default."
+                        color: blaze.themeTextMuted
+                        font.family: blaze.uiFontFamily
+                        font.pixelSize: 11
+                        wrapMode: Text.WordWrap
+                        Layout.fillWidth: true
+                    }
+                }
+                TactileButton { text: ""; iconKind: "close"; variant: "ghost"; implicitWidth: 34; implicitHeight: 34; onClicked: publishSyncModal.close() }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                TactileButton {
+                    text: "Mods (" + publishSyncModal.includedModCount + " / " + (blaze.syncModCandidates ? blaze.syncModCandidates.length : 0) + ")"
+                    variant: publishSyncModal.activeReviewTab === "mods" ? "primary" : "ghost"
+                    fontSize: 10
+                    implicitHeight: 32
+                    onClicked: publishSyncModal.activeReviewTab = "mods"
+                }
+                TactileButton {
+                    text: "Gameplay Configs (" + publishSyncModal.includedCfgCount + " / " + (blaze.syncConfigCandidates ? blaze.syncConfigCandidates.length : 0) + ")"
+                    variant: publishSyncModal.activeReviewTab === "configs" ? "primary" : "ghost"
+                    fontSize: 10
+                    implicitHeight: 32
+                    onClicked: publishSyncModal.activeReviewTab = "configs"
+                }
+                Item { Layout.fillWidth: true }
+            }
+
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                color: blaze.themeBgFrame
+                Rectangle {
+                    anchors.fill: parent; anchors.margins: blaze.themeFrameWidth
+                    radius: blaze.themeRadiusCard
+                    color: "#0C0F16"
+                    border.color: blaze.themeBorder
+                    border.width: 1
+                }
+
+                RowLayout {
+                    visible: blaze.syncAnalyzeBusy
+                    anchors.centerIn: parent
+                    spacing: 10
+                    BlazeSpinner { size: 24; running: blaze.syncAnalyzeBusy }
+                    Text {
+                        text: "Scanning mods & filtering gameplay configs..."
+                        color: blaze.themeTextMuted
+                        font.family: blaze.monoFontFamily
+                        font.pixelSize: 11
+                    }
+                }
+
+                // Mods review list
+                ListView {
+                    visible: !blaze.syncAnalyzeBusy && publishSyncModal.activeReviewTab === "mods"
+                    anchors.fill: parent
+                    anchors.margins: 8
+                    clip: true
+                    spacing: 4
+                    model: blaze.syncModCandidates
+                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                    delegate: Rectangle {
+                        id: modCandRow
+                        width: ListView.view ? ListView.view.width - 8 : 600
+                        height: 44
+                        radius: 4
+                        readonly property bool isChk: Boolean(publishSyncModal.modCheckedMap[modelData.fileName])
+                        readonly property bool canPick: Boolean(modelData.downloadable)
+                        color: isChk ? "#131C1A" : "#12151E"
+                        border.color: isChk ? "#245C40" : blaze.themeBorderSubtle
+                        border.width: 1
+                        opacity: canPick ? 1.0 : 0.6
+
+                        RowLayout {
+                            anchors.fill: parent; anchors.leftMargin: 10; anchors.rightMargin: 10; spacing: 10
+                            Rectangle {
+                                width: 16; height: 16; radius: 3
+                                color: modCandRow.isChk ? blaze.accentColor : blaze.themeBgInput
+                                border.color: modCandRow.isChk ? blaze.accentBright : blaze.themeBorderStrong; border.width: 1
+                                Text { anchors.centerIn: parent; visible: modCandRow.isChk; text: "\u2713"; color: "#FFFFFF"; font.pixelSize: 11; font.weight: Font.Bold }
+                            }
+                            ColumnLayout {
+                                Layout.fillWidth: true; spacing: 1
+                                Text { text: modelData.displayName || modelData.fileName; color: modCandRow.isChk ? blaze.themeTextPrimary : blaze.themeTextMuted; font.family: blaze.uiFontFamily; font.pixelSize: 12; font.weight: Font.Medium; elide: Text.ElideRight; Layout.fillWidth: true }
+                                Text { text: modelData.reason || ""; color: blaze.themeTextDim; font.family: blaze.monoFontFamily; font.pixelSize: 10; elide: Text.ElideRight; Layout.fillWidth: true }
+                            }
+                            Rectangle {
+                                implicitWidth: mCatTxt.implicitWidth + 10; implicitHeight: 18; radius: 3
+                                color: modelData.category === "gameplay" ? "#14291E" : (modelData.category === "client_only" ? "#302312" : "#182236")
+                                border.color: modelData.category === "gameplay" ? "#2D8053" : (modelData.category === "client_only" ? "#B87A2A" : "#3E63A8")
+                                border.width: 1
+                                Text {
+                                    id: mCatTxt; anchors.centerIn: parent
+                                    text: modelData.category === "gameplay" ? "REQUIRED" : (modelData.category === "client_only" ? "CLIENT-ONLY" : (modelData.category === "server_only" ? "SERVER-ONLY" : "LOCAL"))
+                                    color: modelData.category === "gameplay" ? "#6CF5A8" : (modelData.category === "client_only" ? "#FFCA63" : "#89B4FF")
+                                    font.family: blaze.pixelFontFamily; font.pixelSize: 8
+                                }
+                            }
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            enabled: modCandRow.canPick
+                            cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                            onClicked: publishSyncModal.toggleMod(modelData.fileName)
+                        }
+                    }
+                }
+
+                // Configs review list
+                ListView {
+                    visible: !blaze.syncAnalyzeBusy && publishSyncModal.activeReviewTab === "configs"
+                    anchors.fill: parent
+                    anchors.margins: 8
+                    clip: true
+                    spacing: 4
+                    model: blaze.syncConfigCandidates
+                    ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                    delegate: Rectangle {
+                        id: cfgCandRow
+                        width: ListView.view ? ListView.view.width - 8 : 600
+                        height: 44
+                        radius: 4
+                        readonly property bool isChk: Boolean(publishSyncModal.cfgCheckedMap[modelData.relPath])
+                        color: isChk ? "#131C1A" : "#12151E"
+                        border.color: isChk ? "#245C40" : blaze.themeBorderSubtle
+                        border.width: 1
+
+                        RowLayout {
+                            anchors.fill: parent; anchors.leftMargin: 10; anchors.rightMargin: 10; spacing: 10
+                            Rectangle {
+                                width: 16; height: 16; radius: 3
+                                color: cfgCandRow.isChk ? blaze.accentColor : blaze.themeBgInput
+                                border.color: cfgCandRow.isChk ? blaze.accentBright : blaze.themeBorderStrong; border.width: 1
+                                Text { anchors.centerIn: parent; visible: cfgCandRow.isChk; text: "\u2713"; color: "#FFFFFF"; font.pixelSize: 11; font.weight: Font.Bold }
+                            }
+                            ColumnLayout {
+                                Layout.fillWidth: true; spacing: 1
+                                Text { text: modelData.relPath; color: cfgCandRow.isChk ? blaze.themeTextPrimary : blaze.themeTextMuted; font.family: blaze.monoFontFamily; font.pixelSize: 11; elide: Text.ElideRight; Layout.fillWidth: true }
+                                Text { text: (modelData.reason || "") + (modelData.sizeLabel ? ("  |  " + modelData.sizeLabel) : ""); color: blaze.themeTextDim; font.family: blaze.monoFontFamily; font.pixelSize: 10; elide: Text.ElideRight; Layout.fillWidth: true }
+                            }
+                            Rectangle {
+                                implicitWidth: cCatTxt.implicitWidth + 10; implicitHeight: 18; radius: 3
+                                color: modelData.category === "gameplay" ? "#14291E" : "#302312"
+                                border.color: modelData.category === "gameplay" ? "#2D8053" : "#B87A2A"
+                                border.width: 1
+                                Text {
+                                    id: cCatTxt; anchors.centerIn: parent
+                                    text: modelData.category === "gameplay" ? "GAMEPLAY" : "WORLD-ONLY"
+                                    color: modelData.category === "gameplay" ? "#6CF5A8" : "#FFCA63"
+                                    font.family: blaze.pixelFontFamily; font.pixelSize: 8
+                                }
+                            }
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: publishSyncModal.toggleCfg(modelData.relPath)
+                        }
+                    }
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 10
+
+                TextField {
+                    id: syncCommitMsgField
+                    Layout.fillWidth: true
+                    implicitHeight: 38
+                    placeholderText: "Update message (e.g. Added Create & updated recipes)..."
+                    placeholderTextColor: blaze.themeTextDim
+                    color: blaze.themeTextPrimary
+                    font.family: blaze.uiFontFamily
+                    font.pixelSize: 12
+                    leftPadding: 10
+                    background: OreFieldBg { focused: syncCommitMsgField.activeFocus }
+                }
+
+                TactileButton {
+                    text: "Cancel"
+                    variant: "ghost"
+                    fontSize: 11
+                    implicitHeight: 38
+                    onClicked: publishSyncModal.close()
+                }
+
+                TactileButton {
+                    text: "Push Update to GitHub"
+                    variant: "emerald"
+                    fontSize: 11
+                    implicitWidth: 204
+                    implicitHeight: 38
+                    enabledButton: !blaze.syncAnalyzeBusy && !blaze.syncBusy
+                    onClicked: {
+                        var modsOut = []
+                        var mlist = blaze.syncModCandidates || []
+                        for (var i = 0; i < mlist.length; ++i) {
+                            if (Boolean(publishSyncModal.modCheckedMap[mlist[i].fileName])) {
+                                modsOut.push(mlist[i].fileName)
+                            }
+                        }
+                        var cfgsOut = []
+                        var clist = blaze.syncConfigCandidates || []
+                        for (var j = 0; j < clist.length; ++j) {
+                            if (Boolean(publishSyncModal.cfgCheckedMap[clist[j].relPath])) {
+                                cfgsOut.push(clist[j].relPath)
+                            }
+                        }
+                        blaze.pushSelectedInstanceToOrigin(syncCommitMsgField.text, modsOut, cfgsOut)
+                        publishSyncModal.close()
+                    }
+                }
+            }
         }
     }
 }
