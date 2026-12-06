@@ -321,6 +321,7 @@ class BlazeBackend : public QObject {
     Q_PROPERTY(QVariantMap githubImportPreview READ githubImportPreview NOTIFY githubSyncChanged)
     Q_PROPERTY(QString githubImportPreviewError READ githubImportPreviewError NOTIFY githubSyncChanged)
     Q_PROPERTY(bool selectedHasLocalSyncChanges READ selectedHasLocalSyncChanges NOTIFY githubSyncChanged)
+    Q_PROPERTY(bool selectedCanUploadToOrigin READ selectedCanUploadToOrigin NOTIFY githubSyncChanged)
     Q_PROPERTY(bool syncPullPreviewBusy READ syncPullPreviewBusy NOTIFY githubSyncChanged)
     Q_PROPERTY(QVariantMap syncPullPreview READ syncPullPreview NOTIFY githubSyncChanged)
     Q_PROPERTY(QString syncPullPreviewError READ syncPullPreviewError NOTIFY githubSyncChanged)
@@ -607,6 +608,7 @@ public:
     QVariantMap githubImportPreview() const { return github_import_preview_; }
     QString githubImportPreviewError() const { return github_import_preview_error_; }
     bool selectedHasLocalSyncChanges() const;
+    bool selectedCanUploadToOrigin() const;
     bool syncPullPreviewBusy() const { return sync_pull_preview_busy_; }
     QVariantMap syncPullPreview() const { return sync_pull_preview_; }
     QString syncPullPreviewError() const { return sync_pull_preview_error_; }

@@ -379,6 +379,7 @@ void InstanceManager::Load() {
                         inst.sync_auto_enabled = it.value("sync_auto_enabled", false);
                         inst.sync_mode = it.value("sync_mode", "server");
                         if (inst.sync_mode != "full") inst.sync_mode = "server";
+                        inst.sync_is_owner = it.value("sync_is_owner", true);
                         inst.sync_last_manifest_hash = it.value("sync_last_manifest_hash", "");
                     }
                     if (inst.group.empty()) {
@@ -496,6 +497,7 @@ void InstanceManager::Save() const {
             {"sync_origin_branch", inst.sync_origin_branch},
             {"sync_auto_enabled", inst.sync_auto_enabled},
             {"sync_mode", inst.sync_mode.empty() ? "server" : inst.sync_mode},
+            {"sync_is_owner", inst.sync_is_owner},
             {"sync_last_manifest_hash", inst.sync_last_manifest_hash}
         });
     }

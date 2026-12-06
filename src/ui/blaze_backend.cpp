@@ -414,6 +414,8 @@ QVariantMap BlazeBackend::selectedInstanceConfig() const {
         m["syncOriginBranch"] = QString::fromStdString(s->sync_origin_branch.empty() ? "main" : s->sync_origin_branch);
         m["syncAutoEnabled"] = s->sync_auto_enabled;
         m["syncMode"] = QString::fromStdString(s->sync_mode == "full" ? "full" : "server");
+        m["syncIsOwner"] = s->sync_is_owner;
+        m["syncCanUpload"] = selectedCanUploadToOrigin();
         auto sit = sync_updates_.find(s->id);
         const bool has_sync_upd = (sit != sync_updates_.end() && sit->second.has_update);
         m["hasSyncUpdate"] = has_sync_upd;
@@ -14800,6 +14802,7 @@ void BlazeBackend::createGithubSyncRepoAndSetOrigin(const QString& repoName, boo
                     inst->sync_origin_url = html_url;
                     inst->sync_origin_branch = def_branch.empty() ? "main" : def_branch;
                     inst->sync_mode = "full";
+                    inst->sync_is_owner = true;
                     inst->sync_last_manifest_hash.clear();
                     instances_.Save();
                 }
@@ -14879,6 +14882,7 @@ void BlazeBackend::disconnectSelectedInstanceSyncOrigin() {
     inst->sync_origin_branch = "main";
     inst->sync_auto_enabled = false;
     inst->sync_mode = "server";
+    inst->sync_is_owner = true;
     inst->sync_last_manifest_hash.clear();
     sync_updates_.erase(inst->id);
     local_sync_changes_by_id_.erase(inst->id);
@@ -14963,6 +14967,21 @@ void BlazeBackend::pushSelectedInstanceToOrigin(const QString& commitMessage,
         emit githubSyncChanged();
         return;
     }
+    if (!inst->sync_is_owner) {
+        sync_error_ = QStringLiteral("Imported instances cannot upload updates to origin.");
+        emit githubSyncChanged();
+        return;
+    }
+    {
+        std::string owner, repo, br;
+        if (!instances::GitHubSyncManager::ParseOriginUrl(inst->sync_origin_url, owner, repo, br) ||
+            ToLowerAscii(owner) != ToLowerAscii(github_account_.username)) {
+            sync_error_ = QString("Only the repository owner (@%1) can upload updates to this origin.")
+                              .arg(QString::fromStdString(owner));
+            emit githubSyncChanged();
+            return;
+        }
+    }
     if (sync_thread_.joinable()) sync_thread_.join();
 
     std::unordered_set<std::string> wanted_mods;
@@ -15040,7 +15059,20 @@ void BlazeBackend::pushSelectedInstanceToOrigin(const QString& commitMessage,
     });
 }
 
+bool BlazeBackend::selectedCanUploadToOrigin() const {
+    const auto* s = instances_.SelectedInstance();
+    if (!s || s->sync_origin_url.empty()) return false;
+    if (!s->sync_is_owner) return false;
+    if (!github_account_.IsSignedIn()) return false;
+    std::string owner, repo, br;
+    if (!instances::GitHubSyncManager::ParseOriginUrl(s->sync_origin_url, owner, repo, br)) {
+        return false;
+    }
+    return !owner.empty() && ToLowerAscii(owner) == ToLowerAscii(github_account_.username);
+}
+
 bool BlazeBackend::selectedHasLocalSyncChanges() const {
+    if (!selectedCanUploadToOrigin()) return false;
     const auto* s = instances_.SelectedInstance();
     if (!s || s->sync_origin_url.empty()) return false;
     if (auto it = local_sync_changes_by_id_.find(s->id); it != local_sync_changes_by_id_.end()) {
@@ -15231,7 +15263,7 @@ void BlazeBackend::checkAllSyncOriginUpdates() {
 
 void BlazeBackend::refreshSelectedInstanceSyncStatus() {
     const auto* inst = instances_.SelectedInstance();
-    if (!inst || inst->sync_origin_url.empty()) {
+    if (!inst || inst->sync_origin_url.empty() || !selectedCanUploadToOrigin()) {
         emit githubSyncChanged();
         return;
     }
@@ -15340,6 +15372,7 @@ void BlazeBackend::createInstanceFromGithubOrigin(const QString& originUrl,
     created.sync_origin_branch = eff_branch;
     created.sync_auto_enabled = autoSync;
     created.sync_mode = useFullManifest ? "full" : "server";
+    created.sync_is_owner = false;
     instances_.SetSelectedInstanceId(created.id);
     instances_.Save();
 

@@ -2577,20 +2577,21 @@ Popup {
                                     onClicked: blaze.setSelectedInstanceSyncAuto(checked)
                                 }
 
-                                // Action Buttons when Origin is Connected (equal width, Upload first & disabled when unchanged)
+                                // Action Buttons when Origin is Connected (Upload hidden for imported / non-owner instances)
                                 RowLayout {
                                     visible: Boolean(blaze.selectedInstanceConfig.syncOriginUrl)
                                     Layout.fillWidth: true
                                     spacing: 8
 
                                     TactileButton {
+                                        visible: blaze.selectedCanUploadToOrigin
                                         Layout.fillWidth: true
                                         Layout.preferredWidth: 1
                                         text: "Upload to Origin..."
                                         variant: "primary"
                                         fontSize: 10
                                         implicitHeight: 34
-                                        enabledButton: !blaze.syncBusy && blaze.githubSignedIn && blaze.selectedHasLocalSyncChanges
+                                        enabledButton: !blaze.syncBusy && blaze.selectedCanUploadToOrigin && blaze.selectedHasLocalSyncChanges
                                         onClicked: publishSyncModal.openForSelected()
                                     }
 
@@ -3277,20 +3278,25 @@ Popup {
             open()
         }
 
-        Overlay.modal: Rectangle { color: "#B804060A" }
+        Overlay.modal: Rectangle { color: "#CC050608" }
 
         background: Rectangle {
-            color: blaze.themeBgElevated
-            border.color: blaze.themeBorderStrong
-            border.width: 2
-            radius: 6
+            color: blaze.themeBgFrame
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: blaze.themeFrameWidth
+                radius: blaze.themeRadiusCard
+                color: blaze.themeBgCard
+                border.color: blaze.themeBorderStrong
+                border.width: 1
+            }
         }
 
         contentItem: Item {
             anchors.fill: parent
             ColumnLayout {
                 anchors.fill: parent
-                anchors.margins: 18
+                anchors.margins: 20
                 spacing: 12
 
                 RowLayout {
@@ -3302,7 +3308,7 @@ Popup {
                             text: "SYNC UPDATE FROM GITHUB ORIGIN"
                             color: blaze.themeTextPrimary
                             font.family: blaze.pixelFontFamily
-                            font.pixelSize: 13
+                            font.pixelSize: 14
                         }
                         Text {
                             text: "New mods, resource packs, and shaders sync automatically. Your local configs stay untouched unless you check them below."
@@ -3314,10 +3320,11 @@ Popup {
                         }
                     }
                     TactileButton {
-                        text: "X"
+                        text: ""
+                        iconKind: "close"
                         variant: "ghost"
-                        implicitWidth: 30
-                        implicitHeight: 30
+                        implicitWidth: 34
+                        implicitHeight: 34
                         onClicked: pullSyncModal.close()
                     }
                 }
@@ -3331,16 +3338,16 @@ Popup {
                         id: serverModeCard
                         Layout.fillWidth: true
                         Layout.preferredWidth: 1
-                        implicitHeight: 56
+                        implicitHeight: 58
                         radius: 5
                         readonly property bool isActive: pullSyncModal.selectedSyncMode === "server"
-                        color: isActive ? "#14291E" : blaze.themeBgFrame
-                        border.color: isActive ? "#2D8053" : blaze.themeBorderSubtle
+                        color: isActive ? "#14291E" : "#12151E"
+                        border.color: isActive ? "#2D8053" : blaze.themeBorder
                         border.width: isActive ? 2 : 1
 
                         ColumnLayout {
                             anchors.fill: parent
-                            anchors.margins: 8
+                            anchors.margins: 10
                             spacing: 2
                             Text {
                                 text: "SERVER-REQUIRED ONLY"
@@ -3370,16 +3377,16 @@ Popup {
                         id: fullModeCard
                         Layout.fillWidth: true
                         Layout.preferredWidth: 1
-                        implicitHeight: 56
+                        implicitHeight: 58
                         radius: 5
                         readonly property bool isActive: pullSyncModal.selectedSyncMode === "full"
-                        color: isActive ? "#14291E" : blaze.themeBgFrame
-                        border.color: isActive ? "#2D8053" : blaze.themeBorderSubtle
+                        color: isActive ? "#14291E" : "#12151E"
+                        border.color: isActive ? "#2D8053" : blaze.themeBorder
                         border.width: isActive ? 2 : 1
 
                         ColumnLayout {
                             anchors.fill: parent
-                            anchors.margins: 8
+                            anchors.margins: 10
                             spacing: 2
                             Text {
                                 text: "FULL INSTANCE"
@@ -3411,8 +3418,8 @@ Popup {
                     Layout.fillWidth: true
                     implicitHeight: pullSummaryCol.implicitHeight + 20
                     radius: 5
-                    color: blaze.themeBgFrame
-                    border.color: blaze.themeBorderSubtle
+                    color: "#0C0F16"
+                    border.color: blaze.themeBorder
                     border.width: 1
 
                     ColumnLayout {
@@ -3534,8 +3541,8 @@ Popup {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     radius: 5
-                    color: blaze.themeBgFrame
-                    border.color: blaze.themeBorderSubtle
+                    color: "#0C0F16"
+                    border.color: blaze.themeBorder
                     border.width: 1
 
                     Text {

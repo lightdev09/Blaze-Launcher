@@ -110,6 +110,7 @@ struct Instance {
     std::string sync_origin_branch = "main";           // GitHub branch (default "main")
     bool sync_auto_enabled = false;                    // Auto-sync on launch/update when available
     std::string sync_mode = "server";                  // "server" (required only) | "full" (full instance)
+    bool sync_is_owner = true;                         // false for instances imported from an origin
     std::string sync_last_manifest_hash;               // Last synced manifest SHA-1
 };
 
