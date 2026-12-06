@@ -926,6 +926,7 @@ public:
     Q_INVOKABLE void resetPlayitAccount();
     Q_INVOKABLE void openPlayitClaimUrl();
     Q_INVOKABLE void reuseExistingPlayitTunnel(const QString& tunnelId);
+    Q_INVOKABLE void setSelectedServerNetworkMode(const QString& mode);
     Q_INVOKABLE void setHideServerNetworkGuide(bool hide);
     Q_INVOKABLE void sendServerCommand(const QString& command);
     Q_INVOKABLE void clearServerLogs();

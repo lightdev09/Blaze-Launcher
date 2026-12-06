@@ -7095,6 +7095,32 @@ void BlazeBackend::reuseExistingPlayitTunnel(const QString& tunnelId) {
     startPlayitTunnel();
 }
 
+void BlazeBackend::setSelectedServerNetworkMode(const QString& mode) {
+    auto* srv = servers_.SelectedServer();
+    if (!srv) return;
+    std::string nm = ToLowerAscii(mode.trimmed().toStdString());
+    if (nm != "playit" && nm != "port_forward" && nm != "localhost") return;
+
+    srv->network_mode = nm;
+    srv->playit_auto_start = (nm == "playit");
+    servers_.Save();
+
+    if (nm != "playit") {
+        if (server_tunnel_server_id_.toStdString() == srv->id &&
+            server_tunnel_state_ != QStringLiteral("offline")) {
+            stopPlayitTunnel();
+        }
+    }
+
+    const QString label = (nm == "playit")
+                              ? QStringLiteral("playit.gg")
+                              : (nm == "port_forward" ? QStringLiteral("Port Forwarding") : QStringLiteral("Localhost"));
+    notice_banner_ = QString("Switched '%1' to %2 mode.").arg(QString::fromStdString(srv->name), label);
+    error_banner_.clear();
+    emit serversChanged();
+    emit stateChanged();
+}
+
 void BlazeBackend::setHideServerNetworkGuide(bool hide) {
     instances_.Config().hide_server_network_guide = hide;
     instances_.Save();

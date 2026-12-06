@@ -1548,10 +1548,17 @@ Rectangle {
                             }
                             TactileButton {
                                 text: "Cancel"
-                                variant: "ghost"
+                                variant: "danger"
                                 fontSize: 10
                                 implicitHeight: 30
-                                onClicked: blaze.dismissPlayitError()
+                                ToolTip.visible: isHovered
+                                ToolTip.delay: 250
+                                ToolTip.text: "Cancel tunnel setup and stop the server"
+                                onClicked: {
+                                    blaze.dismissPlayitError()
+                                    if (blaze.serverRunning) blaze.stopServerGracefully()
+                                    else if (blaze.serverBusy) blaze.killServer()
+                                }
                             }
                         }
 
@@ -1605,6 +1612,34 @@ Rectangle {
                                         onClicked: blaze.reuseExistingPlayitTunnel(modelData.id)
                                     }
                                 }
+                            }
+                        }
+
+                        Rectangle { Layout.fillWidth: true; height: 1; color: blaze.themeBorderSubtle }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+                            Text {
+                                text: "Or switch this server to another mode:"
+                                color: blaze.themeTextMuted
+                                font.family: blaze.uiFontFamily
+                                font.pixelSize: 11
+                                Layout.fillWidth: true
+                            }
+                            TactileButton {
+                                text: "Switch to Port Forwarding"
+                                variant: "ghost"
+                                fontSize: 10
+                                implicitHeight: 30
+                                onClicked: blaze.setSelectedServerNetworkMode("port_forward")
+                            }
+                            TactileButton {
+                                text: "Switch to Localhost"
+                                variant: "ghost"
+                                fontSize: 10
+                                implicitHeight: 30
+                                onClicked: blaze.setSelectedServerNetworkMode("localhost")
                             }
                         }
                     }
