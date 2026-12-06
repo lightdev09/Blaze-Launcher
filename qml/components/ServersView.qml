@@ -1034,21 +1034,25 @@ Rectangle {
                         RowLayout {
                             id: addrRow
                             spacing: 8
+                            readonly property bool isPlayitServer: (blaze.selectedServerConfig.networkMode || "localhost") === "playit"
                             readonly property bool tunnelForThisServer: blaze.serverTunnelServerId === (blaze.selectedServerConfig.id || "")
                             readonly property bool tunnelOnlineHere: tunnelForThisServer && blaze.serverTunnelState === "online" && blaze.serverTunnelAddress.length > 0
                             readonly property bool tunnelBusyHere: tunnelForThisServer && (blaze.serverTunnelState === "downloading" || blaze.serverTunnelState === "configuring" || blaze.serverTunnelState === "connecting")
                             readonly property bool tunnelClaimingHere: tunnelForThisServer && blaze.serverTunnelState === "claiming"
+                            readonly property string playitDisplayAddress: (tunnelForThisServer && blaze.serverTunnelAddress.length > 0)
+                                                                           ? blaze.serverTunnelAddress
+                                                                           : (blaze.selectedServerConfig.playitPublicAddress || "")
 
-                            // Hide localhost when connected to playit.gg
+                            // Never show localhost on playit.gg servers
                             Text {
-                                visible: !addrRow.tunnelOnlineHere
+                                visible: !addrRow.isPlayitServer && !addrRow.tunnelOnlineHere
                                 text: "localhost:" + (blaze.selectedServerConfig.port || 25565)
                                 color: blaze.serverRunning ? "#5AF094" : blaze.themeTextMuted
                                 font.family: blaze.monoFontFamily
                                 font.pixelSize: 11
                             }
                             Rectangle {
-                                visible: !addrRow.tunnelOnlineHere
+                                visible: !addrRow.isPlayitServer && !addrRow.tunnelOnlineHere
                                 width: 24; height: 22; radius: blaze.themeRadiusSmall
                                 color: copyAddrMa.containsMouse ? blaze.themeBgCardHover : blaze.themeBgInput
                                 border.color: copyAddrMa.containsMouse ? blaze.accentSoft : blaze.themeBorder
@@ -1080,7 +1084,7 @@ Rectangle {
                             }
 
                             Rectangle {
-                                visible: !addrRow.tunnelOnlineHere && (addrRow.tunnelBusyHere || addrRow.tunnelClaimingHere)
+                                visible: !addrRow.isPlayitServer && !addrRow.tunnelOnlineHere && (addrRow.tunnelBusyHere || addrRow.tunnelClaimingHere)
                                 width: 1; height: 14
                                 color: blaze.themeBorder
                             }
@@ -1124,45 +1128,56 @@ Rectangle {
                                 }
                             }
 
-                            // Online -> Live public shareable address + Copy + [i] (+ Stop Tunnel only if manually started)
+                            // Playit.gg public shareable address (always shown for playit servers, online or offline) + Copy + [i]
                             RowLayout {
-                                visible: addrRow.tunnelOnlineHere
+                                visible: (addrRow.isPlayitServer && !addrRow.tunnelBusyHere && !addrRow.tunnelClaimingHere) || addrRow.tunnelOnlineHere
                                 spacing: 6
 
                                 Rectangle {
                                     implicitWidth: pubBadgeTxt.implicitWidth + 10
                                     implicitHeight: 20
                                     radius: blaze.themeRadiusSmall
-                                    color: "#12291B"
-                                    border.color: "#27B85A"
+                                    color: addrRow.tunnelOnlineHere ? "#12291B" : blaze.themeBgPopup
+                                    border.color: addrRow.tunnelOnlineHere ? "#27B85A" : blaze.themeBorderStrong
                                     border.width: 1
                                     Text {
                                         id: pubBadgeTxt
                                         anchors.centerIn: parent
-                                        text: "PUBLIC"
-                                        color: "#5CE083"
+                                        text: addrRow.playitDisplayAddress.length > 0 ? "PUBLIC" : "PLAYIT.GG"
+                                        color: addrRow.tunnelOnlineHere ? "#5CE083" : blaze.themeTextMuted
                                         font.family: blaze.pixelFontFamily
                                         font.pixelSize: 8
                                     }
                                 }
 
                                 Text {
-                                    text: blaze.serverTunnelAddress
-                                    color: "#5CE083"
+                                    text: addrRow.playitDisplayAddress.length > 0
+                                          ? addrRow.playitDisplayAddress
+                                          : "Start server to assign playit.gg address"
+                                    color: addrRow.tunnelOnlineHere
+                                           ? "#5CE083"
+                                           : (addrRow.playitDisplayAddress.length > 0 ? blaze.themeTextSecondary : blaze.themeTextMuted)
                                     font.family: blaze.monoFontFamily
                                     font.pixelSize: 11
-                                    font.weight: Font.Bold
+                                    font.weight: addrRow.playitDisplayAddress.length > 0 ? Font.Bold : Font.Normal
                                 }
 
                                 Rectangle {
+                                    visible: addrRow.playitDisplayAddress.length > 0
                                     width: 24; height: 22; radius: blaze.themeRadiusSmall
-                                    color: copyPubMa.containsMouse ? "#1B3A26" : "#12291B"
-                                    border.color: copyPubMa.containsMouse ? "#5CE083" : "#27B85A"
+                                    color: addrRow.tunnelOnlineHere
+                                           ? (copyPubMa.containsMouse ? "#1B3A26" : "#12291B")
+                                           : (copyPubMa.containsMouse ? blaze.themeBgCardHover : blaze.themeBgInput)
+                                    border.color: addrRow.tunnelOnlineHere
+                                                  ? (copyPubMa.containsMouse ? "#5CE083" : "#27B85A")
+                                                  : (copyPubMa.containsMouse ? blaze.accentSoft : blaze.themeBorder)
                                     border.width: 1
                                     Canvas {
                                         anchors.centerIn: parent
                                         width: 12; height: 12
-                                        property color fg: copyPubMa.containsMouse ? "#FFFFFF" : "#5CE083"
+                                        property color fg: addrRow.tunnelOnlineHere
+                                                           ? (copyPubMa.containsMouse ? "#FFFFFF" : "#5CE083")
+                                                           : (copyPubMa.containsMouse ? blaze.themeTextPrimary : blaze.themeTextMuted)
                                         onFgChanged: requestPaint()
                                         onPaint: {
                                             var ctx = getContext("2d")
@@ -1178,7 +1193,7 @@ Rectangle {
                                         anchors.fill: parent
                                         hoverEnabled: true
                                         cursorShape: Qt.PointingHandCursor
-                                        onClicked: blaze.copyToClipboard(blaze.serverTunnelAddress)
+                                        onClicked: blaze.copyToClipboard(addrRow.playitDisplayAddress)
                                     }
                                     ToolTip.visible: copyPubMa.containsMouse
                                     ToolTip.delay: 250
@@ -1204,7 +1219,7 @@ Rectangle {
                                         anchors.fill: parent
                                         hoverEnabled: true
                                         cursorShape: Qt.PointingHandCursor
-                                        onClicked: serverNetworkGuideModal.openForMode("playit", false, blaze.selectedServerConfig.port || 25565, blaze.serverTunnelAddress)
+                                        onClicked: serverNetworkGuideModal.openForMode("playit", false, blaze.selectedServerConfig.port || 25565, addrRow.playitDisplayAddress)
                                     }
                                     ToolTip.visible: pubInfoMa.containsMouse
                                     ToolTip.delay: 250
