@@ -85,9 +85,10 @@ public:
                                     std::vector<PlayitTunnelInfo>& out_tunnels,
                                     std::string& out_error);
 
-    // Ensures a minecraft-java tunnel exists for this agent pointing to 127.0.0.1:<local_port>.
-    // Automatically creates one via /v1/tunnels/create if none exists, or updates local_port via
-    // /v1/tunnels/config if the existing tunnel points to a different port.
+    // Ensures a dedicated minecraft-java tunnel exists for this server pointing to 127.0.0.1:<local_port>.
+    // Uses preferred_tunnel_id if set and still present on the agent; otherwise creates a new dedicated
+    // tunnel via /v1/tunnels/create. If the account hits playit.gg's tunnel limit, sets out_limit_reached=true
+    // and populates out_existing_tunnels so the user can choose an existing tunnel to reuse.
     static bool EnsureMinecraftJavaTunnel(const std::string& secret_key,
                                           const std::string& agent_id,
                                           const std::string& server_name,
@@ -96,6 +97,8 @@ public:
                                           const std::atomic<bool>& cancel_flag,
                                           PlayitStatusCallback on_status,
                                           PlayitTunnelInfo& out_tunnel,
+                                          bool& out_limit_reached,
+                                          std::vector<PlayitTunnelInfo>& out_existing_tunnels,
                                           std::string& out_error);
 };
 

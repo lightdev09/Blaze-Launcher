@@ -6704,6 +6704,7 @@ void BlazeBackend::startPlayitTunnel() {
     server_tunnel_status_ = QStringLiteral("Preparing playit.gg tunnel...");
     server_tunnel_error_.clear();
     server_tunnel_claim_url_.clear();
+    server_tunnel_existing_tunnels_.clear();
     emit serverTunnelChanged();
 
     playit_thread_ = std::thread([this, srv_id, srv_name, srv_port, saved_tunnel_id]() {
@@ -6898,7 +6899,8 @@ void BlazeBackend::startPlayitTunnel() {
                     if (!was_cancelled && exit_code != 0 && server_tunnel_state_ == QStringLiteral("online")) {
                         server_tunnel_state_ = QStringLiteral("error");
                         server_tunnel_error_ = QString("playit.gg daemon exited unexpectedly (code %1).").arg(exit_code);
-                    } else if (server_tunnel_state_ != QStringLiteral("error")) {
+                    } else if (server_tunnel_state_ != QStringLiteral("error") &&
+                               server_tunnel_state_ != QStringLiteral("limit_reached")) {
                         server_tunnel_state_ = QStringLiteral("offline");
                     }
                     server_tunnel_status_.clear();
@@ -6935,8 +6937,10 @@ void BlazeBackend::startPlayitTunnel() {
             return;
         }
 
-        // 4. Now that playitd is online, ensure a Minecraft Java tunnel exists pointing to 127.0.0.1:<srv_port>
+        // 4. Now that playitd is online, ensure a dedicated Minecraft Java tunnel exists pointing to 127.0.0.1:<srv_port>
         servers::PlayitTunnelInfo tunnel_info;
+        bool limit_reached = false;
+        std::vector<servers::PlayitTunnelInfo> existing_tunnels;
         if (!servers::PlayitManager::EnsureMinecraftJavaTunnel(
                 acc.secret_key,
                 run_data.agent_id,
@@ -6946,8 +6950,41 @@ void BlazeBackend::startPlayitTunnel() {
                 cancel_playit_,
                 [&](const std::string& msg) { set_state(QStringLiteral("configuring"), QString::fromStdString(msg), QString()); },
                 tunnel_info,
+                limit_reached,
+                existing_tunnels,
                 err)) {
             playit_process_.Stop();
+            if (limit_reached && !existing_tunnels.empty()) {
+                AppendServerLog("[PLAYIT] Free tunnel limit reached (" + std::to_string(existing_tunnels.size()) +
+                                " existing tunnel(s) available to reuse).");
+                QMetaObject::invokeMethod(this, [this, existing_tunnels, r = QString::fromStdString(err)]() {
+                    QVariantList tlist;
+                    tlist.reserve(static_cast<qsizetype>(existing_tunnels.size()));
+                    for (const auto& t : existing_tunnels) {
+                        QVariantMap tm;
+                        tm["id"] = QString::fromStdString(t.id);
+                        tm["name"] = QString::fromStdString(t.name.empty() ? "Minecraft Java Tunnel" : t.name);
+                        tm["displayAddress"] = QString::fromStdString(t.display_address);
+                        tm["localPort"] = t.local_port;
+                        QString used_by;
+                        for (const auto& s : servers_.Servers()) {
+                            if (s.playit_tunnel_id == t.id) {
+                                if (!used_by.isEmpty()) used_by += QStringLiteral(", ");
+                                used_by += QString::fromStdString(s.name);
+                            }
+                        }
+                        tm["usedByServer"] = used_by;
+                        tlist.append(std::move(tm));
+                    }
+                    server_tunnel_existing_tunnels_ = std::move(tlist);
+                    server_tunnel_state_ = QStringLiteral("limit_reached");
+                    server_tunnel_error_ = r;
+                    server_tunnel_status_.clear();
+                    server_tunnel_claim_url_.clear();
+                    emit serverTunnelChanged();
+                }, Qt::QueuedConnection);
+                return;
+            }
             fail_tunnel(err);
             return;
         }
@@ -6988,13 +7025,16 @@ void BlazeBackend::stopPlayitTunnel() {
     server_tunnel_status_.clear();
     server_tunnel_claim_url_.clear();
     server_tunnel_error_.clear();
+    server_tunnel_existing_tunnels_.clear();
     emit serverTunnelChanged();
 }
 
 void BlazeBackend::dismissPlayitError() {
-    if (server_tunnel_state_ == QStringLiteral("error")) {
+    if (server_tunnel_state_ == QStringLiteral("error") ||
+        server_tunnel_state_ == QStringLiteral("limit_reached")) {
         server_tunnel_state_ = QStringLiteral("offline");
         server_tunnel_error_.clear();
+        server_tunnel_existing_tunnels_.clear();
         emit serverTunnelChanged();
     }
 }
@@ -7009,6 +7049,7 @@ void BlazeBackend::resetPlayitAccount() {
     server_tunnel_is_guest_ = false;
     server_tunnel_address_.clear();
     server_tunnel_server_id_.clear();
+    server_tunnel_existing_tunnels_.clear();
     for (auto& srv : servers_.Servers()) {
         srv.playit_auto_start = (srv.network_mode == "playit");
         srv.playit_tunnel_id.clear();
@@ -7025,6 +7066,30 @@ void BlazeBackend::openPlayitClaimUrl() {
     if (!server_tunnel_claim_url_.isEmpty()) {
         proc::OpenUrlInBrowser(server_tunnel_claim_url_.toStdString());
     }
+}
+
+void BlazeBackend::reuseExistingPlayitTunnel(const QString& tunnelId) {
+    QString tid = tunnelId.trimmed();
+    if (tid.isEmpty()) return;
+    auto* srv = servers_.SelectedServer();
+    if (!srv) return;
+
+    srv->playit_tunnel_id = tid.toStdString();
+    for (const QVariant& v : server_tunnel_existing_tunnels_) {
+        const QVariantMap m = v.toMap();
+        if (m.value("id").toString() == tid) {
+            QString addr = m.value("displayAddress").toString().trimmed();
+            if (!addr.isEmpty()) srv->playit_public_address = addr.toStdString();
+            break;
+        }
+    }
+    servers_.Save();
+    server_tunnel_existing_tunnels_.clear();
+    server_tunnel_error_.clear();
+    server_tunnel_state_ = QStringLiteral("offline");
+    emit serversChanged();
+    emit serverTunnelChanged();
+    startPlayitTunnel();
 }
 
 void BlazeBackend::setHideServerNetworkGuide(bool hide) {

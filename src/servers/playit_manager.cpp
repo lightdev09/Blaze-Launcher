@@ -507,26 +507,23 @@ bool PlayitManager::EnsureMinecraftJavaTunnel(const std::string& secret_key,
                                               const std::atomic<bool>& cancel_flag,
                                               PlayitStatusCallback on_status,
                                               PlayitTunnelInfo& out_tunnel,
+                                              bool& out_limit_reached,
+                                              std::vector<PlayitTunnelInfo>& out_existing_tunnels,
                                               std::string& out_error) {
     out_tunnel = {};
+    out_limit_reached = false;
+    out_existing_tunnels.clear();
     out_error.clear();
 
-    auto find_best_mc_tunnel = [&](const std::vector<PlayitTunnelInfo>& list) -> const PlayitTunnelInfo* {
-        const PlayitTunnelInfo* by_id = nullptr;
-        const PlayitTunnelInfo* by_port = nullptr;
-        const PlayitTunnelInfo* any_mc = nullptr;
+    auto find_tunnel_by_id = [](const std::vector<PlayitTunnelInfo>& list, const std::string& tid) -> const PlayitTunnelInfo* {
+        if (tid.empty()) return nullptr;
         for (const auto& t : list) {
-            if (t.tunnel_type != "minecraft-java") continue;
-            if (!preferred_tunnel_id.empty() && t.id == preferred_tunnel_id) by_id = &t;
-            if (t.local_port == local_port && !by_port) by_port = &t;
-            if (!any_mc) any_mc = &t;
+            if (t.tunnel_type == "minecraft-java" && t.id == tid) return &t;
         }
-        if (by_id) return by_id;
-        if (by_port) return by_port;
-        return any_mc;
+        return nullptr;
     };
 
-    if (on_status) on_status("Checking existing playit.gg Minecraft tunnels...");
+    if (on_status) on_status("Checking playit.gg tunnels for this server...");
 
     std::vector<PlayitTunnelInfo> acct_tunnels;
     std::string list_err;
@@ -551,7 +548,14 @@ bool PlayitManager::EnsureMinecraftJavaTunnel(const std::string& secret_key,
     }
     if (merged.empty()) merged = acct_tunnels;
 
-    if (const auto* existing = find_best_mc_tunnel(merged)) {
+    for (const auto& t : merged) {
+        if (t.tunnel_type == "minecraft-java" && !t.id.empty()) {
+            out_existing_tunnels.push_back(t);
+        }
+    }
+
+    // Strict per-server match: only reuse the tunnel explicitly bound to this server
+    if (const auto* existing = find_tunnel_by_id(merged, preferred_tunnel_id)) {
         out_tunnel = *existing;
         // Keep local_ip/local_port synced with this server's port automatically
         if (out_tunnel.local_port != local_port || (out_tunnel.local_ip != "127.0.0.1" && out_tunnel.local_ip != "localhost")) {
@@ -566,8 +570,8 @@ bool PlayitManager::EnsureMinecraftJavaTunnel(const std::string& secret_key,
             return true;
         }
     } else {
-        // No Minecraft Java tunnel on this agent yet -> create one automatically via Playit v1 API!
-        if (on_status) on_status("Creating Minecraft Java tunnel on playit.gg...");
+        // No dedicated tunnel assigned to this server yet -> create a new Minecraft Java tunnel on this agent
+        if (on_status) on_status("Creating dedicated playit.gg tunnel for " + server_name + "...");
         std::string tname = Trim(server_name).empty() ? "Minecraft Server" : Trim(server_name);
         if (tname.size() > 48) tname.resize(48);
 
@@ -601,7 +605,9 @@ bool PlayitManager::EnsureMinecraftJavaTunnel(const std::string& secret_key,
         };
 
         bool created_ok = false;
+        bool api_rejected = false;
         std::string last_create_err;
+        std::string last_raw_body;
         for (int attempt = 0; attempt < 5; ++attempt) {
             if (cancel_flag.load()) {
                 out_error = "Cancelled.";
@@ -611,10 +617,16 @@ bool PlayitManager::EnsureMinecraftJavaTunnel(const std::string& secret_key,
                                                 create_req.dump(),
                                                 AgentHeaders(secret_key));
             if (!cresp.Ok()) {
+                last_raw_body = cresp.body;
                 last_create_err = !cresp.error.empty()
                                       ? cresp.error
                                       : ("Could not create playit.gg tunnel (HTTP " + std::to_string(cresp.status_code) + ").");
+                if (cresp.status_code == 400 || cresp.status_code == 402 || cresp.status_code == 403 || cresp.status_code == 429) {
+                    api_rejected = true;
+                    break;
+                }
             } else {
+                last_raw_body = cresp.body;
                 try {
                     auto cj = json::parse(cresp.body);
                     std::string st = Lower(JStr(cj, "status"));
@@ -635,6 +647,7 @@ bool PlayitManager::EnsureMinecraftJavaTunnel(const std::string& secret_key,
                         }
                         continue;
                     }
+                    api_rejected = true;
                     break;
                 } catch (const std::exception& e) {
                     last_create_err = std::string("Invalid playit.gg create response: ") + e.what();
@@ -646,14 +659,33 @@ bool PlayitManager::EnsureMinecraftJavaTunnel(const std::string& secret_key,
             }
         }
         if (!created_ok) {
-            out_error = last_create_err.empty()
-                            ? "playit.gg could not create a new tunnel (check your free tunnel limit on playit.gg)."
-                            : last_create_err;
+            const std::string low_body = Lower(last_raw_body);
+            const bool looks_like_limit =
+                low_body.find("limit") != std::string::npos ||
+                low_body.find("max") != std::string::npos ||
+                low_body.find("quota") != std::string::npos ||
+                low_body.find("upgrade") != std::string::npos ||
+                low_body.find("subscription") != std::string::npos ||
+                low_body.find("too_many") != std::string::npos ||
+                low_body.find("toomany") != std::string::npos ||
+                low_body.find("verified") != std::string::npos ||
+                low_body.find("not_allowed") != std::string::npos ||
+                (api_rejected && !out_existing_tunnels.empty());
+
+            if (looks_like_limit && !out_existing_tunnels.empty()) {
+                out_limit_reached = true;
+                out_error = "Your playit.gg account reached its tunnel limit. Choose an existing tunnel below to reuse for this server, or delete an unused tunnel on playit.gg.";
+            } else {
+                out_error = last_create_err.empty()
+                                ? "playit.gg could not create a new tunnel (check your free tunnel limit on playit.gg)."
+                                : last_create_err;
+            }
             return false;
         }
     }
 
-    // Poll until Playit finishes assigning the public address (e.g. *.gl.joinmc.link)
+    // Poll specifically for this server's tunnel ID until Playit finishes assigning its public address
+    const std::string target_tunnel_id = out_tunnel.id;
     if (on_status) on_status("Waiting for playit.gg to assign public address...");
     for (int attempt = 0; attempt < 12; ++attempt) {
         if (cancel_flag.load()) {
@@ -665,7 +697,7 @@ bool PlayitManager::EnsureMinecraftJavaTunnel(const std::string& secret_key,
         std::vector<PlayitTunnelInfo> polled;
         std::string perr;
         if (FetchAccountTunnels(secret_key, polled, perr)) {
-            if (const auto* found = find_best_mc_tunnel(polled); found && !found->display_address.empty()) {
+            if (const auto* found = find_tunnel_by_id(polled, target_tunnel_id); found && !found->display_address.empty()) {
                 out_tunnel = *found;
                 return true;
             }
@@ -673,7 +705,7 @@ bool PlayitManager::EnsureMinecraftJavaTunnel(const std::string& secret_key,
         PlayitRunData prd;
         bool ab = false;
         if (FetchRunData(secret_key, prd, ab, perr)) {
-            if (const auto* found = find_best_mc_tunnel(prd.tunnels); found && !found->display_address.empty()) {
+            if (const auto* found = find_tunnel_by_id(prd.tunnels, target_tunnel_id); found && !found->display_address.empty()) {
                 out_tunnel = *found;
                 return true;
             }

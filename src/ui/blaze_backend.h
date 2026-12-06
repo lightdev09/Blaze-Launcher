@@ -296,6 +296,7 @@ class BlazeBackend : public QObject {
     Q_PROPERTY(bool serverTunnelLinked READ serverTunnelLinked NOTIFY serverTunnelChanged)
     Q_PROPERTY(bool serverTunnelIsGuest READ serverTunnelIsGuest NOTIFY serverTunnelChanged)
     Q_PROPERTY(QString serverTunnelServerId READ serverTunnelServerId NOTIFY serverTunnelChanged)
+    Q_PROPERTY(QVariantList serverTunnelExistingTunnels READ serverTunnelExistingTunnels NOTIFY serverTunnelChanged)
     Q_PROPERTY(bool hideServerNetworkGuide READ hideServerNetworkGuide NOTIFY stateChanged)
 
 public:
@@ -558,6 +559,7 @@ public:
     bool serverTunnelLinked() const { return server_tunnel_linked_; }
     bool serverTunnelIsGuest() const { return server_tunnel_is_guest_; }
     QString serverTunnelServerId() const { return server_tunnel_server_id_; }
+    QVariantList serverTunnelExistingTunnels() const { return server_tunnel_existing_tunnels_; }
     bool hideServerNetworkGuide() const { return instances_.Config().hide_server_network_guide; }
 
     QVariantMap crashDiagnosis() const { return crash_diagnosis_; }
@@ -923,6 +925,7 @@ public:
     Q_INVOKABLE void dismissPlayitError();
     Q_INVOKABLE void resetPlayitAccount();
     Q_INVOKABLE void openPlayitClaimUrl();
+    Q_INVOKABLE void reuseExistingPlayitTunnel(const QString& tunnelId);
     Q_INVOKABLE void setHideServerNetworkGuide(bool hide);
     Q_INVOKABLE void sendServerCommand(const QString& command);
     Q_INVOKABLE void clearServerLogs();
@@ -1192,6 +1195,7 @@ private:
     bool server_tunnel_linked_ = false;
     bool server_tunnel_is_guest_ = false;
     QString server_tunnel_server_id_;
+    QVariantList server_tunnel_existing_tunnels_;
     std::vector<std::string> server_session_logs_;
     std::mutex server_session_logs_mutex_;
     QString active_skin_path_;

@@ -1039,6 +1039,7 @@ Rectangle {
                             readonly property bool tunnelOnlineHere: tunnelForThisServer && blaze.serverTunnelState === "online" && blaze.serverTunnelAddress.length > 0
                             readonly property bool tunnelBusyHere: tunnelForThisServer && (blaze.serverTunnelState === "downloading" || blaze.serverTunnelState === "configuring" || blaze.serverTunnelState === "connecting")
                             readonly property bool tunnelClaimingHere: tunnelForThisServer && blaze.serverTunnelState === "claiming"
+                            readonly property bool tunnelLimitHere: tunnelForThisServer && blaze.serverTunnelState === "limit_reached"
                             readonly property string playitDisplayAddress: (tunnelForThisServer && blaze.serverTunnelAddress.length > 0)
                                                                            ? blaze.serverTunnelAddress
                                                                            : (blaze.selectedServerConfig.playitPublicAddress || "")
@@ -1128,9 +1129,28 @@ Rectangle {
                                 }
                             }
 
+                            // Tunnel Limit Reached badge (guided picker appears directly below)
+                            Rectangle {
+                                visible: addrRow.tunnelLimitHere
+                                implicitWidth: limitPillTxt.implicitWidth + 12
+                                implicitHeight: 22
+                                radius: blaze.themeRadiusSmall
+                                color: "#2B2112"
+                                border.color: "#C8942A"
+                                border.width: 1
+                                Text {
+                                    id: limitPillTxt
+                                    anchors.centerIn: parent
+                                    text: "PLAYIT.GG TUNNEL LIMIT REACHED"
+                                    color: "#FFCA63"
+                                    font.family: blaze.pixelFontFamily
+                                    font.pixelSize: 8
+                                }
+                            }
+
                             // Playit.gg public shareable address (always shown for playit servers, online or offline) + Copy + [i]
                             RowLayout {
-                                visible: (addrRow.isPlayitServer && !addrRow.tunnelBusyHere && !addrRow.tunnelClaimingHere) || addrRow.tunnelOnlineHere
+                                visible: (addrRow.isPlayitServer && !addrRow.tunnelBusyHere && !addrRow.tunnelClaimingHere && !addrRow.tunnelLimitHere) || addrRow.tunnelOnlineHere
                                 spacing: 6
 
                                 Rectangle {
@@ -1337,7 +1357,8 @@ Rectangle {
                                         MenuRowItem {
                                             readonly property bool playitRunningHere: blaze.serverTunnelServerId === (blaze.selectedServerConfig.id || "") &&
                                                                                       blaze.serverTunnelState !== "offline" &&
-                                                                                      blaze.serverTunnelState !== "error"
+                                                                                      blaze.serverTunnelState !== "error" &&
+                                                                                      blaze.serverTunnelState !== "limit_reached"
                                             visible: (blaze.selectedServerConfig.networkMode || "localhost") === "playit"
                                             label: playitRunningHere ? "Stop playit.gg Agent" : "Start playit.gg Agent"
                                             onTriggered: {
@@ -1461,6 +1482,130 @@ Rectangle {
                             fontSize: 10
                             implicitHeight: 34
                             onClicked: blaze.stopPlayitTunnel()
+                        }
+                    }
+                }
+
+                // playit.gg Tunnel Limit Reached — Reuse Existing Tunnel Picker Banner
+                Rectangle {
+                    visible: blaze.serverTunnelState === "limit_reached" && blaze.serverTunnelServerId === (blaze.selectedServerConfig.id || "")
+                    Layout.fillWidth: true
+                    implicitHeight: playitLimitCol.implicitHeight + 24
+                    color: blaze.themeBgFrame
+                    radius: blaze.themeRadiusCard
+
+                    Rectangle {
+                        anchors.fill: parent
+                        anchors.margins: blaze.themeFrameWidth
+                        radius: blaze.themeRadiusCard
+                        color: "#221A10"
+                        border.color: "#C8942A"
+                        border.width: 1
+
+                        Rectangle {
+                            anchors.left: parent.left
+                            anchors.top: parent.top
+                            anchors.bottom: parent.bottom
+                            width: 3
+                            color: "#FFCA63"
+                        }
+                    }
+
+                    ColumnLayout {
+                        id: playitLimitCol
+                        anchors.fill: parent
+                        anchors.leftMargin: 16; anchors.rightMargin: 12
+                        anchors.topMargin: 12; anchors.bottomMargin: 12
+                        spacing: 10
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 10
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 2
+                                Text {
+                                    text: "playit.gg Free Tunnel Limit Reached"
+                                    color: "#FFCA63"
+                                    font.family: blaze.pixelFontFamily
+                                    font.pixelSize: 11
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: "This server could not create a new dedicated tunnel because your playit.gg account has reached its tunnel limit. Select an existing tunnel below to reuse for this server, or delete an unused tunnel on playit.gg."
+                                    color: blaze.themeTextSecondary
+                                    font.family: blaze.uiFontFamily
+                                    font.pixelSize: 11
+                                    wrapMode: Text.WordWrap
+                                }
+                            }
+                            TactileButton {
+                                text: "Manage on playit.gg"
+                                variant: "ghost"
+                                fontSize: 10
+                                implicitHeight: 30
+                                onClicked: blaze.openUrl("https://playit.gg/account/tunnels")
+                            }
+                            TactileButton {
+                                text: "Cancel"
+                                variant: "ghost"
+                                fontSize: 10
+                                implicitHeight: 30
+                                onClicked: blaze.dismissPlayitError()
+                            }
+                        }
+
+                        Repeater {
+                            model: blaze.serverTunnelExistingTunnels
+                            delegate: Rectangle {
+                                Layout.fillWidth: true
+                                implicitHeight: 44
+                                color: blaze.themeBgInput
+                                radius: blaze.themeRadiusSmall
+                                border.color: blaze.themeBorderStrong
+                                border.width: 1
+
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 12; anchors.rightMargin: 8
+                                    spacing: 10
+
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 1
+                                        Text {
+                                            text: (modelData.displayAddress && modelData.displayAddress.length > 0)
+                                                  ? modelData.displayAddress
+                                                  : (modelData.name || "Minecraft Java Tunnel")
+                                            color: "#5CE083"
+                                            font.family: blaze.monoFontFamily
+                                            font.pixelSize: 11
+                                            font.weight: Font.Bold
+                                            elide: Text.ElideRight
+                                            Layout.fillWidth: true
+                                        }
+                                        Text {
+                                            text: (modelData.name || "Minecraft Java Tunnel") +
+                                                  (modelData.usedByServer && modelData.usedByServer.length > 0
+                                                   ? ("  |  Used by: " + modelData.usedByServer)
+                                                   : "  |  Not assigned to any Blaze server")
+                                            color: blaze.themeTextMuted
+                                            font.family: blaze.uiFontFamily
+                                            font.pixelSize: 10
+                                            elide: Text.ElideRight
+                                            Layout.fillWidth: true
+                                        }
+                                    }
+
+                                    TactileButton {
+                                        text: "Use Existing Tunnel"
+                                        variant: "primary"
+                                        fontSize: 10
+                                        implicitHeight: 30
+                                        onClicked: blaze.reuseExistingPlayitTunnel(modelData.id)
+                                    }
+                                }
+                            }
                         }
                     }
                 }
