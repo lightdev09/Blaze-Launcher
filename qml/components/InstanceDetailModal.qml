@@ -149,6 +149,7 @@ Popup {
         syncAutoCheck.checked = Boolean(c.syncAutoEnabled)
         snapshotsSyncTab.syncShowCreateRepo = false
         syncNewRepoNameField.text = (c.name || "my-server").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") + "-sync"
+        blaze.refreshSelectedInstanceSyncStatus()
         blaze.refreshInstanceSnapshots()
 
         if (c.isModpack && blaze.modpackVersions.length === 0 && !blaze.modpackVersionsBusy) {
@@ -2470,7 +2471,7 @@ Popup {
                                             Layout.fillWidth: true
                                         }
                                         TactileButton {
-                                            visible: blaze.githubSignedIn
+                                            visible: blaze.githubSignedIn && !Boolean(blaze.selectedInstanceConfig.syncOriginUrl)
                                             text: snapshotsSyncTab.syncShowCreateRepo ? "Hide New Repo" : "+ Create New Repo"
                                             variant: "link"
                                             fontSize: 10
@@ -2486,16 +2487,18 @@ Popup {
                                             id: syncOriginInput
                                             Layout.fillWidth: true
                                             implicitHeight: 36
+                                            readOnly: Boolean(blaze.selectedInstanceConfig.syncOriginUrl)
                                             placeholderText: "https://github.com/username/my-smp-sync"
                                             placeholderTextColor: blaze.themeTextDim
                                             color: blaze.themeTextPrimary
                                             font.family: blaze.monoFontFamily
                                             font.pixelSize: 11
                                             leftPadding: 10
-                                            background: OreFieldBg { focused: syncOriginInput.activeFocus }
+                                            background: OreFieldBg { focused: syncOriginInput.activeFocus && !syncOriginInput.readOnly }
                                         }
 
                                         TactileButton {
+                                            visible: !Boolean(blaze.selectedInstanceConfig.syncOriginUrl)
                                             text: "Set Origin"
                                             variant: "primary"
                                             fontSize: 10
@@ -2517,7 +2520,7 @@ Popup {
 
                                     // Inline Create New Repository panel (Admin helper)
                                     Rectangle {
-                                        visible: blaze.githubSignedIn && snapshotsSyncTab.syncShowCreateRepo
+                                        visible: blaze.githubSignedIn && !Boolean(blaze.selectedInstanceConfig.syncOriginUrl) && snapshotsSyncTab.syncShowCreateRepo
                                         Layout.fillWidth: true
                                         implicitHeight: createRepoRow.implicitHeight + 16
                                         radius: blaze.themeRadiusSmall
@@ -2573,13 +2576,26 @@ Popup {
                                     onClicked: blaze.setSelectedInstanceSyncAuto(checked)
                                 }
 
-                                // Action Buttons when Origin is Connected
+                                // Action Buttons when Origin is Connected (equal width, Upload first & disabled when unchanged)
                                 RowLayout {
                                     visible: Boolean(blaze.selectedInstanceConfig.syncOriginUrl)
                                     Layout.fillWidth: true
                                     spacing: 8
 
                                     TactileButton {
+                                        Layout.fillWidth: true
+                                        Layout.preferredWidth: 1
+                                        text: "Upload to Origin..."
+                                        variant: "primary"
+                                        fontSize: 10
+                                        implicitHeight: 34
+                                        enabledButton: !blaze.syncBusy && blaze.githubSignedIn && Boolean(blaze.selectedInstanceConfig.hasLocalSyncChanges)
+                                        onClicked: publishSyncModal.openForSelected()
+                                    }
+
+                                    TactileButton {
+                                        Layout.fillWidth: true
+                                        Layout.preferredWidth: 1
                                         text: Boolean(blaze.selectedInstanceConfig.hasSyncUpdate)
                                               ? "Sync Update Now"
                                               : "Sync from Origin"
@@ -2591,23 +2607,14 @@ Popup {
                                     }
 
                                     TactileButton {
+                                        Layout.fillWidth: true
+                                        Layout.preferredWidth: 1
                                         text: "Check Updates"
                                         variant: "ghost"
                                         fontSize: 10
                                         implicitHeight: 34
                                         enabledButton: !blaze.syncBusy
                                         onClicked: blaze.checkAllSyncOriginUpdates()
-                                    }
-
-                                    Item { Layout.fillWidth: true }
-
-                                    TactileButton {
-                                        text: "Upload to Origin..."
-                                        variant: "primary"
-                                        fontSize: 10
-                                        implicitHeight: 34
-                                        enabledButton: !blaze.syncBusy && blaze.githubSignedIn
-                                        onClicked: publishSyncModal.openForSelected()
                                     }
                                 }
 

@@ -129,6 +129,10 @@ public:
 
     static bool IsHardBlockedPersonalPath(const std::string& rel_path);
 
+    static std::string ComputeLocalSyncFingerprint(const std::filesystem::path& instance_game_dir);
+    static bool HasLocalChangesSinceLastSync(const std::filesystem::path& instance_game_dir,
+                                             const std::string& last_manifest_hash);
+
     static void AnalyzeInstanceForSync(const std::filesystem::path& instance_game_dir,
                                        const std::string& cf_api_key,
                                        std::vector<SyncModCandidate>& out_mods,

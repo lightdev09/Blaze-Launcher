@@ -926,6 +926,7 @@ public:
                                                   const QStringList& includedConfigPaths);
     Q_INVOKABLE void pullInstanceFromOrigin(const QString& instanceId = QString());
     Q_INVOKABLE void checkAllSyncOriginUpdates();
+    Q_INVOKABLE void refreshSelectedInstanceSyncStatus();
     Q_INVOKABLE void setMemoryAndWindowDefaults(int minRamMb,
                                                 int maxRamMb,
                                                 const QString& extraJvmArgs,

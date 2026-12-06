@@ -414,6 +414,10 @@ QVariantMap BlazeBackend::selectedInstanceConfig() const {
         const bool has_sync_upd = (sit != sync_updates_.end() && sit->second.has_update);
         m["hasSyncUpdate"] = has_sync_upd;
         m["syncUpdateMessage"] = has_sync_upd ? QString::fromStdString(sit->second.message) : QString();
+        m["hasLocalSyncChanges"] = !s->sync_origin_url.empty()
+                                       ? instances::GitHubSyncManager::HasLocalChangesSinceLastSync(
+                                             instances_.InstanceGameDir(*s), s->sync_last_manifest_hash)
+                                       : false;
     }
     return m;
 }
@@ -15075,6 +15079,11 @@ void BlazeBackend::pullInstanceFromOrigin(const QString& instanceId) {
 
 void BlazeBackend::checkAllSyncOriginUpdates() {
     CheckAllSyncOriginUpdatesAsync();
+}
+
+void BlazeBackend::refreshSelectedInstanceSyncStatus() {
+    emit stateChanged();
+    emit githubSyncChanged();
 }
 
 void BlazeBackend::CheckAllSyncOriginUpdatesAsync() {

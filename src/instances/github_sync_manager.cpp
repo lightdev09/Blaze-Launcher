@@ -291,6 +291,7 @@ void SaveSyncRules(const std::filesystem::path& instance_game_dir,
 struct SyncStateData {
     std::string last_manifest_hash;
     std::string last_commit_sha;
+    std::string last_local_fingerprint;
     std::vector<std::string> managed_mod_files;
 };
 
@@ -303,6 +304,7 @@ SyncStateData LoadSyncState(const std::filesystem::path& instance_game_dir) {
         auto j = json::parse(ifs);
         st.last_manifest_hash = j.value("last_manifest_hash", "");
         st.last_commit_sha = j.value("last_commit_sha", "");
+        st.last_local_fingerprint = j.value("last_local_fingerprint", "");
         if (j.contains("managed_mod_files") && j["managed_mod_files"].is_array()) {
             for (const auto& f : j["managed_mod_files"]) {
                 if (f.is_string()) st.managed_mod_files.push_back(f.get<std::string>());
@@ -319,6 +321,7 @@ void SaveSyncState(const std::filesystem::path& instance_game_dir, const SyncSta
         {"schema", 1},
         {"last_manifest_hash", st.last_manifest_hash},
         {"last_commit_sha", st.last_commit_sha},
+        {"last_local_fingerprint", st.last_local_fingerprint},
         {"managed_mod_files", st.managed_mod_files}
     };
     std::ofstream ofs(path, std::ios::binary | std::ios::trunc);
@@ -600,6 +603,66 @@ bool GitHubSyncManager::IsHardBlockedPersonalPath(const std::string& rel_path) {
 
     std::unordered_set<std::string> empty_ids;
     return MatchesClientConfigKeyword(low, empty_ids);
+}
+
+std::string GitHubSyncManager::ComputeLocalSyncFingerprint(const std::filesystem::path& instance_game_dir) {
+    std::vector<std::string> records;
+    std::error_code ec;
+
+    // 1. Enabled mod JARs (filename + size + mtime)
+    const auto mods_dir = instance_game_dir / "mods";
+    if (std::filesystem::exists(mods_dir, ec) && std::filesystem::is_directory(mods_dir, ec)) {
+        for (const auto& entry : std::filesystem::directory_iterator(mods_dir, ec)) {
+            if (!entry.is_regular_file(ec)) continue;
+            std::string fn = entry.path().filename().string();
+            std::string low = Lower(fn);
+            if (low.size() < 4 || low.compare(low.size() - 4, 4, ".jar") != 0) continue;
+            auto sz = entry.file_size(ec);
+            auto mt = entry.last_write_time(ec).time_since_epoch().count();
+            records.push_back("M|" + low + "|" + std::to_string(sz) + "|" + std::to_string(mt));
+        }
+    }
+
+    // 2. Non-personal config/script files (rel_path + size + mtime)
+    static const char* kConfigRoots[] = {"config", "defaultconfigs", "kubejs", "scripts"};
+    for (const char* root_name : kConfigRoots) {
+        auto root_dir = instance_game_dir / root_name;
+        if (!std::filesystem::exists(root_dir, ec) || !std::filesystem::is_directory(root_dir, ec)) continue;
+        for (const auto& entry : std::filesystem::recursive_directory_iterator(root_dir, ec)) {
+            if (!entry.is_regular_file(ec)) continue;
+            auto sz = entry.file_size(ec);
+            if (ec || sz == 0 || sz > 1024ULL * 1024ULL) continue;
+            auto rel = std::filesystem::relative(entry.path(), instance_game_dir, ec);
+            if (ec) continue;
+            std::string low = Lower(NormalizeRelPath(rel.generic_string()));
+            if (IsHardBlockedPersonalPath(low)) continue;
+            std::string ext = Lower(entry.path().extension().string());
+            if (ext == ".png" || ext == ".jpg" || ext == ".jar" || ext == ".zip" || ext == ".gz" ||
+                ext == ".dat" || ext == ".lock" || ext == ".log" || ext == ".db" || ext == ".sqlite" ||
+                ext == ".bak" || ext == ".tmp") {
+                continue;
+            }
+            auto mt = entry.last_write_time(ec).time_since_epoch().count();
+            records.push_back("C|" + low + "|" + std::to_string(sz) + "|" + std::to_string(mt));
+        }
+    }
+
+    std::sort(records.begin(), records.end());
+    std::string combined;
+    combined.reserve(records.size() * 48);
+    for (const auto& r : records) {
+        combined += r;
+        combined.push_back('\n');
+    }
+    return Lower(crypto::Sha1Hex(combined));
+}
+
+bool GitHubSyncManager::HasLocalChangesSinceLastSync(const std::filesystem::path& instance_game_dir,
+                                                     const std::string& last_manifest_hash) {
+    if (last_manifest_hash.empty()) return true;
+    const auto st = LoadSyncState(instance_game_dir);
+    if (st.last_local_fingerprint.empty()) return true;
+    return ComputeLocalSyncFingerprint(instance_game_dir) != st.last_local_fingerprint;
 }
 
 void GitHubSyncManager::AnalyzeInstanceForSync(const std::filesystem::path& instance_game_dir,
@@ -1080,6 +1143,7 @@ SyncPushResult GitHubSyncManager::PushToOrigin(const Instance& inst,
     SyncStateData st;
     st.last_manifest_hash = manifest_hash;
     st.last_commit_sha = new_commit_sha;
+    st.last_local_fingerprint = ComputeLocalSyncFingerprint(instance_game_dir);
     st.managed_mod_files = std::move(managed_files);
     SaveSyncState(instance_game_dir, st);
 
@@ -1379,6 +1443,7 @@ SyncPullResult GitHubSyncManager::PullFromOrigin(const Instance& inst,
 
     SyncStateData next_state;
     next_state.last_manifest_hash = remote_hash;
+    next_state.last_local_fingerprint = ComputeLocalSyncFingerprint(instance_game_dir);
     next_state.managed_mod_files = std::move(new_managed_files);
     SaveSyncState(instance_game_dir, next_state);
 
