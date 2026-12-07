@@ -281,6 +281,7 @@ if(WIN32)
         ole32
         uuid
         ws2_32
+        dnsapi
         iphlpapi
         advapi32
         opengl32

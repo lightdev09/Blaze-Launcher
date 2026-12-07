@@ -1407,6 +1407,7 @@ QVariantList BlazeBackend::worldGroups() const {
             sm["online"] = s.online;
             sm["playersOnline"] = s.players_online;
             sm["playersMax"] = s.players_max;
+            sm["pingMs"] = s.ping_ms;
             sm["playTime"] = QString::fromStdString(s.play_time_label);
             sm["lastPlayed"] = QString::fromStdString(s.last_played_label);
             slist.append(sm);
@@ -2452,6 +2453,7 @@ void BlazeBackend::refreshWorlds() {
                         s.online = pit->second.online;
                         s.players_online = pit->second.players_online;
                         s.players_max = pit->second.players_max;
+                        s.ping_ms = pit->second.ping_ms;
                         if (!s.has_icon && pit->second.has_icon) {
                             s.has_icon = true;
                             s.icon_data_url = pit->second.icon_data_url;
@@ -2497,6 +2499,7 @@ void BlazeBackend::PingScannedServersAsync() {
             std::string favicon;
             int players_online = -1;
             int players_max = -1;
+            int ping_ms = -1;
         };
 
         std::vector<PingRes> results(addrs.size());
@@ -2512,7 +2515,7 @@ void BlazeBackend::PingScannedServersAsync() {
                     PingRes r;
                     r.addr_low = ToLowerAscii(addrs[i]);
                     r.online = mojang::WorldScanner::PingMinecraftServer(
-                        addrs[i], r.motd, r.favicon, r.players_online, r.players_max);
+                        addrs[i], r.motd, r.favicon, r.players_online, r.players_max, r.ping_ms);
                     results[i] = std::move(r);
                 }
             });
@@ -2538,10 +2541,17 @@ void BlazeBackend::PingScannedServersAsync() {
                         if (!pr.motd.empty()) s.motd = pr.motd;
                         s.players_online = pr.players_online;
                         s.players_max = pr.players_max;
+                        s.ping_ms = pr.ping_ms;
                         if (!s.has_icon && !pr.favicon.empty()) {
                             s.has_icon = true;
                             s.icon_data_url = pr.favicon;
                         }
+                        any_changed = true;
+                    } else if (s.online || s.ping_ms >= 0) {
+                        s.online = false;
+                        s.players_online = -1;
+                        s.players_max = -1;
+                        s.ping_ms = -1;
                         any_changed = true;
                     }
                 }

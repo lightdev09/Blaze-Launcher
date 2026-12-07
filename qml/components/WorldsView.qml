@@ -897,7 +897,7 @@ Rectangle {
 
                                         RowLayout {
                                             Layout.fillWidth: true
-                                            spacing: 8
+                                            spacing: 6
 
                                             Text {
                                                 text: srvRowCard.s.name || srvRowCard.s.address
@@ -906,7 +906,7 @@ Rectangle {
                                                 font.pixelSize: 13
                                                 font.hintingPreference: Font.PreferFullHinting
                                                 elide: Text.ElideRight
-                                                Layout.maximumWidth: Math.max(80, parent.width - 82)
+                                                Layout.maximumWidth: Math.max(80, parent.width - 210)
                                             }
 
                                             Rectangle {
@@ -926,12 +926,59 @@ Rectangle {
                                                         color: Boolean(srvRowCard.s.online) ? "#2AE86E" : "#646D82"
                                                     }
                                                     Text {
-                                                        text: "SERVER"
+                                                        text: Boolean(srvRowCard.s.online) ? "ONLINE" : "SERVER"
                                                         color: Boolean(srvRowCard.s.online) ? "#6CF5A8" : blaze.themeTextMuted
                                                         font.family: blaze.monoFontFamily
                                                         font.pixelSize: 8
                                                         font.weight: Font.Bold
                                                     }
+                                                }
+                                            }
+
+                                            // Live player count pill
+                                            Rectangle {
+                                                visible: Boolean(srvRowCard.s.online) && Number(srvRowCard.s.playersOnline) >= 0
+                                                Layout.alignment: Qt.AlignVCenter
+                                                implicitWidth: srvPlayersTxt.implicitWidth + 10
+                                                implicitHeight: 17
+                                                radius: blaze.themeRadiusSmall
+                                                color: blaze.themeBgInput
+                                                border.color: blaze.themeBorder
+                                                border.width: 1
+                                                Text {
+                                                    id: srvPlayersTxt
+                                                    anchors.centerIn: parent
+                                                    text: {
+                                                        var on = Number(srvRowCard.s.playersOnline)
+                                                        var mx = Number(srvRowCard.s.playersMax)
+                                                        return mx > 0 ? (on + " / " + mx) : (on + " online")
+                                                    }
+                                                    color: blaze.themeTextSecondary
+                                                    font.family: blaze.monoFontFamily
+                                                    font.pixelSize: 9
+                                                    font.weight: Font.DemiBold
+                                                }
+                                            }
+
+                                            // Live ping RTT pill
+                                            Rectangle {
+                                                visible: Boolean(srvRowCard.s.online) && Number(srvRowCard.s.pingMs) >= 0
+                                                Layout.alignment: Qt.AlignVCenter
+                                                implicitWidth: srvPingTxt.implicitWidth + 10
+                                                implicitHeight: 17
+                                                radius: blaze.themeRadiusSmall
+                                                readonly property int pms: Number(srvRowCard.s.pingMs)
+                                                color: blaze.themeBgInput
+                                                border.color: pms < 100 ? "#2D8A56" : (pms < 220 ? "#B87A2A" : "#8A333D")
+                                                border.width: 1
+                                                Text {
+                                                    id: srvPingTxt
+                                                    anchors.centerIn: parent
+                                                    text: parent.pms + " ms"
+                                                    color: parent.pms < 100 ? "#6CF5A8" : (parent.pms < 220 ? "#FFCA63" : "#FF8A94")
+                                                    font.family: blaze.monoFontFamily
+                                                    font.pixelSize: 9
+                                                    font.weight: Font.DemiBold
                                                 }
                                             }
 

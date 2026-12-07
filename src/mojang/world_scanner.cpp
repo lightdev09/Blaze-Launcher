@@ -7,6 +7,7 @@
 #ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#include <windns.h>
 #endif
 
 #include <algorithm>
@@ -583,22 +584,33 @@ bool WorldScanner::PingMinecraftServer(const std::string& address,
                                        std::string& out_motd,
                                        std::string& out_favicon_data_url,
                                        int& out_players_online,
-                                       int& out_players_max) {
+                                       int& out_players_max,
+                                       int& out_ping_ms) {
     out_motd.clear();
     out_favicon_data_url.clear();
     out_players_online = -1;
     out_players_max = -1;
+    out_ping_ms = -1;
 
 #ifdef _WIN32
     if (address.empty()) return false;
     std::string host = address;
+    while (!host.empty() && std::isspace(static_cast<unsigned char>(host.front()))) host.erase(host.begin());
+    while (!host.empty() && std::isspace(static_cast<unsigned char>(host.back()))) host.pop_back();
     uint16_t port = 25565;
-    if (host.front() == '[') {
+    bool has_explicit_port = false;
+    if (!host.empty() && host.front() == '[') {
         auto rb = host.find(']');
         if (rb != std::string::npos) {
             std::string h = host.substr(1, rb - 1);
             if (rb + 2 <= host.size() && host[rb + 1] == ':') {
-                try { port = static_cast<uint16_t>(std::stoi(host.substr(rb + 2))); } catch (...) {}
+                try {
+                    int p = std::stoi(host.substr(rb + 2));
+                    if (p > 0 && p <= 65535) {
+                        port = static_cast<uint16_t>(p);
+                        has_explicit_port = true;
+                    }
+                } catch (...) {}
             }
             host = h;
         }
@@ -607,12 +619,51 @@ bool WorldScanner::PingMinecraftServer(const std::string& address,
         if (colon != std::string::npos) {
             try {
                 int p = std::stoi(host.substr(colon + 1));
-                if (p > 0 && p <= 65535) port = static_cast<uint16_t>(p);
+                if (p > 0 && p <= 65535) {
+                    port = static_cast<uint16_t>(p);
+                    has_explicit_port = true;
+                }
             } catch (...) {}
             host = host.substr(0, colon);
         }
     }
     if (host.empty()) return false;
+
+    const std::string handshake_host = host;
+    const uint16_t handshake_port = port;
+    std::string connect_host = host;
+    uint16_t connect_port = port;
+
+    // Resolve Minecraft DNS SRV record (_minecraft._tcp.<host>) when no explicit port was given
+    if (!has_explicit_port) {
+        const std::string srv_name = "_minecraft._tcp." + host;
+        std::wstring srv_w(srv_name.begin(), srv_name.end());
+        PDNS_RECORD dns_rec = nullptr;
+        if (::DnsQuery_W(srv_w.c_str(), DNS_TYPE_SRV, DNS_QUERY_STANDARD, nullptr, &dns_rec, nullptr) == 0 && dns_rec) {
+            uint16_t best_prio = 65535;
+            bool found_srv = false;
+            for (PDNS_RECORD cur = dns_rec; cur != nullptr; cur = cur->pNext) {
+                if (cur->wType == DNS_TYPE_SRV && cur->Data.SRV.pNameTarget && cur->Data.SRV.wPort > 0) {
+                    if (!found_srv || cur->Data.SRV.wPriority < best_prio) {
+                        std::wstring wtarget(cur->Data.SRV.pNameTarget);
+                        std::string target;
+                        target.reserve(wtarget.size());
+                        for (wchar_t wc : wtarget) {
+                            if (wc > 0 && wc < 128) target.push_back(static_cast<char>(wc));
+                        }
+                        while (!target.empty() && target.back() == '.') target.pop_back();
+                        if (!target.empty()) {
+                            connect_host = std::move(target);
+                            connect_port = cur->Data.SRV.wPort;
+                            best_prio = cur->Data.SRV.wPriority;
+                            found_srv = true;
+                        }
+                    }
+                }
+            }
+            ::DnsRecordListFree(dns_rec, DnsFreeRecordList);
+        }
+    }
 
     static const bool wsa_ok = []() {
         WSADATA wsa{};
@@ -625,18 +676,20 @@ bool WorldScanner::PingMinecraftServer(const std::string& address,
     hints.ai_socktype = SOCK_STREAM;
     hints.ai_protocol = IPPROTO_TCP;
     addrinfo* res = nullptr;
-    const std::string port_str = std::to_string(port);
-    if (::getaddrinfo(host.c_str(), port_str.c_str(), &hints, &res) != 0 || !res) {
+    const std::string port_str = std::to_string(connect_port);
+    if (::getaddrinfo(connect_host.c_str(), port_str.c_str(), &hints, &res) != 0 || !res) {
         return false;
     }
 
     SOCKET sock = INVALID_SOCKET;
+    int connect_ms = -1;
     for (addrinfo* rp = res; rp != nullptr; rp = rp->ai_next) {
         SOCKET s = ::socket(rp->ai_family, rp->ai_socktype, rp->ai_protocol);
         if (s == INVALID_SOCKET) continue;
 
         u_long nb = 1;
         ::ioctlsocket(s, FIONBIO, &nb);
+        const auto t_conn_start = std::chrono::steady_clock::now();
         int rc = ::connect(s, rp->ai_addr, static_cast<int>(rp->ai_addrlen));
         bool connected = (rc == 0);
         if (!connected && ::WSAGetLastError() == WSAEWOULDBLOCK) {
@@ -644,8 +697,8 @@ bool WorldScanner::PingMinecraftServer(const std::string& address,
             FD_ZERO(&wfds);
             FD_SET(s, &wfds);
             timeval tv{};
-            tv.tv_sec = 1;
-            tv.tv_usec = 200000;
+            tv.tv_sec = 2;
+            tv.tv_usec = 500000;
             if (::select(0, nullptr, &wfds, nullptr, &tv) > 0) {
                 int so_err = 0;
                 int optlen = sizeof(so_err);
@@ -655,9 +708,11 @@ bool WorldScanner::PingMinecraftServer(const std::string& address,
             }
         }
         if (connected) {
+            const auto t_conn_end = std::chrono::steady_clock::now();
+            connect_ms = static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(t_conn_end - t_conn_start).count());
             nb = 0;
             ::ioctlsocket(s, FIONBIO, &nb);
-            DWORD timeout_ms = 1200;
+            DWORD timeout_ms = 2500;
             ::setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout_ms), sizeof(timeout_ms));
             ::setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&timeout_ms), sizeof(timeout_ms));
             sock = s;
@@ -672,10 +727,10 @@ bool WorldScanner::PingMinecraftServer(const std::string& address,
     std::vector<uint8_t> hs_body;
     WriteVarInt(hs_body, 0);    // Packet ID: Handshake
     WriteVarInt(hs_body, 767);  // Protocol version (1.21.x compatible)
-    WriteVarInt(hs_body, static_cast<int32_t>(host.size()));
-    hs_body.insert(hs_body.end(), host.begin(), host.end());
-    hs_body.push_back(static_cast<uint8_t>((port >> 8) & 0xFF));
-    hs_body.push_back(static_cast<uint8_t>(port & 0xFF));
+    WriteVarInt(hs_body, static_cast<int32_t>(handshake_host.size()));
+    hs_body.insert(hs_body.end(), handshake_host.begin(), handshake_host.end());
+    hs_body.push_back(static_cast<uint8_t>((handshake_port >> 8) & 0xFF));
+    hs_body.push_back(static_cast<uint8_t>(handshake_port & 0xFF));
     WriteVarInt(hs_body, 1);    // Next state: Status
 
     std::vector<uint8_t> pkt;
@@ -700,6 +755,31 @@ bool WorldScanner::PingMinecraftServer(const std::string& address,
 
     std::string json_str(static_cast<size_t>(json_len), '\0');
     bool ok = RecvExact(sock, reinterpret_cast<uint8_t*>(json_str.data()), static_cast<size_t>(json_len));
+
+    // Measure exact SLP Ping RTT (Packet ID 0x01 + 8-byte payload)
+    out_ping_ms = std::max(0, connect_ms);
+    if (ok) {
+        const int64_t payload = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                    std::chrono::steady_clock::now().time_since_epoch())
+                                    .count();
+        uint8_t ping_pkt[10];
+        ping_pkt[0] = 0x09; // Packet length
+        ping_pkt[1] = 0x01; // Packet ID: Ping Request
+        for (int b = 0; b < 8; ++b) {
+            ping_pkt[2 + b] = static_cast<uint8_t>((static_cast<uint64_t>(payload) >> ((7 - b) * 8)) & 0xFF);
+        }
+        const auto t_ping_start = std::chrono::steady_clock::now();
+        if (::send(sock, reinterpret_cast<const char*>(ping_pkt), sizeof(ping_pkt), 0) == sizeof(ping_pkt)) {
+            int32_t pong_len = 0, pong_id = -1;
+            uint8_t pong_payload[8];
+            if (ReadVarIntSocket(sock, pong_len) && pong_len >= 9 && pong_len <= 32 &&
+                ReadVarIntSocket(sock, pong_id) && pong_id == 1 &&
+                RecvExact(sock, pong_payload, 8)) {
+                const auto t_ping_end = std::chrono::steady_clock::now();
+                out_ping_ms = static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(t_ping_end - t_ping_start).count());
+            }
+        }
+    }
     ::closesocket(sock);
     if (!ok) return false;
 

@@ -34,6 +34,7 @@ struct InstanceServerEntry {
     bool online = false;
     int players_online = -1;
     int players_max = -1;
+    int ping_ms = -1;
     int64_t play_time_seconds = 0;
     std::string play_time_label;
     int64_t last_played_ms = 0;
@@ -71,7 +72,8 @@ public:
                                     std::string& out_motd,
                                     std::string& out_favicon_data_url,
                                     int& out_players_online,
-                                    int& out_players_max);
+                                    int& out_players_max,
+                                    int& out_ping_ms);
 
     static std::string FormatPlayTime(int64_t seconds);
     static std::string FormatLastPlayedMs(int64_t ms);
