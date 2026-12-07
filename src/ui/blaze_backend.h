@@ -1624,7 +1624,7 @@ private:
     GlobalHotkeyFilter* hotkey_filter_ = nullptr;
     QWindow* overlay_window_ = nullptr;
     bool blaze_bar_visible_ = false;
-    QString blaze_bar_active_tab_ = QStringLiteral("overview");
+    QString blaze_bar_active_tab_ = QStringLiteral("quick");
     std::string active_bar_instance_id_;
     uintptr_t prev_external_hwnd_ = 0;
     int blaze_bar_x_ = 0;

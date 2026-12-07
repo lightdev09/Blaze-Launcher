@@ -15788,6 +15788,9 @@ void BlazeBackend::showBlazeBar(const QString& tab) {
         prev_external_hwnd_ = fg_hwnd;
         auto id_it = pid_to_instance_id.find(matched_root_pid);
         active_bar_instance_id_ = (id_it != pid_to_instance_id.end()) ? id_it->second : std::string{};
+        if (!active_bar_instance_id_.empty() && selectedId().toStdString() != active_bar_instance_id_) {
+            selectInstance(QString::fromStdString(active_bar_instance_id_));
+        }
         bar_opened_at_ = std::chrono::steady_clock::now();
 
         UpdateBlazeBarGeometryAndScrim(fg_hwnd);
