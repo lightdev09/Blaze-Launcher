@@ -160,6 +160,8 @@ qt_add_executable(BlazeLauncher
     src/ui/hero_scene_3d.cpp
     src/ui/mod_icon_provider.h
     src/ui/mod_icon_provider.cpp
+    src/ui/global_hotkey_filter.h
+    src/ui/global_hotkey_filter.cpp
     src/ui/blaze_backend.h
     src/ui/blaze_backend.cpp
 )
@@ -169,6 +171,7 @@ qt_add_qml_module(BlazeLauncher
     VERSION 1.0
     QML_FILES
         qml/Main.qml
+        qml/components/BlazeBarWindow.qml
         qml/components/TactileButton.qml
         qml/components/OreComboBox.qml
         qml/components/BlazeSpinner.qml

@@ -1053,9 +1053,11 @@ Rectangle {
                             readonly property bool tunnelBusyHere: tunnelForThisServer && (blaze.serverTunnelState === "downloading" || blaze.serverTunnelState === "configuring" || blaze.serverTunnelState === "connecting")
                             readonly property bool tunnelClaimingHere: tunnelForThisServer && blaze.serverTunnelState === "claiming"
                             readonly property bool tunnelLimitHere: tunnelForThisServer && blaze.serverTunnelState === "limit_reached"
-                            readonly property string playitDisplayAddress: (tunnelForThisServer && blaze.serverTunnelAddress.length > 0)
-                                                                           ? blaze.serverTunnelAddress
-                                                                           : (blaze.selectedServerConfig.playitPublicAddress || "")
+                            readonly property string playitDisplayAddress: blaze.privacyMode
+                                                                           ? "[Hidden Tunnel]"
+                                                                           : ((tunnelForThisServer && blaze.serverTunnelAddress.length > 0)
+                                                                              ? blaze.serverTunnelAddress
+                                                                              : (blaze.selectedServerConfig.playitPublicAddress || ""))
 
                             // Localhost Mode: localhost:<port> + LAN + optional Tailscale + [i]
                             RowLayout {

@@ -56,6 +56,13 @@ struct LauncherConfig {
     bool hide_server_network_guide = false;
     bool auto_reuse_playit_tunnel = true;
 
+    // Blaze Bar Overlay & Streamer Privacy Mode
+    bool blaze_bar_enabled = true;
+    std::string blaze_bar_hotkey = "Alt+B";
+    std::string privacy_hotkey = "Alt+Shift+P";
+    std::string blaze_bar_edge = "right"; // "right" | "left"
+    bool privacy_mode = false;
+
     std::string EffectiveMsClientId() const {
         if constexpr (blaze::build_config::kIsOfficialRelease) {
             return std::string(blaze::build_config::kDefaultMsClientId);

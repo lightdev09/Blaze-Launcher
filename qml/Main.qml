@@ -844,6 +844,29 @@ ApplicationWindow {
                     }
                 }
 
+                // Blaze Bar Quick Launch & Privacy Mode Toggle Pills
+                RowLayout {
+                    Layout.alignment: Qt.AlignVCenter
+                    spacing: 6
+
+                    TactileButton {
+                        visible: blaze.privacyMode
+                        text: "PRIVACY ON"
+                        variant: "danger"
+                        fontSize: 9
+                        implicitHeight: 32
+                        onClicked: blaze.togglePrivacyMode()
+                    }
+
+                    TactileButton {
+                        text: "Blaze Bar"
+                        variant: blaze.blazeBarVisible ? "primary" : "ghost"
+                        fontSize: 9
+                        implicitHeight: 32
+                        onClicked: blaze.toggleBlazeBar()
+                    }
+                }
+
                 // Playing As Account Selector Box
                 Rectangle {
                     Layout.preferredHeight: 38
@@ -889,7 +912,7 @@ ApplicationWindow {
                             spacing: 1
 
                             Text {
-                                text: blaze.accountName
+                                text: blaze.privacyMode ? "Hidden Account" : blaze.accountName
                                 color: blaze.themeTextPrimary
                                 font.family: blaze.pixelFontFamily
                                 font.pixelSize: 11
@@ -1961,5 +1984,10 @@ ApplicationWindow {
             if (p) p.open()
         }
         function close() { if (popupObj) popupObj.close() }
+    }
+
+    // Floating Translucent Blaze Bar Overlay Window (Alt+B)
+    BlazeBarWindow {
+        id: blazeBarWindow
     }
 }

@@ -976,7 +976,7 @@ Rectangle {
                                                   ? srvRowCard.s.motdHtml
                                                   : ((srvRowCard.s.motd && srvRowCard.s.motd.length > 0)
                                                      ? srvRowCard.s.motd
-                                                     : (srvRowCard.s.address || ""))
+                                                     : (blaze.privacyMode ? "[Hidden Server]" : (srvRowCard.s.address || "")))
                                             color: blaze.themeTextMuted
                                             font.family: hasRichMotd ? blaze.monoFontFamily : blaze.uiFontFamily
                                             font.pixelSize: 11
@@ -1052,7 +1052,7 @@ Rectangle {
                                                 var lp = srvRowCard.s.lastPlayed || ""
                                                 if (pt.length > 0 && lp.length > 0) return pt + "  |  " + lp
                                                 if (lp.length > 0) return lp
-                                                if (srvRowCard.s.motd && srvRowCard.s.motd.length > 0) return srvRowCard.s.address || ""
+                                                if (srvRowCard.s.motd && srvRowCard.s.motd.length > 0) return blaze.privacyMode ? "[Hidden Server]" : (srvRowCard.s.address || "")
                                                 return "Not played yet"
                                             }
                                             color: blaze.themeTextMuted

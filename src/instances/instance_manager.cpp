@@ -305,6 +305,16 @@ void InstanceManager::Load() {
             }
             config_.hide_server_network_guide = cj.value("hide_server_network_guide", false);
             config_.auto_reuse_playit_tunnel = cj.value("auto_reuse_playit_tunnel", true);
+            config_.blaze_bar_enabled = cj.value("blaze_bar_enabled", true);
+            config_.blaze_bar_hotkey = TrimAscii(cj.value("blaze_bar_hotkey", "Alt+B"));
+            if (config_.blaze_bar_hotkey.empty()) config_.blaze_bar_hotkey = "Alt+B";
+            config_.privacy_hotkey = TrimAscii(cj.value("privacy_hotkey", "Alt+Shift+P"));
+            if (config_.privacy_hotkey.empty()) config_.privacy_hotkey = "Alt+Shift+P";
+            {
+                std::string edge = LowerAscii(TrimAscii(cj.value("blaze_bar_edge", "right")));
+                config_.blaze_bar_edge = (edge == "left") ? "left" : "right";
+            }
+            config_.privacy_mode = cj.value("privacy_mode", false);
         } catch (...) {}
     }
     if (!config_.snapshot_ignore_customized && config_.snapshot_ignore_patterns.empty()) {
@@ -447,7 +457,12 @@ void InstanceManager::SaveConfig() const {
         {"server_snapshot_ignore_customized", config_.server_snapshot_ignore_customized},
         {"server_snapshot_ignore_patterns", config_.server_snapshot_ignore_patterns},
         {"hide_server_network_guide", config_.hide_server_network_guide},
-        {"auto_reuse_playit_tunnel", config_.auto_reuse_playit_tunnel}
+        {"auto_reuse_playit_tunnel", config_.auto_reuse_playit_tunnel},
+        {"blaze_bar_enabled", config_.blaze_bar_enabled},
+        {"blaze_bar_hotkey", config_.blaze_bar_hotkey},
+        {"privacy_hotkey", config_.privacy_hotkey},
+        {"blaze_bar_edge", config_.blaze_bar_edge},
+        {"privacy_mode", config_.privacy_mode}
     };
     std::ofstream ofs(paths::ConfigFile(), std::ios::trunc);
     if (ofs) ofs << cj.dump(2);

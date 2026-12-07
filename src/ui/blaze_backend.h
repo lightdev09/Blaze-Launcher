@@ -16,6 +16,7 @@
 #include "mojang/world_scanner.h"
 #include "servers/server_manager.h"
 #include "servers/server_network_manager.h"
+#include "ui/global_hotkey_filter.h"
 
 #include <QObject>
 #include <QString>
@@ -326,11 +327,23 @@ class BlazeBackend : public QObject {
     Q_PROPERTY(QVariantMap syncPullPreview READ syncPullPreview NOTIFY githubSyncChanged)
     Q_PROPERTY(QString syncPullPreviewError READ syncPullPreviewError NOTIFY githubSyncChanged)
 
+    // Blaze Bar Overlay & Streamer Privacy Mode
+    Q_PROPERTY(bool blazeBarVisible READ blazeBarVisible NOTIFY blazeBarChanged)
+    Q_PROPERTY(bool blazeBarEnabled READ blazeBarEnabled NOTIFY blazeBarChanged)
+    Q_PROPERTY(QString blazeBarEdge READ blazeBarEdge NOTIFY blazeBarChanged)
+    Q_PROPERTY(QString blazeBarHotkey READ blazeBarHotkey NOTIFY blazeBarChanged)
+    Q_PROPERTY(QString privacyHotkey READ privacyHotkey NOTIFY blazeBarChanged)
+    Q_PROPERTY(bool blazeBarHotkeyOk READ blazeBarHotkeyOk NOTIFY blazeBarChanged)
+    Q_PROPERTY(QString blazeBarActiveTab READ blazeBarActiveTab WRITE setBlazeBarActiveTab NOTIFY blazeBarChanged)
+    Q_PROPERTY(QVariantMap activeBarInstance READ activeBarInstance NOTIFY stateChanged)
+    Q_PROPERTY(bool privacyMode READ privacyMode NOTIFY privacyModeChanged)
+
 public:
     explicit BlazeBackend(PlayerHeadProvider* head_provider, QObject* parent = nullptr);
     ~BlazeBackend() override;
 
     void Initialize();
+    void SetGlobalHotkeyFilter(GlobalHotkeyFilter* filter);
     void SetQmlEngine(QQmlEngine* engine) { qml_engine_ = engine; }
     void SetPixelFontFamily(const QString& family) { pixel_font_family_ = family; }
     void SetMonoFontFamily(const QString& family) { mono_font_family_ = family; }
@@ -548,7 +561,7 @@ public:
     QVariantList accounts() const;
     QStringList versionOptions() const;
     QVariantList javaRuntimes() const;
-    QStringList logs() const { return logs_; }
+    QStringList logs() const;
 
     QVariantList servers() const;
     QVariantMap selectedServerConfig() const;
@@ -612,6 +625,17 @@ public:
     bool syncPullPreviewBusy() const { return sync_pull_preview_busy_; }
     QVariantMap syncPullPreview() const { return sync_pull_preview_; }
     QString syncPullPreviewError() const { return sync_pull_preview_error_; }
+
+    bool blazeBarVisible() const { return blaze_bar_visible_; }
+    bool blazeBarEnabled() const { return instances_.Config().blaze_bar_enabled; }
+    QString blazeBarEdge() const { return QString::fromStdString(instances_.Config().blaze_bar_edge); }
+    QString blazeBarHotkey() const { return QString::fromStdString(instances_.Config().blaze_bar_hotkey); }
+    QString privacyHotkey() const { return QString::fromStdString(instances_.Config().privacy_hotkey); }
+    bool blazeBarHotkeyOk() const { return hotkey_filter_ ? hotkey_filter_->IsBlazeBarRegistered() : false; }
+    QString blazeBarActiveTab() const { return blaze_bar_active_tab_; }
+    void setBlazeBarActiveTab(const QString& tab);
+    QVariantMap activeBarInstance() const;
+    bool privacyMode() const { return instances_.Config().privacy_mode; }
 
     QVariantMap crashDiagnosis() const { return crash_diagnosis_; }
     bool crashAnalysisBusy() const { return crash_analysis_busy_; }
@@ -961,6 +985,19 @@ public:
                                                     const QString& group,
                                                     bool useFullManifest,
                                                     bool autoSync);
+
+    // Blaze Bar Overlay & Streamer Privacy Mode
+    Q_INVOKABLE void toggleBlazeBar();
+    Q_INVOKABLE void showBlazeBar(const QString& tab = QString());
+    Q_INVOKABLE void hideBlazeBar();
+    Q_INVOKABLE void setBlazeBarEnabled(bool enabled);
+    Q_INVOKABLE void setBlazeBarEdge(const QString& edge);
+    Q_INVOKABLE bool setBlazeBarHotkeys(const QString& barHotkey, const QString& privHotkey);
+    Q_INVOKABLE void togglePrivacyMode();
+    Q_INVOKABLE void setPrivacyMode(bool enabled);
+    Q_INVOKABLE QString sanitizePrivacyText(const QString& text) const;
+    Q_INVOKABLE void focusMainLauncherWindow();
+    Q_INVOKABLE void copyLatestScreenshot();
     Q_INVOKABLE void setMemoryAndWindowDefaults(int minRamMb,
                                                 int maxRamMb,
                                                 const QString& extraJvmArgs,
@@ -1111,6 +1148,8 @@ signals:
     void serverPlatformVersionsChanged();
     void serverTunnelChanged();
     void githubSyncChanged();
+    void blazeBarChanged();
+    void privacyModeChanged();
     void requestAuthModal();
     void requestMinimizeWindow();
     void requestRefocusWindow();
@@ -1565,6 +1604,13 @@ private:
         std::string manifest_hash;
     };
     std::unordered_map<std::string, SyncUpdateInfo> sync_updates_;
+
+    // Blaze Bar Overlay state
+    GlobalHotkeyFilter* hotkey_filter_ = nullptr;
+    bool blaze_bar_visible_ = false;
+    QString blaze_bar_active_tab_ = QStringLiteral("overview");
+    uintptr_t prev_external_hwnd_ = 0;
+    void ApplyGlobalHotkeys();
 
     QStringList logs_;
 };

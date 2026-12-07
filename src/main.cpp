@@ -1,5 +1,6 @@
 #include "core/paths.h"
 #include "ui/blaze_backend.h"
+#include "ui/global_hotkey_filter.h"
 #include "ui/hero_scene_3d.h"
 #include "ui/mod_icon_provider.h"
 
@@ -50,6 +51,9 @@ int main(int argc, char* argv[]) {
 
     auto* head_provider = new blaze::ui::PlayerHeadProvider();
     blaze::ui::BlazeBackend backend(head_provider);
+    blaze::ui::GlobalHotkeyFilter hotkey_filter;
+    app.installNativeEventFilter(&hotkey_filter);
+    backend.SetGlobalHotkeyFilter(&hotkey_filter);
 
     int pixel_font_id = QFontDatabase::addApplicationFont(
         QStringLiteral(":/qt/qml/BlazeLauncher/assets/fonts/MinecraftOfficial.ttf"));

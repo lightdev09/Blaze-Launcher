@@ -168,6 +168,7 @@ BlazeBackend::~BlazeBackend() {
     if (sync_preview_thread_.joinable()) sync_preview_thread_.join();
     if (sync_local_check_thread_.joinable()) sync_local_check_thread_.join();
     if (sync_pull_preview_thread_.joinable()) sync_pull_preview_thread_.join();
+    if (hotkey_filter_) hotkey_filter_->UnregisterAll();
 }
 
 void BlazeBackend::Initialize() {
@@ -220,6 +221,9 @@ void BlazeBackend::Initialize() {
     }
     RefreshManifestAsync(true);
     rescanJava();
+    ApplyGlobalHotkeys();
+    emit blazeBarChanged();
+    emit privacyModeChanged();
 }
 
 QString BlazeBackend::selectedId() const {
@@ -1568,21 +1572,43 @@ QVariantMap BlazeBackend::selectedServerConfig() const {
     return m;
 }
 
+QStringList BlazeBackend::logs() const {
+    if (!privacyMode()) return logs_;
+    QStringList masked;
+    masked.reserve(logs_.size());
+    for (const QString& line : logs_) {
+        masked.append(sanitizePrivacyText(line));
+    }
+    return masked;
+}
+
 QStringList BlazeBackend::serverLogs() const {
     if (const auto* s = servers_.SelectedServer()) {
         auto it = server_logs_by_id_.find(s->id);
-        if (it != server_logs_by_id_.end()) return it->second;
+        if (it != server_logs_by_id_.end()) {
+            if (!privacyMode()) return it->second;
+            QStringList masked;
+            masked.reserve(it->second.size());
+            for (const QString& line : it->second) {
+                masked.append(sanitizePrivacyText(line));
+            }
+            return masked;
+        }
     }
     return {};
 }
 
 QVariantMap BlazeBackend::serverNetworkInfo() const {
     QVariantMap m;
-    m["lanIp"] = server_lan_ip_;
-    m["gatewayIp"] = server_gateway_ip_;
-    m["tailscaleIp"] = server_tailscale_ip_;
-    m["publicIp"] = server_public_ip_;
-    m["routerWanIp"] = server_router_wan_ip_;
+    const bool priv = privacyMode();
+    auto mask_ip = [priv](const QString& ip) -> QString {
+        return (priv && !ip.isEmpty()) ? QStringLiteral("[Hidden IP]") : ip;
+    };
+    m["lanIp"] = mask_ip(server_lan_ip_);
+    m["gatewayIp"] = mask_ip(server_gateway_ip_);
+    m["tailscaleIp"] = mask_ip(server_tailscale_ip_);
+    m["publicIp"] = mask_ip(server_public_ip_);
+    m["routerWanIp"] = mask_ip(server_router_wan_ip_);
     m["portForwardState"] = port_forward_state_;
     m["portForwardMethod"] = port_forward_method_;
     m["portForwardStatus"] = port_forward_status_;
@@ -15528,6 +15554,288 @@ void BlazeBackend::CheckAllSyncOriginUpdatesAsync() {
             }
         }, Qt::QueuedConnection);
     });
+}
+
+// ============================================================================
+// BLAZE BAR OVERLAY & STREAMER PRIVACY MODE
+// ============================================================================
+
+void BlazeBackend::SetGlobalHotkeyFilter(GlobalHotkeyFilter* filter) {
+    hotkey_filter_ = filter;
+    if (hotkey_filter_) {
+        hotkey_filter_->SetCallbacks(
+            [this]() { toggleBlazeBar(); },
+            [this]() { togglePrivacyMode(); });
+    }
+}
+
+void BlazeBackend::ApplyGlobalHotkeys() {
+    if (!hotkey_filter_) return;
+    hotkey_filter_->UnregisterAll();
+    auto& cfg = instances_.Config();
+    if (!cfg.blaze_bar_enabled) {
+        emit blazeBarChanged();
+        return;
+    }
+    std::string norm_bar;
+    if (hotkey_filter_->RegisterBlazeBarHotkey(cfg.blaze_bar_hotkey, norm_bar) && !norm_bar.empty()) {
+        cfg.blaze_bar_hotkey = norm_bar;
+    }
+    std::string norm_priv;
+    if (hotkey_filter_->RegisterPrivacyHotkey(cfg.privacy_hotkey, norm_priv) && !norm_priv.empty()) {
+        cfg.privacy_hotkey = norm_priv;
+    }
+    emit blazeBarChanged();
+}
+
+void BlazeBackend::setBlazeBarActiveTab(const QString& tab) {
+    const QString clean = tab.trimmed().toLower();
+    if (clean.isEmpty() || blaze_bar_active_tab_ == clean) return;
+    blaze_bar_active_tab_ = clean;
+    emit blazeBarChanged();
+}
+
+QVariantMap BlazeBackend::activeBarInstance() const {
+    QVariantMap m;
+    const instances::Instance* target = nullptr;
+    bool running = false;
+
+    // Prefer the currently running Minecraft instance (if any), else fall back to selected instance
+    for (const auto& [iid, proc] : running_processes_) {
+        if (proc && proc->IsRunning()) {
+            if (const auto* inst = instances_.FindById(iid)) {
+                target = inst;
+                running = true;
+                break;
+            }
+        }
+    }
+    if (!target) {
+        target = instances_.SelectedInstance();
+        if (target) running = IsInstanceRunning(target->id);
+    }
+    if (!target) {
+        m["valid"] = false;
+        m["isRunning"] = false;
+        return m;
+    }
+
+    const auto game_dir = instances_.InstanceGameDir(*target);
+    std::error_code ec;
+    int mod_count = 0;
+    const auto mods_dir = game_dir / "mods";
+    if (std::filesystem::exists(mods_dir, ec) && std::filesystem::is_directory(mods_dir, ec)) {
+        for (const auto& entry : std::filesystem::directory_iterator(mods_dir, ec)) {
+            if (!entry.is_regular_file(ec)) continue;
+            const std::string low = ToLowerAscii(entry.path().filename().string());
+            if (low.size() >= 4 && low.compare(low.size() - 4, 4, ".jar") == 0) {
+                ++mod_count;
+            }
+        }
+    }
+
+    m["valid"] = true;
+    m["id"] = QString::fromStdString(target->id);
+    m["name"] = QString::fromStdString(target->name);
+    m["mcVersion"] = QString::fromStdString(target->mc_version);
+    m["loader"] = QString::fromStdString(target->loader.empty() ? "Vanilla" : target->loader);
+    m["loaderVersion"] = QString::fromStdString(target->loader_version);
+    m["ramMb"] = target->ram_mb;
+    m["playTime"] = FormatPlayTimeLabel(target->play_time_seconds);
+    m["isRunning"] = running;
+    m["modCount"] = mod_count;
+    m["gameDir"] = QString::fromStdString(game_dir.string());
+    m["hasOrigin"] = !target->sync_origin_url.empty();
+    m["syncOriginUrl"] = QString::fromStdString(target->sync_origin_url);
+    if (!target->icon_path.empty() && std::filesystem::exists(target->icon_path, ec)) {
+        m["iconUrl"] = QUrl::fromLocalFile(QString::fromStdString(target->icon_path)).toString();
+    } else {
+        m["iconUrl"] = QStringLiteral("qrc:/qt/qml/BlazeLauncher/assets/icons/default_mc_icon.png");
+    }
+    return m;
+}
+
+void BlazeBackend::toggleBlazeBar() {
+    if (blaze_bar_visible_) {
+        hideBlazeBar();
+    } else {
+        showBlazeBar();
+    }
+}
+
+void BlazeBackend::showBlazeBar(const QString& tab) {
+    if (!tab.trimmed().isEmpty()) {
+        blaze_bar_active_tab_ = tab.trimmed().toLower();
+    }
+    if (!blaze_bar_visible_) {
+        prev_external_hwnd_ = GlobalHotkeyFilter::CaptureExternalForegroundWindow();
+        blaze_bar_visible_ = true;
+    }
+    emit stateChanged();
+    emit blazeBarChanged();
+}
+
+void BlazeBackend::hideBlazeBar() {
+    if (!blaze_bar_visible_) return;
+    blaze_bar_visible_ = false;
+    emit blazeBarChanged();
+    if (prev_external_hwnd_ != 0) {
+        const uintptr_t hwnd = prev_external_hwnd_;
+        prev_external_hwnd_ = 0;
+        QTimer::singleShot(30, this, [hwnd]() {
+            GlobalHotkeyFilter::RestoreForegroundWindow(hwnd);
+        });
+    }
+}
+
+void BlazeBackend::setBlazeBarEnabled(bool enabled) {
+    if (instances_.Config().blaze_bar_enabled == enabled) return;
+    instances_.Config().blaze_bar_enabled = enabled;
+    instances_.SaveConfig();
+    if (!enabled && blaze_bar_visible_) {
+        hideBlazeBar();
+    }
+    ApplyGlobalHotkeys();
+    emit settingsChanged();
+}
+
+void BlazeBackend::setBlazeBarEdge(const QString& edge) {
+    const std::string clean = (edge.trimmed().compare(QStringLiteral("left"), Qt::CaseInsensitive) == 0) ? "left" : "right";
+    if (instances_.Config().blaze_bar_edge == clean) return;
+    instances_.Config().blaze_bar_edge = clean;
+    instances_.SaveConfig();
+    emit blazeBarChanged();
+    emit settingsChanged();
+}
+
+bool BlazeBackend::setBlazeBarHotkeys(const QString& barHotkey, const QString& privHotkey) {
+    auto& cfg = instances_.Config();
+    std::string norm_bar, norm_priv;
+    unsigned int m1 = 0, v1 = 0, m2 = 0, v2 = 0;
+    const std::string bar_s = barHotkey.trimmed().toStdString();
+    const std::string priv_s = privHotkey.trimmed().toStdString();
+    if (!bar_s.empty() && !GlobalHotkeyFilter::ParseShortcutString(bar_s, m1, v1, norm_bar)) {
+        settings_notice_ = QStringLiteral("Invalid Blaze Bar hotkey. Use a combo like Alt+B, Ctrl+Shift+B, or F9.");
+        emit settingsChanged();
+        return false;
+    }
+    if (!priv_s.empty() && !GlobalHotkeyFilter::ParseShortcutString(priv_s, m2, v2, norm_priv)) {
+        settings_notice_ = QStringLiteral("Invalid Privacy hotkey. Use a combo like Alt+Shift+P or F10.");
+        emit settingsChanged();
+        return false;
+    }
+    if (!norm_bar.empty()) cfg.blaze_bar_hotkey = norm_bar;
+    if (!norm_priv.empty()) cfg.privacy_hotkey = norm_priv;
+    instances_.SaveConfig();
+    ApplyGlobalHotkeys();
+    settings_notice_ = QString("Updated hotkeys (Blaze Bar: %1 | Privacy: %2).")
+                           .arg(QString::fromStdString(cfg.blaze_bar_hotkey))
+                           .arg(QString::fromStdString(cfg.privacy_hotkey));
+    emit settingsChanged();
+    return true;
+}
+
+void BlazeBackend::togglePrivacyMode() {
+    setPrivacyMode(!privacyMode());
+}
+
+void BlazeBackend::setPrivacyMode(bool enabled) {
+    if (instances_.Config().privacy_mode == enabled) return;
+    instances_.Config().privacy_mode = enabled;
+    instances_.SaveConfig();
+    notice_banner_ = enabled
+                         ? QStringLiteral("Streamer Privacy Mode ON — IPs, paths, and account details masked.")
+                         : QStringLiteral("Streamer Privacy Mode OFF.");
+    emit privacyModeChanged();
+    emit stateChanged();
+    emit logsChanged();
+    emit serverLogsChanged();
+    emit serversChanged();
+    emit worldsChanged();
+    emit serverTunnelChanged();
+}
+
+QString BlazeBackend::sanitizePrivacyText(const QString& text) const {
+    if (!privacyMode() || text.isEmpty()) return text;
+    QString out = text;
+
+    // 1. Mask Windows user profile paths (C:\Users\<name> or C:/Users/<name>)
+    static const QRegularExpression kWinUserRe(
+        QStringLiteral(R"(([A-Za-z]:[/\\]Users[/\\])([^/\\\s"']+))"),
+        QRegularExpression::CaseInsensitiveOption);
+    out.replace(kWinUserRe, QStringLiteral(R"(\1<hidden>)"));
+
+    // 2. Mask IPv4 addresses (with optional :port)
+    static const QRegularExpression kIpv4Re(
+        QStringLiteral(R"(\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?::\d{1,5})?\b)"));
+    out.replace(kIpv4Re, QStringLiteral("[HIDDEN IP]"));
+
+    // 3. Mask Playit / common tunnel domains
+    static const QRegularExpression kTunnelRe(
+        QStringLiteral(R"(\b[A-Za-z0-9\-_.]+\.(?:gl\.joinmc\.link|joinmc\.link|playit\.gg)(?::\d{1,5})?\b)"),
+        QRegularExpression::CaseInsensitiveOption);
+    out.replace(kTunnelRe, QStringLiteral("[HIDDEN TUNNEL]"));
+
+    // 4. Mask active Playit tunnel address if present
+    if (!server_tunnel_address_.isEmpty()) {
+        out.replace(server_tunnel_address_, QStringLiteral("[HIDDEN TUNNEL]"), Qt::CaseInsensitive);
+    }
+
+    return out;
+}
+
+void BlazeBackend::focusMainLauncherWindow() {
+    hideBlazeBar();
+    emit requestRefocusWindow();
+}
+
+void BlazeBackend::copyLatestScreenshot() {
+    const instances::Instance* target = nullptr;
+    for (const auto& [iid, proc] : running_processes_) {
+        if (proc && proc->IsRunning()) {
+            target = instances_.FindById(iid);
+            if (target) break;
+        }
+    }
+    if (!target) target = instances_.SelectedInstance();
+    if (!target) return;
+
+    const auto shot_dir = instances_.InstanceGameDir(*target) / "screenshots";
+    std::error_code ec;
+    if (!std::filesystem::exists(shot_dir, ec) || !std::filesystem::is_directory(shot_dir, ec)) {
+        notice_banner_ = QStringLiteral("No screenshots found in this instance yet.");
+        emit stateChanged();
+        return;
+    }
+
+    std::filesystem::path newest;
+    std::filesystem::file_time_type newest_time{};
+    bool found = false;
+    for (const auto& entry : std::filesystem::directory_iterator(shot_dir, ec)) {
+        if (!entry.is_regular_file(ec)) continue;
+        const std::string ext = ToLowerAscii(entry.path().extension().string());
+        if (ext != ".png" && ext != ".jpg" && ext != ".jpeg") continue;
+        auto ft = entry.last_write_time(ec);
+        if (!ec && (!found || ft > newest_time)) {
+            newest = entry.path();
+            newest_time = ft;
+            found = true;
+        }
+    }
+    if (!found) {
+        notice_banner_ = QStringLiteral("No screenshots found in this instance yet.");
+        emit stateChanged();
+        return;
+    }
+
+    QImage img(QString::fromStdString(newest.string()));
+    if (!img.isNull()) {
+        if (auto* cb = QGuiApplication::clipboard()) {
+            cb->setImage(img);
+            notice_banner_ = QString("Copied latest screenshot: %1").arg(QString::fromStdString(newest.filename().string()));
+            emit stateChanged();
+        }
+    }
 }
 
 } // namespace blaze::ui
