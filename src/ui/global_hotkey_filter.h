@@ -43,10 +43,12 @@ public:
     static void RestoreForegroundWindow(uintptr_t hwnd);
     static void DetachAndPinOverlayWindow(uintptr_t hwnd);
     static void ActivateOverlayOnly(uintptr_t hwnd);
+    static void MoveWindowFast(uintptr_t hwnd, int px_x, int px_y);
 
-    // Flicker-free native Win32 WS_EX_LAYERED dim scrim over the non-bar area of Minecraft's monitor.
-    void ShowDimScrim(int x, int y, int w, int h, int dim_percent, std::function<void()> on_click);
-    void UpdateDimScrim(int x, int y, int w, int h, int dim_percent);
+    // Flicker-free native Win32 WS_EX_LAYERED dim scrim behind Blaze Bar across Minecraft's monitor.
+    void ShowDimScrim(int x, int y, int w, int h, int dim_percent, std::function<void()> on_click, uintptr_t insert_after_hwnd = 0);
+    void UpdateDimScrim(int x, int y, int w, int h, int dim_percent, uintptr_t insert_after_hwnd = 0);
+    void SetDimScrimAlphaByte(uint8_t alpha);
     void HideDimScrim();
 
     bool nativeEventFilter(const QByteArray& eventType, void* message, qintptr* result) override;

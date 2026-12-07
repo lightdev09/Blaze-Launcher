@@ -22,6 +22,7 @@
 #include <QString>
 #include <QStringList>
 #include <QTimer>
+#include <QVariantAnimation>
 #include <QVariantList>
 
 #include <atomic>
@@ -1624,6 +1625,10 @@ private:
     GlobalHotkeyFilter* hotkey_filter_ = nullptr;
     QWindow* overlay_window_ = nullptr;
     bool blaze_bar_visible_ = false;
+    bool bar_closing_ = false;
+    bool bar_pending_restore_focus_ = false;
+    double bar_slide_progress_ = 0.0;
+    QVariantAnimation bar_slide_anim_;
     QString blaze_bar_active_tab_ = QStringLiteral("quick");
     std::string active_bar_instance_id_;
     uintptr_t prev_external_hwnd_ = 0;
@@ -1631,6 +1636,10 @@ private:
     int blaze_bar_y_ = 0;
     int blaze_bar_w_ = 504;
     int blaze_bar_h_ = 1080;
+    int blaze_bar_hidden_log_x_ = 1920;
+    int bar_px_target_x_ = 1416;
+    int bar_px_hidden_x_ = 1920;
+    int bar_px_y_ = 0;
     int scrim_px_x_ = 0;
     int scrim_px_y_ = 0;
     int scrim_px_w_ = 0;

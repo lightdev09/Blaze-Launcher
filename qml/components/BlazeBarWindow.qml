@@ -11,8 +11,6 @@ Window {
     visible: blaze.blazeBarVisible
 
     readonly property bool dockLeft: blaze.blazeBarEdge === "left"
-    x: blaze.blazeBarX
-    y: blaze.blazeBarY
     width: blaze.blazeBarWidth > 0 ? blaze.blazeBarWidth : 504
     height: blaze.blazeBarHeight > 0 ? blaze.blazeBarHeight : (Screen.height > 0 ? Screen.height : 1080)
 
@@ -26,6 +24,48 @@ Window {
     property var pendingMenuItem: null
     property string pendingMenuKind: "" // "content" | "screenshot" | "file"
 
+    function normContentKey(s) {
+        return String(s || "").toLowerCase().replace(/[^a-z0-9]/g, "")
+    }
+
+    function resolveHubInstallState(item) {
+        if (!item) return "none"
+        var st = String(item.installState || "")
+        if (st === "installed" || st === "modpack" || st === "update") return st
+        var list = []
+        if (hubType === "resourcepack") list = blaze.instanceResourcePacks || []
+        else if (hubType === "shader") list = blaze.instanceShaderPacks || []
+        else list = blaze.instanceMods || []
+        var pid = String(item.projectId || "")
+        var slug = normContentKey(item.slug || "")
+        var title = normContentKey(item.title || "")
+        for (var i = 0; i < list.length; ++i) {
+            var inst = list[i]
+            if (pid.length > 0 && String(inst.projectId || "") === pid) {
+                return Boolean(inst.fromModpack) ? "modpack" : "installed"
+            }
+            var iSlug = normContentKey(inst.slug || "")
+            var iTitle = normContentKey(inst.projectTitle || "")
+            var iFile = normContentKey(inst.displayName || "")
+            if ((slug.length >= 3 && (iSlug === slug || iTitle === slug)) ||
+                (title.length >= 3 && (iTitle === title || (iFile.length >= 3 && iFile.indexOf(title) >= 0)))) {
+                return Boolean(inst.fromModpack) ? "modpack" : "installed"
+            }
+        }
+        return "none"
+    }
+
+    Timer {
+        id: hubSearchDebounce
+        interval: 320
+        repeat: false
+        onTriggered: {
+            if (barWin.browsingAddContent) {
+                barWin.triggerHubSearch(1)
+            }
+        }
+    }
+
     function openAddContentBrowser() {
         if (contentSubTab === "resourcepacks") hubType = "resourcepack"
         else if (contentSubTab === "shaderpacks") hubType = "shader"
@@ -33,6 +73,7 @@ Window {
         hubQuery = ""
         hubPage = 1
         browsingAddContent = true
+        blaze.checkInstalledContentUpdates()
         triggerHubSearch(1)
     }
 
@@ -202,6 +243,58 @@ Window {
             enabled: bmr.itemEnabled
             cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
             onClicked: bmr.triggered()
+        }
+    }
+
+    component BarFilterChip: Rectangle {
+        id: bfc
+        property string label: ""
+        property bool activeChip: false
+        signal picked()
+
+        implicitWidth: bfcTxt.implicitWidth + 18
+        implicitHeight: 28
+        color: blaze.themeBgFrame
+        radius: blaze.isModernTheme ? Math.round(height / 2) : blaze.themeRadiusControl
+
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: blaze.themeFrameWidth
+            radius: blaze.isModernTheme ? Math.round(height / 2) : blaze.themeRadiusControl
+            color: bfc.activeChip ? blaze.accentTint : (bfcMouse.containsMouse ? blaze.themeBgCardHover : blaze.themeBgCard)
+            border.width: (blaze.isModernTheme && !bfc.activeChip && !bfcMouse.containsMouse) ? 0 : 1
+            border.color: bfc.activeChip
+                          ? (blaze.isModernTheme ? blaze.accentBorderMuted : blaze.accentBright)
+                          : (bfcMouse.containsMouse ? blaze.themeBorderStrong : blaze.themeBorder)
+            Behavior on color { ColorAnimation { duration: 100 } }
+            Behavior on border.color { ColorAnimation { duration: 100 } }
+
+            Rectangle {
+                visible: bfc.activeChip && blaze.isVolcanicTheme
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                height: 2
+                color: blaze.accentBright
+            }
+        }
+
+        Text {
+            id: bfcTxt
+            anchors.centerIn: parent
+            text: bfc.label
+            color: bfc.activeChip ? blaze.accentSoft : (bfcMouse.containsMouse ? blaze.themeTextPrimary : blaze.themeTextSecondary)
+            font.family: blaze.pixelFontFamily
+            font.pixelSize: 9
+            font.weight: blaze.isVolcanicTheme ? Font.Normal : Font.DemiBold
+        }
+
+        MouseArea {
+            id: bfcMouse
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: bfc.picked()
         }
     }
 
@@ -845,10 +938,14 @@ Window {
                                             visible: barWin.contentSubTab === "mods" ||
                                                      barWin.contentSubTab === "resourcepacks" ||
                                                      barWin.contentSubTab === "shaderpacks"
-                                            text: "+ Add Content"
+                                            text: ""
+                                            iconKind: "plus"
                                             variant: "primary"
-                                            fontSize: 9
+                                            implicitWidth: 32
                                             implicitHeight: 32
+                                            ToolTip.visible: isHovered
+                                            ToolTip.delay: 250
+                                            ToolTip.text: "Add Content (Modrinth / CurseForge)"
                                             onClicked: barWin.openAddContentBrowser()
                                         }
 
@@ -1265,27 +1362,30 @@ Window {
                                     anchors.margins: 10
                                     spacing: 8
 
-                                    // Header: Back + Platform Switcher (Modrinth / CurseForge)
+                                    // Header: [ <- ] + Instance-styled Modrinth / CurseForge FilterChips
                                     RowLayout {
                                         Layout.fillWidth: true
                                         spacing: 6
 
                                         TactileButton {
-                                            text: "Back"
+                                            text: ""
+                                            iconKind: "arrow_left"
                                             variant: "ghost"
-                                            fontSize: 9
+                                            implicitWidth: 30
                                             implicitHeight: 28
-                                            onClicked: barWin.browsingAddContent = false
+                                            ToolTip.visible: isHovered
+                                            ToolTip.delay: 250
+                                            ToolTip.text: "Back to Installed Content"
+                                            onClicked: {
+                                                hubSearchDebounce.stop()
+                                                barWin.browsingAddContent = false
+                                            }
                                         }
 
-                                        Item { Layout.fillWidth: true }
-
-                                        TactileButton {
-                                            text: "Modrinth"
-                                            variant: barWin.hubPlatform === "modrinth" ? "emerald" : "ghost"
-                                            fontSize: 9
-                                            implicitHeight: 28
-                                            onClicked: {
+                                        BarFilterChip {
+                                            label: "Modrinth"
+                                            activeChip: barWin.hubPlatform === "modrinth"
+                                            onPicked: {
                                                 if (barWin.hubPlatform !== "modrinth") {
                                                     barWin.hubPlatform = "modrinth"
                                                     barWin.triggerHubSearch(1)
@@ -1293,55 +1393,49 @@ Window {
                                             }
                                         }
 
-                                        TactileButton {
-                                            text: "CurseForge"
-                                            variant: barWin.hubPlatform === "curseforge" ? "primary" : "ghost"
-                                            fontSize: 9
-                                            implicitHeight: 28
-                                            onClicked: {
+                                        BarFilterChip {
+                                            label: "CurseForge"
+                                            activeChip: barWin.hubPlatform === "curseforge"
+                                            onPicked: {
                                                 if (barWin.hubPlatform !== "curseforge") {
                                                     barWin.hubPlatform = "curseforge"
                                                     barWin.triggerHubSearch(1)
                                                 }
                                             }
                                         }
+
+                                        Item { Layout.fillWidth: true }
                                     }
 
-                                    // Category Pills (Mods / Resource Packs / Shaders)
+                                    // Instance-styled Category FilterChips (Mods / Resource Packs / Shaders)
                                     RowLayout {
                                         Layout.fillWidth: true
                                         spacing: 5
 
-                                        TactileButton {
-                                            text: "Mods"
-                                            variant: barWin.hubType === "mod" ? "primary" : "ghost"
-                                            fontSize: 9
-                                            implicitHeight: 26
-                                            onClicked: {
+                                        BarFilterChip {
+                                            label: "Mods"
+                                            activeChip: barWin.hubType === "mod"
+                                            onPicked: {
                                                 if (barWin.hubType !== "mod") {
                                                     barWin.hubType = "mod"
                                                     barWin.triggerHubSearch(1)
                                                 }
                                             }
                                         }
-                                        TactileButton {
-                                            text: "Resource Packs"
-                                            variant: barWin.hubType === "resourcepack" ? "primary" : "ghost"
-                                            fontSize: 9
-                                            implicitHeight: 26
-                                            onClicked: {
+                                        BarFilterChip {
+                                            label: "Resource Packs"
+                                            activeChip: barWin.hubType === "resourcepack"
+                                            onPicked: {
                                                 if (barWin.hubType !== "resourcepack") {
                                                     barWin.hubType = "resourcepack"
                                                     barWin.triggerHubSearch(1)
                                                 }
                                             }
                                         }
-                                        TactileButton {
-                                            text: "Shaders"
-                                            variant: barWin.hubType === "shader" ? "primary" : "ghost"
-                                            fontSize: 9
-                                            implicitHeight: 26
-                                            onClicked: {
+                                        BarFilterChip {
+                                            label: "Shaders"
+                                            activeChip: barWin.hubType === "shader"
+                                            onPicked: {
                                                 if (barWin.hubType !== "shader") {
                                                     barWin.hubType = "shader"
                                                     barWin.triggerHubSearch(1)
@@ -1351,45 +1445,39 @@ Window {
                                         Item { Layout.fillWidth: true }
                                     }
 
-                                    // Search Bar
-                                    RowLayout {
+                                    // Full-width Search Bar (auto-queries while typing + immediate on Enter)
+                                    TextField {
+                                        id: hubSearchField
                                         Layout.fillWidth: true
-                                        spacing: 6
-
-                                        TextField {
-                                            id: hubSearchField
-                                            Layout.fillWidth: true
-                                            implicitHeight: 32
-                                            text: barWin.hubQuery
-                                            onTextChanged: barWin.hubQuery = text
-                                            onAccepted: barWin.triggerHubSearch(1)
-                                            placeholderText: "Search " + (barWin.hubPlatform === "curseforge" ? "CurseForge" : "Modrinth") + "..."
-                                            placeholderTextColor: blaze.themeTextDim
-                                            color: blaze.themeTextPrimary
-                                            font.family: blaze.monoFontFamily
-                                            font.pixelSize: 11
-                                            leftPadding: 10
-                                            background: Rectangle {
-                                                color: blaze.themeBgFrame
-                                                radius: blaze.themeRadiusControl
-                                                Rectangle {
-                                                    anchors.fill: parent
-                                                    anchors.margins: blaze.themeFrameWidth
-                                                    radius: blaze.themeRadiusControl
-                                                    color: blaze.themeBgInput
-                                                    border.color: hubSearchField.activeFocus ? blaze.accentBright : blaze.themeBorder
-                                                    border.width: 1
-                                                }
+                                        implicitHeight: 32
+                                        text: barWin.hubQuery
+                                        onTextChanged: {
+                                            if (barWin.hubQuery !== text) {
+                                                barWin.hubQuery = text
+                                                hubSearchDebounce.restart()
                                             }
                                         }
-
-                                        TactileButton {
-                                            text: "Search"
-                                            variant: "primary"
-                                            fontSize: 9
-                                            implicitHeight: 32
-                                            enabledButton: !blaze.searchBusy
-                                            onClicked: barWin.triggerHubSearch(1)
+                                        onAccepted: {
+                                            hubSearchDebounce.stop()
+                                            barWin.triggerHubSearch(1)
+                                        }
+                                        placeholderText: "Search " + (barWin.hubPlatform === "curseforge" ? "CurseForge" : "Modrinth") + "..."
+                                        placeholderTextColor: blaze.themeTextDim
+                                        color: blaze.themeTextPrimary
+                                        font.family: blaze.monoFontFamily
+                                        font.pixelSize: 11
+                                        leftPadding: 10
+                                        background: Rectangle {
+                                            color: blaze.themeBgFrame
+                                            radius: blaze.themeRadiusControl
+                                            Rectangle {
+                                                anchors.fill: parent
+                                                anchors.margins: blaze.themeFrameWidth
+                                                radius: blaze.themeRadiusControl
+                                                color: blaze.themeBgInput
+                                                border.color: hubSearchField.activeFocus ? blaze.accentBright : blaze.themeBorder
+                                                border.width: 1
+                                            }
                                         }
                                     }
 
@@ -1404,7 +1492,7 @@ Window {
                                         Layout.fillWidth: true
                                     }
 
-                                    // Results ListView
+                                    // Results ListView (Content-Aware Installed Detection)
                                     Item {
                                         Layout.fillWidth: true
                                         Layout.fillHeight: true
@@ -1427,7 +1515,9 @@ Window {
                                                 color: blaze.themeBgFrame
                                                 radius: blaze.themeRadiusCard
 
-                                                readonly property string itemState: String(modelData.installedState || "")
+                                                readonly property int contentRev: (blaze.instanceMods.length + blaze.instanceResourcePacks.length + blaze.instanceShaderPacks.length)
+                                                readonly property string itemState: (contentRev >= 0) ? barWin.resolveHubInstallState(modelData) : "none"
+                                                readonly property bool isAlreadyIn: itemState === "installed" || itemState === "modpack"
                                                 readonly property bool isThisBusy: blaze.modsBusy && blaze.busyProjectId === modelData.projectId
 
                                                 HoverHandler { id: bhHover }
@@ -1437,7 +1527,11 @@ Window {
                                                     anchors.margins: blaze.themeFrameWidth
                                                     radius: blaze.themeRadiusCard
                                                     color: bhHover.hovered ? blaze.themeBgCardHover : blaze.themeBgCardAlt
-                                                    border.color: bhHover.hovered ? blaze.themeBorderStrong : blaze.themeBorderSubtle
+                                                    border.color: bHubRow.itemState === "update"
+                                                                  ? "#B87822"
+                                                                  : (bHubRow.isAlreadyIn
+                                                                     ? "#255939"
+                                                                     : (bhHover.hovered ? blaze.themeBorderStrong : blaze.themeBorderSubtle))
                                                     border.width: 1
                                                 }
 
@@ -1523,22 +1617,22 @@ Window {
                                                     TactileButton {
                                                         text: {
                                                             if (bHubRow.isThisBusy) return "..."
-                                                            if (bHubRow.itemState === "installed" || bHubRow.itemState === "modpack") return "Added"
+                                                            if (bHubRow.itemState === "modpack") return "In Pack"
+                                                            if (bHubRow.itemState === "installed") return "Installed"
                                                             if (bHubRow.itemState === "update") return "Update"
                                                             return "Install"
                                                         }
+                                                        iconKind: (!bHubRow.isThisBusy && bHubRow.isAlreadyIn) ? "check" : ""
                                                         variant: {
-                                                            if (bHubRow.isThisBusy) return "ghost"
-                                                            if (bHubRow.itemState === "installed" || bHubRow.itemState === "modpack") return "installed"
+                                                            if (bHubRow.isThisBusy || bHubRow.isAlreadyIn) return "ghost"
                                                             if (bHubRow.itemState === "update") return "amber"
                                                             return "primary"
                                                         }
+                                                        opacity: bHubRow.isAlreadyIn ? 0.5 : 1.0
                                                         fontSize: 9
-                                                        implicitWidth: 68
+                                                        implicitWidth: bHubRow.isAlreadyIn ? 82 : 68
                                                         implicitHeight: 28
-                                                        enabledButton: !blaze.modsBusy &&
-                                                                       bHubRow.itemState !== "installed" &&
-                                                                       bHubRow.itemState !== "modpack"
+                                                        enabledButton: !blaze.modsBusy && !bHubRow.isAlreadyIn
                                                         onClicked: {
                                                             blaze.installOrUpdateProject(
                                                                 modelData.platform,

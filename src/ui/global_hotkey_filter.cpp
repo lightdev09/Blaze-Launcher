@@ -337,15 +337,15 @@ void EnsureScrimClassRegistered() {
 } // namespace
 #endif
 
-void GlobalHotkeyFilter::ShowDimScrim(int x, int y, int w, int h, int dim_percent, std::function<void()> on_click) {
+void GlobalHotkeyFilter::ShowDimScrim(int x, int y, int w, int h, int dim_percent, std::function<void()> on_click, uintptr_t insert_after_hwnd) {
     on_scrim_click_ = std::move(on_click);
-    UpdateDimScrim(x, y, w, h, dim_percent);
+    UpdateDimScrim(x, y, w, h, dim_percent, insert_after_hwnd);
 }
 
-void GlobalHotkeyFilter::UpdateDimScrim(int x, int y, int w, int h, int dim_percent) {
+void GlobalHotkeyFilter::UpdateDimScrim(int x, int y, int w, int h, int dim_percent, uintptr_t insert_after_hwnd) {
 #ifdef _WIN32
     const int clamped = std::clamp(dim_percent, 0, 70);
-    if (clamped <= 0 || w <= 0 || h <= 0) {
+    if (w <= 0 || h <= 0) {
         HideDimScrim();
         return;
     }
@@ -365,11 +365,29 @@ void GlobalHotkeyFilter::UpdateDimScrim(int x, int y, int w, int h, int dim_perc
     ::SetWindowLongPtrW(hw, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&on_scrim_click_));
     const BYTE alpha = static_cast<BYTE>((clamped * 255) / 100);
     ::SetLayeredWindowAttributes(hw, 0, alpha, LWA_ALPHA);
-    ::SetWindowPos(hw, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    HWND z_after = HWND_TOPMOST;
+    if (insert_after_hwnd != 0) {
+        HWND ref = reinterpret_cast<HWND>(insert_after_hwnd);
+        if (::IsWindow(ref)) z_after = ref;
+    }
+    ::SetWindowPos(hw, z_after, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
     ::ShowWindow(hw, SW_SHOWNOACTIVATE);
     ::InvalidateRect(hw, nullptr, TRUE);
 #else
-    (void)x; (void)y; (void)w; (void)h; (void)dim_percent;
+    (void)x; (void)y; (void)w; (void)h; (void)dim_percent; (void)insert_after_hwnd;
+#endif
+}
+
+void GlobalHotkeyFilter::SetDimScrimAlphaByte(uint8_t alpha) {
+#ifdef _WIN32
+    if (scrim_hwnd_ != 0) {
+        HWND hw = reinterpret_cast<HWND>(scrim_hwnd_);
+        if (::IsWindow(hw)) {
+            ::SetLayeredWindowAttributes(hw, 0, static_cast<BYTE>(alpha), LWA_ALPHA);
+        }
+    }
+#else
+    (void)alpha;
 #endif
 }
 
@@ -381,6 +399,17 @@ void GlobalHotkeyFilter::HideDimScrim() {
             ::ShowWindow(hw, SW_HIDE);
         }
     }
+#endif
+}
+
+void GlobalHotkeyFilter::MoveWindowFast(uintptr_t hwnd_val, int px_x, int px_y) {
+#ifdef _WIN32
+    if (hwnd_val == 0) return;
+    HWND hw = reinterpret_cast<HWND>(hwnd_val);
+    if (!::IsWindow(hw)) return;
+    ::SetWindowPos(hw, nullptr, px_x, px_y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+#else
+    (void)hwnd_val; (void)px_x; (void)px_y;
 #endif
 }
 

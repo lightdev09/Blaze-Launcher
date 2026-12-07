@@ -13,6 +13,7 @@
 #include <QBuffer>
 #include <QClipboard>
 #include <QColor>
+#include <QEasingCurve>
 #include <QFile>
 #include <QGuiApplication>
 #include <QImage>
@@ -59,6 +60,46 @@ BlazeBackend::BlazeBackend(PlayerHeadProvider* head_provider, QObject* parent)
     });
 
     log_flush_timer_.setSingleShot(true);
+
+    // Smooth 60-120fps slide-in / slide-out animation for Blaze Bar + synced native dim scrim fade
+    connect(&bar_slide_anim_, &QVariantAnimation::valueChanged, this, [this](const QVariant& v) {
+        const double t = std::clamp(v.toDouble(), 0.0, 1.0);
+        bar_slide_progress_ = t;
+        if (overlay_window_) {
+            const int px_x = static_cast<int>(
+                std::lround(bar_px_hidden_x_ + (bar_px_target_x_ - bar_px_hidden_x_) * t));
+            GlobalHotkeyFilter::MoveWindowFast(static_cast<uintptr_t>(overlay_window_->winId()), px_x, bar_px_y_);
+        }
+        if (hotkey_filter_) {
+            const int dim_pct = std::clamp(instances_.Config().blaze_bar_dim_percent, 0, 70);
+            if (dim_pct > 0) {
+                const uint8_t alpha = static_cast<uint8_t>(std::lround(t * dim_pct * 255.0 / 100.0));
+                hotkey_filter_->SetDimScrimAlphaByte(alpha);
+            }
+        }
+    });
+    connect(&bar_slide_anim_, &QVariantAnimation::finished, this, [this]() {
+        if (!bar_closing_) return;
+        bar_closing_ = false;
+        bar_slide_progress_ = 0.0;
+        if (hotkey_filter_) {
+            hotkey_filter_->HideDimScrim();
+        }
+        if (blaze_bar_visible_) {
+            blaze_bar_visible_ = false;
+            active_bar_instance_id_.clear();
+            emit blazeBarChanged();
+        }
+        const bool should_restore = bar_pending_restore_focus_;
+        bar_pending_restore_focus_ = false;
+        const uintptr_t hwnd = prev_external_hwnd_;
+        prev_external_hwnd_ = 0;
+        if (should_restore && hwnd != 0) {
+            QTimer::singleShot(20, this, [hwnd]() {
+                GlobalHotkeyFilter::RestoreForegroundWindow(hwnd);
+            });
+        }
+    });
     log_flush_timer_.setInterval(85);
     connect(&log_flush_timer_, &QTimer::timeout, this, [this]() {
         FlushPendingLogs();
@@ -15579,17 +15620,17 @@ void BlazeBackend::SetOverlayWindow(QWindow* win) {
     if (overlay_window_) {
         overlay_window_->setTransientParent(nullptr);
         connect(overlay_window_, &QWindow::activeChanged, this, [this]() {
-            if (!blaze_bar_visible_ || !overlay_window_ || overlay_window_->isActive()) {
+            if (!blaze_bar_visible_ || bar_closing_ || !overlay_window_ || overlay_window_->isActive()) {
                 return;
             }
-            // Ignore transient focus transitions immediately after opening
+            // Ignore transient focus transitions during slide-in
             const auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::steady_clock::now() - bar_opened_at_).count();
-            if (elapsed_ms < 350) {
+            if (elapsed_ms < 450) {
                 return;
             }
             QTimer::singleShot(120, this, [this]() {
-                if (blaze_bar_visible_ && overlay_window_ && !overlay_window_->isActive()) {
+                if (blaze_bar_visible_ && !bar_closing_ && overlay_window_ && !overlay_window_->isActive()) {
                     HideBlazeBarInternal(false);
                 }
             });
@@ -15633,22 +15674,25 @@ void BlazeBackend::UpdateBlazeBarGeometryAndScrim(uintptr_t target_hwnd) {
     blaze_bar_w_ = drawer_log_w;
     blaze_bar_h_ = log_geom.height();
     blaze_bar_x_ = dock_left ? log_geom.x() : (log_geom.x() + log_geom.width() - drawer_log_w);
+    blaze_bar_hidden_log_x_ = dock_left ? (log_geom.x() - drawer_log_w) : (log_geom.x() + log_geom.width());
     blaze_bar_y_ = log_geom.y();
 
     const int drawer_px_w = std::clamp(
         static_cast<int>(std::lround(drawer_log_w * dpr)),
         200,
         std::max(200, mon_px_w - 80));
-    scrim_px_x_ = dock_left ? (mon_px_x + drawer_px_w) : mon_px_x;
+    bar_px_target_x_ = dock_left ? mon_px_x : (mon_px_x + mon_px_w - drawer_px_w);
+    bar_px_hidden_x_ = dock_left ? (mon_px_x - drawer_px_w) : (mon_px_x + mon_px_w);
+    bar_px_y_ = mon_px_y;
+
+    // Dim scrim spans full monitor right behind BlazeBarWindow so sliding over it has zero seam
+    scrim_px_x_ = mon_px_x;
     scrim_px_y_ = mon_px_y;
-    scrim_px_w_ = std::max(0, mon_px_w - drawer_px_w);
+    scrim_px_w_ = mon_px_w;
     scrim_px_h_ = mon_px_h;
 
-    if (overlay_window_) {
-        if (matched_screen) {
-            overlay_window_->setScreen(matched_screen);
-        }
-        overlay_window_->setGeometry(blaze_bar_x_, blaze_bar_y_, blaze_bar_w_, blaze_bar_h_);
+    if (overlay_window_ && matched_screen) {
+        overlay_window_->setScreen(matched_screen);
     }
 }
 
@@ -15750,7 +15794,7 @@ QVariantMap BlazeBackend::activeBarInstance() const {
 }
 
 void BlazeBackend::toggleBlazeBar() {
-    if (blaze_bar_visible_) {
+    if (blaze_bar_visible_ && !bar_closing_) {
         hideBlazeBar();
     } else {
         showBlazeBar();
@@ -15776,6 +15820,12 @@ void BlazeBackend::showBlazeBar(const QString& tab) {
         return; // No Minecraft instance is running — do not open Blaze Bar
     }
 
+    const bool was_closing = bar_closing_;
+    if (was_closing) {
+        bar_closing_ = false;
+        bar_slide_anim_.stop();
+    }
+
     if (!blaze_bar_visible_) {
         uintptr_t fg_hwnd = 0;
         const uint32_t fg_pid = GlobalHotkeyFilter::GetForegroundWindowInfo(fg_hwnd);
@@ -15794,6 +15844,10 @@ void BlazeBackend::showBlazeBar(const QString& tab) {
         bar_opened_at_ = std::chrono::steady_clock::now();
 
         UpdateBlazeBarGeometryAndScrim(fg_hwnd);
+        bar_slide_progress_ = 0.0;
+        if (overlay_window_) {
+            overlay_window_->setGeometry(blaze_bar_hidden_log_x_, blaze_bar_y_, blaze_bar_w_, blaze_bar_h_);
+        }
         blaze_bar_visible_ = true;
     }
 
@@ -15801,21 +15855,38 @@ void BlazeBackend::showBlazeBar(const QString& tab) {
         blaze_bar_active_tab_ = tab.trimmed().toLower();
     }
 
-    if (hotkey_filter_) {
-        hotkey_filter_->ShowDimScrim(
-            scrim_px_x_, scrim_px_y_, scrim_px_w_, scrim_px_h_,
-            instances_.Config().blaze_bar_dim_percent,
-            [this]() { hideBlazeBar(); });
-    }
-
     emit stateChanged();
     emit blazeBarChanged();
-    QTimer::singleShot(15, this, [this]() {
-        if (blaze_bar_visible_ && overlay_window_) {
-            overlay_window_->setTransientParent(nullptr);
-            overlay_window_->setGeometry(blaze_bar_x_, blaze_bar_y_, blaze_bar_w_, blaze_bar_h_);
-            GlobalHotkeyFilter::ActivateOverlayOnly(static_cast<uintptr_t>(overlay_window_->winId()));
+    QTimer::singleShot(10, this, [this]() {
+        if (!blaze_bar_visible_ || bar_closing_ || !overlay_window_) return;
+        const uintptr_t bar_hwnd = static_cast<uintptr_t>(overlay_window_->winId());
+        overlay_window_->setTransientParent(nullptr);
+        const int cur_px_x = static_cast<int>(
+            std::lround(bar_px_hidden_x_ + (bar_px_target_x_ - bar_px_hidden_x_) * bar_slide_progress_));
+        GlobalHotkeyFilter::MoveWindowFast(bar_hwnd, cur_px_x, bar_px_y_);
+        GlobalHotkeyFilter::ActivateOverlayOnly(bar_hwnd);
+
+        const int dim_pct = std::clamp(instances_.Config().blaze_bar_dim_percent, 0, 70);
+        if (hotkey_filter_) {
+            if (dim_pct > 0) {
+                hotkey_filter_->ShowDimScrim(
+                    scrim_px_x_, scrim_px_y_, scrim_px_w_, scrim_px_h_,
+                    0,
+                    [this]() { hideBlazeBar(); },
+                    bar_hwnd);
+                hotkey_filter_->SetDimScrimAlphaByte(
+                    static_cast<uint8_t>(std::lround(bar_slide_progress_ * dim_pct * 255.0 / 100.0)));
+            } else {
+                hotkey_filter_->HideDimScrim();
+            }
         }
+
+        bar_slide_anim_.stop();
+        bar_slide_anim_.setDuration(190);
+        bar_slide_anim_.setEasingCurve(QEasingCurve::OutCubic);
+        bar_slide_anim_.setStartValue(bar_slide_progress_);
+        bar_slide_anim_.setEndValue(1.0);
+        bar_slide_anim_.start();
     });
 }
 
@@ -15824,20 +15895,29 @@ void BlazeBackend::hideBlazeBar() {
 }
 
 void BlazeBackend::HideBlazeBarInternal(bool restore_focus) {
-    if (hotkey_filter_) {
-        hotkey_filter_->HideDimScrim();
+    if (!blaze_bar_visible_) {
+        if (hotkey_filter_) hotkey_filter_->HideDimScrim();
+        return;
     }
-    if (!blaze_bar_visible_) return;
-    blaze_bar_visible_ = false;
-    active_bar_instance_id_.clear();
-    emit blazeBarChanged();
-    const uintptr_t hwnd = prev_external_hwnd_;
-    prev_external_hwnd_ = 0;
-    if (restore_focus && hwnd != 0) {
-        QTimer::singleShot(25, this, [hwnd]() {
-            GlobalHotkeyFilter::RestoreForegroundWindow(hwnd);
-        });
+    if (bar_closing_) {
+        if (restore_focus) bar_pending_restore_focus_ = true;
+        return;
     }
+    bar_closing_ = true;
+    bar_pending_restore_focus_ = restore_focus;
+    bar_slide_anim_.stop();
+    if (bar_slide_progress_ <= 0.02 || !overlay_window_) {
+        bar_slide_anim_.setDuration(1);
+        bar_slide_anim_.setStartValue(0.0);
+        bar_slide_anim_.setEndValue(0.0);
+        bar_slide_anim_.start();
+        return;
+    }
+    bar_slide_anim_.setDuration(140);
+    bar_slide_anim_.setEasingCurve(QEasingCurve::InCubic);
+    bar_slide_anim_.setStartValue(bar_slide_progress_);
+    bar_slide_anim_.setEndValue(0.0);
+    bar_slide_anim_.start();
 }
 
 void BlazeBackend::setBlazeBarEnabled(bool enabled) {
@@ -15857,12 +15937,21 @@ void BlazeBackend::setBlazeBarEdge(const QString& edge) {
     if (instances_.Config().blaze_bar_edge == clean) return;
     instances_.Config().blaze_bar_edge = clean;
     instances_.SaveConfig();
-    if (blaze_bar_visible_) {
+    if (blaze_bar_visible_ && !bar_closing_) {
         UpdateBlazeBarGeometryAndScrim(prev_external_hwnd_);
-        if (hotkey_filter_) {
-            hotkey_filter_->UpdateDimScrim(
-                scrim_px_x_, scrim_px_y_, scrim_px_w_, scrim_px_h_,
-                instances_.Config().blaze_bar_dim_percent);
+        if (overlay_window_) {
+            const uintptr_t bar_hwnd = static_cast<uintptr_t>(overlay_window_->winId());
+            GlobalHotkeyFilter::MoveWindowFast(bar_hwnd, bar_px_target_x_, bar_px_y_);
+            if (hotkey_filter_) {
+                const int dim_pct = std::clamp(instances_.Config().blaze_bar_dim_percent, 0, 70);
+                if (dim_pct > 0) {
+                    hotkey_filter_->UpdateDimScrim(
+                        scrim_px_x_, scrim_px_y_, scrim_px_w_, scrim_px_h_,
+                        dim_pct, bar_hwnd);
+                } else {
+                    hotkey_filter_->HideDimScrim();
+                }
+            }
         }
     }
     emit blazeBarChanged();
@@ -15874,9 +15963,14 @@ void BlazeBackend::setBlazeBarDimPercent(int percent) {
     if (instances_.Config().blaze_bar_dim_percent == clamped) return;
     instances_.Config().blaze_bar_dim_percent = clamped;
     instances_.SaveConfig();
-    if (blaze_bar_visible_ && hotkey_filter_) {
-        hotkey_filter_->UpdateDimScrim(
-            scrim_px_x_, scrim_px_y_, scrim_px_w_, scrim_px_h_, clamped);
+    if (blaze_bar_visible_ && !bar_closing_ && hotkey_filter_) {
+        if (clamped > 0) {
+            const uintptr_t bar_hwnd = overlay_window_ ? static_cast<uintptr_t>(overlay_window_->winId()) : 0;
+            hotkey_filter_->UpdateDimScrim(
+                scrim_px_x_, scrim_px_y_, scrim_px_w_, scrim_px_h_, clamped, bar_hwnd);
+        } else {
+            hotkey_filter_->HideDimScrim();
+        }
     }
     emit blazeBarChanged();
     emit settingsChanged();
