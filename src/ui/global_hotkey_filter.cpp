@@ -9,6 +9,8 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#include <tlhelp32.h>
+#include <unordered_map>
 #endif
 
 namespace blaze::ui {
@@ -25,6 +27,16 @@ std::string TrimUpper(std::string s) {
 } // namespace
 
 GlobalHotkeyFilter::~GlobalHotkeyFilter() {
+    HideDimScrim();
+#ifdef _WIN32
+    if (scrim_hwnd_ != 0) {
+        HWND hw = reinterpret_cast<HWND>(scrim_hwnd_);
+        if (::IsWindow(hw)) {
+            ::DestroyWindow(hw);
+        }
+        scrim_hwnd_ = 0;
+    }
+#endif
     UnregisterAll();
 }
 
@@ -191,6 +203,184 @@ uintptr_t GlobalHotkeyFilter::CaptureExternalForegroundWindow() {
     return reinterpret_cast<uintptr_t>(fg);
 #else
     return 0;
+#endif
+}
+
+uint32_t GlobalHotkeyFilter::GetForegroundWindowInfo(uintptr_t& out_hwnd) {
+    out_hwnd = 0;
+#ifdef _WIN32
+    HWND fg = ::GetForegroundWindow();
+    if (!fg) return 0;
+    DWORD pid = 0;
+    ::GetWindowThreadProcessId(fg, &pid);
+    out_hwnd = reinterpret_cast<uintptr_t>(fg);
+    return static_cast<uint32_t>(pid);
+#else
+    return 0;
+#endif
+}
+
+bool GlobalHotkeyFilter::IsPidMatchingOrChildOf(uint32_t target_pid,
+                                                const std::vector<uint32_t>& root_pids,
+                                                uint32_t& out_matched_root) {
+    out_matched_root = 0;
+    if (target_pid == 0 || root_pids.empty()) return false;
+    for (uint32_t r : root_pids) {
+        if (r != 0 && r == target_pid) {
+            out_matched_root = r;
+            return true;
+        }
+    }
+#ifdef _WIN32
+    // Walk parent process chain (handles wrapper scripts spawning javaw.exe)
+    HANDLE snap = ::CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return false;
+    std::unordered_map<uint32_t, uint32_t> parent_of;
+    PROCESSENTRY32W pe{};
+    pe.dwSize = sizeof(pe);
+    if (::Process32FirstW(snap, &pe)) {
+        do {
+            parent_of[static_cast<uint32_t>(pe.th32ProcessID)] =
+                static_cast<uint32_t>(pe.th32ParentProcessID);
+        } while (::Process32NextW(snap, &pe));
+    }
+    ::CloseHandle(snap);
+
+    uint32_t cur = target_pid;
+    for (int hop = 0; hop < 5; ++hop) {
+        auto it = parent_of.find(cur);
+        if (it == parent_of.end() || it->second == 0 || it->second == cur) break;
+        cur = it->second;
+        for (uint32_t r : root_pids) {
+            if (r != 0 && r == cur) {
+                out_matched_root = r;
+                return true;
+            }
+        }
+    }
+#endif
+    return false;
+}
+
+bool GlobalHotkeyFilter::GetMonitorRectForWindow(uintptr_t hwnd_val,
+                                                 int& out_x,
+                                                 int& out_y,
+                                                 int& out_w,
+                                                 int& out_h) {
+#ifdef _WIN32
+    HWND hw = reinterpret_cast<HWND>(hwnd_val);
+    HMONITOR mon = (hw && ::IsWindow(hw))
+                       ? ::MonitorFromWindow(hw, MONITOR_DEFAULTTONEAREST)
+                       : ::MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY);
+    if (!mon) return false;
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(mi);
+    if (!::GetMonitorInfoW(mon, &mi)) return false;
+    out_x = mi.rcMonitor.left;
+    out_y = mi.rcMonitor.top;
+    out_w = mi.rcMonitor.right - mi.rcMonitor.left;
+    out_h = mi.rcMonitor.bottom - mi.rcMonitor.top;
+    return out_w > 0 && out_h > 0;
+#else
+    (void)hwnd_val;
+    out_x = 0; out_y = 0; out_w = 1920; out_h = 1080;
+    return false;
+#endif
+}
+
+#ifdef _WIN32
+namespace {
+
+constexpr wchar_t kScrimClassName[] = L"BlazeBarDimScrimWindow";
+
+LRESULT CALLBACK BlazeScrimWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    if (msg == WM_MOUSEACTIVATE) {
+        return MA_NOACTIVATE;
+    }
+    if (msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN) {
+        auto* cb = reinterpret_cast<std::function<void()>*>(::GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+        if (cb && *cb) {
+            (*cb)();
+        }
+        return 0;
+    }
+    if (msg == WM_ERASEBKGND) {
+        RECT rc{};
+        ::GetClientRect(hwnd, &rc);
+        ::FillRect(reinterpret_cast<HDC>(wParam), &rc, static_cast<HBRUSH>(::GetStockObject(BLACK_BRUSH)));
+        return 1;
+    }
+    if (msg == WM_PAINT) {
+        PAINTSTRUCT ps{};
+        HDC hdc = ::BeginPaint(hwnd, &ps);
+        ::FillRect(hdc, &ps.rcPaint, static_cast<HBRUSH>(::GetStockObject(BLACK_BRUSH)));
+        ::EndPaint(hwnd, &ps);
+        return 0;
+    }
+    return ::DefWindowProcW(hwnd, msg, wParam, lParam);
+}
+
+void EnsureScrimClassRegistered() {
+    static bool registered = false;
+    if (registered) return;
+    WNDCLASSEXW wc{};
+    wc.cbSize = sizeof(wc);
+    wc.lpfnWndProc = BlazeScrimWndProc;
+    wc.hInstance = ::GetModuleHandleW(nullptr);
+    wc.hCursor = ::LoadCursorW(nullptr, IDC_ARROW);
+    wc.hbrBackground = static_cast<HBRUSH>(::GetStockObject(BLACK_BRUSH));
+    wc.lpszClassName = kScrimClassName;
+    ::RegisterClassExW(&wc);
+    registered = true;
+}
+
+} // namespace
+#endif
+
+void GlobalHotkeyFilter::ShowDimScrim(int x, int y, int w, int h, int dim_percent, std::function<void()> on_click) {
+    on_scrim_click_ = std::move(on_click);
+    UpdateDimScrim(x, y, w, h, dim_percent);
+}
+
+void GlobalHotkeyFilter::UpdateDimScrim(int x, int y, int w, int h, int dim_percent) {
+#ifdef _WIN32
+    const int clamped = std::clamp(dim_percent, 0, 70);
+    if (clamped <= 0 || w <= 0 || h <= 0) {
+        HideDimScrim();
+        return;
+    }
+    EnsureScrimClassRegistered();
+    HWND hw = reinterpret_cast<HWND>(scrim_hwnd_);
+    if (!hw || !::IsWindow(hw)) {
+        hw = ::CreateWindowExW(
+            WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            kScrimClassName,
+            L"",
+            WS_POPUP,
+            x, y, w, h,
+            nullptr, nullptr, ::GetModuleHandleW(nullptr), nullptr);
+        if (!hw) return;
+        scrim_hwnd_ = reinterpret_cast<uintptr_t>(hw);
+    }
+    ::SetWindowLongPtrW(hw, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&on_scrim_click_));
+    const BYTE alpha = static_cast<BYTE>((clamped * 255) / 100);
+    ::SetLayeredWindowAttributes(hw, 0, alpha, LWA_ALPHA);
+    ::SetWindowPos(hw, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    ::ShowWindow(hw, SW_SHOWNOACTIVATE);
+    ::InvalidateRect(hw, nullptr, TRUE);
+#else
+    (void)x; (void)y; (void)w; (void)h; (void)dim_percent;
+#endif
+}
+
+void GlobalHotkeyFilter::HideDimScrim() {
+#ifdef _WIN32
+    if (scrim_hwnd_ != 0) {
+        HWND hw = reinterpret_cast<HWND>(scrim_hwnd_);
+        if (::IsWindow(hw)) {
+            ::ShowWindow(hw, SW_HIDE);
+        }
+    }
 #endif
 }
 

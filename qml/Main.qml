@@ -844,28 +844,15 @@ ApplicationWindow {
                     }
                 }
 
-                // Blaze Bar Quick Launch & Privacy Mode Toggle Pills
-                RowLayout {
+                // Active Streamer Privacy Mode Indicator Pill
+                TactileButton {
+                    visible: blaze.privacyMode
                     Layout.alignment: Qt.AlignVCenter
-                    spacing: 6
-
-                    TactileButton {
-                        visible: blaze.privacyMode
-                        text: "PRIVACY ON"
-                        variant: "danger"
-                        fontSize: 9
-                        implicitHeight: 32
-                        onClicked: blaze.togglePrivacyMode()
-                    }
-
-                    TactileButton {
-                        visible: blaze.blazeBarEnabled
-                        text: "Blaze Bar"
-                        variant: blaze.blazeBarVisible ? "primary" : "ghost"
-                        fontSize: 9
-                        implicitHeight: 32
-                        onClicked: blaze.toggleBlazeBar()
-                    }
+                    text: "PRIVACY ON"
+                    variant: "danger"
+                    fontSize: 9
+                    implicitHeight: 32
+                    onClicked: blaze.togglePrivacyMode()
                 }
 
                 // Playing As Account Selector Box

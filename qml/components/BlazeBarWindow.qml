@@ -7,15 +7,14 @@ Window {
     id: barWin
     title: "Blaze Bar"
     flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
-    color: "transparent"
+    color: "#0B0F17"
     visible: blaze.blazeBarVisible
 
     readonly property bool dockLeft: blaze.blazeBarEdge === "left"
-    readonly property int drawerWidth: 504
-    x: Screen.virtualX
-    y: Screen.virtualY
-    width: Screen.width > 0 ? Screen.width : 1920
-    height: Screen.height > 0 ? Screen.height : 1080
+    x: blaze.blazeBarX
+    y: blaze.blazeBarY
+    width: blaze.blazeBarWidth > 0 ? blaze.blazeBarWidth : 504
+    height: blaze.blazeBarHeight > 0 ? blaze.blazeBarHeight : (Screen.height > 0 ? Screen.height : 1080)
 
     onVisibleChanged: {
         if (visible) {
@@ -154,39 +153,19 @@ Window {
         ToolTip.text: brb.tip
     }
 
-    // Full-Screen Dim Scrim + Full-Height Docked Blaze Bar Drawer
+    // Opaque Full-Height Docked Blaze Bar Drawer (background dim is handled by a flicker-free native Win32 scrim)
     FocusScope {
         id: barKeyScope
         anchors.fill: parent
         focus: true
         Keys.onEscapePressed: blaze.hideBlazeBar()
 
-        // Dimmed backdrop over Minecraft (0%..70% configurable; clicking outside closes Blaze Bar)
-        Rectangle {
-            id: dimScrim
-            anchors.fill: parent
-            color: "#000000"
-            opacity: Math.max(0.0, Math.min(0.70, Number(blaze.blazeBarDimPercent || 0) / 100.0))
-            Behavior on opacity { NumberAnimation { duration: 140 } }
-        }
-
-        MouseArea {
-            anchors.fill: parent
-            onClicked: blaze.hideBlazeBar()
-        }
-
         Rectangle {
             id: shellCard
-            x: barWin.dockLeft ? 0 : (parent.width - width)
-            y: 0
-            width: barWin.drawerWidth
-            height: parent.height
-            color: "#F50B0F17"
+            anchors.fill: parent
+            color: "#0B0F17"
             border.color: blaze.privacyMode ? "#D97724" : blaze.themeBorderStrong
             border.width: 1
-
-            // Prevent clicks inside the sidebar from falling through to the dismiss scrim
-            MouseArea { anchors.fill: parent }
 
             // Crisp 2px accent edge strip facing the game screen (explicit x/width so it NEVER stretches!)
             Rectangle {
@@ -209,7 +188,7 @@ Window {
                 Rectangle {
                     Layout.fillWidth: true
                     Layout.preferredHeight: 48
-                    color: "#F20E131E"
+                    color: "#0E131E"
 
                     RowLayout {
                         anchors.fill: parent
@@ -327,7 +306,7 @@ Window {
                         y: 0
                         width: 52
                         height: parent.height
-                        color: "#FA090C12"
+                        color: "#090C12"
 
                         ColumnLayout {
                             anchors.fill: parent

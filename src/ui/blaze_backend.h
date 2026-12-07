@@ -333,6 +333,10 @@ class BlazeBackend : public QObject {
     Q_PROPERTY(bool blazeBarEnabled READ blazeBarEnabled NOTIFY blazeBarChanged)
     Q_PROPERTY(QString blazeBarEdge READ blazeBarEdge NOTIFY blazeBarChanged)
     Q_PROPERTY(int blazeBarDimPercent READ blazeBarDimPercent NOTIFY blazeBarChanged)
+    Q_PROPERTY(int blazeBarX READ blazeBarX NOTIFY blazeBarChanged)
+    Q_PROPERTY(int blazeBarY READ blazeBarY NOTIFY blazeBarChanged)
+    Q_PROPERTY(int blazeBarWidth READ blazeBarWidth NOTIFY blazeBarChanged)
+    Q_PROPERTY(int blazeBarHeight READ blazeBarHeight NOTIFY blazeBarChanged)
     Q_PROPERTY(QString blazeBarHotkey READ blazeBarHotkey NOTIFY blazeBarChanged)
     Q_PROPERTY(QString privacyHotkey READ privacyHotkey NOTIFY blazeBarChanged)
     Q_PROPERTY(bool blazeBarHotkeyOk READ blazeBarHotkeyOk NOTIFY blazeBarChanged)
@@ -638,6 +642,10 @@ public:
     QString privacyHotkey() const { return QString::fromStdString(instances_.Config().privacy_hotkey); }
     bool blazeBarHotkeyOk() const { return hotkey_filter_ ? hotkey_filter_->IsBlazeBarRegistered() : false; }
     bool privacyHotkeyOk() const { return hotkey_filter_ ? hotkey_filter_->IsPrivacyRegistered() : false; }
+    int blazeBarX() const { return blaze_bar_x_; }
+    int blazeBarY() const { return blaze_bar_y_; }
+    int blazeBarWidth() const { return blaze_bar_w_; }
+    int blazeBarHeight() const { return blaze_bar_h_; }
     QString blazeBarActiveTab() const { return blaze_bar_active_tab_; }
     void setBlazeBarActiveTab(const QString& tab);
     QVariantMap activeBarInstance() const;
@@ -1617,8 +1625,20 @@ private:
     QWindow* overlay_window_ = nullptr;
     bool blaze_bar_visible_ = false;
     QString blaze_bar_active_tab_ = QStringLiteral("overview");
+    std::string active_bar_instance_id_;
     uintptr_t prev_external_hwnd_ = 0;
+    int blaze_bar_x_ = 0;
+    int blaze_bar_y_ = 0;
+    int blaze_bar_w_ = 504;
+    int blaze_bar_h_ = 1080;
+    int scrim_px_x_ = 0;
+    int scrim_px_y_ = 0;
+    int scrim_px_w_ = 0;
+    int scrim_px_h_ = 0;
+    std::chrono::steady_clock::time_point bar_opened_at_{};
     void ApplyGlobalHotkeys();
+    void UpdateBlazeBarGeometryAndScrim(uintptr_t target_hwnd);
+    void HideBlazeBarInternal(bool restore_focus);
 
     QStringList logs_;
 };

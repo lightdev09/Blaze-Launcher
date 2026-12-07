@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <vector>
 
 namespace blaze::ui {
 
@@ -36,17 +37,27 @@ public:
     // Captures the currently focused external window (e.g. Minecraft) before showing Blaze Bar,
     // and restores focus smoothly when Blaze Bar closes.
     static uintptr_t CaptureExternalForegroundWindow();
+    static uint32_t GetForegroundWindowInfo(uintptr_t& out_hwnd);
+    static bool IsPidMatchingOrChildOf(uint32_t target_pid, const std::vector<uint32_t>& root_pids, uint32_t& out_matched_root);
+    static bool GetMonitorRectForWindow(uintptr_t hwnd, int& out_x, int& out_y, int& out_w, int& out_h);
     static void RestoreForegroundWindow(uintptr_t hwnd);
     static void DetachAndPinOverlayWindow(uintptr_t hwnd);
     static void ActivateOverlayOnly(uintptr_t hwnd);
+
+    // Flicker-free native Win32 WS_EX_LAYERED dim scrim over the non-bar area of Minecraft's monitor.
+    void ShowDimScrim(int x, int y, int w, int h, int dim_percent, std::function<void()> on_click);
+    void UpdateDimScrim(int x, int y, int w, int h, int dim_percent);
+    void HideDimScrim();
 
     bool nativeEventFilter(const QByteArray& eventType, void* message, qintptr* result) override;
 
 private:
     std::function<void()> on_blaze_bar_;
     std::function<void()> on_privacy_;
+    std::function<void()> on_scrim_click_;
     bool bar_registered_ = false;
     bool privacy_registered_ = false;
+    uintptr_t scrim_hwnd_ = 0;
 };
 
 } // namespace blaze::ui

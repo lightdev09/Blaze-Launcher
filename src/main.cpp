@@ -35,7 +35,6 @@ int main(int argc, char* argv[]) {
     // and 8-bit stencil buffer (clip: true), while 4x MSAA is only needed inside HeroViewport's FBO.
     fmt.setDepthBufferSize(24);
     fmt.setStencilBufferSize(8);
-    fmt.setAlphaBufferSize(8);
     fmt.setSamples(0);
     QSurfaceFormat::setDefaultFormat(fmt);
 

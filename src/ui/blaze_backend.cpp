@@ -20,6 +20,7 @@
 #include <QMetaObject>
 #include <QQmlEngine>
 #include <QRegularExpression>
+#include <QScreen>
 #include <QStyleHints>
 #include <QUrl>
 #include <QVariantMap>
@@ -4095,6 +4096,9 @@ void BlazeBackend::StartLaunchWorkflow(const std::string& instance_id,
                     auto it = running_processes_.find(inst_id);
                     if (it != running_processes_.end() && it->second == runner) {
                         running_processes_.erase(it);
+                    }
+                    if (blaze_bar_visible_ && (running_processes_.empty() || active_bar_instance_id_ == inst_id)) {
+                        HideBlazeBarInternal(false);
                     }
                     instances_.AddPlayTime(inst_id, session_secs);
                     if (!quick_play_multiplayer.empty()) {
@@ -15574,6 +15578,77 @@ void BlazeBackend::SetOverlayWindow(QWindow* win) {
     overlay_window_ = win;
     if (overlay_window_) {
         overlay_window_->setTransientParent(nullptr);
+        connect(overlay_window_, &QWindow::activeChanged, this, [this]() {
+            if (!blaze_bar_visible_ || !overlay_window_ || overlay_window_->isActive()) {
+                return;
+            }
+            // Ignore transient focus transitions immediately after opening
+            const auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - bar_opened_at_).count();
+            if (elapsed_ms < 350) {
+                return;
+            }
+            QTimer::singleShot(120, this, [this]() {
+                if (blaze_bar_visible_ && overlay_window_ && !overlay_window_->isActive()) {
+                    HideBlazeBarInternal(false);
+                }
+            });
+        });
+    }
+}
+
+void BlazeBackend::UpdateBlazeBarGeometryAndScrim(uintptr_t target_hwnd) {
+    int mon_px_x = 0, mon_px_y = 0, mon_px_w = 1920, mon_px_h = 1080;
+    const bool got_mon = GlobalHotkeyFilter::GetMonitorRectForWindow(
+        target_hwnd, mon_px_x, mon_px_y, mon_px_w, mon_px_h);
+
+    QScreen* matched_screen = QGuiApplication::primaryScreen();
+    if (got_mon) {
+        const double mon_cx = mon_px_x + mon_px_w * 0.5;
+        const double mon_cy = mon_px_y + mon_px_h * 0.5;
+        double best_dist = 1e18;
+        for (QScreen* scr : QGuiApplication::screens()) {
+            if (!scr) continue;
+            const QRect g = scr->geometry();
+            const double dpr = scr->devicePixelRatio() > 0.0 ? scr->devicePixelRatio() : 1.0;
+            const double cx = (g.x() + g.width() * 0.5) * dpr;
+            const double cy = (g.y() + g.height() * 0.5) * dpr;
+            const double dx = cx - mon_cx;
+            const double dy = cy - mon_cy;
+            const double dist = dx * dx + dy * dy;
+            if (dist < best_dist) {
+                best_dist = dist;
+                matched_screen = scr;
+            }
+        }
+    }
+
+    const QRect log_geom = matched_screen ? matched_screen->geometry() : QRect(0, 0, 1920, 1080);
+    const double dpr = (matched_screen && matched_screen->devicePixelRatio() > 0.0)
+                           ? matched_screen->devicePixelRatio()
+                           : 1.0;
+    const bool dock_left = (instances_.Config().blaze_bar_edge == "left");
+    const int drawer_log_w = std::clamp(504, 340, std::max(340, log_geom.width() - 80));
+
+    blaze_bar_w_ = drawer_log_w;
+    blaze_bar_h_ = log_geom.height();
+    blaze_bar_x_ = dock_left ? log_geom.x() : (log_geom.x() + log_geom.width() - drawer_log_w);
+    blaze_bar_y_ = log_geom.y();
+
+    const int drawer_px_w = std::clamp(
+        static_cast<int>(std::lround(drawer_log_w * dpr)),
+        200,
+        std::max(200, mon_px_w - 80));
+    scrim_px_x_ = dock_left ? (mon_px_x + drawer_px_w) : mon_px_x;
+    scrim_px_y_ = mon_px_y;
+    scrim_px_w_ = std::max(0, mon_px_w - drawer_px_w);
+    scrim_px_h_ = mon_px_h;
+
+    if (overlay_window_) {
+        if (matched_screen) {
+            overlay_window_->setScreen(matched_screen);
+        }
+        overlay_window_->setGeometry(blaze_bar_x_, blaze_bar_y_, blaze_bar_w_, blaze_bar_h_);
     }
 }
 
@@ -15608,13 +15683,24 @@ QVariantMap BlazeBackend::activeBarInstance() const {
     const instances::Instance* target = nullptr;
     bool running = false;
 
-    // Prefer the currently running Minecraft instance (if any), else fall back to selected instance
-    for (const auto& [iid, proc] : running_processes_) {
-        if (proc && proc->IsRunning()) {
-            if (const auto* inst = instances_.FindById(iid)) {
+    // Prefer the running Minecraft instance that triggered Blaze Bar, then any running instance
+    if (!active_bar_instance_id_.empty()) {
+        auto it = running_processes_.find(active_bar_instance_id_);
+        if (it != running_processes_.end() && it->second && it->second->IsRunning()) {
+            if (const auto* inst = instances_.FindById(active_bar_instance_id_)) {
                 target = inst;
                 running = true;
-                break;
+            }
+        }
+    }
+    if (!target) {
+        for (const auto& [iid, proc] : running_processes_) {
+            if (proc && proc->IsRunning()) {
+                if (const auto* inst = instances_.FindById(iid)) {
+                    target = inst;
+                    running = true;
+                    break;
+                }
             }
         }
     }
@@ -15673,31 +15759,79 @@ void BlazeBackend::toggleBlazeBar() {
 
 void BlazeBackend::showBlazeBar(const QString& tab) {
     if (!instances_.Config().blaze_bar_enabled) return;
+
+    // Strictly lock Blaze Bar to an active, foreground Minecraft instance launched by Blaze Launcher.
+    std::vector<uint32_t> running_pids;
+    std::unordered_map<uint32_t, std::string> pid_to_instance_id;
+    for (const auto& [iid, proc] : running_processes_) {
+        if (proc && proc->IsRunning()) {
+            const uint32_t pid = proc->Pid();
+            if (pid != 0) {
+                running_pids.push_back(pid);
+                pid_to_instance_id[pid] = iid;
+            }
+        }
+    }
+    if (running_pids.empty()) {
+        return; // No Minecraft instance is running — do not open Blaze Bar
+    }
+
+    if (!blaze_bar_visible_) {
+        uintptr_t fg_hwnd = 0;
+        const uint32_t fg_pid = GlobalHotkeyFilter::GetForegroundWindowInfo(fg_hwnd);
+        uint32_t matched_root_pid = 0;
+        if (fg_hwnd == 0 ||
+            !GlobalHotkeyFilter::IsPidMatchingOrChildOf(fg_pid, running_pids, matched_root_pid)) {
+            return; // User is not currently focused on a running Minecraft window
+        }
+
+        prev_external_hwnd_ = fg_hwnd;
+        auto id_it = pid_to_instance_id.find(matched_root_pid);
+        active_bar_instance_id_ = (id_it != pid_to_instance_id.end()) ? id_it->second : std::string{};
+        bar_opened_at_ = std::chrono::steady_clock::now();
+
+        UpdateBlazeBarGeometryAndScrim(fg_hwnd);
+        blaze_bar_visible_ = true;
+    }
+
     if (!tab.trimmed().isEmpty()) {
         blaze_bar_active_tab_ = tab.trimmed().toLower();
     }
-    if (!blaze_bar_visible_) {
-        prev_external_hwnd_ = GlobalHotkeyFilter::CaptureExternalForegroundWindow();
-        blaze_bar_visible_ = true;
+
+    if (hotkey_filter_) {
+        hotkey_filter_->ShowDimScrim(
+            scrim_px_x_, scrim_px_y_, scrim_px_w_, scrim_px_h_,
+            instances_.Config().blaze_bar_dim_percent,
+            [this]() { hideBlazeBar(); });
     }
+
     emit stateChanged();
     emit blazeBarChanged();
-    QTimer::singleShot(10, this, [this]() {
+    QTimer::singleShot(15, this, [this]() {
         if (blaze_bar_visible_ && overlay_window_) {
             overlay_window_->setTransientParent(nullptr);
+            overlay_window_->setGeometry(blaze_bar_x_, blaze_bar_y_, blaze_bar_w_, blaze_bar_h_);
             GlobalHotkeyFilter::ActivateOverlayOnly(static_cast<uintptr_t>(overlay_window_->winId()));
         }
     });
 }
 
 void BlazeBackend::hideBlazeBar() {
+    HideBlazeBarInternal(true);
+}
+
+void BlazeBackend::HideBlazeBarInternal(bool restore_focus) {
+    if (hotkey_filter_) {
+        hotkey_filter_->HideDimScrim();
+    }
     if (!blaze_bar_visible_) return;
     blaze_bar_visible_ = false;
+    active_bar_instance_id_.clear();
     emit blazeBarChanged();
-    if (prev_external_hwnd_ != 0) {
-        const uintptr_t hwnd = prev_external_hwnd_;
-        prev_external_hwnd_ = 0;
-        QTimer::singleShot(30, this, [hwnd]() {
+    const uintptr_t hwnd = prev_external_hwnd_;
+    prev_external_hwnd_ = 0;
+    if (restore_focus && hwnd != 0) {
+        QTimer::singleShot(25, this, [hwnd]() {
             GlobalHotkeyFilter::RestoreForegroundWindow(hwnd);
         });
     }
@@ -15708,7 +15842,7 @@ void BlazeBackend::setBlazeBarEnabled(bool enabled) {
     instances_.Config().blaze_bar_enabled = enabled;
     instances_.SaveConfig();
     if (!enabled && blaze_bar_visible_) {
-        hideBlazeBar();
+        HideBlazeBarInternal(true);
     }
     ApplyGlobalHotkeys();
     emit blazeBarChanged();
@@ -15720,6 +15854,14 @@ void BlazeBackend::setBlazeBarEdge(const QString& edge) {
     if (instances_.Config().blaze_bar_edge == clean) return;
     instances_.Config().blaze_bar_edge = clean;
     instances_.SaveConfig();
+    if (blaze_bar_visible_) {
+        UpdateBlazeBarGeometryAndScrim(prev_external_hwnd_);
+        if (hotkey_filter_) {
+            hotkey_filter_->UpdateDimScrim(
+                scrim_px_x_, scrim_px_y_, scrim_px_w_, scrim_px_h_,
+                instances_.Config().blaze_bar_dim_percent);
+        }
+    }
     emit blazeBarChanged();
     emit settingsChanged();
 }
@@ -15729,6 +15871,10 @@ void BlazeBackend::setBlazeBarDimPercent(int percent) {
     if (instances_.Config().blaze_bar_dim_percent == clamped) return;
     instances_.Config().blaze_bar_dim_percent = clamped;
     instances_.SaveConfig();
+    if (blaze_bar_visible_ && hotkey_filter_) {
+        hotkey_filter_->UpdateDimScrim(
+            scrim_px_x_, scrim_px_y_, scrim_px_w_, scrim_px_h_, clamped);
+    }
     emit blazeBarChanged();
     emit settingsChanged();
 }
@@ -15810,7 +15956,7 @@ QString BlazeBackend::sanitizePrivacyText(const QString& text) const {
 }
 
 void BlazeBackend::focusMainLauncherWindow() {
-    hideBlazeBar();
+    HideBlazeBarInternal(false);
     emit requestRefocusWindow();
 }
 

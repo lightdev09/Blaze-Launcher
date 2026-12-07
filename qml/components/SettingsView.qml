@@ -3323,6 +3323,7 @@ Rectangle {
 
                                 RowLayout {
                                     Layout.fillWidth: true
+                                    spacing: 10
                                     Text {
                                         text: "Blaze Bar In-Game Overlay"
                                         color: blaze.themeTextPrimary
@@ -3330,19 +3331,28 @@ Rectangle {
                                         font.pixelSize: 13
                                         Layout.fillWidth: true
                                     }
-                                    TactileButton {
-                                        text: blaze.blazeBarVisible ? "Hide Blaze Bar" : "Test Blaze Bar"
-                                        variant: "primary"
-                                        fontSize: 10
-                                        implicitHeight: 32
-                                        enabledButton: blaze.blazeBarEnabled
-                                        onClicked: blaze.toggleBlazeBar()
+                                    Rectangle {
+                                        implicitWidth: bbInGameBadgeTxt.implicitWidth + 16
+                                        implicitHeight: 24
+                                        radius: blaze.themeRadiusSmall
+                                        color: blaze.themeBgInput
+                                        border.color: blaze.blazeBarEnabled ? blaze.accentBorderMuted : blaze.themeBorder
+                                        border.width: 1
+                                        Text {
+                                            id: bbInGameBadgeTxt
+                                            anchors.centerIn: parent
+                                            text: blaze.blazeBarEnabled ? ("IN-GAME ONLY  |  " + blaze.blazeBarHotkey) : "DISABLED"
+                                            color: blaze.blazeBarEnabled ? blaze.accentSoft : blaze.themeTextMuted
+                                            font.family: blaze.monoFontFamily
+                                            font.pixelSize: 10
+                                            font.weight: Font.Bold
+                                        }
                                     }
                                 }
 
                                 SettingsToggleRow {
                                     title: "Enable Blaze Bar Overlay"
-                                    subtitle: "Register global hotkeys so Blaze Bar can slide over Minecraft without switching to the main launcher window."
+                                    subtitle: "Opens strictly while playing a launched Minecraft window (Borderless Fullscreen or Windowed) without switching to the launcher."
                                     checked: blaze.blazeBarEnabled
                                     onToggled: function(v) { blaze.setBlazeBarEnabled(v) }
                                 }
@@ -3427,9 +3437,8 @@ Rectangle {
                                         Layout.fillWidth: true
                                     }
 
-                                    Slider {
+                                    SettingsSlider {
                                         id: bbDimSlider
-                                        Layout.fillWidth: true
                                         from: 0
                                         to: 70
                                         stepSize: 5
@@ -3518,6 +3527,7 @@ Rectangle {
                                             Layout.fillWidth: true
                                             implicitHeight: 36
                                             placeholderText: "Alt+B"
+                                            placeholderTextColor: blaze.themeTextDim
                                             color: blaze.themeTextPrimary
                                             font.family: blaze.monoFontFamily
                                             font.pixelSize: 12
@@ -3545,6 +3555,7 @@ Rectangle {
                                             Layout.fillWidth: true
                                             implicitHeight: 36
                                             placeholderText: "Alt+Shift+P"
+                                            placeholderTextColor: blaze.themeTextDim
                                             color: blaze.themeTextPrimary
                                             font.family: blaze.monoFontFamily
                                             font.pixelSize: 12
