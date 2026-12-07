@@ -18,8 +18,33 @@ Window {
 
     property string contentSubTab: "mods" // "mods" | "resourcepacks" | "shaderpacks" | "screenshots" | "files"
     property string contentSearch: ""
+    property bool browsingAddContent: false
+    property string hubPlatform: "modrinth" // "modrinth" | "curseforge"
+    property string hubType: "mod" // "mod" | "resourcepack" | "shader"
+    property string hubQuery: ""
+    property int hubPage: 1
     property var pendingMenuItem: null
     property string pendingMenuKind: "" // "content" | "screenshot" | "file"
+
+    function openAddContentBrowser() {
+        if (contentSubTab === "resourcepacks") hubType = "resourcepack"
+        else if (contentSubTab === "shaderpacks") hubType = "shader"
+        else hubType = "mod"
+        hubQuery = ""
+        hubPage = 1
+        browsingAddContent = true
+        triggerHubSearch(1)
+    }
+
+    function triggerHubSearch(page) {
+        var targetPage = (page !== undefined && page >= 1) ? page : 1
+        hubPage = targetPage
+        var ver = String(activeInst.mcVersion || blaze.selectedVersion || "")
+        var ldr = (hubType === "mod") ? String(activeInst.loader || blaze.selectedLoader || "") : ""
+        if (ldr.toLowerCase() === "vanilla") ldr = ""
+        var sortBy = (hubPlatform === "curseforge") ? "popularity" : "downloads"
+        blaze.searchMods(hubPlatform, hubQuery.trim(), hubType, ver, ldr, sortBy, targetPage)
+    }
 
     readonly property var activeInst: blaze.activeBarInstance || ({})
 
@@ -95,6 +120,11 @@ Window {
 
         implicitWidth: 44
         implicitHeight: 24
+        Layout.preferredWidth: 44
+        Layout.maximumWidth: 44
+        Layout.preferredHeight: 24
+        Layout.fillWidth: false
+        Layout.alignment: Qt.AlignVCenter | Qt.AlignRight
         color: blaze.themeBgFrame
         radius: blaze.isModernTheme ? Math.round(height / 2) : blaze.themeRadiusControl
 
@@ -344,6 +374,17 @@ Window {
                         ctx.moveTo(5.8, 9.2); ctx.lineTo(12.2, 9.2)
                         ctx.moveTo(5.8, 12.2); ctx.lineTo(10.0, 12.2)
                         ctx.stroke()
+                    } else if (brb.iconKind === "skins") {
+                        // Minecraft player head + shoulders icon
+                        ctx.strokeRect(5.6, 2.4, 6.8, 6.4)
+                        ctx.beginPath()
+                        ctx.moveTo(3.2, 15.6)
+                        ctx.lineTo(3.2, 12.2)
+                        ctx.quadraticCurveTo(3.2, 10.6, 5.2, 10.6)
+                        ctx.lineTo(12.8, 10.6)
+                        ctx.quadraticCurveTo(14.8, 10.6, 14.8, 12.2)
+                        ctx.lineTo(14.8, 15.6)
+                        ctx.stroke()
                     }
                 }
             }
@@ -492,11 +533,12 @@ Window {
 
                             BarRailBtn { tabId: "quick";      iconKind: "quick";      tip: "Quick Actions" }
                             BarRailBtn { tabId: "tools";      iconKind: "tools";      tip: "Tools" }
+                            BarRailBtn { tabId: "scratchpad"; iconKind: "scratchpad"; tip: "ScratchPad" }
+                            BarRailBtn { tabId: "skins";      iconKind: "skins";      tip: "Skin Selector" }
                             BarRailBtn { tabId: "console";    iconKind: "console";    tip: "Console" }
                             BarRailBtn { tabId: "perf";       iconKind: "perf";       tip: "Performance Analyzer" }
                             BarRailBtn { tabId: "snapshots";  iconKind: "snapshots";  tip: "Snapshot Manager" }
                             BarRailBtn { tabId: "servers";    iconKind: "servers";    tip: "Server Control" }
-                            BarRailBtn { tabId: "scratchpad"; iconKind: "scratchpad"; tip: "ScratchPad" }
 
                             Item { Layout.fillHeight: true }
                         }
@@ -682,6 +724,7 @@ Window {
                                             font.family: blaze.uiFontFamily
                                             font.pixelSize: 13
                                             font.weight: Font.DemiBold
+                                            Layout.fillWidth: true
                                         }
                                         Text {
                                             visible: blaze.privacyMode
@@ -736,6 +779,7 @@ Window {
                                 }
 
                                 ColumnLayout {
+                                    visible: !barWin.browsingAddContent
                                     anchors.fill: parent
                                     anchors.margins: 10
                                     spacing: 8
@@ -760,7 +804,7 @@ Window {
                                         }
                                     }
 
-                                    // Search Input (Launcher Style)
+                                    // Search Input + Add Content Button (Launcher Style)
                                     RowLayout {
                                         Layout.fillWidth: true
                                         spacing: 6
@@ -795,6 +839,17 @@ Window {
                                                     border.width: 1
                                                 }
                                             }
+                                        }
+
+                                        TactileButton {
+                                            visible: barWin.contentSubTab === "mods" ||
+                                                     barWin.contentSubTab === "resourcepacks" ||
+                                                     barWin.contentSubTab === "shaderpacks"
+                                            text: "+ Add Content"
+                                            variant: "primary"
+                                            fontSize: 9
+                                            implicitHeight: 32
+                                            onClicked: barWin.openAddContentBrowser()
                                         }
 
                                         TactileButton {
@@ -1200,6 +1255,350 @@ Window {
                                         }
                                     }
                                 }
+
+                                // =============================================
+                                // IN-CARD MODRINTH / CURSEFORGE BROWSER VIEW
+                                // =============================================
+                                ColumnLayout {
+                                    visible: barWin.browsingAddContent
+                                    anchors.fill: parent
+                                    anchors.margins: 10
+                                    spacing: 8
+
+                                    // Header: Back + Platform Switcher (Modrinth / CurseForge)
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 6
+
+                                        TactileButton {
+                                            text: "Back"
+                                            variant: "ghost"
+                                            fontSize: 9
+                                            implicitHeight: 28
+                                            onClicked: barWin.browsingAddContent = false
+                                        }
+
+                                        Item { Layout.fillWidth: true }
+
+                                        TactileButton {
+                                            text: "Modrinth"
+                                            variant: barWin.hubPlatform === "modrinth" ? "emerald" : "ghost"
+                                            fontSize: 9
+                                            implicitHeight: 28
+                                            onClicked: {
+                                                if (barWin.hubPlatform !== "modrinth") {
+                                                    barWin.hubPlatform = "modrinth"
+                                                    barWin.triggerHubSearch(1)
+                                                }
+                                            }
+                                        }
+
+                                        TactileButton {
+                                            text: "CurseForge"
+                                            variant: barWin.hubPlatform === "curseforge" ? "primary" : "ghost"
+                                            fontSize: 9
+                                            implicitHeight: 28
+                                            onClicked: {
+                                                if (barWin.hubPlatform !== "curseforge") {
+                                                    barWin.hubPlatform = "curseforge"
+                                                    barWin.triggerHubSearch(1)
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // Category Pills (Mods / Resource Packs / Shaders)
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 5
+
+                                        TactileButton {
+                                            text: "Mods"
+                                            variant: barWin.hubType === "mod" ? "primary" : "ghost"
+                                            fontSize: 9
+                                            implicitHeight: 26
+                                            onClicked: {
+                                                if (barWin.hubType !== "mod") {
+                                                    barWin.hubType = "mod"
+                                                    barWin.triggerHubSearch(1)
+                                                }
+                                            }
+                                        }
+                                        TactileButton {
+                                            text: "Resource Packs"
+                                            variant: barWin.hubType === "resourcepack" ? "primary" : "ghost"
+                                            fontSize: 9
+                                            implicitHeight: 26
+                                            onClicked: {
+                                                if (barWin.hubType !== "resourcepack") {
+                                                    barWin.hubType = "resourcepack"
+                                                    barWin.triggerHubSearch(1)
+                                                }
+                                            }
+                                        }
+                                        TactileButton {
+                                            text: "Shaders"
+                                            variant: barWin.hubType === "shader" ? "primary" : "ghost"
+                                            fontSize: 9
+                                            implicitHeight: 26
+                                            onClicked: {
+                                                if (barWin.hubType !== "shader") {
+                                                    barWin.hubType = "shader"
+                                                    barWin.triggerHubSearch(1)
+                                                }
+                                            }
+                                        }
+                                        Item { Layout.fillWidth: true }
+                                    }
+
+                                    // Search Bar
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 6
+
+                                        TextField {
+                                            id: hubSearchField
+                                            Layout.fillWidth: true
+                                            implicitHeight: 32
+                                            text: barWin.hubQuery
+                                            onTextChanged: barWin.hubQuery = text
+                                            onAccepted: barWin.triggerHubSearch(1)
+                                            placeholderText: "Search " + (barWin.hubPlatform === "curseforge" ? "CurseForge" : "Modrinth") + "..."
+                                            placeholderTextColor: blaze.themeTextDim
+                                            color: blaze.themeTextPrimary
+                                            font.family: blaze.monoFontFamily
+                                            font.pixelSize: 11
+                                            leftPadding: 10
+                                            background: Rectangle {
+                                                color: blaze.themeBgFrame
+                                                radius: blaze.themeRadiusControl
+                                                Rectangle {
+                                                    anchors.fill: parent
+                                                    anchors.margins: blaze.themeFrameWidth
+                                                    radius: blaze.themeRadiusControl
+                                                    color: blaze.themeBgInput
+                                                    border.color: hubSearchField.activeFocus ? blaze.accentBright : blaze.themeBorder
+                                                    border.width: 1
+                                                }
+                                            }
+                                        }
+
+                                        TactileButton {
+                                            text: "Search"
+                                            variant: "primary"
+                                            fontSize: 9
+                                            implicitHeight: 32
+                                            enabledButton: !blaze.searchBusy
+                                            onClicked: barWin.triggerHubSearch(1)
+                                        }
+                                    }
+
+                                    // Status / Error Strip
+                                    Text {
+                                        visible: blaze.modsError.length > 0
+                                        text: blaze.modsError
+                                        color: blaze.themeDangerFg
+                                        font.family: blaze.monoFontFamily
+                                        font.pixelSize: 10
+                                        wrapMode: Text.WordWrap
+                                        Layout.fillWidth: true
+                                    }
+
+                                    // Results ListView
+                                    Item {
+                                        Layout.fillWidth: true
+                                        Layout.fillHeight: true
+
+                                        ListView {
+                                            id: barHubResultsList
+                                            visible: !blaze.searchBusy && blaze.modSearchResults.length > 0
+                                            anchors.fill: parent
+                                            clip: true
+                                            spacing: 5
+                                            cacheBuffer: 240
+                                            boundsBehavior: Flickable.StopAtBounds
+                                            model: blaze.modSearchResults
+                                            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                                            delegate: Rectangle {
+                                                id: bHubRow
+                                                width: barHubResultsList.width - (barHubResultsList.ScrollBar.vertical.visible ? 10 : 0)
+                                                height: 62
+                                                color: blaze.themeBgFrame
+                                                radius: blaze.themeRadiusCard
+
+                                                readonly property string itemState: String(modelData.installedState || "")
+                                                readonly property bool isThisBusy: blaze.modsBusy && blaze.busyProjectId === modelData.projectId
+
+                                                HoverHandler { id: bhHover }
+
+                                                Rectangle {
+                                                    anchors.fill: parent
+                                                    anchors.margins: blaze.themeFrameWidth
+                                                    radius: blaze.themeRadiusCard
+                                                    color: bhHover.hovered ? blaze.themeBgCardHover : blaze.themeBgCardAlt
+                                                    border.color: bhHover.hovered ? blaze.themeBorderStrong : blaze.themeBorderSubtle
+                                                    border.width: 1
+                                                }
+
+                                                RowLayout {
+                                                    anchors.fill: parent
+                                                    anchors.leftMargin: 8
+                                                    anchors.rightMargin: 8
+                                                    spacing: 8
+
+                                                    Rectangle {
+                                                        Layout.preferredWidth: 38
+                                                        Layout.preferredHeight: 38
+                                                        Layout.alignment: Qt.AlignVCenter
+                                                        color: blaze.themeBgFrame
+                                                        radius: blaze.themeRadiusSmall
+
+                                                        Rectangle {
+                                                            anchors.fill: parent
+                                                            anchors.margins: blaze.themeFrameWidth
+                                                            radius: blaze.themeRadiusSmall
+                                                            color: blaze.themeBgPopup
+                                                            border.color: blaze.themeBorderStrong
+                                                            border.width: 1
+                                                            clip: true
+
+                                                            Image {
+                                                                id: bhIconImg
+                                                                anchors.fill: parent
+                                                                source: (modelData.iconKey || "").length > 0 ? ("image://modicon/" + modelData.iconKey) : ""
+                                                                sourceSize: Qt.size(72, 72)
+                                                                asynchronous: true
+                                                                smooth: true
+                                                                fillMode: Image.PreserveAspectCrop
+                                                                visible: status === Image.Ready
+                                                            }
+
+                                                            Text {
+                                                                visible: bhIconImg.status !== Image.Ready
+                                                                anchors.centerIn: parent
+                                                                text: String(modelData.title || "MC").substring(0, 2).toUpperCase()
+                                                                color: blaze.accentSoft
+                                                                font.family: blaze.pixelFontFamily
+                                                                font.pixelSize: 10
+                                                            }
+                                                        }
+                                                    }
+
+                                                    ColumnLayout {
+                                                        Layout.fillWidth: true
+                                                        Layout.alignment: Qt.AlignVCenter
+                                                        spacing: 2
+
+                                                        RowLayout {
+                                                            Layout.fillWidth: true
+                                                            spacing: 6
+                                                            Text {
+                                                                text: modelData.title || ""
+                                                                color: blaze.themeTextPrimary
+                                                                font.family: blaze.pixelFontFamily
+                                                                font.pixelSize: 11
+                                                                elide: Text.ElideRight
+                                                                Layout.fillWidth: true
+                                                            }
+                                                            Text {
+                                                                visible: (modelData.downloadsLabel || "").length > 0
+                                                                text: modelData.downloadsLabel || ""
+                                                                color: blaze.themeTextMuted
+                                                                font.family: blaze.monoFontFamily
+                                                                font.pixelSize: 9
+                                                            }
+                                                        }
+
+                                                        Text {
+                                                            text: modelData.summary || ""
+                                                            color: blaze.themeTextMuted
+                                                            font.family: blaze.uiFontFamily
+                                                            font.pixelSize: 10
+                                                            elide: Text.ElideRight
+                                                            Layout.fillWidth: true
+                                                        }
+                                                    }
+
+                                                    TactileButton {
+                                                        text: {
+                                                            if (bHubRow.isThisBusy) return "..."
+                                                            if (bHubRow.itemState === "installed" || bHubRow.itemState === "modpack") return "Added"
+                                                            if (bHubRow.itemState === "update") return "Update"
+                                                            return "Install"
+                                                        }
+                                                        variant: {
+                                                            if (bHubRow.isThisBusy) return "ghost"
+                                                            if (bHubRow.itemState === "installed" || bHubRow.itemState === "modpack") return "installed"
+                                                            if (bHubRow.itemState === "update") return "amber"
+                                                            return "primary"
+                                                        }
+                                                        fontSize: 9
+                                                        implicitWidth: 68
+                                                        implicitHeight: 28
+                                                        enabledButton: !blaze.modsBusy &&
+                                                                       bHubRow.itemState !== "installed" &&
+                                                                       bHubRow.itemState !== "modpack"
+                                                        onClicked: {
+                                                            blaze.installOrUpdateProject(
+                                                                modelData.platform,
+                                                                modelData.projectId,
+                                                                modelData.projectType,
+                                                                modelData.title,
+                                                                modelData.slug || "",
+                                                                modelData.installedFileName || "",
+                                                                modelData.iconUrl || ""
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        Text {
+                                            visible: blaze.searchBusy || blaze.modSearchResults.length === 0
+                                            anchors.centerIn: parent
+                                            text: blaze.searchBusy ? "Searching..." : "No results found for this instance version."
+                                            color: blaze.themeTextMuted
+                                            font.family: blaze.uiFontFamily
+                                            font.pixelSize: 11
+                                        }
+                                    }
+
+                                    // Compact Pagination Footer
+                                    RowLayout {
+                                        visible: blaze.modsTotalPages > 1
+                                        Layout.fillWidth: true
+                                        spacing: 6
+
+                                        TactileButton {
+                                            text: "Prev"
+                                            variant: "ghost"
+                                            fontSize: 9
+                                            implicitHeight: 26
+                                            enabledButton: barWin.hubPage > 1 && !blaze.searchBusy
+                                            onClicked: barWin.triggerHubSearch(barWin.hubPage - 1)
+                                        }
+
+                                        Text {
+                                            Layout.fillWidth: true
+                                            horizontalAlignment: Text.AlignHCenter
+                                            text: "Page " + barWin.hubPage + " / " + Math.max(1, blaze.modsTotalPages)
+                                            color: blaze.themeTextMuted
+                                            font.family: blaze.monoFontFamily
+                                            font.pixelSize: 10
+                                        }
+
+                                        TactileButton {
+                                            text: "Next"
+                                            variant: "ghost"
+                                            fontSize: 9
+                                            implicitHeight: 26
+                                            enabledButton: barWin.hubPage < blaze.modsTotalPages && !blaze.searchBusy
+                                            onClicked: barWin.triggerHubSearch(barWin.hubPage + 1)
+                                        }
+                                    }
+                                }
                             }
                         }
 
@@ -1239,11 +1638,12 @@ Window {
                                         Layout.alignment: Qt.AlignHCenter
                                         text: {
                                             if (blaze.blazeBarActiveTab === "tools")      return "TOOLS"
+                                            if (blaze.blazeBarActiveTab === "scratchpad") return "SCRATCHPAD"
+                                            if (blaze.blazeBarActiveTab === "skins")      return "SKIN SELECTOR"
                                             if (blaze.blazeBarActiveTab === "console")    return "CONSOLE"
                                             if (blaze.blazeBarActiveTab === "perf")       return "PERFORMANCE ANALYZER"
                                             if (blaze.blazeBarActiveTab === "snapshots")  return "SNAPSHOT MANAGER"
                                             if (blaze.blazeBarActiveTab === "servers")    return "SERVER CONTROL"
-                                            if (blaze.blazeBarActiveTab === "scratchpad") return "SCRATCHPAD"
                                             return "BLAZE BAR"
                                         }
                                         color: blaze.themeTextPrimary
@@ -1258,6 +1658,10 @@ Window {
                                         text: {
                                             if (blaze.blazeBarActiveTab === "tools")
                                                 return "Placeholder — Playthrough helper with recipe list, potion crafter, and command crafter."
+                                            if (blaze.blazeBarActiveTab === "scratchpad")
+                                                return "Placeholder — Per-world translucent Markdown notes, coordinate calculator, and reusable command macros."
+                                            if (blaze.blazeBarActiveTab === "skins")
+                                                return "Placeholder — Quick skin & cape selector (updates Mojang profile live; reconnect to multiplayer server to see changes immediately)."
                                             if (blaze.blazeBarActiveTab === "console")
                                                 return "Placeholder — World/server-aware live console with Error, Warn, Chat, and Mod filter chips plus regex search."
                                             if (blaze.blazeBarActiveTab === "perf")
@@ -1266,8 +1670,6 @@ Window {
                                                 return "Placeholder — One-click quick snapshots, world backups, and rollback manager."
                                             if (blaze.blazeBarActiveTab === "servers")
                                                 return "Placeholder — Full control over all created local servers (console, files, plugins, and tunnels)."
-                                            if (blaze.blazeBarActiveTab === "scratchpad")
-                                                return "Placeholder — Per-world translucent Markdown notes, coordinate calculator, and reusable command macros."
                                             return "Placeholder"
                                         }
                                         color: blaze.themeTextMuted
