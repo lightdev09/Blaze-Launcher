@@ -314,6 +314,7 @@ void InstanceManager::Load() {
                 std::string edge = LowerAscii(TrimAscii(cj.value("blaze_bar_edge", "right")));
                 config_.blaze_bar_edge = (edge == "left") ? "left" : "right";
             }
+            config_.blaze_bar_dim_percent = std::clamp(cj.value("blaze_bar_dim_percent", 35), 0, 70);
             config_.privacy_mode = cj.value("privacy_mode", false);
         } catch (...) {}
     }
@@ -462,6 +463,7 @@ void InstanceManager::SaveConfig() const {
         {"blaze_bar_hotkey", config_.blaze_bar_hotkey},
         {"privacy_hotkey", config_.privacy_hotkey},
         {"blaze_bar_edge", config_.blaze_bar_edge},
+        {"blaze_bar_dim_percent", config_.blaze_bar_dim_percent},
         {"privacy_mode", config_.privacy_mode}
     };
     std::ofstream ofs(paths::ConfigFile(), std::ios::trunc);

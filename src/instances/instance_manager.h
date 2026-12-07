@@ -61,6 +61,7 @@ struct LauncherConfig {
     std::string blaze_bar_hotkey = "Alt+B";
     std::string privacy_hotkey = "Alt+Shift+P";
     std::string blaze_bar_edge = "right"; // "right" | "left"
+    int blaze_bar_dim_percent = 35;       // 0 (no dim) .. 70 (max dim)
     bool privacy_mode = false;
 
     std::string EffectiveMsClientId() const {

@@ -206,6 +206,38 @@ void GlobalHotkeyFilter::RestoreForegroundWindow(uintptr_t hwnd_val) {
 #endif
 }
 
+void GlobalHotkeyFilter::DetachAndPinOverlayWindow(uintptr_t hwnd_val) {
+#ifdef _WIN32
+    if (hwnd_val == 0) return;
+    HWND hw = reinterpret_cast<HWND>(hwnd_val);
+    if (!::IsWindow(hw)) return;
+    // Strip any owner window so activating Blaze Bar NEVER pulls the main launcher above Minecraft
+    ::SetWindowLongPtrW(hw, GWLP_HWNDPARENT, 0);
+    LONG_PTR ex = ::GetWindowLongPtrW(hw, GWL_EXSTYLE);
+    ex |= (WS_EX_TOPMOST | WS_EX_TOOLWINDOW);
+    ex &= ~WS_EX_APPWINDOW;
+    ::SetWindowLongPtrW(hw, GWL_EXSTYLE, ex);
+    ::SetWindowPos(hw, HWND_TOPMOST, 0, 0, 0, 0,
+                   SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+#else
+    (void)hwnd_val;
+#endif
+}
+
+void GlobalHotkeyFilter::ActivateOverlayOnly(uintptr_t hwnd_val) {
+#ifdef _WIN32
+    if (hwnd_val == 0) return;
+    HWND hw = reinterpret_cast<HWND>(hwnd_val);
+    if (!::IsWindow(hw)) return;
+    DetachAndPinOverlayWindow(hwnd_val);
+    ::ShowWindow(hw, SW_SHOW);
+    ::SetWindowPos(hw, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+    ::SetForegroundWindow(hw);
+#else
+    (void)hwnd_val;
+#endif
+}
+
 bool GlobalHotkeyFilter::nativeEventFilter(const QByteArray& eventType, void* message, qintptr* result) {
 #ifdef _WIN32
     if (eventType == "windows_generic_MSG" || eventType == "windows_dispatcher_MSG") {

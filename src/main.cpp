@@ -35,6 +35,7 @@ int main(int argc, char* argv[]) {
     // and 8-bit stencil buffer (clip: true), while 4x MSAA is only needed inside HeroViewport's FBO.
     fmt.setDepthBufferSize(24);
     fmt.setStencilBufferSize(8);
+    fmt.setAlphaBufferSize(8);
     fmt.setSamples(0);
     QSurfaceFormat::setDefaultFormat(fmt);
 
@@ -131,6 +132,16 @@ int main(int argc, char* argv[]) {
         Qt::QueuedConnection);
 
     engine.load(main_url);
+
+    // Load Blaze Bar as a completely independent top-level overlay Window (zero owner link to Main window!)
+    const QUrl bar_url(QStringLiteral("qrc:/qt/qml/BlazeLauncher/qml/components/BlazeBarWindow.qml"));
+    engine.load(bar_url);
+    if (engine.rootObjects().size() >= 2) {
+        if (auto* bar_win = qobject_cast<QWindow*>(engine.rootObjects().last())) {
+            bar_win->setTransientParent(nullptr);
+            backend.SetOverlayWindow(bar_win);
+        }
+    }
 
     // Optional automated UI visual verification mode (--capture-ui <dir>)
     // Executes each step strictly sequentially so animations/network settles never race or invert.

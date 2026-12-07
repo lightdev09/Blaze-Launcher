@@ -23,6 +23,7 @@
 #include <QStyleHints>
 #include <QUrl>
 #include <QVariantMap>
+#include <QWindow>
 
 #include <miniz.h>
 #include <nlohmann/json.hpp>
@@ -15569,6 +15570,13 @@ void BlazeBackend::SetGlobalHotkeyFilter(GlobalHotkeyFilter* filter) {
     }
 }
 
+void BlazeBackend::SetOverlayWindow(QWindow* win) {
+    overlay_window_ = win;
+    if (overlay_window_) {
+        overlay_window_->setTransientParent(nullptr);
+    }
+}
+
 void BlazeBackend::ApplyGlobalHotkeys() {
     if (!hotkey_filter_) return;
     hotkey_filter_->UnregisterAll();
@@ -15664,6 +15672,7 @@ void BlazeBackend::toggleBlazeBar() {
 }
 
 void BlazeBackend::showBlazeBar(const QString& tab) {
+    if (!instances_.Config().blaze_bar_enabled) return;
     if (!tab.trimmed().isEmpty()) {
         blaze_bar_active_tab_ = tab.trimmed().toLower();
     }
@@ -15673,6 +15682,12 @@ void BlazeBackend::showBlazeBar(const QString& tab) {
     }
     emit stateChanged();
     emit blazeBarChanged();
+    QTimer::singleShot(10, this, [this]() {
+        if (blaze_bar_visible_ && overlay_window_) {
+            overlay_window_->setTransientParent(nullptr);
+            GlobalHotkeyFilter::ActivateOverlayOnly(static_cast<uintptr_t>(overlay_window_->winId()));
+        }
+    });
 }
 
 void BlazeBackend::hideBlazeBar() {
@@ -15696,6 +15711,7 @@ void BlazeBackend::setBlazeBarEnabled(bool enabled) {
         hideBlazeBar();
     }
     ApplyGlobalHotkeys();
+    emit blazeBarChanged();
     emit settingsChanged();
 }
 
@@ -15703,6 +15719,15 @@ void BlazeBackend::setBlazeBarEdge(const QString& edge) {
     const std::string clean = (edge.trimmed().compare(QStringLiteral("left"), Qt::CaseInsensitive) == 0) ? "left" : "right";
     if (instances_.Config().blaze_bar_edge == clean) return;
     instances_.Config().blaze_bar_edge = clean;
+    instances_.SaveConfig();
+    emit blazeBarChanged();
+    emit settingsChanged();
+}
+
+void BlazeBackend::setBlazeBarDimPercent(int percent) {
+    const int clamped = std::clamp(percent, 0, 70);
+    if (instances_.Config().blaze_bar_dim_percent == clamped) return;
+    instances_.Config().blaze_bar_dim_percent = clamped;
     instances_.SaveConfig();
     emit blazeBarChanged();
     emit settingsChanged();

@@ -11,12 +11,11 @@ Window {
     visible: blaze.blazeBarVisible
 
     readonly property bool dockLeft: blaze.blazeBarEdge === "left"
-    width: 504
-    height: Screen.desktopAvailableHeight > 0 ? Screen.desktopAvailableHeight : 820
-    x: dockLeft
-       ? Screen.virtualX
-       : (Screen.virtualX + (Screen.desktopAvailableWidth > 0 ? Screen.desktopAvailableWidth : Screen.width) - width)
+    readonly property int drawerWidth: 504
+    x: Screen.virtualX
     y: Screen.virtualY
+    width: Screen.width > 0 ? Screen.width : 1920
+    height: Screen.height > 0 ? Screen.height : 1080
 
     onVisibleChanged: {
         if (visible) {
@@ -61,7 +60,7 @@ Window {
         HoverHandler { id: brbHover }
 
         Rectangle {
-            anchors.left: parent.left
+            x: barWin.dockLeft ? 0 : (parent.width - width)
             anchors.verticalCenter: parent.verticalCenter
             width: 3
             height: brb.selected ? 22 : 0
@@ -155,29 +154,49 @@ Window {
         ToolTip.text: brb.tip
     }
 
-    // Main Translucent Docked Shell
+    // Full-Screen Dim Scrim + Full-Height Docked Blaze Bar Drawer
     FocusScope {
         id: barKeyScope
         anchors.fill: parent
         focus: true
         Keys.onEscapePressed: blaze.hideBlazeBar()
 
+        // Dimmed backdrop over Minecraft (0%..70% configurable; clicking outside closes Blaze Bar)
+        Rectangle {
+            id: dimScrim
+            anchors.fill: parent
+            color: "#000000"
+            opacity: Math.max(0.0, Math.min(0.70, Number(blaze.blazeBarDimPercent || 0) / 100.0))
+            Behavior on opacity { NumberAnimation { duration: 140 } }
+        }
+
+        MouseArea {
+            anchors.fill: parent
+            onClicked: blaze.hideBlazeBar()
+        }
+
         Rectangle {
             id: shellCard
-            anchors.fill: parent
-            color: "#EB0B0F17"
+            x: barWin.dockLeft ? 0 : (parent.width - width)
+            y: 0
+            width: barWin.drawerWidth
+            height: parent.height
+            color: "#F50B0F17"
             border.color: blaze.privacyMode ? "#D97724" : blaze.themeBorderStrong
             border.width: 1
 
-            // Subtle accent edge bar facing the game screen
+            // Prevent clicks inside the sidebar from falling through to the dismiss scrim
+            MouseArea { anchors.fill: parent }
+
+            // Crisp 2px accent edge strip facing the game screen (explicit x/width so it NEVER stretches!)
             Rectangle {
-                anchors.top: parent.top
-                anchors.bottom: parent.bottom
-                anchors.left: barWin.dockLeft ? undefined : parent.left
-                anchors.right: barWin.dockLeft ? parent.right : undefined
+                z: 20
+                x: barWin.dockLeft ? (parent.width - width) : 0
+                y: 0
                 width: 2
+                height: parent.height
                 color: blaze.privacyMode ? "#F59E0B" : blaze.accentBright
-                opacity: 0.9
+                opacity: 0.92
             }
 
             ColumnLayout {
@@ -294,18 +313,21 @@ Window {
                 }
 
                 // =============================================================
-                // BODY: COMPACT ICON RAIL + ACTIVE PANEL
+                // BODY: CONTENT PANE + OUTER-EDGE ICON RAIL
+                // (Rail always sits on the outer edge of the screen: right when docked right, left when docked left)
                 // =============================================================
-                RowLayout {
+                Item {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    spacing: 0
 
-                    // Left Mini-Rail
+                    // Outer-Edge Mini-Rail
                     Rectangle {
-                        Layout.preferredWidth: 50
-                        Layout.fillHeight: true
-                        color: "#E8090C12"
+                        id: barTabRail
+                        x: barWin.dockLeft ? 0 : (parent.width - width)
+                        y: 0
+                        width: 52
+                        height: parent.height
+                        color: "#FA090C12"
 
                         ColumnLayout {
                             anchors.fill: parent
@@ -325,18 +347,20 @@ Window {
                         }
 
                         Rectangle {
-                            anchors.top: parent.top
-                            anchors.bottom: parent.bottom
-                            anchors.right: parent.right
+                            x: barWin.dockLeft ? (parent.width - 1) : 0
+                            y: 0
                             width: 1
+                            height: parent.height
                             color: blaze.themeDivider
                         }
                     }
 
-                    // Active Content Area
+                    // Active Content Area (fills side facing Minecraft)
                     Item {
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
+                        x: barWin.dockLeft ? barTabRail.width : 0
+                        y: 0
+                        width: parent.width - barTabRail.width
+                        height: parent.height
 
                         // -----------------------------------------------------
                         // TAB 1: OVERVIEW & QUICK ACTIONS (LIVE)
@@ -347,6 +371,7 @@ Window {
                             clip: true
                             contentWidth: availableWidth
                             ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                            background: Item {}
 
                             ColumnLayout {
                                 width: parent.width - 24

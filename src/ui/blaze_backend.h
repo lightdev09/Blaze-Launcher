@@ -33,6 +33,7 @@
 #include <vector>
 
 class QQmlEngine;
+class QWindow;
 
 namespace blaze::ui {
 
@@ -331,9 +332,11 @@ class BlazeBackend : public QObject {
     Q_PROPERTY(bool blazeBarVisible READ blazeBarVisible NOTIFY blazeBarChanged)
     Q_PROPERTY(bool blazeBarEnabled READ blazeBarEnabled NOTIFY blazeBarChanged)
     Q_PROPERTY(QString blazeBarEdge READ blazeBarEdge NOTIFY blazeBarChanged)
+    Q_PROPERTY(int blazeBarDimPercent READ blazeBarDimPercent NOTIFY blazeBarChanged)
     Q_PROPERTY(QString blazeBarHotkey READ blazeBarHotkey NOTIFY blazeBarChanged)
     Q_PROPERTY(QString privacyHotkey READ privacyHotkey NOTIFY blazeBarChanged)
     Q_PROPERTY(bool blazeBarHotkeyOk READ blazeBarHotkeyOk NOTIFY blazeBarChanged)
+    Q_PROPERTY(bool privacyHotkeyOk READ privacyHotkeyOk NOTIFY blazeBarChanged)
     Q_PROPERTY(QString blazeBarActiveTab READ blazeBarActiveTab WRITE setBlazeBarActiveTab NOTIFY blazeBarChanged)
     Q_PROPERTY(QVariantMap activeBarInstance READ activeBarInstance NOTIFY stateChanged)
     Q_PROPERTY(bool privacyMode READ privacyMode NOTIFY privacyModeChanged)
@@ -344,6 +347,7 @@ public:
 
     void Initialize();
     void SetGlobalHotkeyFilter(GlobalHotkeyFilter* filter);
+    void SetOverlayWindow(QWindow* win);
     void SetQmlEngine(QQmlEngine* engine) { qml_engine_ = engine; }
     void SetPixelFontFamily(const QString& family) { pixel_font_family_ = family; }
     void SetMonoFontFamily(const QString& family) { mono_font_family_ = family; }
@@ -629,9 +633,11 @@ public:
     bool blazeBarVisible() const { return blaze_bar_visible_; }
     bool blazeBarEnabled() const { return instances_.Config().blaze_bar_enabled; }
     QString blazeBarEdge() const { return QString::fromStdString(instances_.Config().blaze_bar_edge); }
+    int blazeBarDimPercent() const { return instances_.Config().blaze_bar_dim_percent; }
     QString blazeBarHotkey() const { return QString::fromStdString(instances_.Config().blaze_bar_hotkey); }
     QString privacyHotkey() const { return QString::fromStdString(instances_.Config().privacy_hotkey); }
     bool blazeBarHotkeyOk() const { return hotkey_filter_ ? hotkey_filter_->IsBlazeBarRegistered() : false; }
+    bool privacyHotkeyOk() const { return hotkey_filter_ ? hotkey_filter_->IsPrivacyRegistered() : false; }
     QString blazeBarActiveTab() const { return blaze_bar_active_tab_; }
     void setBlazeBarActiveTab(const QString& tab);
     QVariantMap activeBarInstance() const;
@@ -992,6 +998,7 @@ public:
     Q_INVOKABLE void hideBlazeBar();
     Q_INVOKABLE void setBlazeBarEnabled(bool enabled);
     Q_INVOKABLE void setBlazeBarEdge(const QString& edge);
+    Q_INVOKABLE void setBlazeBarDimPercent(int percent);
     Q_INVOKABLE bool setBlazeBarHotkeys(const QString& barHotkey, const QString& privHotkey);
     Q_INVOKABLE void togglePrivacyMode();
     Q_INVOKABLE void setPrivacyMode(bool enabled);
@@ -1607,6 +1614,7 @@ private:
 
     // Blaze Bar Overlay state
     GlobalHotkeyFilter* hotkey_filter_ = nullptr;
+    QWindow* overlay_window_ = nullptr;
     bool blaze_bar_visible_ = false;
     QString blaze_bar_active_tab_ = QStringLiteral("overview");
     uintptr_t prev_external_hwnd_ = 0;

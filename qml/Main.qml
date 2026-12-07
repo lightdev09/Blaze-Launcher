@@ -859,6 +859,7 @@ ApplicationWindow {
                     }
 
                     TactileButton {
+                        visible: blaze.blazeBarEnabled
                         text: "Blaze Bar"
                         variant: blaze.blazeBarVisible ? "primary" : "ghost"
                         fontSize: 9
@@ -1984,10 +1985,5 @@ ApplicationWindow {
             if (p) p.open()
         }
         function close() { if (popupObj) popupObj.close() }
-    }
-
-    // Floating Translucent Blaze Bar Overlay Window (Alt+B)
-    BlazeBarWindow {
-        id: blazeBarWindow
     }
 }

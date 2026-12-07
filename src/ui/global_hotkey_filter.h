@@ -37,6 +37,8 @@ public:
     // and restores focus smoothly when Blaze Bar closes.
     static uintptr_t CaptureExternalForegroundWindow();
     static void RestoreForegroundWindow(uintptr_t hwnd);
+    static void DetachAndPinOverlayWindow(uintptr_t hwnd);
+    static void ActivateOverlayOnly(uintptr_t hwnd);
 
     bool nativeEventFilter(const QByteArray& eventType, void* message, qintptr* result) override;
 

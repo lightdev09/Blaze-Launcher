@@ -36,7 +36,8 @@ Rectangle {
         { id: "memory",     title: "Memory & Window",   subtitle: "Default RAM allocation, JVM flags, and window size",   icon: "memory"  },
         { id: "hooks",      title: "Launch Hooks",      subtitle: "Global pre-launch, wrapper, and post-exit commands",   icon: "hooks"     },
         { id: "profiles",   title: "Profile Syncing",   subtitle: "Saved settings presets and cross-instance sync",       icon: "sync"      },
-        { id: "snapshots",  title: "Snapshots",         subtitle: "Global auto-snapshot, JAR backup, and retention rules", icon: "snapshots" }
+        { id: "snapshots",  title: "Snapshots",         subtitle: "Global auto-snapshot, JAR backup, and retention rules", icon: "snapshots" },
+        { id: "blazebar",   title: "Blaze Bar",         subtitle: "In-game overlay toggle, keybinds, dock side, and dim", icon: "blazebar"  }
     ]
 
     readonly property var activeCategoryMeta: {
@@ -172,6 +173,9 @@ Rectangle {
         if (!preHookField.activeFocus) preHookField.text = blaze.defaultPreLaunchCmd
         if (!wrapperHookField.activeFocus) wrapperHookField.text = blaze.defaultWrapperCmd
         if (!postHookField.activeFocus) postHookField.text = blaze.defaultPostExitCmd
+        if (!bbBarHotkeyField.activeFocus) bbBarHotkeyField.text = blaze.blazeBarHotkey
+        if (!bbPrivHotkeyField.activeFocus) bbPrivHotkeyField.text = blaze.privacyHotkey
+        bbDimSlider.value = blaze.blazeBarDimPercent
     }
 
     function saveBehaviourImmediate(launchBeh, refocus, showPt, openCrash, snaps, depPol) {
@@ -562,6 +566,15 @@ Rectangle {
                             ctx.beginPath()
                             ctx.moveTo(8.3, 5.2); ctx.lineTo(8.3, 8.2); ctx.lineTo(10.6, 9.5)
                             ctx.stroke()
+                        } else if (kind === "blazebar") {
+                            // Overlay window with docked right sidebar icon
+                            ctx.strokeRect(2.0, 3.0, 12.0, 10.0)
+                            ctx.beginPath()
+                            ctx.moveTo(10.0, 3.0); ctx.lineTo(10.0, 13.0)
+                            ctx.stroke()
+                            ctx.fillRect(11.3, 4.6, 1.5, 1.5)
+                            ctx.fillRect(11.3, 7.2, 1.5, 1.5)
+                            ctx.fillRect(11.3, 9.8, 1.5, 1.5)
                         }
                     }
                 }
@@ -3280,6 +3293,292 @@ Rectangle {
                                 }
                             }
                         } // end Servers sub-category
+                    }
+
+                    // =========================================================
+                    // 9. BLAZE BAR OVERLAY
+                    // =========================================================
+                    ColumnLayout {
+                        visible: settingsRoot.activeCategory === "blazebar"
+                        Layout.fillWidth: true
+                        spacing: 14
+
+                        // Overlay Enable, Dock Side & Background Dim Card
+                        Rectangle {
+                            Layout.fillWidth: true
+                            implicitHeight: bbMainCardCol.implicitHeight + 36
+                            color: blaze.themeBgFrame
+                            radius: blaze.themeRadiusCard
+                            Rectangle {
+                                anchors.fill: parent; anchors.margins: blaze.themeFrameWidth
+                                radius: blaze.themeRadiusCard
+                                color: blaze.themeBgCard; border.color: blaze.themeBorder; border.width: 1
+                            }
+
+                            ColumnLayout {
+                                id: bbMainCardCol
+                                anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                                anchors.margins: 18
+                                spacing: 14
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    Text {
+                                        text: "Blaze Bar In-Game Overlay"
+                                        color: blaze.themeTextPrimary
+                                        font.family: blaze.pixelFontFamily
+                                        font.pixelSize: 13
+                                        Layout.fillWidth: true
+                                    }
+                                    TactileButton {
+                                        text: blaze.blazeBarVisible ? "Hide Blaze Bar" : "Test Blaze Bar"
+                                        variant: "primary"
+                                        fontSize: 10
+                                        implicitHeight: 32
+                                        enabledButton: blaze.blazeBarEnabled
+                                        onClicked: blaze.toggleBlazeBar()
+                                    }
+                                }
+
+                                SettingsToggleRow {
+                                    title: "Enable Blaze Bar Overlay"
+                                    subtitle: "Register global hotkeys so Blaze Bar can slide over Minecraft without switching to the main launcher window."
+                                    checked: blaze.blazeBarEnabled
+                                    onToggled: function(v) { blaze.setBlazeBarEnabled(v) }
+                                }
+
+                                Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: blaze.themeDivider }
+
+                                // Dock Side Selector
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 6
+                                    enabled: blaze.blazeBarEnabled
+                                    opacity: enabled ? 1.0 : 0.45
+
+                                    Text {
+                                        text: "SIDEBAR DOCK EDGE"
+                                        color: blaze.themeTextMuted
+                                        font.family: blaze.pixelFontFamily
+                                        font.pixelSize: 10
+                                    }
+                                    Text {
+                                        text: "Navigation tabs automatically sit on the outer edge of the screen."
+                                        color: blaze.themeTextDim
+                                        font.family: blaze.uiFontFamily
+                                        font.pixelSize: 11
+                                    }
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 8
+                                        TactileButton {
+                                            text: "Right Edge"
+                                            variant: blaze.blazeBarEdge !== "left" ? "primary" : "ghost"
+                                            fontSize: 10
+                                            implicitHeight: 34
+                                            onClicked: blaze.setBlazeBarEdge("right")
+                                        }
+                                        TactileButton {
+                                            text: "Left Edge"
+                                            variant: blaze.blazeBarEdge === "left" ? "primary" : "ghost"
+                                            fontSize: 10
+                                            implicitHeight: 34
+                                            onClicked: blaze.setBlazeBarEdge("left")
+                                        }
+                                        Item { Layout.fillWidth: true }
+                                    }
+                                }
+
+                                Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: blaze.themeDivider }
+
+                                // Background Dim Intensity Slider (0% - 70%)
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 8
+                                    enabled: blaze.blazeBarEnabled
+                                    opacity: enabled ? 1.0 : 0.45
+
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        Text {
+                                            text: "BACKGROUND DIM OVER MINECRAFT"
+                                            color: blaze.themeTextMuted
+                                            font.family: blaze.pixelFontFamily
+                                            font.pixelSize: 10
+                                            Layout.fillWidth: true
+                                        }
+                                        Text {
+                                            text: Math.round(bbDimSlider.value) === 0
+                                                  ? "0% (No Dim)"
+                                                  : (Math.round(bbDimSlider.value) + "%")
+                                            color: blaze.accentSoft
+                                            font.family: blaze.monoFontFamily
+                                            font.pixelSize: 12
+                                            font.weight: Font.Bold
+                                        }
+                                    }
+
+                                    Text {
+                                        text: "Dim the game screen behind Blaze Bar when the overlay is open (0% = no dim, max 70%)."
+                                        color: blaze.themeTextDim
+                                        font.family: blaze.uiFontFamily
+                                        font.pixelSize: 11
+                                        wrapMode: Text.WordWrap
+                                        Layout.fillWidth: true
+                                    }
+
+                                    Slider {
+                                        id: bbDimSlider
+                                        Layout.fillWidth: true
+                                        from: 0
+                                        to: 70
+                                        stepSize: 5
+                                        value: blaze.blazeBarDimPercent
+                                        onMoved: blaze.setBlazeBarDimPercent(Math.round(value))
+                                    }
+
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 6
+                                        Repeater {
+                                            model: [0, 20, 35, 50, 70]
+                                            delegate: TactileButton {
+                                                text: modelData === 0 ? "0% (Off)" : (modelData + "%")
+                                                variant: blaze.blazeBarDimPercent === modelData ? "primary" : "ghost"
+                                                fontSize: 9
+                                                implicitHeight: 28
+                                                onClicked: {
+                                                    bbDimSlider.value = modelData
+                                                    blaze.setBlazeBarDimPercent(modelData)
+                                                }
+                                            }
+                                        }
+                                        Item { Layout.fillWidth: true }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Keybinds Card
+                        Rectangle {
+                            Layout.fillWidth: true
+                            implicitHeight: bbKeysCol.implicitHeight + 36
+                            color: blaze.themeBgFrame
+                            radius: blaze.themeRadiusCard
+                            enabled: blaze.blazeBarEnabled
+                            opacity: enabled ? 1.0 : 0.45
+                            Rectangle {
+                                anchors.fill: parent; anchors.margins: blaze.themeFrameWidth
+                                radius: blaze.themeRadiusCard
+                                color: blaze.themeBgCard; border.color: blaze.themeBorder; border.width: 1
+                            }
+
+                            ColumnLayout {
+                                id: bbKeysCol
+                                anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
+                                anchors.margins: 18
+                                spacing: 14
+
+                                Text {
+                                    text: "Global Keybinds"
+                                    color: blaze.themeTextPrimary
+                                    font.family: blaze.pixelFontFamily
+                                    font.pixelSize: 13
+                                }
+
+                                Text {
+                                    text: "Use modifier combinations like Alt+B, Ctrl+Shift+B, Alt+Shift+P, or function keys like F9 / F10."
+                                    color: blaze.themeTextMuted
+                                    font.family: blaze.uiFontFamily
+                                    font.pixelSize: 11
+                                    wrapMode: Text.WordWrap
+                                    Layout.fillWidth: true
+                                }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 12
+
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 4
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            Text { text: "TOGGLE BLAZE BAR"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 10; Layout.fillWidth: true }
+                                            Text {
+                                                text: blaze.blazeBarHotkeyOk ? "ACTIVE" : "IN USE"
+                                                color: blaze.blazeBarHotkeyOk ? "#6CF5A8" : "#FF8A94"
+                                                font.family: blaze.monoFontFamily
+                                                font.pixelSize: 9
+                                                font.weight: Font.Bold
+                                            }
+                                        }
+                                        TextField {
+                                            id: bbBarHotkeyField
+                                            Layout.fillWidth: true
+                                            implicitHeight: 36
+                                            placeholderText: "Alt+B"
+                                            color: blaze.themeTextPrimary
+                                            font.family: blaze.monoFontFamily
+                                            font.pixelSize: 12
+                                            leftPadding: 10
+                                            background: OreFieldBg { focused: bbBarHotkeyField.activeFocus }
+                                        }
+                                    }
+
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 4
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            Text { text: "PRIVACY PANIC TOGGLE"; color: blaze.themeTextMuted; font.family: blaze.pixelFontFamily; font.pixelSize: 10; Layout.fillWidth: true }
+                                            Text {
+                                                text: blaze.privacyHotkeyOk ? "ACTIVE" : "IN USE"
+                                                color: blaze.privacyHotkeyOk ? "#6CF5A8" : "#FF8A94"
+                                                font.family: blaze.monoFontFamily
+                                                font.pixelSize: 9
+                                                font.weight: Font.Bold
+                                            }
+                                        }
+                                        TextField {
+                                            id: bbPrivHotkeyField
+                                            Layout.fillWidth: true
+                                            implicitHeight: 36
+                                            placeholderText: "Alt+Shift+P"
+                                            color: blaze.themeTextPrimary
+                                            font.family: blaze.monoFontFamily
+                                            font.pixelSize: 12
+                                            leftPadding: 10
+                                            background: OreFieldBg { focused: bbPrivHotkeyField.activeFocus }
+                                        }
+                                    }
+                                }
+
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 8
+                                    TactileButton {
+                                        text: "Reset Defaults"
+                                        variant: "ghost"
+                                        fontSize: 10
+                                        implicitHeight: 34
+                                        onClicked: {
+                                            bbBarHotkeyField.text = "Alt+B"
+                                            bbPrivHotkeyField.text = "Alt+Shift+P"
+                                            blaze.setBlazeBarHotkeys("Alt+B", "Alt+Shift+P")
+                                        }
+                                    }
+                                    Item { Layout.fillWidth: true }
+                                    TactileButton {
+                                        text: "Save Keybinds"
+                                        variant: "emerald"
+                                        fontSize: 10
+                                        implicitHeight: 34
+                                        onClicked: blaze.setBlazeBarHotkeys(bbBarHotkeyField.text, bbPrivHotkeyField.text)
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     Item { implicitHeight: 20 }
