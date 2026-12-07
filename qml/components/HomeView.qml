@@ -2667,39 +2667,30 @@ Rectangle {
 
                                         MouseArea {
                                             anchors.fill: parent
+                                            acceptedButtons: Qt.LeftButton | Qt.RightButton
                                             cursorShape: Qt.PointingHandCursor
-                                            onClicked: homeRoot.openScreenshotLightbox(index)
+                                            onClicked: function(mouse) {
+                                                if (mouse.button === Qt.RightButton) {
+                                                    screenshotActionMenu.openFor(shotDotsBtn, modelData.fileName || "")
+                                                } else {
+                                                    homeRoot.openScreenshotLightbox(index)
+                                                }
+                                            }
                                         }
 
-                                        // Quick Hover Actions Strip
-                                        RowLayout {
-                                            visible: shotHover.hovered
+                                        // Clean Three-Dot Actions Button (replaces cluttered hover strip)
+                                        TactileButton {
+                                            id: shotDotsBtn
+                                            visible: shotHover.hovered || (screenshotActionMenu.opened && screenshotActionMenu.targetFileName === (modelData.fileName || ""))
                                             anchors.right: parent.right
                                             anchors.top: parent.top
                                             anchors.margins: 6
-                                            spacing: 4
-
-                                            TactileButton {
-                                                text: "Copy"
-                                                variant: "primary"
-                                                fontSize: 9
-                                                implicitHeight: 24
-                                                onClicked: blaze.copyScreenshotToClipboard(modelData.fileName)
-                                            }
-                                            TactileButton {
-                                                text: "Rename"
-                                                variant: "ghost"
-                                                fontSize: 9
-                                                implicitHeight: 24
-                                                onClicked: homeRoot.openRenamePopup(modelData.fileName, true)
-                                            }
-                                            TactileButton {
-                                                text: "Del"
-                                                variant: "danger"
-                                                fontSize: 9
-                                                implicitHeight: 24
-                                                onClicked: blaze.deleteScreenshot(modelData.fileName)
-                                            }
+                                            text: ""
+                                            iconKind: "dots"
+                                            variant: "ghost"
+                                            implicitWidth: 28
+                                            implicitHeight: 28
+                                            onClicked: screenshotActionMenu.openFor(shotDotsBtn, modelData.fileName || "")
                                         }
                                     }
 
@@ -4857,6 +4848,74 @@ Rectangle {
                         homeRoot.lightboxIdx += 1
                         homeRoot.confirmingLightboxDelete = false
                     }
+                }
+            }
+        }
+    }
+
+    // Shared Screenshot Three-Dot Context Menu (Copy, Rename, Delete)
+    Popup {
+        id: screenshotActionMenu
+        parent: Overlay.overlay
+        width: 176
+        padding: 6
+        modal: false
+        focus: true
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+
+        property string targetFileName: ""
+
+        function openFor(anchorItem, fileName) {
+            if (!anchorItem || !fileName) return
+            targetFileName = fileName
+            var pt = anchorItem.mapToItem(Overlay.overlay, anchorItem.width - width, anchorItem.height + 4)
+            var maxX = Overlay.overlay ? Math.max(8, Overlay.overlay.width - width - 8) : pt.x
+            var maxY = Overlay.overlay ? Math.max(8, Overlay.overlay.height - implicitHeight - 8) : pt.y
+            x = Math.max(8, Math.min(pt.x, maxX))
+            y = Math.max(8, Math.min(pt.y, maxY))
+            open()
+        }
+
+        background: Rectangle {
+            color: blaze.themeBgFrame
+            radius: blaze.themeRadiusCard
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: blaze.themeFrameWidth
+                radius: blaze.themeRadiusCard
+                color: blaze.themeBgPopup
+                border.color: blaze.themeBorderStrong
+                border.width: 1
+            }
+        }
+
+        contentItem: ColumnLayout {
+            spacing: 2
+
+            MenuRowItem {
+                label: "Copy Image"
+                onTriggered: {
+                    var fn = screenshotActionMenu.targetFileName
+                    screenshotActionMenu.close()
+                    if (fn.length > 0) blaze.copyScreenshotToClipboard(fn)
+                }
+            }
+            MenuRowItem {
+                label: "Rename"
+                onTriggered: {
+                    var fn = screenshotActionMenu.targetFileName
+                    screenshotActionMenu.close()
+                    if (fn.length > 0) homeRoot.openRenamePopup(fn, true)
+                }
+            }
+            Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: blaze.themeDivider }
+            MenuRowItem {
+                label: "Delete"
+                danger: true
+                onTriggered: {
+                    var fn = screenshotActionMenu.targetFileName
+                    screenshotActionMenu.close()
+                    if (fn.length > 0) blaze.deleteScreenshot(fn)
                 }
             }
         }

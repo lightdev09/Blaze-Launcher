@@ -838,104 +838,134 @@ Rectangle {
                                     anchors.rightMargin: 12
                                     spacing: 14
 
-                                    // Left: Square Server Icon (52x52)
-                                    Rectangle {
+                                    // Left: Square Server Icon (52x52) with local-server-style online border & corner status badge
+                                    Item {
+                                        id: srvIconBox
                                         Layout.preferredWidth: 52
                                         Layout.preferredHeight: 52
                                         Layout.alignment: Qt.AlignVCenter
-                                        color: blaze.themeBgFrame
+                                        readonly property bool isOnline: Boolean(srvRowCard.s.online)
+                                        readonly property color statusBorderColor: isOnline
+                                                                                   ? (blaze.isModernTheme ? "#1BD96A" : "#27B85A")
+                                                                                   : blaze.themeBorder
+                                        readonly property color statusHighlightColor: isOnline ? "#5CE083" : blaze.themeBorder
+                                        readonly property color statusDotColor: isOnline
+                                                                                ? (blaze.isModernTheme ? "#1BD96A" : "#28D46A")
+                                                                                : "#090B10"
+
                                         Rectangle {
                                             anchors.fill: parent
-                                            anchors.margins: blaze.themeFrameWidth
                                             radius: blaze.themeRadiusSmall
-                                            color: "#141824"
-                                            border.color: blaze.themeBorder
-                                            border.width: 1
-                                            clip: true
+                                            color: blaze.themeBgFrame
 
-                                            Image {
-                                                visible: Boolean(srvRowCard.s.hasIcon)
+                                            Rectangle {
                                                 anchors.fill: parent
-                                                source: srvRowCard.s.hasIcon ? srvRowCard.s.iconUrl : ""
-                                                sourceSize: Qt.size(96, 96)
-                                                cache: false
-                                                asynchronous: true
-                                                smooth: false
-                                                fillMode: Image.PreserveAspectCrop
-                                            }
+                                                anchors.margins: blaze.themeFrameWidth
+                                                radius: blaze.themeRadiusSmall
+                                                color: "#141824"
+                                                border.color: srvIconBox.statusBorderColor
+                                                border.width: srvIconBox.isOnline ? 2 : 1
+                                                clip: true
+                                                Behavior on border.color { ColorAnimation { duration: 180 } }
 
-                                            // Fallback crisp server rack icon when server has no icon
-                                            Canvas {
-                                                visible: !Boolean(srvRowCard.s.hasIcon)
-                                                anchors.centerIn: parent
-                                                width: 26
-                                                height: 26
-                                                onPaint: {
-                                                    var ctx = getContext("2d")
-                                                    ctx.clearRect(0, 0, width, height)
-                                                    ctx.strokeStyle = "#8C95AD"
-                                                    ctx.fillStyle = "#8C95AD"
-                                                    ctx.lineWidth = 1.6
-                                                    ctx.strokeRect(3, 3, 20, 7)
-                                                    ctx.strokeRect(3, 14, 20, 7)
-                                                    ctx.fillRect(6, 5.5, 3, 2)
-                                                    ctx.fillRect(6, 16.5, 3, 2)
-                                                    ctx.fillRect(14, 5.5, 6, 2)
-                                                    ctx.fillRect(14, 16.5, 6, 2)
+                                                Rectangle {
+                                                    visible: blaze.isVolcanicTheme && srvIconBox.isOnline
+                                                    anchors.left: parent.left
+                                                    anchors.right: parent.right
+                                                    anchors.top: parent.top
+                                                    height: 2
+                                                    color: srvIconBox.statusHighlightColor
+                                                    opacity: 0.7
+                                                    z: 2
+                                                }
+
+                                                Image {
+                                                    visible: Boolean(srvRowCard.s.hasIcon)
+                                                    anchors.fill: parent
+                                                    anchors.margins: srvIconBox.isOnline ? 2 : 0
+                                                    source: srvRowCard.s.hasIcon ? srvRowCard.s.iconUrl : ""
+                                                    sourceSize: Qt.size(96, 96)
+                                                    cache: false
+                                                    asynchronous: true
+                                                    smooth: false
+                                                    fillMode: Image.PreserveAspectCrop
+                                                }
+
+                                                // Fallback crisp server rack icon when server has no icon
+                                                Canvas {
+                                                    visible: !Boolean(srvRowCard.s.hasIcon)
+                                                    anchors.centerIn: parent
+                                                    width: 26
+                                                    height: 26
+                                                    onPaint: {
+                                                        var ctx = getContext("2d")
+                                                        ctx.clearRect(0, 0, width, height)
+                                                        ctx.strokeStyle = "#8C95AD"
+                                                        ctx.fillStyle = "#8C95AD"
+                                                        ctx.lineWidth = 1.6
+                                                        ctx.strokeRect(3, 3, 20, 7)
+                                                        ctx.strokeRect(3, 14, 20, 7)
+                                                        ctx.fillRect(6, 5.5, 3, 2)
+                                                        ctx.fillRect(6, 16.5, 3, 2)
+                                                        ctx.fillRect(14, 5.5, 6, 2)
+                                                        ctx.fillRect(14, 16.5, 6, 2)
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        // Top-right theme-matched status badge dot (matches ServersView local servers)
+                                        Rectangle {
+                                            z: 6
+                                            width: blaze.isModernTheme ? 14 : 13
+                                            height: blaze.isModernTheme ? 14 : 13
+                                            radius: blaze.isModernTheme ? 7 : (blaze.isClassicTheme ? 3 : 0)
+                                            anchors.top: parent.top
+                                            anchors.right: parent.right
+                                            anchors.topMargin: -3
+                                            anchors.rightMargin: -3
+                                            color: blaze.themeBgCard
+
+                                            Rectangle {
+                                                anchors.fill: parent
+                                                anchors.margins: 2
+                                                radius: blaze.isModernTheme ? 5 : (blaze.isClassicTheme ? 2 : 0)
+                                                color: srvIconBox.statusDotColor
+                                                border.width: 1
+                                                border.color: srvIconBox.isOnline
+                                                              ? (blaze.isVolcanicTheme ? srvIconBox.statusBorderColor : "transparent")
+                                                              : blaze.themeBorderStrong
+                                                Behavior on color { ColorAnimation { duration: 180 } }
+
+                                                Rectangle {
+                                                    visible: blaze.isVolcanicTheme && srvIconBox.isOnline
+                                                    anchors.left: parent.left
+                                                    anchors.right: parent.right
+                                                    anchors.top: parent.top
+                                                    anchors.margins: 1
+                                                    height: 2
+                                                    color: srvIconBox.statusHighlightColor
                                                 }
                                             }
                                         }
                                     }
 
-                                    // Middle: Server Name + MOTD (strictly bounded by RowLayout so MOTD never overlaps)
+                                    // Middle: Server Name + Rich MOTD (no overlapping inline badge)
                                     ColumnLayout {
                                         Layout.fillWidth: true
                                         Layout.minimumWidth: 120
                                         Layout.alignment: Qt.AlignVCenter
-                                        spacing: 3
+                                        spacing: 2
                                         clip: true
 
-                                        RowLayout {
+                                        Text {
                                             Layout.fillWidth: true
-                                            spacing: 8
-
-                                            Text {
-                                                text: srvRowCard.s.name || srvRowCard.s.address
-                                                color: blaze.themeTextPrimary
-                                                font.family: blaze.pixelFontFamily
-                                                font.pixelSize: 13
-                                                font.hintingPreference: Font.PreferFullHinting
-                                                elide: Text.ElideRight
-                                                Layout.maximumWidth: Math.max(80, parent.width - 88)
-                                            }
-
-                                            Rectangle {
-                                                Layout.alignment: Qt.AlignVCenter
-                                                implicitWidth: srvTagRow.implicitWidth + 10
-                                                implicitHeight: 18
-                                                radius: blaze.themeRadiusSmall
-                                                color: Boolean(srvRowCard.s.online) ? "#10281B" : blaze.themeBgInput
-                                                border.color: Boolean(srvRowCard.s.online) ? "#2D8A56" : blaze.themeBorder
-                                                border.width: 1
-                                                RowLayout {
-                                                    id: srvTagRow
-                                                    anchors.centerIn: parent
-                                                    spacing: 4
-                                                    Rectangle {
-                                                        width: 6; height: 6; radius: 3
-                                                        color: Boolean(srvRowCard.s.online) ? "#2AE86E" : "#646D82"
-                                                    }
-                                                    Text {
-                                                        text: Boolean(srvRowCard.s.online) ? "ONLINE" : "SERVER"
-                                                        color: Boolean(srvRowCard.s.online) ? "#6CF5A8" : blaze.themeTextMuted
-                                                        font.family: blaze.monoFontFamily
-                                                        font.pixelSize: 8
-                                                        font.weight: Font.Bold
-                                                    }
-                                                }
-                                            }
-
-                                            Item { Layout.fillWidth: true }
+                                            text: srvRowCard.s.name || srvRowCard.s.address
+                                            color: blaze.themeTextPrimary
+                                            font.family: blaze.pixelFontFamily
+                                            font.pixelSize: 13
+                                            font.hintingPreference: Font.PreferFullHinting
+                                            elide: Text.ElideRight
                                         }
 
                                         Text {
