@@ -4911,7 +4911,7 @@ Rectangle {
             Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: blaze.themeDivider }
             MenuRowItem {
                 label: "Delete"
-                danger: true
+                dangerItem: true
                 onTriggered: {
                     var fn = screenshotActionMenu.targetFileName
                     screenshotActionMenu.close()
