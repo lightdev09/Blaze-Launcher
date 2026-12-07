@@ -30,7 +30,8 @@ struct InstanceServerEntry {
     std::string address;
     std::string icon_data_url;    // data:image/png;base64,... if present
     bool has_icon = false;
-    std::string motd;             // Live MOTD from SLP ping (may contain § codes or plain text)
+    std::string motd;             // Plain MOTD text (for filtering/fallback)
+    std::string motd_html;        // Rich HTML MOTD with Minecraft colors & styles intact
     bool online = false;
     int players_online = -1;
     int players_max = -1;
@@ -70,6 +71,7 @@ public:
 
     static bool PingMinecraftServer(const std::string& address,
                                     std::string& out_motd,
+                                    std::string& out_motd_html,
                                     std::string& out_favicon_data_url,
                                     int& out_players_online,
                                     int& out_players_max,

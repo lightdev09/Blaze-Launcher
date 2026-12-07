@@ -897,7 +897,7 @@ Rectangle {
 
                                         RowLayout {
                                             Layout.fillWidth: true
-                                            spacing: 6
+                                            spacing: 8
 
                                             Text {
                                                 text: srvRowCard.s.name || srvRowCard.s.address
@@ -906,15 +906,15 @@ Rectangle {
                                                 font.pixelSize: 13
                                                 font.hintingPreference: Font.PreferFullHinting
                                                 elide: Text.ElideRight
-                                                Layout.maximumWidth: Math.max(80, parent.width - 210)
+                                                Layout.maximumWidth: Math.max(80, parent.width - 88)
                                             }
 
                                             Rectangle {
                                                 Layout.alignment: Qt.AlignVCenter
                                                 implicitWidth: srvTagRow.implicitWidth + 10
-                                                implicitHeight: 17
+                                                implicitHeight: 18
                                                 radius: blaze.themeRadiusSmall
-                                                color: blaze.themeBgInput
+                                                color: Boolean(srvRowCard.s.online) ? "#10281B" : blaze.themeBgInput
                                                 border.color: Boolean(srvRowCard.s.online) ? "#2D8A56" : blaze.themeBorder
                                                 border.width: 1
                                                 RowLayout {
@@ -935,12 +935,43 @@ Rectangle {
                                                 }
                                             }
 
-                                            // Live player count pill
+                                            Item { Layout.fillWidth: true }
+                                        }
+
+                                        Text {
+                                            Layout.fillWidth: true
+                                            readonly property bool hasRichMotd: Boolean(srvRowCard.s.motdHtml && srvRowCard.s.motdHtml.length > 0)
+                                            textFormat: hasRichMotd ? Text.RichText : Text.PlainText
+                                            text: hasRichMotd
+                                                  ? srvRowCard.s.motdHtml
+                                                  : ((srvRowCard.s.motd && srvRowCard.s.motd.length > 0)
+                                                     ? srvRowCard.s.motd
+                                                     : (srvRowCard.s.address || ""))
+                                            color: blaze.themeTextMuted
+                                            font.family: hasRichMotd ? blaze.monoFontFamily : blaze.uiFontFamily
+                                            font.pixelSize: 11
+                                            wrapMode: Text.Wrap
+                                            maximumLineCount: 2
+                                            lineHeight: 1.2
+                                            elide: Text.ElideRight
+                                        }
+                                    }
+
+                                    // Right-middle: Live Player Count + Ping (top) & Play Time / Address (bottom)
+                                    ColumnLayout {
+                                        Layout.alignment: Qt.AlignVCenter
+                                        Layout.maximumWidth: 230
+                                        spacing: 4
+
+                                        RowLayout {
+                                            visible: Boolean(srvRowCard.s.online) && (Number(srvRowCard.s.playersOnline) >= 0 || Number(srvRowCard.s.pingMs) >= 0)
+                                            Layout.alignment: Qt.AlignRight
+                                            spacing: 6
+
                                             Rectangle {
-                                                visible: Boolean(srvRowCard.s.online) && Number(srvRowCard.s.playersOnline) >= 0
-                                                Layout.alignment: Qt.AlignVCenter
-                                                implicitWidth: srvPlayersTxt.implicitWidth + 10
-                                                implicitHeight: 17
+                                                visible: Number(srvRowCard.s.playersOnline) >= 0
+                                                implicitWidth: srvPlayersTxt.implicitWidth + 12
+                                                implicitHeight: 20
                                                 radius: blaze.themeRadiusSmall
                                                 color: blaze.themeBgInput
                                                 border.color: blaze.themeBorder
@@ -953,69 +984,52 @@ Rectangle {
                                                         var mx = Number(srvRowCard.s.playersMax)
                                                         return mx > 0 ? (on + " / " + mx) : (on + " online")
                                                     }
-                                                    color: blaze.themeTextSecondary
+                                                    color: blaze.themeTextPrimary
                                                     font.family: blaze.monoFontFamily
-                                                    font.pixelSize: 9
+                                                    font.pixelSize: 10
                                                     font.weight: Font.DemiBold
                                                 }
                                             }
 
-                                            // Live ping RTT pill
                                             Rectangle {
-                                                visible: Boolean(srvRowCard.s.online) && Number(srvRowCard.s.pingMs) >= 0
-                                                Layout.alignment: Qt.AlignVCenter
-                                                implicitWidth: srvPingTxt.implicitWidth + 10
-                                                implicitHeight: 17
+                                                id: srvPingPill
+                                                visible: Number(srvRowCard.s.pingMs) >= 0
+                                                implicitWidth: srvPingTxt.implicitWidth + 12
+                                                implicitHeight: 20
                                                 radius: blaze.themeRadiusSmall
                                                 readonly property int pms: Number(srvRowCard.s.pingMs)
-                                                color: blaze.themeBgInput
+                                                color: pms < 100 ? "#10281B" : (pms < 220 ? "#291E10" : "#2B1317")
                                                 border.color: pms < 100 ? "#2D8A56" : (pms < 220 ? "#B87A2A" : "#8A333D")
                                                 border.width: 1
                                                 Text {
                                                     id: srvPingTxt
                                                     anchors.centerIn: parent
-                                                    text: parent.pms + " ms"
-                                                    color: parent.pms < 100 ? "#6CF5A8" : (parent.pms < 220 ? "#FFCA63" : "#FF8A94")
+                                                    text: srvPingPill.pms + " ms"
+                                                    color: srvPingPill.pms < 100 ? "#6CF5A8" : (srvPingPill.pms < 220 ? "#FFCA63" : "#FF8A94")
                                                     font.family: blaze.monoFontFamily
-                                                    font.pixelSize: 9
+                                                    font.pixelSize: 10
                                                     font.weight: Font.DemiBold
                                                 }
                                             }
-
-                                            Item { Layout.fillWidth: true }
                                         }
 
                                         Text {
-                                            Layout.fillWidth: true
-                                            text: (srvRowCard.s.motd && srvRowCard.s.motd.length > 0)
-                                                  ? srvRowCard.s.motd
-                                                  : (srvRowCard.s.address || "")
+                                            Layout.alignment: Qt.AlignRight
+                                            Layout.maximumWidth: 230
+                                            horizontalAlignment: Text.AlignRight
+                                            text: {
+                                                var pt = srvRowCard.s.playTime || ""
+                                                var lp = srvRowCard.s.lastPlayed || ""
+                                                if (pt.length > 0 && lp.length > 0) return pt + "  |  " + lp
+                                                if (lp.length > 0) return lp
+                                                if (srvRowCard.s.motd && srvRowCard.s.motd.length > 0) return srvRowCard.s.address || ""
+                                                return "Not played yet"
+                                            }
                                             color: blaze.themeTextMuted
-                                            font.family: blaze.uiFontFamily
+                                            font.family: blaze.monoFontFamily
                                             font.pixelSize: 11
-                                            wrapMode: Text.Wrap
-                                            maximumLineCount: 2
-                                            lineHeight: 1.15
                                             elide: Text.ElideRight
                                         }
-                                    }
-
-                                    // Right-middle: <Time Played> | Last Played (falls back to address/status)
-                                    Text {
-                                        Layout.alignment: Qt.AlignVCenter
-                                        Layout.maximumWidth: 220
-                                        text: {
-                                            var pt = srvRowCard.s.playTime || ""
-                                            var lp = srvRowCard.s.lastPlayed || ""
-                                            if (pt.length > 0 && lp.length > 0) return pt + "  |  " + lp
-                                            if (lp.length > 0) return lp
-                                            if (srvRowCard.s.motd && srvRowCard.s.motd.length > 0) return srvRowCard.s.address || ""
-                                            return "Not played yet"
-                                        }
-                                        color: blaze.themeTextMuted
-                                        font.family: blaze.monoFontFamily
-                                        font.pixelSize: 11
-                                        elide: Text.ElideRight
                                     }
 
                                     // Right: [ > Play ] + [ ... ]

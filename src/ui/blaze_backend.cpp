@@ -1404,6 +1404,7 @@ QVariantList BlazeBackend::worldGroups() const {
             sm["hasIcon"] = s.has_icon;
             sm["iconUrl"] = QString::fromStdString(s.icon_data_url);
             sm["motd"] = QString::fromStdString(s.motd);
+            sm["motdHtml"] = QString::fromStdString(s.motd_html);
             sm["online"] = s.online;
             sm["playersOnline"] = s.players_online;
             sm["playersMax"] = s.players_max;
@@ -2450,6 +2451,7 @@ void BlazeBackend::refreshWorlds() {
                     auto pit = prev_ping.find(ToLowerAscii(s.address));
                     if (pit != prev_ping.end()) {
                         s.motd = pit->second.motd;
+                        s.motd_html = pit->second.motd_html;
                         s.online = pit->second.online;
                         s.players_online = pit->second.players_online;
                         s.players_max = pit->second.players_max;
@@ -2486,16 +2488,23 @@ void BlazeBackend::PingScannedServersAsync() {
     }
     if (unique_addrs.empty()) return;
 
+    if (worlds_ping_in_flight_) {
+        pending_worlds_ping_ = true;
+        return;
+    }
     const uint64_t gen = ++worlds_ping_gen_;
     if (worlds_ping_thread_.joinable()) {
         worlds_ping_thread_.join();
     }
+    worlds_ping_in_flight_ = true;
+    pending_worlds_ping_ = false;
 
     worlds_ping_thread_ = std::thread([this, gen, addrs = std::move(unique_addrs)]() {
         struct PingRes {
             std::string addr_low;
             bool online = false;
             std::string motd;
+            std::string motd_html;
             std::string favicon;
             int players_online = -1;
             int players_max = -1;
@@ -2515,7 +2524,7 @@ void BlazeBackend::PingScannedServersAsync() {
                     PingRes r;
                     r.addr_low = ToLowerAscii(addrs[i]);
                     r.online = mojang::WorldScanner::PingMinecraftServer(
-                        addrs[i], r.motd, r.favicon, r.players_online, r.players_max, r.ping_ms);
+                        addrs[i], r.motd, r.motd_html, r.favicon, r.players_online, r.players_max, r.ping_ms);
                     results[i] = std::move(r);
                 }
             });
@@ -2525,39 +2534,46 @@ void BlazeBackend::PingScannedServersAsync() {
         }
 
         QMetaObject::invokeMethod(this, [this, gen, results = std::move(results)]() mutable {
-            if (gen != worlds_ping_gen_) return;
-            std::unordered_map<std::string, PingRes> by_addr;
-            for (auto& r : results) {
-                by_addr[r.addr_low] = std::move(r);
-            }
-            bool any_changed = false;
-            for (auto& g : world_groups_) {
-                for (auto& s : g.servers) {
-                    auto it = by_addr.find(ToLowerAscii(s.address));
-                    if (it == by_addr.end()) continue;
-                    const auto& pr = it->second;
-                    if (pr.online) {
-                        s.online = true;
-                        if (!pr.motd.empty()) s.motd = pr.motd;
-                        s.players_online = pr.players_online;
-                        s.players_max = pr.players_max;
-                        s.ping_ms = pr.ping_ms;
-                        if (!s.has_icon && !pr.favicon.empty()) {
-                            s.has_icon = true;
-                            s.icon_data_url = pr.favicon;
+            worlds_ping_in_flight_ = false;
+            if (gen == worlds_ping_gen_) {
+                std::unordered_map<std::string, PingRes> by_addr;
+                for (auto& r : results) {
+                    by_addr[r.addr_low] = std::move(r);
+                }
+                bool any_changed = false;
+                for (auto& g : world_groups_) {
+                    for (auto& s : g.servers) {
+                        auto it = by_addr.find(ToLowerAscii(s.address));
+                        if (it == by_addr.end()) continue;
+                        const auto& pr = it->second;
+                        if (pr.online) {
+                            s.online = true;
+                            if (!pr.motd.empty()) s.motd = pr.motd;
+                            if (!pr.motd_html.empty()) s.motd_html = pr.motd_html;
+                            s.players_online = pr.players_online;
+                            s.players_max = pr.players_max;
+                            s.ping_ms = pr.ping_ms;
+                            if (!s.has_icon && !pr.favicon.empty()) {
+                                s.has_icon = true;
+                                s.icon_data_url = pr.favicon;
+                            }
+                            any_changed = true;
+                        } else if (s.online || s.ping_ms >= 0) {
+                            s.online = false;
+                            s.players_online = -1;
+                            s.players_max = -1;
+                            s.ping_ms = -1;
+                            any_changed = true;
                         }
-                        any_changed = true;
-                    } else if (s.online || s.ping_ms >= 0) {
-                        s.online = false;
-                        s.players_online = -1;
-                        s.players_max = -1;
-                        s.ping_ms = -1;
-                        any_changed = true;
                     }
                 }
+                if (any_changed) {
+                    emit worldsChanged();
+                }
             }
-            if (any_changed) {
-                emit worldsChanged();
+            if (pending_worlds_ping_) {
+                pending_worlds_ping_ = false;
+                PingScannedServersAsync();
             }
         }, Qt::QueuedConnection);
     });

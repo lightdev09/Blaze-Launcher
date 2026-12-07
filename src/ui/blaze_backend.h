@@ -1236,6 +1236,8 @@ private:
 
     bool worlds_scan_in_flight_ = false;
     bool pending_worlds_rescan_ = false;
+    bool worlds_ping_in_flight_ = false;
+    bool pending_worlds_ping_ = false;
     uint64_t screenshots_gen_ = 0;
     bool screenshots_in_flight_ = false;
     bool pending_screenshots_rescan_ = false;

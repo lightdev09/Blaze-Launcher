@@ -394,6 +394,204 @@ std::string StripMinecraftFormattingCodes(const std::string& raw) {
     return clean;
 }
 
+struct McStyle {
+    std::string color = "#AAAAAA";
+    bool bold = false;
+    bool italic = false;
+    bool underlined = false;
+    bool strikethrough = false;
+};
+
+std::string McColorCodeToHex(char code) {
+    switch (std::tolower(static_cast<unsigned char>(code))) {
+        case '0': return "#4A4A4A"; // Dark readable black on dark UI
+        case '1': return "#3B5BFF"; // Dark Blue (legible on dark bg)
+        case '2': return "#00AA00"; // Dark Green
+        case '3': return "#00AAAA"; // Dark Aqua
+        case '4': return "#CC2929"; // Dark Red
+        case '5': return "#AA00AA"; // Dark Purple
+        case '6': return "#FFAA00"; // Gold
+        case '7': return "#AAAAAA"; // Gray
+        case '8': return "#6E6E6E"; // Dark Gray
+        case '9': return "#5555FF"; // Blue
+        case 'a': return "#55FF55"; // Green
+        case 'b': return "#55FFFF"; // Aqua
+        case 'c': return "#FF5555"; // Red
+        case 'd': return "#FF55FF"; // Light Purple
+        case 'e': return "#FFFF55"; // Yellow
+        case 'f': return "#FFFFFF"; // White
+        default: return {};
+    }
+}
+
+std::string McNamedColorToHex(std::string name) {
+    for (char& c : name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (name.size() == 7 && name[0] == '#') {
+        bool ok = true;
+        for (size_t i = 1; i < 7; ++i) {
+            if (!std::isxdigit(static_cast<unsigned char>(name[i]))) { ok = false; break; }
+        }
+        if (ok) return name;
+    }
+    if (name == "black") return "#4A4A4A";
+    if (name == "dark_blue") return "#3B5BFF";
+    if (name == "dark_green") return "#00AA00";
+    if (name == "dark_aqua") return "#00AAAA";
+    if (name == "dark_red") return "#CC2929";
+    if (name == "dark_purple") return "#AA00AA";
+    if (name == "gold") return "#FFAA00";
+    if (name == "gray" || name == "grey") return "#AAAAAA";
+    if (name == "dark_gray" || name == "dark_grey") return "#6E6E6E";
+    if (name == "blue") return "#5555FF";
+    if (name == "green") return "#55FF55";
+    if (name == "aqua") return "#55FFFF";
+    if (name == "red") return "#FF5555";
+    if (name == "light_purple") return "#FF55FF";
+    if (name == "yellow") return "#FFFF55";
+    if (name == "white") return "#FFFFFF";
+    return {};
+}
+
+void AppendHtmlEscaped(std::string& out, const std::string& text) {
+    for (char ch : text) {
+        switch (ch) {
+            case '&': out += "&amp;"; break;
+            case '<': out += "&lt;"; break;
+            case '>': out += "&gt;"; break;
+            case '"': out += "&quot;"; break;
+            default: out.push_back(ch); break;
+        }
+    }
+}
+
+void EmitStyledSpan(std::string& out, const McStyle& st, const std::string& seg) {
+    if (seg.empty()) return;
+    out += "<span style=\"color:" + st.color + ";";
+    if (st.bold) out += "font-weight:bold;";
+    if (st.italic) out += "font-style:italic;";
+    if (st.underlined && st.strikethrough) out += "text-decoration:underline line-through;";
+    else if (st.underlined) out += "text-decoration:underline;";
+    else if (st.strikethrough) out += "text-decoration:line-through;";
+    out += "\">";
+    AppendHtmlEscaped(out, seg);
+    out += "</span>";
+}
+
+void RenderLegacyFormattedTextToHtml(const std::string& text, McStyle cur, std::string& out, bool& at_line_start) {
+    std::string buf;
+    auto flush = [&]() {
+        if (!buf.empty()) {
+            EmitStyledSpan(out, cur, buf);
+            buf.clear();
+        }
+    };
+
+    for (size_t i = 0; i < text.size(); ++i) {
+        unsigned char c = static_cast<unsigned char>(text[i]);
+        if (c == '\r') continue;
+        if (c == '\n') {
+            flush();
+            out += "<br/>";
+            at_line_start = true;
+            continue;
+        }
+        // UTF-8 section sign § is 0xC2 0xA7
+        if (c == 0xC2 && i + 2 < text.size() && static_cast<unsigned char>(text[i + 1]) == 0xA7) {
+            char code = static_cast<char>(std::tolower(static_cast<unsigned char>(text[i + 2])));
+            i += 2;
+            // Legacy Spigot/Bungee hex: §x§R§R§G§G§B§B
+            if (code == 'x' && i + 18 < text.size()) {
+                std::string hex = "#";
+                bool valid_hex = true;
+                for (int k = 0; k < 6; ++k) {
+                    size_t p = i + 1 + static_cast<size_t>(k) * 3;
+                    if (static_cast<unsigned char>(text[p]) == 0xC2 &&
+                        static_cast<unsigned char>(text[p + 1]) == 0xA7 &&
+                        std::isxdigit(static_cast<unsigned char>(text[p + 2]))) {
+                        hex.push_back(text[p + 2]);
+                    } else {
+                        valid_hex = false;
+                        break;
+                    }
+                }
+                if (valid_hex) {
+                    flush();
+                    cur = McStyle{};
+                    cur.color = hex;
+                    i += 18;
+                    continue;
+                }
+            }
+            std::string hex = McColorCodeToHex(code);
+            if (!hex.empty()) {
+                flush();
+                cur = McStyle{};
+                cur.color = hex;
+            } else if (code == 'l') {
+                flush();
+                cur.bold = true;
+            } else if (code == 'o') {
+                flush();
+                cur.italic = true;
+            } else if (code == 'n') {
+                flush();
+                cur.underlined = true;
+            } else if (code == 'm') {
+                flush();
+                cur.strikethrough = true;
+            } else if (code == 'r') {
+                flush();
+                cur = McStyle{};
+            }
+            continue;
+        }
+        if (at_line_start && (c == ' ' || c == '\t')) {
+            continue; // Trim leading Minecraft centering padding on each line
+        }
+        at_line_start = false;
+        buf.push_back(static_cast<char>(c));
+    }
+    flush();
+}
+
+void RenderMotdNodeToHtml(const nlohmann::json& node, const McStyle& parent_style, std::string& out, bool& at_line_start) {
+    if (node.is_string()) {
+        RenderLegacyFormattedTextToHtml(node.get<std::string>(), parent_style, out, at_line_start);
+        return;
+    }
+    if (node.is_array()) {
+        for (const auto& item : node) {
+            RenderMotdNodeToHtml(item, parent_style, out, at_line_start);
+        }
+        return;
+    }
+    if (!node.is_object()) return;
+
+    McStyle st = parent_style;
+    if (node.contains("color") && node["color"].is_string()) {
+        std::string hex = McNamedColorToHex(node["color"].get<std::string>());
+        if (!hex.empty()) st.color = hex;
+    }
+    if (node.contains("bold") && node["bold"].is_boolean()) st.bold = node["bold"].get<bool>();
+    if (node.contains("italic") && node["italic"].is_boolean()) st.italic = node["italic"].get<bool>();
+    if (node.contains("underlined") && node["underlined"].is_boolean()) st.underlined = node["underlined"].get<bool>();
+    if (node.contains("strikethrough") && node["strikethrough"].is_boolean()) st.strikethrough = node["strikethrough"].get<bool>();
+
+    if (node.contains("text") && node["text"].is_string()) {
+        RenderLegacyFormattedTextToHtml(node["text"].get<std::string>(), st, out, at_line_start);
+    }
+    if (node.contains("extra")) {
+        RenderMotdNodeToHtml(node["extra"], st, out, at_line_start);
+    }
+}
+
+std::string RenderMotdToHtml(const nlohmann::json& desc) {
+    std::string out;
+    bool at_line_start = true;
+    RenderMotdNodeToHtml(desc, McStyle{}, out, at_line_start);
+    return out;
+}
+
 void WriteVarInt(std::vector<uint8_t>& buf, int32_t value) {
     uint32_t v = static_cast<uint32_t>(value);
     do {
@@ -582,11 +780,13 @@ std::vector<InstanceServerEntry> WorldScanner::ScanInstanceServers(const instanc
 
 bool WorldScanner::PingMinecraftServer(const std::string& address,
                                        std::string& out_motd,
+                                       std::string& out_motd_html,
                                        std::string& out_favicon_data_url,
                                        int& out_players_online,
                                        int& out_players_max,
                                        int& out_ping_ms) {
     out_motd.clear();
+    out_motd_html.clear();
     out_favicon_data_url.clear();
     out_players_online = -1;
     out_players_max = -1;
@@ -790,6 +990,7 @@ bool WorldScanner::PingMinecraftServer(const std::string& address,
             std::string raw_motd;
             ExtractMotdText(j["description"], raw_motd);
             out_motd = StripMinecraftFormattingCodes(raw_motd);
+            out_motd_html = RenderMotdToHtml(j["description"]);
         }
         if (j.contains("favicon") && j["favicon"].is_string()) {
             std::string fav = j["favicon"].get<std::string>();
