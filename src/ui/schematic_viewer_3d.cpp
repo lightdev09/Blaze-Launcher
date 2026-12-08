@@ -1,0 +1,1516 @@
+#include "ui/schematic_viewer_3d.h"
+
+#include "core/paths.h"
+
+#include <QColor>
+#include <QMatrix4x4>
+#include <QMetaObject>
+#include <QOpenGLFramebufferObject>
+#include <QOpenGLFramebufferObjectFormat>
+#include <QOpenGLFunctions_3_3_Core>
+#include <QQuickOpenGLUtils>
+#include <QQuickWindow>
+#include <QVector3D>
+#include <QtMath>
+
+#include <miniz.h>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <filesystem>
+#include <unordered_map>
+#include <unordered_set>
+
+namespace blaze::ui {
+
+namespace {
+
+constexpr int kTileSize = 16;
+constexpr size_t kMaxMeshVertices = 2'500'000;
+
+struct TileRect {
+    float u0 = 0.0f, v0 = 0.0f, u1 = 1.0f, v1 = 1.0f;
+};
+
+struct BlockFaceTextures {
+    std::string top;
+    std::string bottom;
+    std::string side;
+    std::string front;
+    std::array<float, 3> top_tint = {1.0f, 1.0f, 1.0f};
+    std::array<float, 3> side_tint = {1.0f, 1.0f, 1.0f};
+    std::array<float, 3> bottom_tint = {1.0f, 1.0f, 1.0f};
+};
+
+enum class BlockShape : uint8_t {
+    Air = 0,
+    FullOpaque,
+    FullCutout,       // leaves, mob_spawner, etc. (alpha test, neighbors still visible behind)
+    FullTranslucent,  // glass, stained_glass, ice, water, slime, honey
+    SlabBottom,
+    SlabTop,
+    Stairs,
+    FenceOrWall,
+    PaneOrBars,
+    ThinBottom,       // carpet, pressure plate, snow layer, rail, redstone
+    Trapdoor,
+    Torch,
+    Cross             // flowers, tall grass, saplings, cobweb, sugar cane
+};
+
+struct PaletteVisual {
+    BlockShape shape = BlockShape::Air;
+    bool culls_neighbors = false;
+    bool translucent = false;
+    bool is_water = false;
+    int facing = 0; // 0=north(-Z), 1=south(+Z), 2=east(+X), 3=west(-X)
+    bool top_half = false;
+    TileRect uv_top, uv_bottom, uv_side, uv_front;
+    std::array<float, 3> tint_top = {1.0f, 1.0f, 1.0f};
+    std::array<float, 3> tint_side = {1.0f, 1.0f, 1.0f};
+    std::array<float, 3> tint_bottom = {1.0f, 1.0f, 1.0f};
+};
+
+bool EndsWith(const std::string& s, const std::string& suffix) {
+    return s.size() >= suffix.size() && s.compare(s.size() - suffix.size(), suffix.size(), suffix) == 0;
+}
+
+bool Contains(const std::string& s, const std::string& sub) {
+    return s.find(sub) != std::string::npos;
+}
+
+void SplitNamespace(const std::string& full, std::string& ns, std::string& id) {
+    const size_t colon = full.find(':');
+    if (colon == std::string::npos) {
+        ns = "minecraft";
+        id = full;
+    } else {
+        ns = full.substr(0, colon);
+        id = full.substr(colon + 1);
+    }
+}
+
+std::string PrettyBlockDisplayName(const std::string& full_id) {
+    std::string ns, id;
+    SplitNamespace(full_id, ns, id);
+    std::string out;
+    bool cap = true;
+    for (char c : id) {
+        if (c == '_') {
+            out.push_back(' ');
+            cap = true;
+        } else {
+            out.push_back(cap ? static_cast<char>(std::toupper(static_cast<unsigned char>(c))) : c);
+            cap = false;
+        }
+    }
+    if (ns != "minecraft" && !ns.empty()) {
+        out += " (" + ns + ")";
+    }
+    return out;
+}
+
+QString FormatStackCount(int count) {
+    if (count < 64) return QString::number(count);
+    const int stacks = count / 64;
+    const int rem = count % 64;
+    if (stacks >= 27) {
+        const int sb = stacks / 27;
+        const int rem_st = stacks % 27;
+        if (rem_st > 0) return QString("%1 SB + %2 st").arg(sb).arg(rem_st);
+        return QString("%1 SB").arg(sb);
+    }
+    if (rem > 0) return QString("%1 st + %2").arg(stacks).arg(rem);
+    return QString("%1 st").arg(stacks);
+}
+
+// Resolve derived material base texture for stairs, slabs, walls, fences, etc.
+std::string BaseTextureCandidate(const std::string& id) {
+    auto strip = [&](const std::string& suffix) -> std::string {
+        return id.substr(0, id.size() - suffix.size());
+    };
+
+    if (EndsWith(id, "_stairs")) {
+        std::string b = strip("_stairs");
+        if (b == "oak" || b == "spruce" || b == "birch" || b == "jungle" || b == "acacia" ||
+            b == "dark_oak" || b == "mangrove" || b == "cherry" || b == "crimson" || b == "warped" || b == "bamboo" || b == "pale_oak") {
+            return b + "_planks";
+        }
+        if (b == "brick") return "bricks";
+        if (b == "stone_brick") return "stone_bricks";
+        if (b == "mossy_stone_brick") return "mossy_stone_bricks";
+        if (b == "nether_brick") return "nether_bricks";
+        if (b == "red_nether_brick") return "red_nether_bricks";
+        if (b == "end_stone_brick") return "end_stone_bricks";
+        if (b == "deepslate_brick") return "deepslate_bricks";
+        if (b == "deepslate_tile") return "deepslate_tiles";
+        if (b == "polished_blackstone_brick") return "polished_blackstone_bricks";
+        if (b == "mud_brick") return "mud_bricks";
+        if (b == "prismarine_brick") return "prismarine_bricks";
+        if (b == "quartz") return "quartz_block_side";
+        if (b == "smooth_quartz") return "quartz_block_bottom";
+        if (b == "sandstone" || b == "smooth_sandstone") return "sandstone_top";
+        if (b == "red_sandstone" || b == "smooth_red_sandstone") return "red_sandstone_top";
+        if (b == "purpur") return "purpur_block";
+        if (b == "tuff_brick") return "tuff_bricks";
+        if (b == "resin_brick") return "resin_bricks";
+        return b;
+    }
+    if (EndsWith(id, "_slab")) {
+        std::string b = strip("_slab");
+        if (b == "oak" || b == "spruce" || b == "birch" || b == "jungle" || b == "acacia" ||
+            b == "dark_oak" || b == "mangrove" || b == "cherry" || b == "crimson" || b == "warped" || b == "bamboo" || b == "pale_oak") {
+            return b + "_planks";
+        }
+        if (b == "brick") return "bricks";
+        if (b == "stone_brick") return "stone_bricks";
+        if (b == "mossy_stone_brick") return "mossy_stone_bricks";
+        if (b == "nether_brick") return "nether_bricks";
+        if (b == "red_nether_brick") return "red_nether_bricks";
+        if (b == "end_stone_brick") return "end_stone_bricks";
+        if (b == "deepslate_brick") return "deepslate_bricks";
+        if (b == "deepslate_tile") return "deepslate_tiles";
+        if (b == "polished_blackstone_brick") return "polished_blackstone_bricks";
+        if (b == "mud_brick") return "mud_bricks";
+        if (b == "prismarine_brick") return "prismarine_bricks";
+        if (b == "quartz") return "quartz_block_side";
+        if (b == "smooth_quartz") return "quartz_block_bottom";
+        if (b == "sandstone" || b == "smooth_sandstone") return "sandstone_top";
+        if (b == "red_sandstone" || b == "smooth_red_sandstone") return "red_sandstone_top";
+        if (b == "purpur") return "purpur_block";
+        if (b == "tuff_brick") return "tuff_bricks";
+        if (b == "resin_brick") return "resin_bricks";
+        return b;
+    }
+    if (EndsWith(id, "_fence_gate")) return strip("_fence_gate") + "_planks";
+    if (EndsWith(id, "_fence")) {
+        std::string b = strip("_fence");
+        if (b == "nether_brick") return "nether_bricks";
+        return b + "_planks";
+    }
+    if (EndsWith(id, "_wall")) {
+        std::string b = strip("_wall");
+        if (b == "brick") return "bricks";
+        if (b == "stone_brick") return "stone_bricks";
+        if (b == "mossy_stone_brick") return "mossy_stone_bricks";
+        if (b == "nether_brick") return "nether_bricks";
+        if (b == "red_nether_brick") return "red_nether_bricks";
+        if (b == "end_stone_brick") return "end_stone_bricks";
+        if (b == "deepslate_brick") return "deepslate_bricks";
+        if (b == "deepslate_tile") return "deepslate_tiles";
+        if (b == "polished_blackstone_brick") return "polished_blackstone_bricks";
+        if (b == "mud_brick") return "mud_bricks";
+        if (b == "tuff_brick") return "tuff_bricks";
+        return b;
+    }
+    if (EndsWith(id, "_carpet")) return strip("_carpet") + "_wool";
+    if (EndsWith(id, "_pressure_plate")) {
+        std::string b = strip("_pressure_plate");
+        if (b == "stone" || b == "polished_blackstone") return b;
+        if (b == "light_weighted") return "gold_block";
+        if (b == "heavy_weighted") return "iron_block";
+        return b + "_planks";
+    }
+    if (EndsWith(id, "_button")) {
+        std::string b = strip("_button");
+        if (b == "stone" || b == "polished_blackstone") return b;
+        return b + "_planks";
+    }
+    if (EndsWith(id, "_stained_glass_pane")) return strip("_pane");
+    if (id == "glass_pane") return "glass";
+    if (EndsWith(id, "_wood") && !EndsWith(id, "stripped_")) {
+        return strip("_wood") + "_log";
+    }
+    if (EndsWith(id, "_wood") && id.rfind("stripped_", 0) == 0) {
+        return strip("_wood") + "_log";
+    }
+    if (EndsWith(id, "_hyphae")) return strip("_hyphae") + "_stem";
+    if (id == "snow" || id == "snow_block") return "snow";
+    if (id == "water") return "water_still";
+    if (id == "lava") return "lava_still";
+    if (id == "chest" || id == "trapped_chest") return "oak_planks";
+    if (id == "ender_chest") return "obsidian";
+    if (id == "smooth_stone") return "smooth_stone";
+    if (id == "smooth_quartz") return "quartz_block_bottom";
+    if (id == "smooth_sandstone") return "sandstone_top";
+    if (id == "smooth_red_sandstone") return "red_sandstone_top";
+    if (id == "infested_stone") return "stone";
+    if (id == "infested_cobblestone") return "cobblestone";
+    if (id == "infested_stone_bricks") return "stone_bricks";
+    if (id == "wall_torch") return "torch";
+    if (id == "soul_wall_torch") return "soul_torch";
+    if (id == "redstone_wall_torch") return "redstone_torch";
+    if (id == "short_grass" || id == "grass") return "short_grass";
+    if (id == "tall_grass") return "tall_grass_top";
+    return id;
+}
+
+BlockFaceTextures ResolveFaceTextures(const std::string& full_name) {
+    std::string ns, id;
+    SplitNamespace(full_name, ns, id);
+    const std::string base = BaseTextureCandidate(id);
+    const std::string prefix = ns + ":";
+
+    BlockFaceTextures ft;
+    ft.top = prefix + base;
+    ft.bottom = prefix + base;
+    ft.side = prefix + base;
+    ft.front = prefix + base;
+
+    if (ns == "minecraft") {
+        if (id == "grass_block") {
+            ft.top = "minecraft:grass_block_top";
+            ft.bottom = "minecraft:dirt";
+            ft.side = "minecraft:grass_block_side";
+            ft.front = ft.side;
+            ft.top_tint = {0.52f, 0.80f, 0.34f};
+        } else if (id == "podzol") {
+            ft.top = "minecraft:podzol_top";
+            ft.bottom = "minecraft:dirt";
+            ft.side = "minecraft:podzol_side";
+            ft.front = ft.side;
+        } else if (id == "mycelium") {
+            ft.top = "minecraft:mycelium_top";
+            ft.bottom = "minecraft:dirt";
+            ft.side = "minecraft:mycelium_side";
+            ft.front = ft.side;
+        } else if (id == "dirt_path") {
+            ft.top = "minecraft:dirt_path_top";
+            ft.bottom = "minecraft:dirt";
+            ft.side = "minecraft:dirt_path_side";
+            ft.front = ft.side;
+        } else if (EndsWith(id, "_log") || EndsWith(id, "_stem") || id == "bamboo_block" || id == "stripped_bamboo_block") {
+            ft.top = "minecraft:" + id + "_top";
+            ft.bottom = ft.top;
+            ft.side = "minecraft:" + id;
+            ft.front = ft.side;
+        } else if (id == "crafting_table") {
+            ft.top = "minecraft:crafting_table_top";
+            ft.bottom = "minecraft:oak_planks";
+            ft.side = "minecraft:crafting_table_side";
+            ft.front = "minecraft:crafting_table_front";
+        } else if (id == "furnace" || id == "blast_furnace" || id == "smoker") {
+            ft.top = "minecraft:" + id + "_top";
+            ft.bottom = ft.top;
+            ft.side = "minecraft:" + id + "_side";
+            ft.front = "minecraft:" + id + "_front";
+        } else if (id == "bookshelf" || id == "chiseled_bookshelf") {
+            ft.top = "minecraft:oak_planks";
+            ft.bottom = "minecraft:oak_planks";
+            ft.side = (id == "bookshelf") ? "minecraft:bookshelf" : "minecraft:chiseled_bookshelf_side";
+            ft.front = (id == "bookshelf") ? "minecraft:bookshelf" : "minecraft:chiseled_bookshelf_occupied";
+        } else if (id == "tnt") {
+            ft.top = "minecraft:tnt_top";
+            ft.bottom = "minecraft:tnt_bottom";
+            ft.side = "minecraft:tnt_side";
+            ft.front = ft.side;
+        } else if (id == "sandstone" || id == "red_sandstone") {
+            ft.top = "minecraft:" + id + "_top";
+            ft.bottom = "minecraft:" + id + "_bottom";
+            ft.side = "minecraft:" + id;
+            ft.front = ft.side;
+        } else if (id == "quartz_block") {
+            ft.top = "minecraft:quartz_block_top";
+            ft.bottom = "minecraft:quartz_block_bottom";
+            ft.side = "minecraft:quartz_block_side";
+            ft.front = ft.side;
+        } else if (id == "quartz_pillar" || id == "purpur_pillar" || id == "hay_block" ||
+                   id == "bone_block" || id == "basalt" || id == "polished_basalt" || id == "deepslate") {
+            ft.top = "minecraft:" + id + "_top";
+            ft.bottom = ft.top;
+            ft.side = "minecraft:" + id + (id == "deepslate" ? "" : "_side");
+            if (id == "quartz_pillar" || id == "purpur_pillar") ft.side = "minecraft:" + id;
+            ft.front = ft.side;
+        } else if (id == "pumpkin" || id == "carved_pumpkin" || id == "jack_o_lantern") {
+            ft.top = "minecraft:pumpkin_top";
+            ft.bottom = "minecraft:pumpkin_top";
+            ft.side = "minecraft:pumpkin_side";
+            ft.front = (id == "pumpkin") ? "minecraft:pumpkin_side" : ("minecraft:" + id);
+        } else if (id == "melon") {
+            ft.top = "minecraft:melon_top";
+            ft.bottom = "minecraft:melon_top";
+            ft.side = "minecraft:melon_side";
+            ft.front = ft.side;
+        } else if (id == "barrel") {
+            ft.top = "minecraft:barrel_top";
+            ft.bottom = "minecraft:barrel_bottom";
+            ft.side = "minecraft:barrel_side";
+            ft.front = ft.side;
+        } else if (id == "piston" || id == "sticky_piston") {
+            ft.top = (id == "sticky_piston") ? "minecraft:piston_top_sticky" : "minecraft:piston_top";
+            ft.bottom = "minecraft:piston_bottom";
+            ft.side = "minecraft:piston_side";
+            ft.front = ft.side;
+        } else if (id == "observer") {
+            ft.top = "minecraft:observer_top";
+            ft.bottom = "minecraft:observer_top";
+            ft.side = "minecraft:observer_side";
+            ft.front = "minecraft:observer_front";
+        } else if (id == "dispenser" || id == "dropper") {
+            ft.top = "minecraft:furnace_top";
+            ft.bottom = "minecraft:furnace_top";
+            ft.side = "minecraft:furnace_side";
+            ft.front = "minecraft:" + id + "_front";
+        } else if (id == "smithing_table" || id == "fletching_table" || id == "cartography_table" || id == "loom") {
+            ft.top = "minecraft:" + id + "_top";
+            ft.bottom = "minecraft:oak_planks";
+            ft.side = "minecraft:" + id + "_side";
+            ft.front = "minecraft:" + id + "_front";
+        } else if (id == "ancient_debris" || id == "lodestone" || id == "target" || id == "cactus") {
+            ft.top = "minecraft:" + id + "_top";
+            ft.bottom = (id == "cactus") ? "minecraft:cactus_bottom" : ft.top;
+            ft.side = "minecraft:" + id + "_side";
+            ft.front = ft.side;
+        } else if (id == "jukebox") {
+            ft.top = "minecraft:jukebox_top";
+            ft.bottom = "minecraft:jukebox_side";
+            ft.side = "minecraft:jukebox_side";
+            ft.front = ft.side;
+        } else if (id == "beehive" || id == "bee_nest") {
+            ft.top = "minecraft:" + id + (id == "beehive" ? "_end" : "_top");
+            ft.bottom = ft.top;
+            ft.side = "minecraft:" + id + "_side";
+            ft.front = "minecraft:" + id + "_front";
+        } else if (id == "water") {
+            ft.top_tint = {0.24f, 0.48f, 0.90f};
+            ft.side_tint = ft.top_tint;
+            ft.bottom_tint = ft.top_tint;
+        } else if (EndsWith(id, "_leaves")) {
+            if (id != "cherry_leaves" && id != "azalea_leaves" && id != "flowering_azalea_leaves" && id != "pale_oak_leaves") {
+                std::array<float, 3> leaf_tint = {0.42f, 0.72f, 0.28f};
+                if (id == "spruce_leaves") leaf_tint = {0.38f, 0.60f, 0.38f};
+                else if (id == "birch_leaves") leaf_tint = {0.50f, 0.66f, 0.33f};
+                ft.top_tint = leaf_tint;
+                ft.side_tint = leaf_tint;
+                ft.bottom_tint = leaf_tint;
+            }
+        } else if (id == "short_grass" || id == "grass" || id == "tall_grass" || id == "fern" ||
+                   id == "large_fern" || id == "vine" || id == "lily_pad" || id == "sugar_cane") {
+            ft.top_tint = {0.48f, 0.78f, 0.30f};
+            ft.side_tint = ft.top_tint;
+            ft.bottom_tint = ft.top_tint;
+        }
+    }
+    return ft;
+}
+
+BlockShape ClassifyBlockShape(const core::SchematicBlockState& st, bool& out_translucent, bool& out_water) {
+    out_translucent = false;
+    out_water = false;
+    if (st.IsAir()) return BlockShape::Air;
+
+    std::string ns, id;
+    SplitNamespace(st.name, ns, id);
+
+    if (id == "water") {
+        out_translucent = true;
+        out_water = true;
+        return BlockShape::FullTranslucent;
+    }
+    if (id == "glass" || EndsWith(id, "_stained_glass") || id == "tinted_glass" ||
+        id == "ice" || id == "slime_block" || id == "honey_block" || id == "nether_portal") {
+        out_translucent = true;
+        return BlockShape::FullTranslucent;
+    }
+    if (EndsWith(id, "_leaves") || id == "spawner" || id == "mangrove_roots" || id == "scaffolding") {
+        return BlockShape::FullCutout;
+    }
+    if (EndsWith(id, "_slab")) {
+        auto it = st.props.find("type");
+        if (it != st.props.end()) {
+            if (it->second == "double") return BlockShape::FullOpaque;
+            if (it->second == "top") return BlockShape::SlabTop;
+        }
+        return BlockShape::SlabBottom;
+    }
+    if (EndsWith(id, "_stairs")) {
+        return BlockShape::Stairs;
+    }
+    if (EndsWith(id, "_fence") || EndsWith(id, "_wall") || EndsWith(id, "_fence_gate")) {
+        return BlockShape::FenceOrWall;
+    }
+    if (EndsWith(id, "_pane") || id == "iron_bars" || id == "chain") {
+        if (Contains(id, "glass_pane")) out_translucent = true;
+        return BlockShape::PaneOrBars;
+    }
+    if (EndsWith(id, "_carpet") || EndsWith(id, "_pressure_plate") || id == "snow" ||
+        EndsWith(id, "rail") || id == "redstone_wire" || id == "repeater" || id == "comparator" ||
+        EndsWith(id, "_button") || id == "moss_carpet" || id == "lily_pad") {
+        return BlockShape::ThinBottom;
+    }
+    if (EndsWith(id, "_trapdoor")) {
+        return BlockShape::Trapdoor;
+    }
+    if (EndsWith(id, "torch") || id == "lantern" || id == "soul_lantern" || id == "end_rod" || id == "lightning_rod") {
+        return BlockShape::Torch;
+    }
+    if (id == "short_grass" || id == "grass" || id == "tall_grass" || id == "fern" || id == "large_fern" ||
+        id == "dead_bush" || id == "cobweb" || id == "sugar_cane" || EndsWith(id, "_sapling") ||
+        id == "dandelion" || id == "poppy" || id == "blue_orchid" || id == "allium" || id == "azure_bluet" ||
+        EndsWith(id, "_tulip") || id == "oxeye_daisy" || id == "cornflower" || id == "lily_of_the_valley" ||
+        id == "wither_rose" || id == "sunflower" || id == "lilac" || id == "rose_bush" || id == "peony" ||
+        id == "brown_mushroom" || id == "red_mushroom" || id == "sweet_berry_bush" || id == "wheat" ||
+        id == "carrots" || id == "potatoes" || id == "beetroots" || id == "bamboo") {
+        return BlockShape::Cross;
+    }
+
+    return BlockShape::FullOpaque;
+}
+
+int ParseFacing(const core::SchematicBlockState& st) {
+    auto it = st.props.find("facing");
+    if (it == st.props.end()) return 0;
+    if (it->second == "south") return 1;
+    if (it->second == "east") return 2;
+    if (it->second == "west") return 3;
+    return 0; // north
+}
+
+// Generate deterministic pleasant 16x16 textured fallback tile for unknown / modded blocks
+QImage MakeFallbackTile(const std::string& key) {
+    uint32_t h = 2166136261u;
+    for (char c : key) {
+        h ^= static_cast<uint8_t>(c);
+        h *= 16777619u;
+    }
+    const int hue = static_cast<int>(h % 360u);
+    const QColor base = QColor::fromHsl(hue, 78, 118);
+    QImage img(kTileSize, kTileSize, QImage::Format_RGBA8888);
+    for (int y = 0; y < kTileSize; ++y) {
+        for (int x = 0; x < kTileSize; ++x) {
+            uint32_t ph = h ^ static_cast<uint32_t>(x * 374761393u + y * 668265263u);
+            ph = (ph ^ (ph >> 13)) * 1274126177u;
+            const int delta = static_cast<int>((ph & 15u)) - 7;
+            const bool border = (x == 0 || y == 0 || x == kTileSize - 1 || y == kTileSize - 1);
+            const int bdelta = border ? -16 : delta;
+            const int r = std::clamp(base.red() + bdelta, 20, 240);
+            const int g = std::clamp(base.green() + bdelta, 20, 240);
+            const int b = std::clamp(base.blue() + bdelta, 20, 240);
+            img.setPixelColor(x, y, QColor(r, g, b, 255));
+        }
+    }
+    return img;
+}
+
+void ExtractTexturesFromJar(const std::filesystem::path& jar_path,
+                            const std::unordered_set<std::string>& needed_keys,
+                            std::unordered_map<std::string, QImage>& out_tiles) {
+    if (needed_keys.empty()) return;
+    mz_zip_archive zip{};
+    const std::string path_u8 = jar_path.string();
+    if (!mz_zip_reader_init_file(&zip, path_u8.c_str(), 0)) {
+        return;
+    }
+    const mz_uint num_files = mz_zip_reader_get_num_files(&zip);
+    for (mz_uint i = 0; i < num_files; ++i) {
+        char fname[512];
+        const mz_uint len = mz_zip_reader_get_filename(&zip, i, fname, sizeof(fname));
+        if (len == 0 || len >= sizeof(fname)) continue;
+        std::string entry(fname, len - 1); // len includes null terminator
+        if (entry.rfind("assets/", 0) != 0) continue;
+        if (!EndsWith(entry, ".png")) continue;
+        const size_t tb = entry.find("/textures/block/");
+        if (tb == std::string::npos) continue;
+
+        const std::string ns = entry.substr(7, tb - 7);
+        std::string tex_name = entry.substr(tb + 16);
+        tex_name = tex_name.substr(0, tex_name.size() - 4); // strip .png
+        const std::string key = ns + ":" + tex_name;
+        if (needed_keys.find(key) == needed_keys.end()) continue;
+        if (out_tiles.find(key) != out_tiles.end()) continue;
+
+        size_t sz = 0;
+        void* buf = mz_zip_reader_extract_to_heap(&zip, i, &sz, 0);
+        if (!buf || sz == 0) {
+            if (buf) mz_free(buf);
+            continue;
+        }
+        QImage img;
+        if (img.loadFromData(static_cast<const uchar*>(buf), static_cast<int>(sz), "PNG") && !img.isNull()) {
+            // Animated Minecraft textures are vertical strips (16 x 16*N); take the top 16x16 frame
+            if (img.height() > img.width() && img.width() > 0) {
+                img = img.copy(0, 0, img.width(), img.width());
+            }
+            if (img.width() != kTileSize || img.height() != kTileSize) {
+                img = img.scaled(kTileSize, kTileSize, Qt::IgnoreAspectRatio, Qt::FastTransformation);
+            }
+            out_tiles.emplace(key, img.convertToFormat(QImage::Format_RGBA8888));
+        }
+        mz_free(buf);
+    }
+    mz_zip_reader_end(&zip);
+}
+
+std::filesystem::path FindMinecraftClientJar(const std::string& mc_version) {
+    std::error_code ec;
+    const auto vdir = blaze::paths::VersionsDir();
+    if (!mc_version.empty()) {
+        const auto exact = vdir / mc_version / (mc_version + ".jar");
+        if (std::filesystem::exists(exact, ec)) return exact;
+    }
+    if (std::filesystem::exists(vdir, ec) && std::filesystem::is_directory(vdir, ec)) {
+        for (const auto& entry : std::filesystem::directory_iterator(vdir, ec)) {
+            if (!entry.is_directory(ec)) continue;
+            const auto candidate = entry.path() / (entry.path().filename().string() + ".jar");
+            if (std::filesystem::exists(candidate, ec)) return candidate;
+        }
+    }
+    return {};
+}
+
+// Push a single oriented textured quad (2 triangles, CCW front-facing)
+void PushQuad(std::vector<SchematicMeshVertex>& dst,
+              const std::array<float, 3>& p0,
+              const std::array<float, 3>& p1,
+              const std::array<float, 3>& p2,
+              const std::array<float, 3>& p3,
+              const std::array<float, 3>& n,
+              const TileRect& uv,
+              const std::array<float, 3>& tint) {
+    if (dst.size() + 6 > kMaxMeshVertices) return;
+    const SchematicMeshVertex v0{p0[0], p0[1], p0[2], n[0], n[1], n[2], uv.u0, uv.v1, tint[0], tint[1], tint[2]};
+    const SchematicMeshVertex v1{p1[0], p1[1], p1[2], n[0], n[1], n[2], uv.u1, uv.v1, tint[0], tint[1], tint[2]};
+    const SchematicMeshVertex v2{p2[0], p2[1], p2[2], n[0], n[1], n[2], uv.u1, uv.v0, tint[0], tint[1], tint[2]};
+    const SchematicMeshVertex v3{p3[0], p3[1], p3[2], n[0], n[1], n[2], uv.u0, uv.v0, tint[0], tint[1], tint[2]};
+    dst.push_back(v0); dst.push_back(v1); dst.push_back(v2);
+    dst.push_back(v0); dst.push_back(v2); dst.push_back(v3);
+}
+
+void PushBox(std::vector<SchematicMeshVertex>& dst,
+             float x0, float y0, float z0,
+             float x1, float y1, float z1,
+             const PaletteVisual& pv,
+             uint8_t face_mask = 0x3F) {
+    // Bit 0: +Y, Bit 1: -Y, Bit 2: +Z, Bit 3: -Z, Bit 4: +X, Bit 5: -X
+    if (face_mask & 0x01) { // +Y (top)
+        PushQuad(dst, {x0, y1, z1}, {x1, y1, z1}, {x1, y1, z0}, {x0, y1, z0}, {0, 1, 0}, pv.uv_top, pv.tint_top);
+    }
+    if (face_mask & 0x02) { // -Y (bottom)
+        PushQuad(dst, {x0, y0, z0}, {x1, y0, z0}, {x1, y0, z1}, {x0, y0, z1}, {0, -1, 0}, pv.uv_bottom, pv.tint_bottom);
+    }
+    if (face_mask & 0x04) { // +Z (south)
+        const TileRect& uv = (pv.facing == 1) ? pv.uv_front : pv.uv_side;
+        PushQuad(dst, {x0, y0, z1}, {x1, y0, z1}, {x1, y1, z1}, {x0, y1, z1}, {0, 0, 1}, uv, pv.tint_side);
+    }
+    if (face_mask & 0x08) { // -Z (north)
+        const TileRect& uv = (pv.facing == 0) ? pv.uv_front : pv.uv_side;
+        PushQuad(dst, {x1, y0, z0}, {x0, y0, z0}, {x0, y1, z0}, {x1, y1, z0}, {0, 0, -1}, uv, pv.tint_side);
+    }
+    if (face_mask & 0x10) { // +X (east)
+        const TileRect& uv = (pv.facing == 2) ? pv.uv_front : pv.uv_side;
+        PushQuad(dst, {x1, y0, z1}, {x1, y0, z0}, {x1, y1, z0}, {x1, y1, z1}, {1, 0, 0}, uv, pv.tint_side);
+    }
+    if (face_mask & 0x20) { // -X (west)
+        const TileRect& uv = (pv.facing == 3) ? pv.uv_front : pv.uv_side;
+        PushQuad(dst, {x0, y0, z0}, {x0, y0, z1}, {x0, y1, z1}, {x0, y1, z0}, {-1, 0, 0}, uv, pv.tint_side);
+    }
+}
+
+void PushCross(std::vector<SchematicMeshVertex>& dst, float bx, float by, float bz, const PaletteVisual& pv) {
+    const float o = 0.14f;
+    const float x0 = bx + o, x1 = bx + 1.0f - o;
+    const float y0 = by,     y1 = by + 0.92f;
+    const float z0 = bz + o, z1 = bz + 1.0f - o;
+    PushQuad(dst, {x0, y0, z0}, {x1, y0, z1}, {x1, y1, z1}, {x0, y1, z0}, {0, 1, 0}, pv.uv_side, pv.tint_side);
+    PushQuad(dst, {x1, y0, z1}, {x0, y0, z0}, {x0, y1, z0}, {x1, y1, z1}, {0, 1, 0}, pv.uv_side, pv.tint_side);
+    PushQuad(dst, {x1, y0, z0}, {x0, y0, z1}, {x0, y1, z1}, {x1, y1, z0}, {0, 1, 0}, pv.uv_side, pv.tint_side);
+    PushQuad(dst, {x0, y0, z1}, {x1, y0, z0}, {x1, y1, z0}, {x0, y1, z1}, {0, 1, 0}, pv.uv_side, pv.tint_side);
+}
+
+// =============================================================================
+// OpenGL 3.3 Shaders (Background Gradient + Textured Voxel + Ground Grid)
+// =============================================================================
+constexpr const char* kBgVs = R"(#version 330 core
+layout(location = 0) in vec2 aPos;
+out vec2 vUv;
+void main() {
+    vUv = aPos * 0.5 + 0.5;
+    gl_Position = vec4(aPos, 0.999, 1.0);
+})";
+
+constexpr const char* kBgFs = R"(#version 330 core
+in vec2 vUv;
+out vec4 FragColor;
+void main() {
+    vec3 bottomCol = vec3(0.043, 0.055, 0.082);
+    vec3 topCol    = vec3(0.082, 0.106, 0.156);
+    float d = length((vUv - vec2(0.5, 0.52)) * vec2(1.15, 1.0));
+    vec3 col = mix(bottomCol, topCol, clamp(vUv.y, 0.0, 1.0));
+    col += vec3(0.045, 0.032, 0.018) * max(0.0, 1.0 - d * 1.45);
+    FragColor = vec4(col, 1.0);
+})";
+
+constexpr const char* kVoxelVs = R"(#version 330 core
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec3 aNorm;
+layout(location = 2) in vec2 aUv;
+layout(location = 3) in vec3 aTint;
+
+uniform mat4 uMvp;
+
+out vec3 vNorm;
+out vec2 vUv;
+out vec3 vTint;
+
+void main() {
+    vNorm = aNorm;
+    vUv = aUv;
+    vTint = aTint;
+    gl_Position = uMvp * vec4(aPos, 1.0);
+})";
+
+constexpr const char* kVoxelFs = R"(#version 330 core
+in vec3 vNorm;
+in vec2 vUv;
+in vec3 vTint;
+
+uniform sampler2D uAtlas;
+uniform int uPass; // 0 = opaque/cutout, 1 = translucent
+
+out vec4 FragColor;
+
+void main() {
+    vec4 tex = texture(uAtlas, vUv);
+    if (uPass == 0) {
+        if (tex.a < 0.15) discard;
+    } else {
+        if (tex.a < 0.02) discard;
+    }
+
+    // Crisp Minecraft-style directional + hemisphere shading
+    vec3 sunDir = normalize(vec3(0.55, 0.85, 0.42));
+    float ndl = max(dot(normalize(vNorm), sunDir), 0.0);
+    float faceShade = 0.78;
+    if (vNorm.y > 0.5) faceShade = 1.00;
+    else if (vNorm.y < -0.5) faceShade = 0.58;
+    else if (abs(vNorm.x) > 0.5) faceShade = 0.84;
+    else faceShade = 0.72;
+
+    float light = clamp(faceShade * (0.76 + 0.30 * ndl), 0.48, 1.10);
+    vec3 rgb = tex.rgb * vTint * light;
+    float alpha = (uPass == 0) ? 1.0 : clamp(tex.a, 0.28, 0.86);
+    FragColor = vec4(rgb, alpha);
+})";
+
+constexpr const char* kGridVs = R"(#version 330 core
+layout(location = 0) in vec3 aPos;
+uniform mat4 uMvp;
+void main() {
+    gl_Position = uMvp * vec4(aPos, 1.0);
+})";
+
+constexpr const char* kGridFs = R"(#version 330 core
+uniform vec4 uColor;
+out vec4 FragColor;
+void main() {
+    FragColor = uColor;
+})";
+
+} // namespace
+
+// Cached atlas + resolved palette so Y-slice re-meshing is instant without re-reading JARs
+struct SchematicViewportItem::CachedAtlasData {
+    QImage atlas_image;
+    std::vector<PaletteVisual> visuals;
+    std::vector<float> grid_lines;
+};
+
+namespace {
+
+std::shared_ptr<SchematicRenderPayload> BuildMeshFromCached(
+    const core::SchematicData& data,
+    const SchematicViewportItem::CachedAtlasData& atlas,
+    int max_slice_y,
+    uint64_t revision,
+    bool include_atlas) {
+    auto out = std::make_shared<SchematicRenderPayload>();
+    out->revision = revision;
+    out->grid_lines = atlas.grid_lines;
+    if (include_atlas) {
+        out->atlas_image = atlas.atlas_image;
+        out->atlas_dirty = true;
+    }
+
+    const int W = data.width;
+    const int H = data.height;
+    const int L = data.length;
+    const int eff_max_y = (max_slice_y <= 0 || max_slice_y >= H) ? H : max_slice_y;
+
+    const float cx = static_cast<float>(W) * 0.5f;
+    const float cz = static_cast<float>(L) * 0.5f;
+
+    auto at_sliced = [&](int x, int y, int z) -> uint16_t {
+        if (x < 0 || y < 0 || z < 0 || x >= W || y >= eff_max_y || z >= L) return 0;
+        return data.At(x, y, z);
+    };
+
+    auto is_opaque_culler = [&](int x, int y, int z) -> bool {
+        const uint16_t pid = at_sliced(x, y, z);
+        if (pid == 0 || pid >= atlas.visuals.size()) return false;
+        return atlas.visuals[pid].culls_neighbors;
+    };
+
+    auto is_same_or_opaque = [&](int x, int y, int z, uint16_t self_pid) -> bool {
+        const uint16_t pid = at_sliced(x, y, z);
+        if (pid == 0 || pid >= atlas.visuals.size()) return false;
+        if (pid == self_pid) return true;
+        return atlas.visuals[pid].culls_neighbors;
+    };
+
+    auto connects_side = [&](int x, int y, int z) -> bool {
+        const uint16_t pid = at_sliced(x, y, z);
+        if (pid == 0 || pid >= atlas.visuals.size()) return false;
+        const BlockShape sh = atlas.visuals[pid].shape;
+        return sh == BlockShape::FullOpaque || sh == BlockShape::FullCutout ||
+               sh == BlockShape::FullTranslucent || sh == BlockShape::FenceOrWall ||
+               sh == BlockShape::PaneOrBars;
+    };
+
+    out->opaque_verts.reserve(std::min<size_t>(static_cast<size_t>(data.total_blocks) * 12, 500'000));
+
+    for (int y = 0; y < eff_max_y; ++y) {
+        const float fy = static_cast<float>(y);
+        for (int z = 0; z < L; ++z) {
+            const float fz = static_cast<float>(z) - cz;
+            for (int x = 0; x < W; ++x) {
+                const uint16_t pid = data.At(x, y, z);
+                if (pid == 0 || pid >= atlas.visuals.size()) continue;
+                const PaletteVisual& pv = atlas.visuals[pid];
+                if (pv.shape == BlockShape::Air) continue;
+
+                const float fx = static_cast<float>(x) - cx;
+                auto& dst = pv.translucent ? out->translucent_verts : out->opaque_verts;
+                if (dst.size() + 64 >= kMaxMeshVertices) continue;
+
+                switch (pv.shape) {
+                    case BlockShape::FullOpaque:
+                    case BlockShape::FullCutout: {
+                        uint8_t mask = 0;
+                        if (!is_opaque_culler(x, y + 1, z)) mask |= 0x01;
+                        if (!is_opaque_culler(x, y - 1, z)) mask |= 0x02;
+                        if (!is_opaque_culler(x, y, z + 1)) mask |= 0x04;
+                        if (!is_opaque_culler(x, y, z - 1)) mask |= 0x08;
+                        if (!is_opaque_culler(x + 1, y, z)) mask |= 0x10;
+                        if (!is_opaque_culler(x - 1, y, z)) mask |= 0x20;
+                        if (mask != 0) {
+                            PushBox(dst, fx, fy, fz, fx + 1.0f, fy + 1.0f, fz + 1.0f, pv, mask);
+                        }
+                        break;
+                    }
+                    case BlockShape::FullTranslucent: {
+                        uint8_t mask = 0;
+                        if (!is_same_or_opaque(x, y + 1, z, pid)) mask |= 0x01;
+                        if (!is_same_or_opaque(x, y - 1, z, pid)) mask |= 0x02;
+                        if (!is_same_or_opaque(x, y, z + 1, pid)) mask |= 0x04;
+                        if (!is_same_or_opaque(x, y, z - 1, pid)) mask |= 0x08;
+                        if (!is_same_or_opaque(x + 1, y, z, pid)) mask |= 0x10;
+                        if (!is_same_or_opaque(x - 1, y, z, pid)) mask |= 0x20;
+                        if (mask != 0) {
+                            const float top_y = (pv.is_water && (mask & 0x01)) ? (fy + 0.88f) : (fy + 1.0f);
+                            PushBox(dst, fx, fy, fz, fx + 1.0f, top_y, fz + 1.0f, pv, mask);
+                        }
+                        break;
+                    }
+                    case BlockShape::SlabBottom:
+                        PushBox(dst, fx, fy, fz, fx + 1.0f, fy + 0.5f, fz + 1.0f, pv, 0x3F);
+                        break;
+                    case BlockShape::SlabTop:
+                        PushBox(dst, fx, fy + 0.5f, fz, fx + 1.0f, fy + 1.0f, fz + 1.0f, pv, 0x3F);
+                        break;
+                    case BlockShape::Stairs: {
+                        // Base half + raised step half oriented by facing (0=N, 1=S, 2=E, 3=W) and top_half
+                        const float base_y0 = pv.top_half ? (fy + 0.5f) : fy;
+                        const float base_y1 = pv.top_half ? (fy + 1.0f) : (fy + 0.5f);
+                        const float step_y0 = pv.top_half ? fy : (fy + 0.5f);
+                        const float step_y1 = pv.top_half ? (fy + 0.5f) : (fy + 1.0f);
+                        PushBox(dst, fx, base_y0, fz, fx + 1.0f, base_y1, fz + 1.0f, pv, 0x3F);
+                        if (pv.facing == 0) { // north (-Z)
+                            PushBox(dst, fx, step_y0, fz, fx + 1.0f, step_y1, fz + 0.5f, pv, 0x3F);
+                        } else if (pv.facing == 1) { // south (+Z)
+                            PushBox(dst, fx, step_y0, fz + 0.5f, fx + 1.0f, step_y1, fz + 1.0f, pv, 0x3F);
+                        } else if (pv.facing == 2) { // east (+X)
+                            PushBox(dst, fx + 0.5f, step_y0, fz, fx + 1.0f, step_y1, fz + 1.0f, pv, 0x3F);
+                        } else { // west (-X)
+                            PushBox(dst, fx, step_y0, fz, fx + 0.5f, step_y1, fz + 1.0f, pv, 0x3F);
+                        }
+                        break;
+                    }
+                    case BlockShape::FenceOrWall: {
+                        PushBox(dst, fx + 0.375f, fy, fz + 0.375f, fx + 0.625f, fy + 1.0f, fz + 0.625f, pv, 0x3F);
+                        if (connects_side(x, y, z - 1)) PushBox(dst, fx + 0.42f, fy + 0.25f, fz, fx + 0.58f, fy + 0.85f, fz + 0.375f, pv, 0x3F);
+                        if (connects_side(x, y, z + 1)) PushBox(dst, fx + 0.42f, fy + 0.25f, fz + 0.625f, fx + 0.58f, fy + 0.85f, fz + 1.0f, pv, 0x3F);
+                        if (connects_side(x + 1, y, z)) PushBox(dst, fx + 0.625f, fy + 0.25f, fz + 0.42f, fx + 1.0f, fy + 0.85f, fz + 0.58f, pv, 0x3F);
+                        if (connects_side(x - 1, y, z)) PushBox(dst, fx, fy + 0.25f, fz + 0.42f, fx + 0.375f, fy + 0.85f, fz + 0.58f, pv, 0x3F);
+                        break;
+                    }
+                    case BlockShape::PaneOrBars: {
+                        PushBox(dst, fx + 0.44f, fy, fz + 0.44f, fx + 0.56f, fy + 1.0f, fz + 0.56f, pv, 0x3F);
+                        if (connects_side(x, y, z - 1)) PushBox(dst, fx + 0.44f, fy, fz, fx + 0.56f, fy + 1.0f, fz + 0.44f, pv, 0x3F);
+                        if (connects_side(x, y, z + 1)) PushBox(dst, fx + 0.44f, fy, fz + 0.56f, fx + 0.56f, fy + 1.0f, fz + 1.0f, pv, 0x3F);
+                        if (connects_side(x + 1, y, z)) PushBox(dst, fx + 0.56f, fy, fz + 0.44f, fx + 1.0f, fy + 1.0f, fz + 0.56f, pv, 0x3F);
+                        if (connects_side(x - 1, y, z)) PushBox(dst, fx, fy, fz + 0.44f, fx + 0.44f, fy + 1.0f, fz + 0.56f, pv, 0x3F);
+                        break;
+                    }
+                    case BlockShape::ThinBottom:
+                        PushBox(dst, fx, fy, fz, fx + 1.0f, fy + 0.08f, fz + 1.0f, pv, 0x3F);
+                        break;
+                    case BlockShape::Trapdoor: {
+                        const float y0 = pv.top_half ? (fy + 0.8125f) : fy;
+                        const float y1 = pv.top_half ? (fy + 1.0f) : (fy + 0.1875f);
+                        PushBox(dst, fx, y0, fz, fx + 1.0f, y1, fz + 1.0f, pv, 0x3F);
+                        break;
+                    }
+                    case BlockShape::Torch:
+                        PushBox(dst, fx + 0.42f, fy, fz + 0.42f, fx + 0.58f, fy + 0.62f, fz + 0.58f, pv, 0x3F);
+                        break;
+                    case BlockShape::Cross:
+                        PushCross(dst, fx, fy, fz, pv);
+                        break;
+                    default:
+                        break;
+                }
+            }
+        }
+    }
+
+    return out;
+}
+
+// =============================================================================
+// OpenGL 3.3 Core Renderer
+// =============================================================================
+class SchematicRenderer : public QQuickFramebufferObject::Renderer, protected QOpenGLFunctions_3_3_Core {
+public:
+    ~SchematicRenderer() override {
+        if (!gl_ready_) return;
+        if (atlas_tex_) glDeleteTextures(1, &atlas_tex_);
+        if (opaque_vao_) glDeleteVertexArrays(1, &opaque_vao_);
+        if (opaque_vbo_) glDeleteBuffers(1, &opaque_vbo_);
+        if (trans_vao_) glDeleteVertexArrays(1, &trans_vao_);
+        if (trans_vbo_) glDeleteBuffers(1, &trans_vbo_);
+        if (grid_vao_) glDeleteVertexArrays(1, &grid_vao_);
+        if (grid_vbo_) glDeleteBuffers(1, &grid_vbo_);
+        if (bg_vao_) glDeleteVertexArrays(1, &bg_vao_);
+        if (bg_vbo_) glDeleteBuffers(1, &bg_vbo_);
+        if (bg_prog_) glDeleteProgram(bg_prog_);
+        if (voxel_prog_) glDeleteProgram(voxel_prog_);
+        if (grid_prog_) glDeleteProgram(grid_prog_);
+    }
+
+    QOpenGLFramebufferObject* createFramebufferObject(const QSize& size) override {
+        QOpenGLFramebufferObjectFormat fmt;
+        fmt.setAttachment(QOpenGLFramebufferObject::CombinedDepthStencil);
+        fmt.setSamples(4);
+        return new QOpenGLFramebufferObject(size, fmt);
+    }
+
+    void synchronize(QQuickFramebufferObject* item) override {
+        auto* view = static_cast<SchematicViewportItem*>(item);
+        window_ = view->window();
+        cam_ = view->GetCameraState();
+
+        bool changed = false;
+        auto next = view->GetRenderPayload(uploaded_rev_, changed);
+        if (changed && next) {
+            pending_payload_ = std::move(next);
+            payload_dirty_ = true;
+        }
+    }
+
+    void render() override {
+        if (!gl_ready_) {
+            initializeOpenGLFunctions();
+            InitResources();
+            gl_ready_ = true;
+        }
+
+        if (payload_dirty_ && pending_payload_) {
+            UploadPayload(*pending_payload_);
+            uploaded_rev_ = pending_payload_->revision;
+            pending_payload_.reset();
+            payload_dirty_ = false;
+        }
+
+        const QSize fb = framebufferObject()->size();
+        const int w = std::max(1, fb.width());
+        const int h = std::max(1, fb.height());
+        glViewport(0, 0, w, h);
+
+        glDisable(GL_SCISSOR_TEST);
+        glClearColor(0.05f, 0.065f, 0.095f, 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+        // 1. Background Studio Gradient
+        glDisable(GL_DEPTH_TEST);
+        glDisable(GL_CULL_FACE);
+        glDisable(GL_BLEND);
+        glUseProgram(bg_prog_);
+        glBindVertexArray(bg_vao_);
+        glDrawArrays(GL_TRIANGLES, 0, 6);
+
+        // Build Camera Projection & View Matrices
+        const float aspect = static_cast<float>(w) / static_cast<float>(h);
+        QMatrix4x4 proj;
+        const float far_plane = std::max(600.0f, cam_.distance * 8.0f);
+        proj.perspective(42.0f, aspect, 0.25f, far_plane);
+
+        const float yaw_rad = qDegreesToRadians(cam_.yaw_deg);
+        const float pitch_rad = qDegreesToRadians(cam_.pitch_deg);
+        const float cos_p = std::cos(pitch_rad);
+        const QVector3D offset(
+            std::sin(yaw_rad) * cos_p * cam_.distance,
+            std::sin(pitch_rad) * cam_.distance,
+            std::cos(yaw_rad) * cos_p * cam_.distance);
+        const QVector3D eye = cam_.target + offset;
+
+        QMatrix4x4 view_mat;
+        view_mat.lookAt(eye, cam_.target, QVector3D(0.0f, 1.0f, 0.0f));
+        const QMatrix4x4 mvp = proj * view_mat;
+
+        glEnable(GL_DEPTH_TEST);
+        glDepthFunc(GL_LESS);
+        glDepthMask(GL_TRUE);
+
+        // 2. Subtle Ground Reference Grid (Y = -0.01)
+        if (grid_vertex_count_ > 0) {
+            glEnable(GL_BLEND);
+            glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+            glUseProgram(grid_prog_);
+            glUniformMatrix4fv(glGetUniformLocation(grid_prog_, "uMvp"), 1, GL_FALSE, mvp.constData());
+            glUniform4f(glGetUniformLocation(grid_prog_, "uColor"), 0.55f, 0.64f, 0.80f, 0.22f);
+            glBindVertexArray(grid_vao_);
+            glDrawArrays(GL_LINES, 0, grid_vertex_count_);
+            glDisable(GL_BLEND);
+        }
+
+        // 3. Opaque & Alpha-Cutout Voxels
+        if (opaque_count_ > 0 && atlas_tex_ != 0) {
+            glEnable(GL_CULL_FACE);
+            glCullFace(GL_BACK);
+            glUseProgram(voxel_prog_);
+            glUniformMatrix4fv(glGetUniformLocation(voxel_prog_, "uMvp"), 1, GL_FALSE, mvp.constData());
+            glUniform1i(glGetUniformLocation(voxel_prog_, "uPass"), 0);
+            glActiveTexture(GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_2D, atlas_tex_);
+            glUniform1i(glGetUniformLocation(voxel_prog_, "uAtlas"), 0);
+            glBindVertexArray(opaque_vao_);
+            glDrawArrays(GL_TRIANGLES, 0, opaque_count_);
+        }
+
+        // 4. Translucent Pass (Glass, Water, Ice, Slime, Honey)
+        if (trans_count_ > 0 && atlas_tex_ != 0) {
+            glDisable(GL_CULL_FACE);
+            glEnable(GL_BLEND);
+            glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+            glDepthMask(GL_FALSE);
+            glUseProgram(voxel_prog_);
+            glUniformMatrix4fv(glGetUniformLocation(voxel_prog_, "uMvp"), 1, GL_FALSE, mvp.constData());
+            glUniform1i(glGetUniformLocation(voxel_prog_, "uPass"), 1);
+            glActiveTexture(GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_2D, atlas_tex_);
+            glUniform1i(glGetUniformLocation(voxel_prog_, "uAtlas"), 0);
+            glBindVertexArray(trans_vao_);
+            glDrawArrays(GL_TRIANGLES, 0, trans_count_);
+            glDepthMask(GL_TRUE);
+            glDisable(GL_BLEND);
+        }
+
+        glBindVertexArray(0);
+        glUseProgram(0);
+        glBindTexture(GL_TEXTURE_2D, 0);
+        glDisable(GL_CULL_FACE);
+        glDisable(GL_DEPTH_TEST);
+
+        if (window_) {
+            QQuickOpenGLUtils::resetOpenGLState();
+        }
+    }
+
+private:
+    GLuint CompileProgram(const char* vs_src, const char* fs_src) {
+        auto compile = [&](GLenum type, const char* src) -> GLuint {
+            GLuint s = glCreateShader(type);
+            glShaderSource(s, 1, &src, nullptr);
+            glCompileShader(s);
+            GLint ok = 0;
+            glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
+            if (!ok) {
+                glDeleteShader(s);
+                return 0;
+            }
+            return s;
+        };
+        GLuint vs = compile(GL_VERTEX_SHADER, vs_src);
+        GLuint fs = compile(GL_FRAGMENT_SHADER, fs_src);
+        if (!vs || !fs) {
+            if (vs) glDeleteShader(vs);
+            if (fs) glDeleteShader(fs);
+            return 0;
+        }
+        GLuint prog = glCreateProgram();
+        glAttachShader(prog, vs);
+        glAttachShader(prog, fs);
+        glLinkProgram(prog);
+        glDeleteShader(vs);
+        glDeleteShader(fs);
+        GLint ok = 0;
+        glGetProgramiv(prog, GL_LINK_STATUS, &ok);
+        if (!ok) {
+            glDeleteProgram(prog);
+            return 0;
+        }
+        return prog;
+    }
+
+    void InitResources() {
+        bg_prog_ = CompileProgram(kBgVs, kBgFs);
+        voxel_prog_ = CompileProgram(kVoxelVs, kVoxelFs);
+        grid_prog_ = CompileProgram(kGridVs, kGridFs);
+
+        static constexpr float kQuad[12] = {
+            -1.f, -1.f,  1.f, -1.f,  1.f,  1.f,
+            -1.f, -1.f,  1.f,  1.f, -1.f,  1.f
+        };
+        glGenVertexArrays(1, &bg_vao_);
+        glGenBuffers(1, &bg_vbo_);
+        glBindVertexArray(bg_vao_);
+        glBindBuffer(GL_ARRAY_BUFFER, bg_vbo_);
+        glBufferData(GL_ARRAY_BUFFER, sizeof(kQuad), kQuad, GL_STATIC_DRAW);
+        glEnableVertexAttribArray(0);
+        glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(float), nullptr);
+
+        auto setup_voxel_vao = [&](GLuint& vao, GLuint& vbo) {
+            glGenVertexArrays(1, &vao);
+            glGenBuffers(1, &vbo);
+            glBindVertexArray(vao);
+            glBindBuffer(GL_ARRAY_BUFFER, vbo);
+            glEnableVertexAttribArray(0);
+            glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(SchematicMeshVertex),
+                                  reinterpret_cast<const void*>(offsetof(SchematicMeshVertex, x)));
+            glEnableVertexAttribArray(1);
+            glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, sizeof(SchematicMeshVertex),
+                                  reinterpret_cast<const void*>(offsetof(SchematicMeshVertex, nx)));
+            glEnableVertexAttribArray(2);
+            glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, sizeof(SchematicMeshVertex),
+                                  reinterpret_cast<const void*>(offsetof(SchematicMeshVertex, u)));
+            glEnableVertexAttribArray(3);
+            glVertexAttribPointer(3, 3, GL_FLOAT, GL_FALSE, sizeof(SchematicMeshVertex),
+                                  reinterpret_cast<const void*>(offsetof(SchematicMeshVertex, r)));
+        };
+        setup_voxel_vao(opaque_vao_, opaque_vbo_);
+        setup_voxel_vao(trans_vao_, trans_vbo_);
+
+        glGenVertexArrays(1, &grid_vao_);
+        glGenBuffers(1, &grid_vbo_);
+        glBindVertexArray(grid_vao_);
+        glBindBuffer(GL_ARRAY_BUFFER, grid_vbo_);
+        glEnableVertexAttribArray(0);
+        glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 3 * sizeof(float), nullptr);
+        glBindVertexArray(0);
+    }
+
+    void UploadPayload(const SchematicRenderPayload& p) {
+        if (p.atlas_dirty && !p.atlas_image.isNull()) {
+            QImage rgba = p.atlas_image.convertToFormat(QImage::Format_RGBA8888);
+            if (!atlas_tex_) glGenTextures(1, &atlas_tex_);
+            glBindTexture(GL_TEXTURE_2D, atlas_tex_);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, rgba.width(), rgba.height(), 0,
+                         GL_RGBA, GL_UNSIGNED_BYTE, rgba.constBits());
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            glBindTexture(GL_TEXTURE_2D, 0);
+        }
+
+        opaque_count_ = static_cast<int>(p.opaque_verts.size());
+        glBindBuffer(GL_ARRAY_BUFFER, opaque_vbo_);
+        if (opaque_count_ > 0) {
+            glBufferData(GL_ARRAY_BUFFER,
+                         static_cast<GLsizeiptr>(p.opaque_verts.size() * sizeof(SchematicMeshVertex)),
+                         p.opaque_verts.data(), GL_STATIC_DRAW);
+        }
+
+        trans_count_ = static_cast<int>(p.translucent_verts.size());
+        glBindBuffer(GL_ARRAY_BUFFER, trans_vbo_);
+        if (trans_count_ > 0) {
+            glBufferData(GL_ARRAY_BUFFER,
+                         static_cast<GLsizeiptr>(p.translucent_verts.size() * sizeof(SchematicMeshVertex)),
+                         p.translucent_verts.data(), GL_STATIC_DRAW);
+        }
+
+        grid_vertex_count_ = static_cast<int>(p.grid_lines.size() / 3);
+        glBindBuffer(GL_ARRAY_BUFFER, grid_vbo_);
+        if (grid_vertex_count_ > 0) {
+            glBufferData(GL_ARRAY_BUFFER,
+                         static_cast<GLsizeiptr>(p.grid_lines.size() * sizeof(float)),
+                         p.grid_lines.data(), GL_STATIC_DRAW);
+        }
+        glBindBuffer(GL_ARRAY_BUFFER, 0);
+    }
+
+    QQuickWindow* window_ = nullptr;
+    bool gl_ready_ = false;
+    GLuint bg_prog_ = 0, voxel_prog_ = 0, grid_prog_ = 0;
+    GLuint bg_vao_ = 0, bg_vbo_ = 0;
+    GLuint opaque_vao_ = 0, opaque_vbo_ = 0;
+    GLuint trans_vao_ = 0, trans_vbo_ = 0;
+    GLuint grid_vao_ = 0, grid_vbo_ = 0;
+    GLuint atlas_tex_ = 0;
+
+    int opaque_count_ = 0;
+    int trans_count_ = 0;
+    int grid_vertex_count_ = 0;
+
+    SchematicViewportItem::CameraState cam_;
+    uint64_t uploaded_rev_ = 0;
+    bool payload_dirty_ = false;
+    std::shared_ptr<SchematicRenderPayload> pending_payload_;
+};
+
+} // namespace
+
+// =============================================================================
+// SchematicViewportItem
+// =============================================================================
+SchematicViewportItem::SchematicViewportItem(QQuickItem* parent)
+    : QQuickFramebufferObject(parent) {
+    setMirrorVertically(true);
+}
+
+SchematicViewportItem::~SchematicViewportItem() {
+    load_generation_.fetch_add(1);
+    if (load_thread_.joinable()) {
+        load_thread_.join();
+    }
+}
+
+QQuickFramebufferObject::Renderer* SchematicViewportItem::createRenderer() const {
+    return new SchematicRenderer();
+}
+
+void SchematicViewportItem::setSchematicPath(const QString& path) {
+    if (schematic_path_ == path) return;
+    schematic_path_ = path;
+    emit schematicPathChanged();
+    StartLoadAsync();
+}
+
+void SchematicViewportItem::setInstanceGameDir(const QString& dir) {
+    if (instance_game_dir_ == dir) return;
+    instance_game_dir_ = dir;
+    emit contextChanged();
+}
+
+void SchematicViewportItem::setMcVersion(const QString& ver) {
+    if (mc_version_ == ver) return;
+    mc_version_ = ver;
+    emit contextChanged();
+}
+
+void SchematicViewportItem::setMaxSliceY(int y) {
+    if (max_slice_y_ == y) return;
+    max_slice_y_ = y;
+    emit maxSliceYChanged();
+    RebuildMeshForSlice();
+}
+
+void SchematicViewportItem::resetCamera() {
+    {
+        QMutexLocker lk(&state_mutex_);
+        camera_ = default_camera_;
+    }
+    update();
+}
+
+void SchematicViewportItem::orbitBy(float dx, float dy) {
+    {
+        QMutexLocker lk(&state_mutex_);
+        camera_.yaw_deg -= dx * 0.42f;
+        camera_.pitch_deg = std::clamp(camera_.pitch_deg + dy * 0.38f, -89.0f, 89.0f);
+    }
+    update();
+}
+
+void SchematicViewportItem::panBy(float dx, float dy) {
+    {
+        QMutexLocker lk(&state_mutex_);
+        const float yaw_rad = qDegreesToRadians(camera_.yaw_deg);
+        const float pitch_rad = qDegreesToRadians(camera_.pitch_deg);
+        const float cos_p = std::cos(pitch_rad);
+        const QVector3D forward(
+            -std::sin(yaw_rad) * cos_p,
+            -std::sin(pitch_rad),
+            -std::cos(yaw_rad) * cos_p);
+        const QVector3D world_up(0.0f, 1.0f, 0.0f);
+        const QVector3D right = QVector3D::crossProduct(forward, world_up).normalized();
+        const QVector3D cam_up = QVector3D::crossProduct(right, forward).normalized();
+        const float scale = std::max(0.004f, camera_.distance * 0.00175f);
+        camera_.target -= right * (dx * scale);
+        camera_.target += cam_up * (dy * scale);
+    }
+    update();
+}
+
+void SchematicViewportItem::zoomBy(float wheelSteps) {
+    if (std::abs(wheelSteps) < 0.001f) return;
+    {
+        QMutexLocker lk(&state_mutex_);
+        const float max_dist = std::max(180.0f, scene_radius_ * 7.5f);
+        camera_.distance = std::clamp(camera_.distance * std::pow(0.88f, wheelSteps), 1.8f, max_dist);
+    }
+    update();
+}
+
+SchematicViewportItem::CameraState SchematicViewportItem::GetCameraState() const {
+    QMutexLocker lk(&state_mutex_);
+    return camera_;
+}
+
+std::shared_ptr<SchematicRenderPayload> SchematicViewportItem::GetRenderPayload(
+    uint64_t last_seen_rev, bool& out_changed) const {
+    QMutexLocker lk(&state_mutex_);
+    if (!payload_ || payload_->revision == last_seen_rev) {
+        out_changed = false;
+        return nullptr;
+    }
+    out_changed = true;
+    return payload_;
+}
+
+void SchematicViewportItem::RebuildMeshForSlice() {
+    std::shared_ptr<core::SchematicData> data;
+    std::shared_ptr<CachedAtlasData> atlas;
+    {
+        QMutexLocker lk(&state_mutex_);
+        data = loaded_data_;
+        atlas = cached_atlas_;
+    }
+    if (!data || !data->ok || !atlas) return;
+    const uint64_t rev = ++payload_rev_;
+    auto next = BuildMeshFromCached(*data, *atlas, max_slice_y_, rev, false);
+    {
+        QMutexLocker lk(&state_mutex_);
+        payload_ = std::move(next);
+    }
+    update();
+}
+
+void SchematicViewportItem::StartLoadAsync() {
+    const uint64_t gen = load_generation_.fetch_add(1) + 1;
+    if (load_thread_.joinable()) {
+        load_thread_.join();
+    }
+
+    if (schematic_path_.trimmed().isEmpty()) {
+        loading_ = false;
+        error_text_.clear();
+        schematic_meta_.clear();
+        material_list_.clear();
+        {
+            QMutexLocker lk(&state_mutex_);
+            loaded_data_.reset();
+            cached_atlas_.reset();
+            auto empty = std::make_shared<SchematicRenderPayload>();
+            empty->revision = ++payload_rev_;
+            payload_ = std::move(empty);
+        }
+        emit loadStateChanged();
+        update();
+        return;
+    }
+
+    loading_ = true;
+    error_text_.clear();
+    emit loadStateChanged();
+
+    const std::filesystem::path file_path(schematic_path_.toStdString());
+    const std::filesystem::path game_dir(instance_game_dir_.toStdString());
+    const std::string mc_ver = mc_version_.toStdString();
+
+    load_thread_ = std::thread([this, gen, file_path, game_dir, mc_ver]() {
+        auto data = std::make_shared<core::SchematicData>(core::ParseSchematicFile(file_path));
+        if (load_generation_.load() != gen) return;
+
+        if (!data->ok) {
+            const QString err = QString::fromStdString(data->error.empty() ? "Failed to parse schematic." : data->error);
+            QMetaObject::invokeMethod(this, [this, gen, err]() {
+                if (load_generation_.load() != gen) return;
+                loading_ = false;
+                error_text_ = err;
+                emit loadStateChanged();
+            }, Qt::QueuedConnection);
+            return;
+        }
+
+        // Collect all unique block textures referenced by the schematic palette
+        std::vector<BlockFaceTextures> face_tex(data->palette.size());
+        std::unordered_set<std::string> needed_keys;
+        bool has_modded_ns = false;
+
+        for (size_t i = 1; i < data->palette.size(); ++i) {
+            if (data->palette[i].IsAir()) continue;
+            face_tex[i] = ResolveFaceTextures(data->palette[i].name);
+            needed_keys.insert(face_tex[i].top);
+            needed_keys.insert(face_tex[i].bottom);
+            needed_keys.insert(face_tex[i].side);
+            needed_keys.insert(face_tex[i].front);
+            if (data->palette[i].name.rfind("minecraft:", 0) != 0) {
+                has_modded_ns = true;
+            }
+        }
+
+        std::unordered_map<std::string, QImage> tiles;
+        const auto mc_jar = FindMinecraftClientJar(mc_ver);
+        if (!mc_jar.empty()) {
+            ExtractTexturesFromJar(mc_jar, needed_keys, tiles);
+        }
+
+        // Scan mod JARs only if schematic uses modded blocks (or missing vanilla textures)
+        if (has_modded_ns && !game_dir.empty()) {
+            std::error_code ec;
+            const auto mods_dir = game_dir / "mods";
+            if (std::filesystem::exists(mods_dir, ec) && std::filesystem::is_directory(mods_dir, ec)) {
+                for (const auto& entry : std::filesystem::directory_iterator(mods_dir, ec)) {
+                    if (load_generation_.load() != gen) return;
+                    if (!entry.is_regular_file(ec)) continue;
+                    const std::string ext = entry.path().extension().string();
+                    if (ext == ".jar" || ext == ".JAR") {
+                        ExtractTexturesFromJar(entry.path(), needed_keys, tiles);
+                    }
+                }
+            }
+        }
+
+        // Pack all needed textures into a power-of-two square atlas
+        std::vector<std::string> ordered_keys(needed_keys.begin(), needed_keys.end());
+        if (ordered_keys.empty()) ordered_keys.push_back("minecraft:stone");
+        const int tile_count = static_cast<int>(ordered_keys.size());
+        int grid_cols = 1;
+        while (grid_cols * grid_cols < tile_count) ++grid_cols;
+        const int atlas_px = std::max(kTileSize, grid_cols * kTileSize);
+
+        QImage atlas_img(atlas_px, atlas_px, QImage::Format_RGBA8888);
+        atlas_img.fill(Qt::transparent);
+
+        std::unordered_map<std::string, TileRect> uv_map;
+        const float inv_cols = 1.0f / static_cast<float>(grid_cols);
+        const float eps = 0.0018f * inv_cols;
+
+        for (int i = 0; i < tile_count; ++i) {
+            const std::string& key = ordered_keys[static_cast<size_t>(i)];
+            const int col = i % grid_cols;
+            const int row = i / grid_cols;
+            auto it = tiles.find(key);
+            QImage tile = (it != tiles.end()) ? it->second : MakeFallbackTile(key);
+            const int ox = col * kTileSize;
+            const int oy = row * kTileSize;
+            for (int py = 0; py < kTileSize; ++py) {
+                std::memcpy(atlas_img.scanLine(oy + py) + ox * 4, tile.constScanLine(py), kTileSize * 4);
+            }
+            // Note: OpenGL texture V=0 is top of QImage scanLine(0), and PushQuad maps v0->top, v1->bottom
+            TileRect tr;
+            tr.u0 = static_cast<float>(col) * inv_cols + eps;
+            tr.u1 = static_cast<float>(col + 1) * inv_cols - eps;
+            tr.v0 = static_cast<float>(row) * inv_cols + eps;
+            tr.v1 = static_cast<float>(row + 1) * inv_cols - eps;
+            uv_map.emplace(key, tr);
+        }
+
+        auto cached = std::make_shared<CachedAtlasData>();
+        cached->atlas_image = std::move(atlas_img);
+        cached->visuals.resize(data->palette.size());
+        for (size_t i = 1; i < data->palette.size(); ++i) {
+            const auto& st = data->palette[i];
+            auto& pv = cached->visuals[i];
+            pv.shape = ClassifyBlockShape(st, pv.translucent, pv.is_water);
+            pv.culls_neighbors = (pv.shape == BlockShape::FullOpaque);
+            pv.facing = ParseFacing(st);
+            auto half_it = st.props.find("half");
+            pv.top_half = (half_it != st.props.end() && half_it->second == "top");
+            const auto& ft = face_tex[i];
+            pv.uv_top = uv_map[ft.top];
+            pv.uv_bottom = uv_map[ft.bottom];
+            pv.uv_side = uv_map[ft.side];
+            pv.uv_front = uv_map[ft.front];
+            pv.tint_top = ft.top_tint;
+            pv.tint_side = ft.side_tint;
+            pv.tint_bottom = ft.bottom_tint;
+        }
+
+        // Build crisp ground reference grid around the schematic footprint
+        const int half_extent = std::clamp(std::max(data->width, data->length) / 2 + 4, 8, 96);
+        const int step = (half_extent > 48) ? 4 : ((half_extent > 24) ? 2 : 1);
+        for (int g = -half_extent; g <= half_extent; g += step) {
+            const float fg = static_cast<float>(g);
+            const float ext = static_cast<float>(half_extent);
+            cached->grid_lines.push_back(fg);   cached->grid_lines.push_back(-0.01f); cached->grid_lines.push_back(-ext);
+            cached->grid_lines.push_back(fg);   cached->grid_lines.push_back(-0.01f); cached->grid_lines.push_back(ext);
+            cached->grid_lines.push_back(-ext); cached->grid_lines.push_back(-0.01f); cached->grid_lines.push_back(fg);
+            cached->grid_lines.push_back(ext);  cached->grid_lines.push_back(-0.01f); cached->grid_lines.push_back(fg);
+        }
+
+        if (load_generation_.load() != gen) return;
+
+        // Build initial full-height mesh
+        const uint64_t next_rev = gen * 10000ull + 1ull;
+        auto payload = BuildMeshFromCached(*data, *cached, data->height, next_rev, true);
+
+        QVariantMap meta;
+        meta["name"] = QString::fromStdString(data->name);
+        meta["author"] = QString::fromStdString(data->author);
+        meta["format"] = QString::fromStdString(data->format).toUpper();
+        meta["width"] = data->width;
+        meta["height"] = data->height;
+        meta["length"] = data->length;
+        meta["totalBlocks"] = data->total_blocks;
+        meta["uniqueBlocks"] = static_cast<int>(data->materials.size());
+
+        QVariantList mats;
+        mats.reserve(static_cast<int>(data->materials.size()));
+        for (const auto& mc : data->materials) {
+            QVariantMap row;
+            row["blockId"] = QString::fromStdString(mc.block_name);
+            row["displayName"] = QString::fromStdString(PrettyBlockDisplayName(mc.block_name));
+            row["count"] = mc.count;
+            row["stacksLabel"] = FormatStackCount(mc.count);
+            mats.push_back(std::move(row));
+        }
+
+        const float radius = std::max(
+            4.0f,
+            0.5f * std::sqrt(static_cast<float>(data->width * data->width +
+                                                data->height * data->height +
+                                                data->length * data->length)));
+        CameraState init_cam;
+        init_cam.target = QVector3D(0.0f, static_cast<float>(data->height) * 0.42f, 0.0f);
+        init_cam.yaw_deg = 38.0f;
+        init_cam.pitch_deg = 25.0f;
+        init_cam.distance = std::clamp(radius * 2.25f, 6.0f, 320.0f);
+
+        QMetaObject::invokeMethod(this, [this, gen, data, cached, payload, meta, mats, init_cam, radius]() {
+            if (load_generation_.load() != gen) return;
+            {
+                QMutexLocker lk(&state_mutex_);
+                loaded_data_ = data;
+                cached_atlas_ = cached;
+                payload_ = payload;
+                payload_rev_ = payload->revision;
+                scene_radius_ = radius;
+                default_camera_ = init_cam;
+                camera_ = init_cam;
+            }
+            max_slice_y_ = data->height;
+            schematic_meta_ = meta;
+            material_list_ = mats;
+            loading_ = false;
+            error_text_.clear();
+            emit maxSliceYChanged();
+            emit loadStateChanged();
+            update();
+        }, Qt::QueuedConnection);
+    });
+}
+
+} // namespace blaze::ui

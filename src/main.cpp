@@ -3,6 +3,7 @@
 #include "ui/global_hotkey_filter.h"
 #include "ui/hero_scene_3d.h"
 #include "ui/mod_icon_provider.h"
+#include "ui/schematic_viewer_3d.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -48,6 +49,7 @@ int main(int argc, char* argv[]) {
     blaze::paths::InitDataDir();
 
     qmlRegisterType<blaze::ui::HeroViewportItem>("BlazeLauncher", 1, 0, "HeroViewport");
+    qmlRegisterType<blaze::ui::SchematicViewportItem>("BlazeLauncher", 1, 0, "SchematicViewport");
 
     auto* head_provider = new blaze::ui::PlayerHeadProvider();
     blaze::ui::BlazeBackend backend(head_provider);

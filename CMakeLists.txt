@@ -135,6 +135,7 @@ qt_add_executable(BlazeLauncher
     src/core/crypto.cpp
     src/core/http_client.cpp
     src/core/zip_util.cpp
+    src/core/schematic_parser.cpp
     src/core/process.cpp
     src/core/shortcut.cpp
     src/core/discord_rpc.cpp
@@ -158,6 +159,8 @@ qt_add_executable(BlazeLauncher
     src/servers/server_network_manager.cpp
     src/ui/hero_scene_3d.h
     src/ui/hero_scene_3d.cpp
+    src/ui/schematic_viewer_3d.h
+    src/ui/schematic_viewer_3d.cpp
     src/ui/mod_icon_provider.h
     src/ui/mod_icon_provider.cpp
     src/ui/global_hotkey_filter.h

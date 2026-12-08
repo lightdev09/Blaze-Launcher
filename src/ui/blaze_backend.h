@@ -67,6 +67,7 @@ class BlazeBackend : public QObject {
     Q_PROPERTY(QVariantList instanceResourcePacks READ instanceResourcePacks NOTIFY contentChanged)
     Q_PROPERTY(QVariantList instanceShaderPacks READ instanceShaderPacks NOTIFY contentChanged)
     Q_PROPERTY(QVariantList instanceScreenshots READ instanceScreenshots NOTIFY screenshotsChanged)
+    Q_PROPERTY(QVariantList instanceSchematics READ instanceSchematics NOTIFY schematicsChanged)
     Q_PROPERTY(QString currentFilesSubpath READ currentFilesSubpath NOTIFY filesChanged)
     Q_PROPERTY(QVariantList instanceFiles READ instanceFiles NOTIFY filesChanged)
     Q_PROPERTY(QStringList instanceLogFiles READ instanceLogFiles NOTIFY instanceLogsChanged)
@@ -384,6 +385,7 @@ public:
     QVariantList instanceResourcePacks() const;
     QVariantList instanceShaderPacks() const;
     QVariantList instanceScreenshots() const { return cached_screenshots_list_; }
+    QVariantList instanceSchematics() const { return cached_schematics_list_; }
     QString currentFilesSubpath() const { return current_files_subpath_; }
     QVariantList instanceFiles() const;
     QStringList instanceLogFiles() const { return instance_log_files_; }
@@ -755,6 +757,12 @@ public:
     Q_INVOKABLE void renameScreenshot(const QString& oldName, const QString& newName);
     Q_INVOKABLE void deleteScreenshot(const QString& fileName);
     Q_INVOKABLE void revealScreenshot(const QString& fileName);
+
+    // Built-in 3D Schematics Browser
+    Q_INVOKABLE void refreshInstanceSchematics();
+    Q_INVOKABLE void importSchematicFile(const QString& fileUrlOrPath);
+    Q_INVOKABLE void deleteSchematicFile(const QString& fullPath);
+    Q_INVOKABLE void revealSchematicFile(const QString& fullPath);
     Q_INVOKABLE void saveInstanceSettings(const QVariantMap& cfg);
     Q_INVOKABLE QString prepareCropPreviewUrl(const QString& fileUrlOrPath);
     Q_INVOKABLE void setInstanceIcon(const QString& fileUrlOrPath);
@@ -1150,6 +1158,7 @@ signals:
     void itemVersionsChanged();
     void datapacksChanged();
     void screenshotsChanged();
+    void schematicsChanged();
     void settingsChanged();
     void settingsProfilesChanged();
     void logsChanged();
@@ -1649,6 +1658,7 @@ private:
     void UpdateBlazeBarGeometryAndScrim(uintptr_t target_hwnd);
     void HideBlazeBarInternal(bool restore_focus);
 
+    QVariantList cached_schematics_list_;
     QStringList logs_;
 };
 
