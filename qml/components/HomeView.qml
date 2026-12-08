@@ -65,8 +65,23 @@ Rectangle {
     property string activeSchematicPath: ""
     property string activeSchematicTitle: ""
     property bool showSchematicMaterials: false
+    property string schematicMaterialsSearch: ""
     property string schemMenuTargetPath: ""
     property string schemMenuTargetName: ""
+    readonly property var filteredSchematicMaterials: {
+        var src = schematicViewer3d ? (schematicViewer3d.materialList || []) : []
+        var q = homeRoot.schematicMaterialsSearch.trim().toLowerCase()
+        if (q.length === 0) return src
+        var out = []
+        for (var i = 0; i < src.length; ++i) {
+            var it = src[i]
+            if ((it.displayName || "").toLowerCase().indexOf(q) >= 0 ||
+                (it.blockId || "").toLowerCase().indexOf(q) >= 0) {
+                out.push(it)
+            }
+        }
+        return out
+    }
     readonly property var filteredSchematics: {
         var src = blaze.instanceSchematics || []
         var q = homeRoot.schematicSearchQuery.trim().toLowerCase()
@@ -1686,6 +1701,7 @@ Rectangle {
 
     ColumnLayout {
         id: pageMainCol
+        visible: homeRoot.activeSchematicPath.length === 0
         anchors.fill: parent
         anchors.leftMargin: 24
         anchors.rightMargin: 24
@@ -3064,378 +3080,6 @@ Rectangle {
                     }
                 }
 
-                // -------------------------------------------------------------
-                // MODE B: INTERACTIVE OPENGL 3D SCHEMATIC VIEWER
-                // -------------------------------------------------------------
-                ColumnLayout {
-                    visible: homeRoot.activeSchematicPath.length > 0
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    spacing: 10
-
-                    // Top 3D Viewer Toolbar
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: 8
-
-                        TactileButton {
-                            text: ""
-                            iconKind: "arrow_left"
-                            variant: "ghost"
-                            implicitWidth: 36
-                            implicitHeight: 36
-                            ToolTip.visible: isHovered
-                            ToolTip.delay: 250
-                            ToolTip.text: "Back to Schematics list"
-                            onClicked: {
-                                homeRoot.activeSchematicPath = ""
-                                homeRoot.showSchematicMaterials = false
-                            }
-                        }
-
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            spacing: 2
-
-                            RowLayout {
-                                spacing: 8
-                                Text {
-                                    text: (schematicViewer3d.schematicMeta && schematicViewer3d.schematicMeta.name)
-                                          ? schematicViewer3d.schematicMeta.name
-                                          : homeRoot.activeSchematicTitle
-                                    color: blaze.themeTextPrimary
-                                    font.family: blaze.pixelFontFamily
-                                    font.pixelSize: 13
-                                    elide: Text.ElideRight
-                                    Layout.maximumWidth: 320
-                                }
-                                Rectangle {
-                                    visible: Boolean(schematicViewer3d.schematicMeta && schematicViewer3d.schematicMeta.width > 0)
-                                    implicitWidth: dimBadgeTxt.implicitWidth + 12
-                                    implicitHeight: 20
-                                    radius: blaze.themeRadiusSmall
-                                    color: blaze.accentTint
-                                    border.color: blaze.accentBorderMuted
-                                    border.width: 1
-                                    Text {
-                                        id: dimBadgeTxt
-                                        anchors.centerIn: parent
-                                        text: schematicViewer3d.schematicMeta
-                                              ? (schematicViewer3d.schematicMeta.width + " x " +
-                                                 schematicViewer3d.schematicMeta.height + " x " +
-                                                 schematicViewer3d.schematicMeta.length)
-                                              : ""
-                                        color: blaze.accentSoft
-                                        font.family: blaze.monoFontFamily
-                                        font.pixelSize: 10
-                                        font.weight: Font.Bold
-                                    }
-                                }
-                                Rectangle {
-                                    visible: Boolean(schematicViewer3d.schematicMeta && schematicViewer3d.schematicMeta.totalBlocks > 0)
-                                    implicitWidth: blkBadgeTxt.implicitWidth + 12
-                                    implicitHeight: 20
-                                    radius: blaze.themeRadiusSmall
-                                    color: blaze.themeBgInput
-                                    border.color: blaze.themeBorder
-                                    border.width: 1
-                                    Text {
-                                        id: blkBadgeTxt
-                                        anchors.centerIn: parent
-                                        text: schematicViewer3d.schematicMeta
-                                              ? (schematicViewer3d.schematicMeta.totalBlocks + " blocks")
-                                              : ""
-                                        color: blaze.themeTextSecondary
-                                        font.family: blaze.monoFontFamily
-                                        font.pixelSize: 10
-                                    }
-                                }
-                            }
-                        }
-
-                        // Y-Axis Layer Slice Slider (instant layer inspection)
-                        RowLayout {
-                            visible: Boolean(schematicViewer3d.schematicMeta && schematicViewer3d.schematicMeta.height > 1)
-                            spacing: 6
-                            Text {
-                                text: "Y: " + schematicViewer3d.maxSliceY + "/" + (schematicViewer3d.schematicMeta ? schematicViewer3d.schematicMeta.height : 1)
-                                color: blaze.themeTextMuted
-                                font.family: blaze.monoFontFamily
-                                font.pixelSize: 10
-                                Layout.preferredWidth: 66
-                            }
-                            Slider {
-                                id: schemLayerSlider
-                                implicitWidth: 130
-                                from: 1
-                                to: Math.max(1, (schematicViewer3d.schematicMeta && schematicViewer3d.schematicMeta.height) ? schematicViewer3d.schematicMeta.height : 1)
-                                stepSize: 1
-                                value: schematicViewer3d.maxSliceY > 0 ? schematicViewer3d.maxSliceY : to
-                                onMoved: schematicViewer3d.maxSliceY = Math.round(value)
-                                background: Rectangle {
-                                    x: schemLayerSlider.leftPadding
-                                    y: schemLayerSlider.topPadding + schemLayerSlider.availableHeight / 2 - 3
-                                    width: schemLayerSlider.availableWidth
-                                    height: 6
-                                    radius: 3
-                                    color: blaze.themeBgInput
-                                    border.color: blaze.themeBorder
-                                    border.width: 1
-                                    Rectangle {
-                                        width: schemLayerSlider.visualPosition * parent.width
-                                        height: parent.height
-                                        radius: 3
-                                        color: blaze.accentColor
-                                    }
-                                }
-                                handle: Rectangle {
-                                    x: schemLayerSlider.leftPadding + schemLayerSlider.visualPosition * (schemLayerSlider.availableWidth - width)
-                                    y: schemLayerSlider.topPadding + schemLayerSlider.availableHeight / 2 - height / 2
-                                    implicitWidth: 14
-                                    implicitHeight: 16
-                                    radius: blaze.themeRadiusSmall
-                                    color: blaze.themeTextPrimary
-                                    border.color: blaze.accentColor
-                                    border.width: 1
-                                }
-                            }
-                        }
-
-                        TactileButton {
-                            text: "Materials"
-                            variant: homeRoot.showSchematicMaterials ? "primary" : "ghost"
-                            fontSize: 10
-                            implicitHeight: 36
-                            enabledButton: !schematicViewer3d.loading && schematicViewer3d.materialList.length > 0
-                            onClicked: homeRoot.showSchematicMaterials = !homeRoot.showSchematicMaterials
-                        }
-
-                        TactileButton {
-                            text: "Reset View"
-                            variant: "ghost"
-                            fontSize: 10
-                            implicitHeight: 36
-                            onClicked: schematicViewer3d.resetCamera()
-                        }
-                    }
-
-                    // 3D Viewport Container
-                    Rectangle {
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-                        Layout.minimumHeight: 340
-                        color: blaze.themeBgFrame
-                        radius: blaze.themeRadiusCard
-
-                        Rectangle {
-                            id: viewportInnerFrame
-                            anchors.fill: parent
-                            anchors.margins: blaze.themeFrameWidth
-                            radius: blaze.themeRadiusCard
-                            color: "#0A0E16"
-                            border.color: blaze.themeBorderStrong
-                            border.width: 1
-                            clip: true
-
-                            SchematicViewport {
-                                id: schematicViewer3d
-                                anchors.fill: parent
-                                schematicPath: homeRoot.activeSchematicPath
-                                instanceGameDir: blaze.selectedGameDir
-                                mcVersion: blaze.selectedVersion
-                            }
-
-                            // Interactive Mouse Controls: Left-Drag Orbit, Right-Drag Move/Pan, Scroll Zoom
-                            MouseArea {
-                                id: schemMouse
-                                anchors.fill: parent
-                                acceptedButtons: Qt.LeftButton | Qt.RightButton
-                                hoverEnabled: true
-                                property real lastX: 0
-                                property real lastY: 0
-                                property int dragBtn: Qt.NoButton
-
-                                cursorShape: dragBtn === Qt.LeftButton
-                                             ? Qt.ClosedHandCursor
-                                             : (dragBtn === Qt.RightButton ? Qt.SizeAllCursor : Qt.OpenHandCursor)
-
-                                onPressed: function(mouse) {
-                                    lastX = mouse.x
-                                    lastY = mouse.y
-                                    dragBtn = mouse.button
-                                }
-                                onPositionChanged: function(mouse) {
-                                    if (dragBtn === Qt.NoButton) return
-                                    var dx = mouse.x - lastX
-                                    var dy = mouse.y - lastY
-                                    lastX = mouse.x
-                                    lastY = mouse.y
-                                    if (dragBtn === Qt.LeftButton) {
-                                        schematicViewer3d.orbitBy(dx, dy)
-                                    } else if (dragBtn === Qt.RightButton) {
-                                        schematicViewer3d.panBy(dx, dy)
-                                    }
-                                }
-                                onReleased: dragBtn = Qt.NoButton
-                                onCanceled: dragBtn = Qt.NoButton
-                                onWheel: function(wheel) {
-                                    schematicViewer3d.zoomBy(wheel.angleDelta.y / 120.0)
-                                    wheel.accepted = true
-                                }
-                            }
-
-                            // Bottom-left Mouse Control Legend
-                            Rectangle {
-                                anchors.left: parent.left
-                                anchors.bottom: parent.bottom
-                                anchors.margins: 12
-                                implicitWidth: ctrlHintTxt.implicitWidth + 20
-                                implicitHeight: 26
-                                radius: blaze.themeRadiusControl
-                                color: "#CC0B0F18"
-                                border.color: blaze.themeBorder
-                                border.width: 1
-                                Text {
-                                    id: ctrlHintTxt
-                                    anchors.centerIn: parent
-                                    text: "Left Drag: Orbit   |   Right Drag: Move   |   Scroll: Zoom"
-                                    color: blaze.themeTextSecondary
-                                    font.family: blaze.monoFontFamily
-                                    font.pixelSize: 10
-                                }
-                            }
-
-                            // Toggleable Right-Side Material List Overlay
-                            Rectangle {
-                                visible: homeRoot.showSchematicMaterials && !schematicViewer3d.loading
-                                anchors.top: parent.top
-                                anchors.bottom: parent.bottom
-                                anchors.right: parent.right
-                                anchors.margins: 10
-                                width: 270
-                                radius: blaze.themeRadiusCard
-                                color: "#EB0D121C"
-                                border.color: blaze.themeBorderStrong
-                                border.width: 1
-
-                                MouseArea { anchors.fill: parent } // keep mouse events inside material list
-
-                                ColumnLayout {
-                                    anchors.fill: parent
-                                    anchors.margins: 10
-                                    spacing: 8
-
-                                    RowLayout {
-                                        Layout.fillWidth: true
-                                        Text {
-                                            text: "MATERIALS (" + schematicViewer3d.materialList.length + ")"
-                                            color: blaze.themeTextPrimary
-                                            font.family: blaze.pixelFontFamily
-                                            font.pixelSize: 10
-                                            Layout.fillWidth: true
-                                        }
-                                        TactileButton {
-                                            text: ""
-                                            iconKind: "close"
-                                            variant: "ghost"
-                                            implicitWidth: 24
-                                            implicitHeight: 24
-                                            onClicked: homeRoot.showSchematicMaterials = false
-                                        }
-                                    }
-
-                                    ListView {
-                                        Layout.fillWidth: true
-                                        Layout.fillHeight: true
-                                        clip: true
-                                        spacing: 4
-                                        model: schematicViewer3d.materialList
-                                        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
-
-                                        delegate: Rectangle {
-                                            width: ListView.view ? ListView.view.width - 8 : 230
-                                            height: 30
-                                            radius: blaze.themeRadiusSmall
-                                            color: blaze.themeBgCardAlt
-                                            border.color: blaze.themeBorderSubtle
-                                            border.width: 1
-
-                                            RowLayout {
-                                                anchors.fill: parent
-                                                anchors.leftMargin: 8
-                                                anchors.rightMargin: 8
-                                                spacing: 6
-                                                Text {
-                                                    text: modelData.displayName || ""
-                                                    color: blaze.themeTextPrimary
-                                                    font.family: blaze.uiFontFamily
-                                                    font.pixelSize: 11
-                                                    elide: Text.ElideRight
-                                                    Layout.fillWidth: true
-                                                }
-                                                Text {
-                                                    text: modelData.stacksLabel || String(modelData.count || 0)
-                                                    color: blaze.accentSoft
-                                                    font.family: blaze.monoFontFamily
-                                                    font.pixelSize: 10
-                                                    font.weight: Font.Bold
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            // Loading Spinner Overlay
-                            Rectangle {
-                                visible: schematicViewer3d.loading
-                                anchors.fill: parent
-                                color: "#B8090D14"
-                                ColumnLayout {
-                                    anchors.centerIn: parent
-                                    spacing: 10
-                                    BlazeSpinner { Layout.alignment: Qt.AlignHCenter; running: schematicViewer3d.loading }
-                                    Text {
-                                        Layout.alignment: Qt.AlignHCenter
-                                        text: "Parsing schematic & building 3D mesh..."
-                                        color: blaze.themeTextPrimary
-                                        font.family: blaze.pixelFontFamily
-                                        font.pixelSize: 11
-                                    }
-                                }
-                            }
-
-                            // Parse Error Overlay
-                            Rectangle {
-                                visible: !schematicViewer3d.loading && schematicViewer3d.errorText.length > 0
-                                anchors.fill: parent
-                                color: "#D90A0D14"
-                                ColumnLayout {
-                                    anchors.centerIn: parent
-                                    width: Math.min(parent.width - 48, 420)
-                                    spacing: 8
-                                    Text {
-                                        Layout.alignment: Qt.AlignHCenter
-                                        text: "Could Not Open Schematic"
-                                        color: blaze.themeDangerFg
-                                        font.family: blaze.pixelFontFamily
-                                        font.pixelSize: 13
-                                    }
-                                    Text {
-                                        Layout.fillWidth: true
-                                        horizontalAlignment: Text.AlignHCenter
-                                        wrapMode: Text.WordWrap
-                                        text: schematicViewer3d.errorText
-                                        color: blaze.themeTextSecondary
-                                        font.family: blaze.uiFontFamily
-                                        font.pixelSize: 12
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
                 // Schematic Row Three-Dot Menu
                 Popup {
                     id: schematicRowMenu
@@ -4329,6 +3973,484 @@ Rectangle {
                 onRequestOpenSnapshotSettings: homeRoot.requestInstanceSettings("snapshots")
             }
             } // end subTabStage
+    }
+
+    // =========================================================================
+    // FULL-HOMEVIEW 3D SCHEMATIC STUDIO (NOT A POPUP — FILLS ENTIRE HOMEVIEW)
+    // =========================================================================
+    ColumnLayout {
+        id: schematicStudioView
+        visible: homeRoot.activeSchematicPath.length > 0
+        anchors.fill: parent
+        anchors.leftMargin: 20
+        anchors.rightMargin: 20
+        anchors.topMargin: 16
+        anchors.bottomMargin: 16
+        spacing: 10
+
+        // Minimal Top Studio Toolbar: [ <- ]  Title  [W x H x L]  [Blocks]   ...   [ Reset Icon ]
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 10
+
+            TactileButton {
+                text: ""
+                iconKind: "arrow_left"
+                variant: "ghost"
+                implicitWidth: 36
+                implicitHeight: 36
+                ToolTip.visible: isHovered
+                ToolTip.delay: 250
+                ToolTip.text: "Back to Schematics"
+                onClicked: {
+                    homeRoot.activeSchematicPath = ""
+                    homeRoot.showSchematicMaterials = false
+                    homeRoot.schematicMaterialsSearch = ""
+                }
+            }
+
+            Text {
+                text: (schematicViewer3d.schematicMeta && schematicViewer3d.schematicMeta.name)
+                      ? schematicViewer3d.schematicMeta.name
+                      : homeRoot.activeSchematicTitle
+                color: blaze.themeTextPrimary
+                font.family: blaze.pixelFontFamily
+                font.pixelSize: 14
+                elide: Text.ElideRight
+                Layout.maximumWidth: 380
+            }
+
+            Rectangle {
+                visible: Boolean(schematicViewer3d.schematicMeta && schematicViewer3d.schematicMeta.width > 0)
+                implicitWidth: dimBadgeTxt.implicitWidth + 14
+                implicitHeight: 22
+                radius: blaze.themeRadiusSmall
+                color: blaze.accentTint
+                border.color: blaze.accentBorderMuted
+                border.width: 1
+                Text {
+                    id: dimBadgeTxt
+                    anchors.centerIn: parent
+                    text: schematicViewer3d.schematicMeta
+                          ? (schematicViewer3d.schematicMeta.width + " x " +
+                             schematicViewer3d.schematicMeta.height + " x " +
+                             schematicViewer3d.schematicMeta.length)
+                          : ""
+                    color: blaze.accentSoft
+                    font.family: blaze.monoFontFamily
+                    font.pixelSize: 10
+                    font.weight: Font.Bold
+                }
+            }
+
+            Rectangle {
+                visible: Boolean(schematicViewer3d.schematicMeta && schematicViewer3d.schematicMeta.totalBlocks > 0)
+                implicitWidth: blkBadgeTxt.implicitWidth + 14
+                implicitHeight: 22
+                radius: blaze.themeRadiusSmall
+                color: blaze.themeBgInput
+                border.color: blaze.themeBorder
+                border.width: 1
+                Text {
+                    id: blkBadgeTxt
+                    anchors.centerIn: parent
+                    text: schematicViewer3d.schematicMeta
+                          ? (schematicViewer3d.schematicMeta.totalBlocks + " blocks")
+                          : ""
+                    color: blaze.themeTextSecondary
+                    font.family: blaze.monoFontFamily
+                    font.pixelSize: 10
+                }
+            }
+
+            Item { Layout.fillWidth: true }
+
+            // Icon-Only Reset View Button
+            TactileButton {
+                text: ""
+                iconKind: "reset"
+                variant: "ghost"
+                implicitWidth: 36
+                implicitHeight: 36
+                ToolTip.visible: isHovered
+                ToolTip.delay: 250
+                ToolTip.text: "Reset View"
+                onClicked: schematicViewer3d.resetCamera()
+            }
+        }
+
+        // Full-Height 3D Viewport + Floating Vertical Y-Slider + Collapsible Right Materials Sidebar
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            color: blaze.themeBgFrame
+            radius: blaze.themeRadiusCard
+
+            Rectangle {
+                id: viewportInnerFrame
+                anchors.fill: parent
+                anchors.margins: blaze.themeFrameWidth
+                radius: blaze.themeRadiusCard
+                color: "#0A0E16"
+                border.color: blaze.themeBorderStrong
+                border.width: 1
+                clip: true
+
+                SchematicViewport {
+                    id: schematicViewer3d
+                    anchors.fill: parent
+                    schematicPath: homeRoot.activeSchematicPath
+                    instanceGameDir: blaze.selectedGameDir
+                    mcVersion: blaze.selectedVersion
+                }
+
+                // Interactive Mouse Controls: Left-Drag Orbit, Right-Drag Move/Pan, Scroll Zoom
+                MouseArea {
+                    id: schemMouse
+                    anchors.fill: parent
+                    acceptedButtons: Qt.LeftButton | Qt.RightButton
+                    hoverEnabled: true
+                    property real lastX: 0
+                    property real lastY: 0
+                    property int dragBtn: Qt.NoButton
+
+                    cursorShape: dragBtn === Qt.LeftButton
+                                 ? Qt.ClosedHandCursor
+                                 : (dragBtn === Qt.RightButton ? Qt.SizeAllCursor : Qt.OpenHandCursor)
+
+                    onPressed: function(mouse) {
+                        lastX = mouse.x
+                        lastY = mouse.y
+                        dragBtn = mouse.button
+                    }
+                    onPositionChanged: function(mouse) {
+                        if (dragBtn === Qt.NoButton) return
+                        var dx = mouse.x - lastX
+                        var dy = mouse.y - lastY
+                        lastX = mouse.x
+                        lastY = mouse.y
+                        if (dragBtn === Qt.LeftButton) {
+                            schematicViewer3d.orbitBy(dx, dy)
+                        } else if (dragBtn === Qt.RightButton) {
+                            schematicViewer3d.panBy(dx, dy)
+                        }
+                    }
+                    onReleased: dragBtn = Qt.NoButton
+                    onCanceled: dragBtn = Qt.NoButton
+                    onWheel: function(wheel) {
+                        schematicViewer3d.zoomBy(wheel.angleDelta.y / 120.0)
+                        wheel.accepted = true
+                    }
+                }
+
+                // Bottom-left Mouse Control Legend
+                Rectangle {
+                    anchors.left: parent.left
+                    anchors.bottom: parent.bottom
+                    anchors.margins: 12
+                    implicitWidth: ctrlHintTxt.implicitWidth + 20
+                    implicitHeight: 26
+                    radius: blaze.themeRadiusControl
+                    color: "#CC0B0F18"
+                    border.color: blaze.themeBorder
+                    border.width: 1
+                    Text {
+                        id: ctrlHintTxt
+                        anchors.centerIn: parent
+                        text: "Left Drag: Orbit   |   Right Drag: Move   |   Scroll: Zoom"
+                        color: blaze.themeTextSecondary
+                        font.family: blaze.monoFontFamily
+                        font.pixelSize: 10
+                    }
+                }
+
+                // Floating Vertical Y-Layer Slider (sits cleanly to the left of the collapsible Materials sidebar)
+                Rectangle {
+                    id: verticalLayerControl
+                    visible: !schematicViewer3d.loading && Boolean(schematicViewer3d.schematicMeta && schematicViewer3d.schematicMeta.height > 1)
+                    anchors.right: materialsDrawerWrap.left
+                    anchors.rightMargin: 12
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 48
+                    height: Math.min(310, Math.max(170, parent.height - 90))
+                    radius: blaze.themeRadiusCard
+                    color: "#D90D121C"
+                    border.color: blaze.themeBorderStrong
+                    border.width: 1
+
+                    MouseArea { anchors.fill: parent } // prevent drag through slider container
+
+                    ColumnLayout {
+                        anchors.fill: parent
+                        anchors.margins: 8
+                        spacing: 6
+
+                        Text {
+                            Layout.alignment: Qt.AlignHCenter
+                            text: "Y"
+                            color: blaze.themeTextMuted
+                            font.family: blaze.pixelFontFamily
+                            font.pixelSize: 9
+                        }
+
+                        Text {
+                            Layout.alignment: Qt.AlignHCenter
+                            text: String(schematicViewer3d.maxSliceY > 0 ? schematicViewer3d.maxSliceY : (schematicViewer3d.schematicMeta ? schematicViewer3d.schematicMeta.height : 1))
+                            color: blaze.accentSoft
+                            font.family: blaze.monoFontFamily
+                            font.pixelSize: 11
+                            font.weight: Font.Bold
+                        }
+
+                        Slider {
+                            id: schemLayerSlider
+                            Layout.alignment: Qt.AlignHCenter
+                            Layout.fillHeight: true
+                            orientation: Qt.Vertical
+                            from: 1
+                            to: Math.max(1, (schematicViewer3d.schematicMeta && schematicViewer3d.schematicMeta.height) ? schematicViewer3d.schematicMeta.height : 1)
+                            stepSize: 1
+                            value: schematicViewer3d.maxSliceY > 0 ? schematicViewer3d.maxSliceY : to
+                            onMoved: schematicViewer3d.maxSliceY = Math.round(value)
+
+                            background: Rectangle {
+                                x: schemLayerSlider.leftPadding + schemLayerSlider.availableWidth / 2 - 3
+                                y: schemLayerSlider.topPadding
+                                width: 6
+                                height: schemLayerSlider.availableHeight
+                                radius: 3
+                                color: blaze.themeBgInput
+                                border.color: blaze.themeBorder
+                                border.width: 1
+                                Rectangle {
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.bottom: parent.bottom
+                                    height: (1.0 - schemLayerSlider.visualPosition) * parent.height
+                                    radius: 3
+                                    color: blaze.accentColor
+                                }
+                            }
+                            handle: Rectangle {
+                                x: schemLayerSlider.leftPadding + schemLayerSlider.availableWidth / 2 - width / 2
+                                y: schemLayerSlider.topPadding + schemLayerSlider.visualPosition * (schemLayerSlider.availableHeight - height)
+                                implicitWidth: 18
+                                implicitHeight: 14
+                                radius: blaze.themeRadiusSmall
+                                color: blaze.themeTextPrimary
+                                border.color: blaze.accentColor
+                                border.width: 1
+                            }
+                        }
+
+                        Text {
+                            Layout.alignment: Qt.AlignHCenter
+                            text: "/" + (schematicViewer3d.schematicMeta ? schematicViewer3d.schematicMeta.height : 1)
+                            color: blaze.themeTextDim
+                            font.family: blaze.monoFontFamily
+                            font.pixelSize: 9
+                        }
+                    }
+                }
+
+                // Collapsible Right-Side Vertical Materials Sidebar + Search
+                Item {
+                    id: materialsDrawerWrap
+                    visible: !schematicViewer3d.loading && schematicViewer3d.materialList.length > 0
+                    anchors.top: parent.top
+                    anchors.bottom: parent.bottom
+                    anchors.right: parent.right
+                    width: 32 + materialsBody.width
+
+                    // Single Collapse / Expand Edge Handle Tab
+                    Rectangle {
+                        id: matCollapseTab
+                        anchors.left: parent.left
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 32
+                        height: 118
+                        color: matTabHover.hovered ? blaze.themeBgCardHover : "#E60D121C"
+                        border.color: homeRoot.showSchematicMaterials ? blaze.accentBright : blaze.themeBorderStrong
+                        border.width: 1
+                        radius: blaze.themeRadiusControl
+
+                        HoverHandler { id: matTabHover }
+
+                        ColumnLayout {
+                            anchors.centerIn: parent
+                            spacing: 6
+
+                            Text {
+                                Layout.alignment: Qt.AlignHCenter
+                                text: homeRoot.showSchematicMaterials ? ">" : "<"
+                                color: blaze.accentSoft
+                                font.family: blaze.monoFontFamily
+                                font.pixelSize: 13
+                                font.weight: Font.Bold
+                            }
+
+                            Item {
+                                Layout.alignment: Qt.AlignHCenter
+                                Layout.preferredWidth: 14
+                                Layout.preferredHeight: 68
+                                Text {
+                                    anchors.centerIn: parent
+                                    rotation: -90
+                                    text: "MATERIALS"
+                                    color: matTabHover.hovered ? blaze.themeTextPrimary : blaze.themeTextSecondary
+                                    font.family: blaze.pixelFontFamily
+                                    font.pixelSize: 9
+                                }
+                            }
+                        }
+
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: homeRoot.showSchematicMaterials = !homeRoot.showSchematicMaterials
+                        }
+                    }
+
+                    // Smoothly Collapsible Materials Panel Body
+                    Rectangle {
+                        id: materialsBody
+                        anchors.top: parent.top
+                        anchors.bottom: parent.bottom
+                        anchors.right: parent.right
+                        width: homeRoot.showSchematicMaterials ? 276 : 0
+                        clip: true
+                        color: "#F00D121C"
+                        border.color: blaze.themeBorderStrong
+                        border.width: width > 0 ? 1 : 0
+
+                        Behavior on width { NumberAnimation { duration: 185; easing.type: Easing.OutCubic } }
+
+                        MouseArea { anchors.fill: parent; enabled: materialsBody.width > 0 }
+
+                        ColumnLayout {
+                            anchors.fill: parent
+                            anchors.margins: 10
+                            spacing: 8
+                            opacity: materialsBody.width > 80 ? 1.0 : 0.0
+                            Behavior on opacity { NumberAnimation { duration: 120 } }
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Text {
+                                    text: "MATERIALS (" + homeRoot.filteredSchematicMaterials.length + ")"
+                                    color: blaze.themeTextPrimary
+                                    font.family: blaze.pixelFontFamily
+                                    font.pixelSize: 10
+                                    Layout.fillWidth: true
+                                }
+                            }
+
+                            TextField {
+                                id: schemMatSearchField
+                                Layout.fillWidth: true
+                                implicitHeight: 32
+                                text: homeRoot.schematicMaterialsSearch
+                                onTextChanged: homeRoot.schematicMaterialsSearch = text
+                                placeholderText: "Search blocks..."
+                                placeholderTextColor: blaze.themeTextDim
+                                color: blaze.themeTextPrimary
+                                font.family: blaze.monoFontFamily
+                                font.pixelSize: 11
+                                leftPadding: 10
+                                background: OreFieldBg { focused: schemMatSearchField.activeFocus }
+                            }
+
+                            ListView {
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                clip: true
+                                spacing: 4
+                                model: homeRoot.filteredSchematicMaterials
+                                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                                delegate: Rectangle {
+                                    width: ListView.view ? ListView.view.width - 8 : 244
+                                    height: 32
+                                    radius: blaze.themeRadiusSmall
+                                    color: blaze.themeBgCardAlt
+                                    border.color: blaze.themeBorderSubtle
+                                    border.width: 1
+
+                                    RowLayout {
+                                        anchors.fill: parent
+                                        anchors.leftMargin: 8
+                                        anchors.rightMargin: 8
+                                        spacing: 6
+                                        Text {
+                                            text: modelData.displayName || ""
+                                            color: blaze.themeTextPrimary
+                                            font.family: blaze.uiFontFamily
+                                            font.pixelSize: 11
+                                            elide: Text.ElideRight
+                                            Layout.fillWidth: true
+                                        }
+                                        Text {
+                                            text: modelData.stacksLabel || String(modelData.count || 0)
+                                            color: blaze.accentSoft
+                                            font.family: blaze.monoFontFamily
+                                            font.pixelSize: 10
+                                            font.weight: Font.Bold
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Loading Spinner Overlay
+                Rectangle {
+                    visible: schematicViewer3d.loading
+                    anchors.fill: parent
+                    color: "#B8090D14"
+                    ColumnLayout {
+                        anchors.centerIn: parent
+                        spacing: 10
+                        BlazeSpinner { Layout.alignment: Qt.AlignHCenter; running: schematicViewer3d.loading }
+                        Text {
+                            Layout.alignment: Qt.AlignHCenter
+                            text: "Parsing schematic & building 3D mesh..."
+                            color: blaze.themeTextPrimary
+                            font.family: blaze.pixelFontFamily
+                            font.pixelSize: 11
+                        }
+                    }
+                }
+
+                // Parse Error Overlay
+                Rectangle {
+                    visible: !schematicViewer3d.loading && schematicViewer3d.errorText.length > 0
+                    anchors.fill: parent
+                    color: "#D90A0D14"
+                    ColumnLayout {
+                        anchors.centerIn: parent
+                        width: Math.min(parent.width - 48, 420)
+                        spacing: 8
+                        Text {
+                            Layout.alignment: Qt.AlignHCenter
+                            text: "Could Not Open Schematic"
+                            color: blaze.themeDangerFg
+                            font.family: blaze.pixelFontFamily
+                            font.pixelSize: 13
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            horizontalAlignment: Text.AlignHCenter
+                            wrapMode: Text.WordWrap
+                            text: schematicViewer3d.errorText
+                            color: blaze.themeTextSecondary
+                            font.family: blaze.uiFontFamily
+                            font.pixelSize: 12
+                        }
+                    }
+                }
+            }
+        }
     }
 
     // Shared Content Item Action Popup (Switch Version, Pin/Unpin, Move/Copy to Instance)

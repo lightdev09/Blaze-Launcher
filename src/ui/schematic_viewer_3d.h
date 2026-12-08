@@ -26,6 +26,7 @@ struct SchematicMeshVertex {
 
 struct SchematicRenderPayload {
     std::vector<SchematicMeshVertex> opaque_verts;
+    std::vector<SchematicMeshVertex> cutout_verts;
     std::vector<SchematicMeshVertex> translucent_verts;
     std::vector<float> grid_lines; // x,y,z pairs
     QImage atlas_image;

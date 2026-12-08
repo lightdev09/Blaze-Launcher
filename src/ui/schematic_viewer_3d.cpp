@@ -38,38 +38,52 @@ struct BlockFaceTextures {
     std::string bottom;
     std::string side;
     std::string front;
+    std::string extra; // secondary texture (e.g. plant inside potted_* flower pot)
     std::array<float, 3> top_tint = {1.0f, 1.0f, 1.0f};
     std::array<float, 3> side_tint = {1.0f, 1.0f, 1.0f};
     std::array<float, 3> bottom_tint = {1.0f, 1.0f, 1.0f};
+    std::array<float, 3> extra_tint = {1.0f, 1.0f, 1.0f};
 };
 
 enum class BlockShape : uint8_t {
     Air = 0,
     FullOpaque,
-    FullCutout,       // leaves, mob_spawner, etc. (alpha test, neighbors still visible behind)
+    FullCutout,       // leaves, mob_spawner, etc. (alpha cutout, double-sided)
     FullTranslucent,  // glass, stained_glass, ice, water, slime, honey
     SlabBottom,
     SlabTop,
     Stairs,
     FenceOrWall,
     PaneOrBars,
-    ThinBottom,       // carpet, pressure plate, snow layer, rail, redstone
-    Trapdoor,
+    ThinBottom,       // carpet, pressure plate, snow layer, rail, redstone, petals
+    Door,             // thin oriented panel (alpha cutout)
+    Trapdoor,         // horizontal or open vertical panel (alpha cutout)
+    LadderOrVine,     // wall-hugging thin alpha-cutout sheet
+    FlowerPot,        // small pot + optional crossed plant above
+    Lantern,          // lantern body (standing or hanging)
+    Chain,            // slim crossed chain planes
     Torch,
-    Cross             // flowers, tall grass, saplings, cobweb, sugar cane
+    Sign,             // slim wooden sign board
+    Cross             // flowers, tall grass, saplings, cobweb, sugar cane, hanging roots
 };
 
 struct PaletteVisual {
     BlockShape shape = BlockShape::Air;
     bool culls_neighbors = false;
+    bool cutout = false;
     bool translucent = false;
     bool is_water = false;
+    bool is_open = false;
+    bool is_hanging = false;
+    bool has_pot_plant = false;
+    uint8_t vine_mask = 0; // bit0=N, bit1=S, bit2=E, bit3=W, bit4=UP
     int facing = 0; // 0=north(-Z), 1=south(+Z), 2=east(+X), 3=west(-X)
     bool top_half = false;
-    TileRect uv_top, uv_bottom, uv_side, uv_front;
+    TileRect uv_top, uv_bottom, uv_side, uv_front, uv_extra;
     std::array<float, 3> tint_top = {1.0f, 1.0f, 1.0f};
     std::array<float, 3> tint_side = {1.0f, 1.0f, 1.0f};
     std::array<float, 3> tint_bottom = {1.0f, 1.0f, 1.0f};
+    std::array<float, 3> tint_extra = {1.0f, 1.0f, 1.0f};
 };
 
 bool EndsWith(const std::string& s, const std::string& suffix) {
@@ -246,11 +260,17 @@ std::string BaseTextureCandidate(const std::string& id) {
     return id;
 }
 
-BlockFaceTextures ResolveFaceTextures(const std::string& full_name) {
+BlockFaceTextures ResolveFaceTextures(const core::SchematicBlockState& st) {
     std::string ns, id;
-    SplitNamespace(full_name, ns, id);
+    SplitNamespace(st.name, ns, id);
     const std::string base = BaseTextureCandidate(id);
     const std::string prefix = ns + ":";
+
+    auto prop = [&](const std::string& k) -> std::string {
+        auto it = st.props.find(k);
+        return it == st.props.end() ? std::string{} : it->second;
+    };
+    const bool is_upper = (prop("half") == "upper");
 
     BlockFaceTextures ft;
     ft.top = prefix + base;
@@ -259,11 +279,150 @@ BlockFaceTextures ResolveFaceTextures(const std::string& full_name) {
     ft.front = prefix + base;
 
     if (ns == "minecraft") {
+        // Potted plants: terracotta pot + plant texture in `extra`
+        if (id == "flower_pot" || id.rfind("potted_", 0) == 0) {
+            ft.top = "minecraft:flower_pot";
+            ft.bottom = "minecraft:flower_pot";
+            ft.side = "minecraft:flower_pot";
+            ft.front = "minecraft:flower_pot";
+            if (id.rfind("potted_", 0) == 0) {
+                std::string plant = id.substr(7);
+                if (plant == "azalea_bush") plant = "azalea_plant";
+                else if (plant == "flowering_azalea_bush") plant = "flowering_azalea_plant";
+                else if (plant == "cactus") plant = "cactus_side";
+                ft.extra = "minecraft:" + plant;
+                if (plant == "fern" || plant == "short_grass" || plant == "grass") {
+                    ft.extra_tint = {0.48f, 0.78f, 0.30f};
+                }
+            }
+            return ft;
+        }
+
+        // Doors: top vs bottom texture by `half`
+        if (EndsWith(id, "_door")) {
+            const std::string part = "minecraft:" + id + (is_upper ? "_top" : "_bottom");
+            ft.top = part; ft.bottom = part; ft.side = part; ft.front = part;
+            return ft;
+        }
+
+        // Double-tall flowers & plants: top vs bottom texture by `half`
+        if (id == "rose_bush" || id == "peony" || id == "lilac" ||
+            id == "tall_grass" || id == "large_fern" || id == "pitcher_plant") {
+            const std::string part = "minecraft:" + id + (is_upper ? "_top" : "_bottom");
+            ft.top = part; ft.bottom = part; ft.side = part; ft.front = part;
+            if (id == "tall_grass" || id == "large_fern") {
+                ft.top_tint = {0.48f, 0.78f, 0.30f};
+                ft.side_tint = ft.top_tint;
+                ft.bottom_tint = ft.top_tint;
+            }
+            return ft;
+        }
+        if (id == "sunflower") {
+            const std::string part = is_upper ? "minecraft:sunflower_front" : "minecraft:sunflower_bottom";
+            ft.top = part; ft.bottom = part; ft.side = part; ft.front = part;
+            return ft;
+        }
+
+        // Signs: use matching wood planks texture
+        if (EndsWith(id, "_sign")) {
+            std::string b = id;
+            auto strip_s = [&](const std::string& suf) {
+                if (EndsWith(b, suf)) b = b.substr(0, b.size() - suf.size());
+            };
+            strip_s("_wall_hanging_sign");
+            strip_s("_hanging_sign");
+            strip_s("_wall_sign");
+            strip_s("_sign");
+            const std::string plank = "minecraft:" + (b.empty() ? "oak" : b) + "_planks";
+            ft.top = plank; ft.bottom = plank; ft.side = plank; ft.front = plank;
+            return ft;
+        }
+
+        // Crops & berries (use mature/readable stage textures)
+        if (id == "wheat") { ft.side = ft.front = ft.top = ft.bottom = "minecraft:wheat_stage7"; return ft; }
+        if (id == "carrots") { ft.side = ft.front = ft.top = ft.bottom = "minecraft:carrots_stage3"; return ft; }
+        if (id == "potatoes") { ft.side = ft.front = ft.top = ft.bottom = "minecraft:potatoes_stage3"; return ft; }
+        if (id == "beetroots") { ft.side = ft.front = ft.top = ft.bottom = "minecraft:beetroots_stage3"; return ft; }
+        if (id == "sweet_berry_bush") { ft.side = ft.front = ft.top = ft.bottom = "minecraft:sweet_berry_bush_stage3"; return ft; }
+        if (id == "nether_wart") { ft.side = ft.front = ft.top = ft.bottom = "minecraft:nether_wart_stage2"; return ft; }
+        if (id == "cave_vines" || id == "cave_vines_plant") {
+            const std::string tex = (prop("berries") == "true") ? ("minecraft:" + id + "_lit") : ("minecraft:" + id);
+            ft.side = ft.front = ft.top = ft.bottom = tex;
+            return ft;
+        }
+        if (id == "azalea" || id == "flowering_azalea") {
+            ft.top = "minecraft:" + id + "_top";
+            ft.bottom = "minecraft:" + id + "_plant";
+            ft.side = "minecraft:" + id + "_side";
+            ft.front = ft.side;
+            return ft;
+        }
+        if (id == "campfire" || id == "soul_campfire") {
+            ft.top = "minecraft:" + id + "_fire";
+            ft.bottom = "minecraft:campfire_log";
+            ft.side = "minecraft:campfire_log_lit";
+            ft.front = ft.side;
+            return ft;
+        }
+        if (id == "cauldron" || id == "water_cauldron" || id == "lava_cauldron" || id == "powder_snow_cauldron") {
+            ft.top = "minecraft:cauldron_top";
+            ft.bottom = "minecraft:cauldron_bottom";
+            ft.side = "minecraft:cauldron_side";
+            ft.front = ft.side;
+            return ft;
+        }
+        if (id == "composter") {
+            ft.top = "minecraft:composter_top";
+            ft.bottom = "minecraft:composter_bottom";
+            ft.side = "minecraft:composter_side";
+            ft.front = ft.side;
+            return ft;
+        }
+        if (id == "anvil" || id == "chipped_anvil" || id == "damaged_anvil") {
+            ft.top = "minecraft:" + id + "_top";
+            ft.bottom = "minecraft:anvil";
+            ft.side = "minecraft:anvil";
+            ft.front = ft.side;
+            return ft;
+        }
+        if (id == "grindstone") {
+            ft.top = "minecraft:grindstone_side";
+            ft.bottom = "minecraft:grindstone_pivot";
+            ft.side = "minecraft:grindstone_round";
+            ft.front = ft.side;
+            return ft;
+        }
+        if (id == "lectern") {
+            ft.top = "minecraft:lectern_top";
+            ft.bottom = "minecraft:oak_planks";
+            ft.side = "minecraft:lectern_sides";
+            ft.front = "minecraft:lectern_front";
+            return ft;
+        }
+        if (id == "stonecutter") {
+            ft.top = "minecraft:stonecutter_top";
+            ft.bottom = "minecraft:stonecutter_bottom";
+            ft.side = "minecraft:stonecutter_side";
+            ft.front = ft.side;
+            return ft;
+        }
+        if (id == "hopper") {
+            ft.top = "minecraft:hopper_top";
+            ft.bottom = "minecraft:hopper_outside";
+            ft.side = "minecraft:hopper_outside";
+            ft.front = ft.side;
+            return ft;
+        }
+        if (id == "bamboo") {
+            ft.top = ft.bottom = ft.side = ft.front = "minecraft:bamboo_stalk";
+            return ft;
+        }
         if (id == "grass_block") {
             ft.top = "minecraft:grass_block_top";
             ft.bottom = "minecraft:dirt";
             ft.side = "minecraft:grass_block_side";
             ft.front = ft.side;
+            ft.extra = "minecraft:grass_block_side_overlay";
             ft.top_tint = {0.52f, 0.80f, 0.34f};
         } else if (id == "podzol") {
             ft.top = "minecraft:podzol_top";
@@ -385,8 +544,8 @@ BlockFaceTextures ResolveFaceTextures(const std::string& full_name) {
                 ft.side_tint = leaf_tint;
                 ft.bottom_tint = leaf_tint;
             }
-        } else if (id == "short_grass" || id == "grass" || id == "tall_grass" || id == "fern" ||
-                   id == "large_fern" || id == "vine" || id == "lily_pad" || id == "sugar_cane") {
+        } else if (id == "short_grass" || id == "grass" || id == "fern" ||
+                   id == "vine" || id == "lily_pad" || id == "sugar_cane" || id == "bush") {
             ft.top_tint = {0.48f, 0.78f, 0.30f};
             ft.side_tint = ft.top_tint;
             ft.bottom_tint = ft.top_tint;
@@ -395,7 +554,11 @@ BlockFaceTextures ResolveFaceTextures(const std::string& full_name) {
     return ft;
 }
 
-BlockShape ClassifyBlockShape(const core::SchematicBlockState& st, bool& out_translucent, bool& out_water) {
+BlockShape ClassifyBlockShape(const core::SchematicBlockState& st,
+                              bool& out_cutout,
+                              bool& out_translucent,
+                              bool& out_water) {
+    out_cutout = false;
     out_translucent = false;
     out_water = false;
     if (st.IsAir()) return BlockShape::Air;
@@ -413,8 +576,37 @@ BlockShape ClassifyBlockShape(const core::SchematicBlockState& st, bool& out_tra
         out_translucent = true;
         return BlockShape::FullTranslucent;
     }
-    if (EndsWith(id, "_leaves") || id == "spawner" || id == "mangrove_roots" || id == "scaffolding") {
+    if (EndsWith(id, "_leaves") || id == "spawner" || id == "mangrove_roots" ||
+        id == "scaffolding" || id == "azalea" || id == "flowering_azalea") {
+        out_cutout = true;
         return BlockShape::FullCutout;
+    }
+    if (id == "flower_pot" || id.rfind("potted_", 0) == 0) {
+        out_cutout = true;
+        return BlockShape::FlowerPot;
+    }
+    if (EndsWith(id, "_door")) {
+        out_cutout = true;
+        return BlockShape::Door;
+    }
+    if (EndsWith(id, "_trapdoor")) {
+        out_cutout = true;
+        return BlockShape::Trapdoor;
+    }
+    if (id == "lantern" || id == "soul_lantern") {
+        out_cutout = true;
+        return BlockShape::Lantern;
+    }
+    if (id == "chain") {
+        out_cutout = true;
+        return BlockShape::Chain;
+    }
+    if (id == "ladder" || id == "vine" || id == "glow_lichen" || id == "sculk_vein") {
+        out_cutout = true;
+        return BlockShape::LadderOrVine;
+    }
+    if (EndsWith(id, "_sign")) {
+        return BlockShape::Sign;
     }
     if (EndsWith(id, "_slab")) {
         auto it = st.props.find("type");
@@ -430,28 +622,37 @@ BlockShape ClassifyBlockShape(const core::SchematicBlockState& st, bool& out_tra
     if (EndsWith(id, "_fence") || EndsWith(id, "_wall") || EndsWith(id, "_fence_gate")) {
         return BlockShape::FenceOrWall;
     }
-    if (EndsWith(id, "_pane") || id == "iron_bars" || id == "chain") {
+    if (EndsWith(id, "_pane") || id == "iron_bars") {
         if (Contains(id, "glass_pane")) out_translucent = true;
+        else out_cutout = true;
         return BlockShape::PaneOrBars;
     }
     if (EndsWith(id, "_carpet") || EndsWith(id, "_pressure_plate") || id == "snow" ||
         EndsWith(id, "rail") || id == "redstone_wire" || id == "repeater" || id == "comparator" ||
-        EndsWith(id, "_button") || id == "moss_carpet" || id == "lily_pad") {
+        EndsWith(id, "_button") || id == "moss_carpet" || id == "lily_pad" ||
+        id == "pink_petals" || id == "wildflowers" || id == "leaf_litter") {
+        out_cutout = (id == "lily_pad" || id == "pink_petals" || id == "wildflowers" ||
+                      id == "leaf_litter" || EndsWith(id, "rail") || id == "redstone_wire");
         return BlockShape::ThinBottom;
     }
-    if (EndsWith(id, "_trapdoor")) {
-        return BlockShape::Trapdoor;
-    }
-    if (EndsWith(id, "torch") || id == "lantern" || id == "soul_lantern" || id == "end_rod" || id == "lightning_rod") {
+    if (EndsWith(id, "torch") || id == "end_rod" || id == "lightning_rod" || id == "candle" || EndsWith(id, "_candle")) {
+        out_cutout = true;
         return BlockShape::Torch;
     }
     if (id == "short_grass" || id == "grass" || id == "tall_grass" || id == "fern" || id == "large_fern" ||
-        id == "dead_bush" || id == "cobweb" || id == "sugar_cane" || EndsWith(id, "_sapling") ||
-        id == "dandelion" || id == "poppy" || id == "blue_orchid" || id == "allium" || id == "azure_bluet" ||
-        EndsWith(id, "_tulip") || id == "oxeye_daisy" || id == "cornflower" || id == "lily_of_the_valley" ||
-        id == "wither_rose" || id == "sunflower" || id == "lilac" || id == "rose_bush" || id == "peony" ||
+        id == "dead_bush" || id == "bush" || id == "firefly_bush" || id == "cobweb" || id == "sugar_cane" ||
+        EndsWith(id, "_sapling") || EndsWith(id, "_roots") || EndsWith(id, "_fungus") || EndsWith(id, "_coral") ||
+        EndsWith(id, "_coral_fan") || id == "nether_sprouts" || id == "spore_blossom" ||
+        id == "cave_vines" || id == "cave_vines_plant" || id == "weeping_vines" || id == "weeping_vines_plant" ||
+        id == "twisting_vines" || id == "twisting_vines_plant" || id == "kelp" || id == "kelp_plant" ||
+        id == "seagrass" || id == "tall_seagrass" || id == "dandelion" || id == "poppy" ||
+        id == "blue_orchid" || id == "allium" || id == "azure_bluet" || EndsWith(id, "_tulip") ||
+        id == "oxeye_daisy" || id == "cornflower" || id == "lily_of_the_valley" || id == "wither_rose" ||
+        id == "torchflower" || id == "cactus_flower" || id == "closed_eyeblossom" || id == "open_eyeblossom" ||
+        id == "sunflower" || id == "lilac" || id == "rose_bush" || id == "peony" || id == "pitcher_plant" ||
         id == "brown_mushroom" || id == "red_mushroom" || id == "sweet_berry_bush" || id == "wheat" ||
-        id == "carrots" || id == "potatoes" || id == "beetroots" || id == "bamboo") {
+        id == "carrots" || id == "potatoes" || id == "beetroots" || id == "nether_wart" || id == "bamboo") {
+        out_cutout = true;
         return BlockShape::Cross;
     }
 
@@ -502,6 +703,7 @@ void ExtractTexturesFromJar(const std::filesystem::path& jar_path,
     if (!mz_zip_reader_init_file(&zip, path_u8.c_str(), 0)) {
         return;
     }
+    std::unordered_map<std::string, QImage> item_fallbacks;
     const mz_uint num_files = mz_zip_reader_get_num_files(&zip);
     for (mz_uint i = 0; i < num_files; ++i) {
         char fname[512];
@@ -510,15 +712,24 @@ void ExtractTexturesFromJar(const std::filesystem::path& jar_path,
         std::string entry(fname, len - 1); // len includes null terminator
         if (entry.rfind("assets/", 0) != 0) continue;
         if (!EndsWith(entry, ".png")) continue;
-        const size_t tb = entry.find("/textures/block/");
-        if (tb == std::string::npos) continue;
+
+        bool is_block_tex = true;
+        size_t tb = entry.find("/textures/block/");
+        size_t prefix_len = 16;
+        if (tb == std::string::npos) {
+            tb = entry.find("/textures/item/");
+            if (tb == std::string::npos) continue;
+            is_block_tex = false;
+            prefix_len = 15;
+        }
 
         const std::string ns = entry.substr(7, tb - 7);
-        std::string tex_name = entry.substr(tb + 16);
+        std::string tex_name = entry.substr(tb + prefix_len);
         tex_name = tex_name.substr(0, tex_name.size() - 4); // strip .png
         const std::string key = ns + ":" + tex_name;
         if (needed_keys.find(key) == needed_keys.end()) continue;
-        if (out_tiles.find(key) != out_tiles.end()) continue;
+        if (is_block_tex && out_tiles.find(key) != out_tiles.end()) continue;
+        if (!is_block_tex && (out_tiles.find(key) != out_tiles.end() || item_fallbacks.find(key) != item_fallbacks.end())) continue;
 
         size_t sz = 0;
         void* buf = mz_zip_reader_extract_to_heap(&zip, i, &sz, 0);
@@ -535,11 +746,19 @@ void ExtractTexturesFromJar(const std::filesystem::path& jar_path,
             if (img.width() != kTileSize || img.height() != kTileSize) {
                 img = img.scaled(kTileSize, kTileSize, Qt::IgnoreAspectRatio, Qt::FastTransformation);
             }
-            out_tiles.emplace(key, img.convertToFormat(QImage::Format_RGBA8888));
+            QImage rgba = img.convertToFormat(QImage::Format_RGBA8888);
+            if (is_block_tex) out_tiles.emplace(key, std::move(rgba));
+            else item_fallbacks.emplace(key, std::move(rgba));
         }
         mz_free(buf);
     }
     mz_zip_reader_end(&zip);
+
+    for (auto& [k, img] : item_fallbacks) {
+        if (out_tiles.find(k) == out_tiles.end()) {
+            out_tiles.emplace(k, std::move(img));
+        }
+    }
 }
 
 std::filesystem::path FindMinecraftClientJar(const std::string& mc_version) {
@@ -607,15 +826,18 @@ void PushBox(std::vector<SchematicMeshVertex>& dst,
     }
 }
 
+void PushCrossRect(std::vector<SchematicMeshVertex>& dst,
+                   float x0, float y0, float z0,
+                   float x1, float y1, float z1,
+                   const TileRect& uv,
+                   const std::array<float, 3>& tint) {
+    PushQuad(dst, {x0, y0, z0}, {x1, y0, z1}, {x1, y1, z1}, {x0, y1, z0}, {0, 1, 0}, uv, tint);
+    PushQuad(dst, {x1, y0, z0}, {x0, y0, z1}, {x0, y1, z1}, {x1, y1, z0}, {0, 1, 0}, uv, tint);
+}
+
 void PushCross(std::vector<SchematicMeshVertex>& dst, float bx, float by, float bz, const PaletteVisual& pv) {
     const float o = 0.14f;
-    const float x0 = bx + o, x1 = bx + 1.0f - o;
-    const float y0 = by,     y1 = by + 0.92f;
-    const float z0 = bz + o, z1 = bz + 1.0f - o;
-    PushQuad(dst, {x0, y0, z0}, {x1, y0, z1}, {x1, y1, z1}, {x0, y1, z0}, {0, 1, 0}, pv.uv_side, pv.tint_side);
-    PushQuad(dst, {x1, y0, z1}, {x0, y0, z0}, {x0, y1, z0}, {x1, y1, z1}, {0, 1, 0}, pv.uv_side, pv.tint_side);
-    PushQuad(dst, {x1, y0, z0}, {x0, y0, z1}, {x0, y1, z1}, {x1, y1, z0}, {0, 1, 0}, pv.uv_side, pv.tint_side);
-    PushQuad(dst, {x0, y0, z1}, {x1, y0, z0}, {x1, y1, z0}, {x0, y1, z1}, {0, 1, 0}, pv.uv_side, pv.tint_side);
+    PushCrossRect(dst, bx + o, by, bz + o, bx + 1.0f - o, by + 0.94f, bz + 1.0f - o, pv.uv_side, pv.tint_side);
 }
 
 // =============================================================================
@@ -673,9 +895,9 @@ out vec4 FragColor;
 void main() {
     vec4 tex = texture(uAtlas, vUv);
     if (uPass == 0) {
-        if (tex.a < 0.15) discard;
+        if (tex.a < 0.30) discard;
     } else {
-        if (tex.a < 0.02) discard;
+        if (tex.a < 0.04) discard;
     }
 
     // Crisp Minecraft-style directional + hemisphere shading
@@ -687,9 +909,9 @@ void main() {
     else if (abs(vNorm.x) > 0.5) faceShade = 0.84;
     else faceShade = 0.72;
 
-    float light = clamp(faceShade * (0.76 + 0.30 * ndl), 0.48, 1.10);
+    float light = clamp(faceShade * (0.76 + 0.30 * ndl), 0.50, 1.10);
     vec3 rgb = tex.rgb * vTint * light;
-    float alpha = (uPass == 0) ? 1.0 : clamp(tex.a, 0.28, 0.86);
+    float alpha = (uPass == 0) ? 1.0 : clamp(tex.a, 0.22, 0.92);
     FragColor = vec4(rgb, alpha);
 })";
 
@@ -780,7 +1002,9 @@ std::shared_ptr<SchematicRenderPayload> BuildMeshFromCached(
                 if (pv.shape == BlockShape::Air) continue;
 
                 const float fx = static_cast<float>(x) - cx;
-                auto& dst = pv.translucent ? out->translucent_verts : out->opaque_verts;
+                auto& dst = pv.translucent
+                                ? out->translucent_verts
+                                : (pv.cutout ? out->cutout_verts : out->opaque_verts);
                 if (dst.size() + 64 >= kMaxMeshVertices) continue;
 
                 switch (pv.shape) {
@@ -819,7 +1043,6 @@ std::shared_ptr<SchematicRenderPayload> BuildMeshFromCached(
                         PushBox(dst, fx, fy + 0.5f, fz, fx + 1.0f, fy + 1.0f, fz + 1.0f, pv, 0x3F);
                         break;
                     case BlockShape::Stairs: {
-                        // Base half + raised step half oriented by facing (0=N, 1=S, 2=E, 3=W) and top_half
                         const float base_y0 = pv.top_half ? (fy + 0.5f) : fy;
                         const float base_y1 = pv.top_half ? (fy + 1.0f) : (fy + 0.5f);
                         const float step_y0 = pv.top_half ? fy : (fy + 0.5f);
@@ -845,24 +1068,92 @@ std::shared_ptr<SchematicRenderPayload> BuildMeshFromCached(
                         break;
                     }
                     case BlockShape::PaneOrBars: {
-                        PushBox(dst, fx + 0.44f, fy, fz + 0.44f, fx + 0.56f, fy + 1.0f, fz + 0.56f, pv, 0x3F);
-                        if (connects_side(x, y, z - 1)) PushBox(dst, fx + 0.44f, fy, fz, fx + 0.56f, fy + 1.0f, fz + 0.44f, pv, 0x3F);
-                        if (connects_side(x, y, z + 1)) PushBox(dst, fx + 0.44f, fy, fz + 0.56f, fx + 0.56f, fy + 1.0f, fz + 1.0f, pv, 0x3F);
-                        if (connects_side(x + 1, y, z)) PushBox(dst, fx + 0.56f, fy, fz + 0.44f, fx + 1.0f, fy + 1.0f, fz + 0.56f, pv, 0x3F);
-                        if (connects_side(x - 1, y, z)) PushBox(dst, fx, fy, fz + 0.44f, fx + 0.44f, fy + 1.0f, fz + 0.56f, pv, 0x3F);
+                        const bool cN = connects_side(x, y, z - 1);
+                        const bool cS = connects_side(x, y, z + 1);
+                        const bool cE = connects_side(x + 1, y, z);
+                        const bool cW = connects_side(x - 1, y, z);
+                        if (!cN && !cS && !cE && !cW) {
+                            PushBox(dst, fx + 0.44f, fy, fz + 0.44f, fx + 0.56f, fy + 1.0f, fz + 0.56f, pv, 0x3F);
+                        } else {
+                            if (cN || cS) {
+                                const float z0 = cN ? fz : (fz + 0.46f);
+                                const float z1 = cS ? (fz + 1.0f) : (fz + 0.54f);
+                                PushQuad(dst, {fx + 0.5f, fy, z1}, {fx + 0.5f, fy, z0}, {fx + 0.5f, fy + 1.0f, z0}, {fx + 0.5f, fy + 1.0f, z1}, {1, 0, 0}, pv.uv_side, pv.tint_side);
+                            }
+                            if (cE || cW) {
+                                const float x0 = cW ? fx : (fx + 0.46f);
+                                const float x1 = cE ? (fx + 1.0f) : (fx + 0.54f);
+                                PushQuad(dst, {x0, fy, fz + 0.5f}, {x1, fy, fz + 0.5f}, {x1, fy + 1.0f, fz + 0.5f}, {x0, fy + 1.0f, fz + 0.5f}, {0, 0, 1}, pv.uv_side, pv.tint_side);
+                            }
+                        }
                         break;
                     }
                     case BlockShape::ThinBottom:
-                        PushBox(dst, fx, fy, fz, fx + 1.0f, fy + 0.08f, fz + 1.0f, pv, 0x3F);
+                        PushBox(dst, fx, fy, fz, fx + 1.0f, fy + 0.0625f, fz + 1.0f, pv, 0x01);
                         break;
+                    case BlockShape::Door: {
+                        const float t = 0.1875f;
+                        if (pv.facing == 0) PushBox(dst, fx, fy, fz + 1.0f - t, fx + 1.0f, fy + 1.0f, fz + 1.0f, pv, 0x3F);
+                        else if (pv.facing == 1) PushBox(dst, fx, fy, fz, fx + 1.0f, fy + 1.0f, fz + t, pv, 0x3F);
+                        else if (pv.facing == 2) PushBox(dst, fx, fy, fz, fx + t, fy + 1.0f, fz + 1.0f, pv, 0x3F);
+                        else PushBox(dst, fx + 1.0f - t, fy, fz, fx + 1.0f, fy + 1.0f, fz + 1.0f, pv, 0x3F);
+                        break;
+                    }
                     case BlockShape::Trapdoor: {
-                        const float y0 = pv.top_half ? (fy + 0.8125f) : fy;
-                        const float y1 = pv.top_half ? (fy + 1.0f) : (fy + 0.1875f);
-                        PushBox(dst, fx, y0, fz, fx + 1.0f, y1, fz + 1.0f, pv, 0x3F);
+                        const float t = 0.1875f;
+                        if (pv.is_open) {
+                            // Open trapdoor stands vertically against the side opposite `facing`
+                            if (pv.facing == 0) PushBox(dst, fx, fy, fz + 1.0f - t, fx + 1.0f, fy + 1.0f, fz + 1.0f, pv, 0x3F);
+                            else if (pv.facing == 1) PushBox(dst, fx, fy, fz, fx + 1.0f, fy + 1.0f, fz + t, pv, 0x3F);
+                            else if (pv.facing == 2) PushBox(dst, fx, fy, fz, fx + t, fy + 1.0f, fz + 1.0f, pv, 0x3F);
+                            else PushBox(dst, fx + 1.0f - t, fy, fz, fx + 1.0f, fy + 1.0f, fz + 1.0f, pv, 0x3F);
+                        } else {
+                            const float y0 = pv.top_half ? (fy + 1.0f - t) : fy;
+                            const float y1 = pv.top_half ? (fy + 1.0f) : (fy + t);
+                            PushBox(dst, fx, y0, fz, fx + 1.0f, y1, fz + 1.0f, pv, 0x3F);
+                        }
+                        break;
+                    }
+                    case BlockShape::LadderOrVine: {
+                        const float o = 0.04f;
+                        if (pv.vine_mask != 0) {
+                            if (pv.vine_mask & 0x01) PushQuad(dst, {fx, fy, fz + o}, {fx + 1.0f, fy, fz + o}, {fx + 1.0f, fy + 1.0f, fz + o}, {fx, fy + 1.0f, fz + o}, {0, 0, 1}, pv.uv_side, pv.tint_side);
+                            if (pv.vine_mask & 0x02) PushQuad(dst, {fx + 1.0f, fy, fz + 1.0f - o}, {fx, fy, fz + 1.0f - o}, {fx, fy + 1.0f, fz + 1.0f - o}, {fx + 1.0f, fy + 1.0f, fz + 1.0f - o}, {0, 0, -1}, pv.uv_side, pv.tint_side);
+                            if (pv.vine_mask & 0x04) PushQuad(dst, {fx + 1.0f - o, fy, fz}, {fx + 1.0f - o, fy, fz + 1.0f}, {fx + 1.0f - o, fy + 1.0f, fz + 1.0f}, {fx + 1.0f - o, fy + 1.0f, fz}, {-1, 0, 0}, pv.uv_side, pv.tint_side);
+                            if (pv.vine_mask & 0x08) PushQuad(dst, {fx + o, fy, fz + 1.0f}, {fx + o, fy, fz}, {fx + o, fy + 1.0f, fz}, {fx + o, fy + 1.0f, fz + 1.0f}, {1, 0, 0}, pv.uv_side, pv.tint_side);
+                            if (pv.vine_mask & 0x10) PushQuad(dst, {fx, fy + 1.0f - o, fz + 1.0f}, {fx + 1.0f, fy + 1.0f - o, fz + 1.0f}, {fx + 1.0f, fy + 1.0f - o, fz}, {fx, fy + 1.0f - o, fz}, {0, -1, 0}, pv.uv_top, pv.tint_top);
+                        } else {
+                            // Ladder facing direction
+                            if (pv.facing == 0) PushQuad(dst, {fx + 1.0f, fy, fz + 1.0f - o}, {fx, fy, fz + 1.0f - o}, {fx, fy + 1.0f, fz + 1.0f - o}, {fx + 1.0f, fy + 1.0f, fz + 1.0f - o}, {0, 0, -1}, pv.uv_side, pv.tint_side);
+                            else if (pv.facing == 1) PushQuad(dst, {fx, fy, fz + o}, {fx + 1.0f, fy, fz + o}, {fx + 1.0f, fy + 1.0f, fz + o}, {fx, fy + 1.0f, fz + o}, {0, 0, 1}, pv.uv_side, pv.tint_side);
+                            else if (pv.facing == 2) PushQuad(dst, {fx + o, fy, fz + 1.0f}, {fx + o, fy, fz}, {fx + o, fy + 1.0f, fz}, {fx + o, fy + 1.0f, fz + 1.0f}, {1, 0, 0}, pv.uv_side, pv.tint_side);
+                            else PushQuad(dst, {fx + 1.0f - o, fy, fz}, {fx + 1.0f - o, fy, fz + 1.0f}, {fx + 1.0f - o, fy + 1.0f, fz + 1.0f}, {fx + 1.0f - o, fy + 1.0f, fz}, {-1, 0, 0}, pv.uv_side, pv.tint_side);
+                        }
+                        break;
+                    }
+                    case BlockShape::FlowerPot: {
+                        // Small terracotta pot + crossed plant emerging above it
+                        PushBox(dst, fx + 0.3125f, fy, fz + 0.3125f, fx + 0.6875f, fy + 0.375f, fz + 0.6875f, pv, 0x3F);
+                        if (pv.has_pot_plant) {
+                            PushCrossRect(dst, fx + 0.18f, fy + 0.25f, fz + 0.18f, fx + 0.82f, fy + 0.96f, fz + 0.82f, pv.uv_extra, pv.tint_extra);
+                        }
+                        break;
+                    }
+                    case BlockShape::Lantern: {
+                        const float ly = pv.is_hanging ? (fy + 0.08f) : fy;
+                        PushBox(dst, fx + 0.3125f, ly, fz + 0.3125f, fx + 0.6875f, ly + 0.4375f, fz + 0.6875f, pv, 0x3F);
+                        PushBox(dst, fx + 0.375f, ly + 0.4375f, fz + 0.375f, fx + 0.625f, ly + 0.5625f, fz + 0.625f, pv, 0x3F);
+                        break;
+                    }
+                    case BlockShape::Chain: {
+                        PushCrossRect(dst, fx + 0.36f, fy, fz + 0.36f, fx + 0.64f, fy + 1.0f, fz + 0.64f, pv.uv_side, pv.tint_side);
                         break;
                     }
                     case BlockShape::Torch:
-                        PushBox(dst, fx + 0.42f, fy, fz + 0.42f, fx + 0.58f, fy + 0.62f, fz + 0.58f, pv, 0x3F);
+                        PushCrossRect(dst, fx + 0.22f, fy, fz + 0.22f, fx + 0.78f, fy + 0.85f, fz + 0.78f, pv.uv_side, pv.tint_side);
+                        break;
+                    case BlockShape::Sign:
+                        PushBox(dst, fx + 0.08f, fy + 0.25f, fz + 0.44f, fx + 0.92f, fy + 0.78f, fz + 0.56f, pv, 0x3F);
                         break;
                     case BlockShape::Cross:
                         PushCross(dst, fx, fy, fz, pv);
@@ -887,6 +1178,8 @@ public:
         if (atlas_tex_) glDeleteTextures(1, &atlas_tex_);
         if (opaque_vao_) glDeleteVertexArrays(1, &opaque_vao_);
         if (opaque_vbo_) glDeleteBuffers(1, &opaque_vbo_);
+        if (cutout_vao_) glDeleteVertexArrays(1, &cutout_vao_);
+        if (cutout_vbo_) glDeleteBuffers(1, &cutout_vbo_);
         if (trans_vao_) glDeleteVertexArrays(1, &trans_vao_);
         if (trans_vbo_) glDeleteBuffers(1, &trans_vbo_);
         if (grid_vao_) glDeleteVertexArrays(1, &grid_vao_);
@@ -984,7 +1277,7 @@ public:
             glDisable(GL_BLEND);
         }
 
-        // 3. Opaque & Alpha-Cutout Voxels
+        // 3. Solid Opaque Voxels (backface culled)
         if (opaque_count_ > 0 && atlas_tex_ != 0) {
             glEnable(GL_CULL_FACE);
             glCullFace(GL_BACK);
@@ -996,6 +1289,19 @@ public:
             glUniform1i(glGetUniformLocation(voxel_prog_, "uAtlas"), 0);
             glBindVertexArray(opaque_vao_);
             glDrawArrays(GL_TRIANGLES, 0, opaque_count_);
+        }
+
+        // 3B. Alpha-Cutout Voxels (Flowers, Leaves, Doors, Trapdoors, Vines, Chains, Pots — double-sided!)
+        if (cutout_count_ > 0 && atlas_tex_ != 0) {
+            glDisable(GL_CULL_FACE);
+            glUseProgram(voxel_prog_);
+            glUniformMatrix4fv(glGetUniformLocation(voxel_prog_, "uMvp"), 1, GL_FALSE, mvp.constData());
+            glUniform1i(glGetUniformLocation(voxel_prog_, "uPass"), 0);
+            glActiveTexture(GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_2D, atlas_tex_);
+            glUniform1i(glGetUniformLocation(voxel_prog_, "uAtlas"), 0);
+            glBindVertexArray(cutout_vao_);
+            glDrawArrays(GL_TRIANGLES, 0, cutout_count_);
         }
 
         // 4. Translucent Pass (Glass, Water, Ice, Slime, Honey)
@@ -1099,6 +1405,7 @@ private:
                                   reinterpret_cast<const void*>(offsetof(SchematicMeshVertex, r)));
         };
         setup_voxel_vao(opaque_vao_, opaque_vbo_);
+        setup_voxel_vao(cutout_vao_, cutout_vbo_);
         setup_voxel_vao(trans_vao_, trans_vbo_);
 
         glGenVertexArrays(1, &grid_vao_);
@@ -1132,6 +1439,14 @@ private:
                          p.opaque_verts.data(), GL_STATIC_DRAW);
         }
 
+        cutout_count_ = static_cast<int>(p.cutout_verts.size());
+        glBindBuffer(GL_ARRAY_BUFFER, cutout_vbo_);
+        if (cutout_count_ > 0) {
+            glBufferData(GL_ARRAY_BUFFER,
+                         static_cast<GLsizeiptr>(p.cutout_verts.size() * sizeof(SchematicMeshVertex)),
+                         p.cutout_verts.data(), GL_STATIC_DRAW);
+        }
+
         trans_count_ = static_cast<int>(p.translucent_verts.size());
         glBindBuffer(GL_ARRAY_BUFFER, trans_vbo_);
         if (trans_count_ > 0) {
@@ -1155,11 +1470,13 @@ private:
     GLuint bg_prog_ = 0, voxel_prog_ = 0, grid_prog_ = 0;
     GLuint bg_vao_ = 0, bg_vbo_ = 0;
     GLuint opaque_vao_ = 0, opaque_vbo_ = 0;
+    GLuint cutout_vao_ = 0, cutout_vbo_ = 0;
     GLuint trans_vao_ = 0, trans_vbo_ = 0;
     GLuint grid_vao_ = 0, grid_vbo_ = 0;
     GLuint atlas_tex_ = 0;
 
     int opaque_count_ = 0;
+    int cutout_count_ = 0;
     int trans_count_ = 0;
     int grid_vertex_count_ = 0;
 
@@ -1351,11 +1668,14 @@ void SchematicViewportItem::StartLoadAsync() {
 
         for (size_t i = 1; i < data->palette.size(); ++i) {
             if (data->palette[i].IsAir()) continue;
-            face_tex[i] = ResolveFaceTextures(data->palette[i].name);
+            face_tex[i] = ResolveFaceTextures(data->palette[i]);
             needed_keys.insert(face_tex[i].top);
             needed_keys.insert(face_tex[i].bottom);
             needed_keys.insert(face_tex[i].side);
             needed_keys.insert(face_tex[i].front);
+            if (!face_tex[i].extra.empty()) {
+                needed_keys.insert(face_tex[i].extra);
+            }
             if (data->palette[i].name.rfind("minecraft:", 0) != 0) {
                 has_modded_ns = true;
             }
@@ -1365,6 +1685,27 @@ void SchematicViewportItem::StartLoadAsync() {
         const auto mc_jar = FindMinecraftClientJar(mc_ver);
         if (!mc_jar.empty()) {
             ExtractTexturesFromJar(mc_jar, needed_keys, tiles);
+        }
+
+        // Composite green-tinted grass_block_side_overlay onto grass_block_side so grass blocks look authentic
+        auto gs_it = tiles.find("minecraft:grass_block_side");
+        auto gso_it = tiles.find("minecraft:grass_block_side_overlay");
+        if (gs_it != tiles.end() && gso_it != tiles.end()) {
+            QImage& base = gs_it->second;
+            const QImage& ovl = gso_it->second;
+            for (int py = 0; py < kTileSize; ++py) {
+                for (int px = 0; px < kTileSize; ++px) {
+                    const QColor oc = ovl.pixelColor(px, py);
+                    if (oc.alpha() > 16) {
+                        const float a = oc.alpha() / 255.0f;
+                        const QColor bc = base.pixelColor(px, py);
+                        const int r = static_cast<int>(bc.red() * (1.0f - a) + (oc.red() * 0.52f) * a);
+                        const int g = static_cast<int>(bc.green() * (1.0f - a) + (oc.green() * 0.80f) * a);
+                        const int b = static_cast<int>(bc.blue() * (1.0f - a) + (oc.blue() * 0.34f) * a);
+                        base.setPixelColor(px, py, QColor(std::clamp(r, 0, 255), std::clamp(g, 0, 255), std::clamp(b, 0, 255), 255));
+                    }
+                }
+            }
         }
 
         // Scan mod JARs only if schematic uses modded blocks (or missing vanilla textures)
@@ -1424,19 +1765,36 @@ void SchematicViewportItem::StartLoadAsync() {
         for (size_t i = 1; i < data->palette.size(); ++i) {
             const auto& st = data->palette[i];
             auto& pv = cached->visuals[i];
-            pv.shape = ClassifyBlockShape(st, pv.translucent, pv.is_water);
+            pv.shape = ClassifyBlockShape(st, pv.cutout, pv.translucent, pv.is_water);
             pv.culls_neighbors = (pv.shape == BlockShape::FullOpaque);
             pv.facing = ParseFacing(st);
-            auto half_it = st.props.find("half");
-            pv.top_half = (half_it != st.props.end() && half_it->second == "top");
+            auto prop_eq = [&](const std::string& k, const std::string& val) {
+                auto it = st.props.find(k);
+                return it != st.props.end() && it->second == val;
+            };
+            pv.top_half = prop_eq("half", "top");
+            pv.is_open = prop_eq("open", "true");
+            pv.is_hanging = prop_eq("hanging", "true");
+            pv.vine_mask = 0;
+            if (prop_eq("north", "true")) pv.vine_mask |= 0x01;
+            if (prop_eq("south", "true")) pv.vine_mask |= 0x02;
+            if (prop_eq("east", "true"))  pv.vine_mask |= 0x04;
+            if (prop_eq("west", "true"))  pv.vine_mask |= 0x08;
+            if (prop_eq("up", "true"))    pv.vine_mask |= 0x10;
+
             const auto& ft = face_tex[i];
             pv.uv_top = uv_map[ft.top];
             pv.uv_bottom = uv_map[ft.bottom];
             pv.uv_side = uv_map[ft.side];
             pv.uv_front = uv_map[ft.front];
+            if (!ft.extra.empty() && uv_map.find(ft.extra) != uv_map.end()) {
+                pv.uv_extra = uv_map[ft.extra];
+                pv.has_pot_plant = (pv.shape == BlockShape::FlowerPot);
+            }
             pv.tint_top = ft.top_tint;
             pv.tint_side = ft.side_tint;
             pv.tint_bottom = ft.bottom_tint;
+            pv.tint_extra = ft.extra_tint;
         }
 
         // Build crisp ground reference grid around the schematic footprint

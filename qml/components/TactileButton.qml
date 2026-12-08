@@ -307,6 +307,17 @@ Item {
                                 ctx.fillRect(10, 4, 2, 2)
                                 ctx.fillRect(8, 6, 2, 2)
                                 ctx.fillRect(6, 8, 2, 2)
+                            } else if (kind === "reset") {
+                                // Crisp voxel counter-clockwise reset arrow
+                                ctx.fillRect(5, 2, 6, 2)
+                                ctx.fillRect(11, 4, 2, 2)
+                                ctx.fillRect(12, 6, 2, 4)
+                                ctx.fillRect(11, 10, 2, 2)
+                                ctx.fillRect(5, 12, 6, 2)
+                                ctx.fillRect(3, 10, 2, 2)
+                                ctx.fillRect(2, 5, 2, 4)
+                                ctx.fillRect(2, 3, 5, 2)
+                                ctx.fillRect(2, 2, 2, 4)
                             }
                         } else {
                             ctx.lineWidth = 1.6
@@ -371,6 +382,13 @@ Item {
                             } else if (kind === "check") {
                                 ctx.beginPath()
                                 ctx.moveTo(3, 8.5); ctx.lineTo(6.5, 12); ctx.lineTo(13, 4.5)
+                                ctx.stroke()
+                            } else if (kind === "reset") {
+                                ctx.beginPath()
+                                ctx.arc(8, 8, 5.0, -Math.PI * 0.72, Math.PI * 1.15)
+                                ctx.stroke()
+                                ctx.beginPath()
+                                ctx.moveTo(3.0, 3.6); ctx.lineTo(3.4, 6.8); ctx.lineTo(6.5, 6.2)
                                 ctx.stroke()
                             } else if (kind === "external") {
                                 ctx.beginPath()
