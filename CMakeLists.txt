@@ -187,6 +187,9 @@ qt_add_qml_module(BlazeLauncher
         qml/Main.qml
         qml/components/BlazeBarWindow.qml
         qml/components/ScratchpadView.qml
+        qml/components/MaterialAmount.qml
+        qml/components/MaterialIcon.qml
+        qml/components/ScratchpadEditor.qml
         qml/components/MaterialList.js
         qml/components/TactileButton.qml
         qml/components/OreComboBox.qml

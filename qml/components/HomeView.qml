@@ -4359,10 +4359,8 @@ Rectangle {
                                     implicitHeight: 28
                                     onClicked: {
                                         exportMessage.text = ""
-                                        if (!padExport.visible) {
-                                            padExport.targets = blaze.scratchpadTargets(false)
-                                            padTarget.currentIndex = 0
-                                        }
+                                        sortChoices.visible = false
+                                        if (!padExport.visible) padExport.targets = blaze.scratchpadTargets(false)
                                         padExport.visible = !padExport.visible
                                     }
                                 }
@@ -4373,29 +4371,47 @@ Rectangle {
                                 visible: false
                                 spacing: 6
                                 Layout.fillWidth: true
-                                OreComboBox {
-                                    id: padTarget
-                                    Layout.fillWidth: true
-                                    Layout.preferredHeight: 34
-                                    textRole: "label"
-                                    model: padExport.targets
+                                Text {
+                                    text: "Save all " + homeRoot.orderedMaterials.length + " items to"
+                                    font.family: blaze.uiFontFamily
+                                    font.pixelSize: 12
+                                    color: blaze.themeTextMuted
                                 }
-                                TactileButton {
+                                ListView {
                                     Layout.fillWidth: true
-                                    implicitHeight: 30
-                                    objectName: "exportSave"
-                                    text: "Save all " + homeRoot.orderedMaterials.length + " as checklist"
-                                    pixelFont: false
-                                    enabledButton: padTarget.currentIndex >= 0
-                                    onClicked: {
-                                        var target = padExport.targets[padTarget.currentIndex]
-                                        var title = homeRoot.activeSchematicTitle || schematicViewer3d.schematicMeta.name
-                                        var ok = scratchpad.storeList(target.key, homeRoot.activeSchematicPath, title,
-                                                homeRoot.materialUnit, homeRoot.materialOrder,
-                                                Materials.exportRows(homeRoot.orderedMaterials, homeRoot.materialUnit))
-                                        exportMessage.text = ok ? "Saved to " + target.label : "Could not save checklist. Try again."
-                                        if (ok) padExport.visible = false
-                                        exportTimeout.restart()
+                                    Layout.preferredHeight: Math.min(144, contentHeight)
+                                    clip: true
+                                    spacing: 3
+                                    model: padExport.targets
+                                    ScrollBar.vertical: ScrollBar {}
+                                    delegate: Button {
+                                        id: exportButton
+                                        required property var modelData
+                                        width: ListView.view.width - 8
+                                        height: 32
+                                        text: modelData.label
+                                        background: Rectangle {
+                                            color: exportButton.hovered ? blaze.themeBgCardHover : blaze.themeBgCardAlt
+                                        }
+                                        contentItem: Text {
+                                            text: exportButton.text
+                                            color: blaze.themeTextPrimary
+                                            font.family: blaze.uiFontFamily
+                                            font.pixelSize: 12
+                                            verticalAlignment: Text.AlignVCenter
+                                            elide: Text.ElideRight
+                                        }
+                                        ToolTip.visible: hovered && contentItem.truncated
+                                        ToolTip.text: text
+                                        onClicked: {
+                                            var title = homeRoot.activeSchematicTitle || schematicViewer3d.schematicMeta.name
+                                            var ok = scratchpad.storeList(modelData.key, homeRoot.activeSchematicPath, title,
+                                                    homeRoot.materialUnit, homeRoot.materialOrder,
+                                                    Materials.exportRows(homeRoot.orderedMaterials, homeRoot.materialUnit))
+                                            exportMessage.text = ok ? "Saved to " + modelData.label : "Could not save checklist. Try again."
+                                            if (ok) padExport.visible = false
+                                            exportTimeout.restart()
+                                        }
                                     }
                                 }
                             }
@@ -4411,29 +4427,66 @@ Rectangle {
                             }
                             RowLayout {
                                 Layout.fillWidth: true
-                                spacing: 6
-                                OreComboBox {
-                                    Layout.fillWidth: true
-                                    Layout.preferredWidth: 124
-                                    Layout.preferredHeight: 32
-                                    popupMinWidth: 136
+                                spacing: 4
+                                Repeater {
                                     model: Materials.units
-                                    itemTooltips: Materials.unitHints
-                                    currentIndex: Materials.units.indexOf(homeRoot.materialUnit)
-                                    onActivated: function(i) { homeRoot.materialUnit = Materials.units[i] }
+                                    delegate: ToolButton {
+                                        id: unitButton
+                                        required property string modelData
+                                        required property int index
+                                        Layout.preferredHeight: 32
+                                        Layout.preferredWidth: 34
+                                        Accessible.name: modelData
+                                        ToolTip.visible: hovered
+                                        ToolTip.delay: 250
+                                        ToolTip.text: modelData + "  -  " + Materials.unitHints[index]
+                                        onClicked: homeRoot.materialUnit = modelData
+                                        background: Rectangle {
+                                            color: unitButton.hovered ? blaze.themeBgCardHover : blaze.themeBgCardAlt
+                                            border.color: homeRoot.materialUnit === unitButton.modelData ? blaze.accentBright : blaze.themeBorderStrong
+                                            radius: blaze.themeRadiusSmall
+                                        }
+                                        MaterialIcon { anchors.centerIn: parent; kind: unitButton.modelData }
+                                    }
                                 }
-                                OreComboBox {
+                                TactileButton {
                                     Layout.fillWidth: true
-                                    Layout.preferredWidth: 166
-                                    Layout.preferredHeight: 32
-                                    popupMinWidth: 160
-                                    model: Materials.orders
-                                    itemTooltips: Materials.orderHints
-                                    currentIndex: Materials.orders.indexOf(homeRoot.materialOrder)
-                                    onActivated: function(i) { homeRoot.materialOrder = Materials.orders[i] }
+                                    implicitHeight: 32
+                                    variant: "ghost"
+                                    pixelFont: false
+                                    fontSize: 12
+                                    text: homeRoot.materialOrder
+                                    onClicked: {
+                                        padExport.visible = false
+                                        sortChoices.visible = !sortChoices.visible
+                                    }
                                 }
                             }
-
+                            GridLayout {
+                                id: sortChoices
+                                Layout.fillWidth: true
+                                columns: 2
+                                visible: false
+                                Repeater {
+                                    model: Materials.orders
+                                    delegate: TactileButton {
+                                        required property string modelData
+                                        required property int index
+                                        Layout.fillWidth: true
+                                        implicitHeight: 28
+                                        variant: modelData === homeRoot.materialOrder ? "primary" : "ghost"
+                                        pixelFont: false
+                                        fontSize: 11
+                                        text: modelData
+                                        ToolTip.visible: isHovered
+                                        ToolTip.text: Materials.orderHints[index]
+                                        onClicked: {
+                                            homeRoot.materialOrder = modelData
+                                            sortChoices.visible = false
+                                        }
+                                    }
+                                }
+                            }
                             Text {
                                 Layout.fillWidth: true
                                 visible: text.length > 0
@@ -4498,12 +4551,9 @@ Rectangle {
                                             elide: Text.ElideRight
                                             Layout.fillWidth: true
                                         }
-                                        Text {
-                                            text: Materials.quantity(modelData, homeRoot.materialUnit)
-                                            color: blaze.accentSoft
-                                            font.family: blaze.monoFontFamily
-                                            font.pixelSize: 10
-                                            font.weight: Font.Bold
+                                        MaterialAmount {
+                                            entry: modelData
+                                            unit: homeRoot.materialUnit
                                         }
                                     }
                                 }

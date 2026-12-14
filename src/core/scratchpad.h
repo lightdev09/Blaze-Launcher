@@ -10,8 +10,11 @@ class Scratchpad final : public QObject {
     Q_OBJECT
 public:
     explicit Scratchpad(std::filesystem::path root);
-    Q_INVOKABLE QVariantMap readNote(const QString& key) const;
-    Q_INVOKABLE bool saveNote(const QString& key, const QString& text) const;
+    Q_INVOKABLE QVariantList notes(const QString& key) const;
+    Q_INVOKABLE QString newNoteId() const;
+    Q_INVOKABLE QVariantMap readNote(const QString& key, const QString& id) const;
+    Q_INVOKABLE bool saveNote(const QString& key, const QString& id, const QString& text) const;
+    Q_INVOKABLE bool removeNote(const QString& key, const QString& id);
     Q_INVOKABLE QVariantList lists(const QString& key) const;
     Q_INVOKABLE bool storeList(const QString& key, const QString& source, const QString& title,
                                const QString& unit, const QString& order, const QVariantList& rows);

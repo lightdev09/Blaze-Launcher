@@ -9,6 +9,7 @@
 #include <QTextDocument>
 #include <QTextBlock>
 #include <QTextList>
+#include <QUuid>
 
 namespace blaze {
 namespace {
@@ -33,6 +34,13 @@ QString ListFile(const std::filesystem::path& dir, const QString& id) {
     return QString::fromStdWString((dir / (id.toStdString() + ".json")).wstring());
 }
 
+QString NoteFile(const std::filesystem::path& dir, const QString& id) {
+    // Original installations used note.md for the only note in each scope.
+    static const QRegularExpression valid("^(note|[0-9a-f]{32})$");
+    if (!valid.match(id).hasMatch()) return {};
+    return QString::fromStdWString((dir / (id.toStdString() + ".md")).wstring());
+}
+
 constexpr auto markdownFeatures = QTextDocument::MarkdownFeatures(QTextDocument::MarkdownDialectGitHub) | QTextDocument::MarkdownNoHTML;
 } // namespace
 
@@ -42,16 +50,44 @@ std::filesystem::path Scratchpad::folder(const QString& key) const {
     return root_ / (key == "global" ? "global" : Digest(key).toStdString());
 }
 
-QVariantMap Scratchpad::readNote(const QString& key) const {
-    QFile file(QString::fromStdWString((folder(key) / "note.md").wstring()));
-    if (!file.exists()) return {{"ok", true}, {"text", QString()}};
+QString Scratchpad::newNoteId() const {
+    return QUuid::createUuid().toString(QUuid::Id128);
+}
+
+QVariantList Scratchpad::notes(const QString& key) const {
+    const QDir dir(QString::fromStdWString(folder(key).wstring()));
+    QVariantList result;
+    for (const auto& file : dir.entryInfoList({"*.md"}, QDir::Files, QDir::Time)) {
+        const auto id = file.completeBaseName();
+        if (NoteFile(folder(key), id).isEmpty()) continue;
+        QFile input(file.absoluteFilePath());
+        QString title;
+        if (input.open(QIODevice::ReadOnly)) {
+            const auto first = QString::fromUtf8(input.read(2048)).trimmed().section('\n', 0, 0);
+            title = plainText(first).simplified();
+        }
+        result.append(QVariantMap{{"id", id}, {"title", title.isEmpty() ? QStringLiteral("Untitled note") : title}});
+    }
+    return result;
+}
+
+QVariantMap Scratchpad::readNote(const QString& key, const QString& id) const {
+    const auto path = NoteFile(folder(key), id);
+    if (key.isEmpty() || path.isEmpty()) return {{"ok", false}};
+    QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) return {{"ok", false}};
     const auto bytes = file.readAll();
     return {{"ok", file.error() == QFileDevice::NoError}, {"text", QString::fromUtf8(bytes)}};
 }
 
-bool Scratchpad::saveNote(const QString& key, const QString& text) const {
-    return !key.isEmpty() && files::WriteAtomic(folder(key) / "note.md", text.toUtf8().toStdString());
+bool Scratchpad::saveNote(const QString& key, const QString& id, const QString& text) const {
+    const auto path = NoteFile(folder(key), id);
+    return !key.isEmpty() && !path.isEmpty() && files::WriteAtomic(path.toStdWString(), text.toUtf8().toStdString());
+}
+
+bool Scratchpad::removeNote(const QString& key, const QString& id) {
+    const auto path = NoteFile(folder(key), id);
+    return !key.isEmpty() && !path.isEmpty() && QFile::remove(path);
 }
 
 QVariantList Scratchpad::lists(const QString& key) const {

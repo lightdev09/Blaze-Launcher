@@ -1,0 +1,82 @@
+import QtQuick
+
+Canvas {
+    id: icon
+    required property string kind
+    property color ink: blaze.themeTextPrimary
+    implicitWidth: 20
+    implicitHeight: 20
+    onKindChanged: requestPaint()
+    onInkChanged: requestPaint()
+    onPaint: {
+        var ctx = getContext("2d")
+        ctx.reset()
+        ctx.scale(width / 20, height / 20)
+        function rect(x, y, w, h, fill) {
+            ctx.fillStyle = fill
+            ctx.fillRect(x, y, w, h)
+        }
+        function outline(x, y, w, h) {
+            rect(x,y,w,2,ink)
+            rect(x,y+h-2,w,2,ink)
+            rect(x,y,2,h,ink)
+            rect(x+w-2,y,2,h,ink)
+        }
+        if (kind === "Chests") {
+            rect(0,3,20,14,"#381f14")
+            rect(1,4,18,12,"#ab5823")
+            rect(1,4,18,3,"#ffc057")
+            rect(2,9,16,6,"#e99035")
+            rect(1,7,18,2,"#512c19")
+            rect(8,6,4,6,"#4d382e")
+            rect(9,6,2,5,"#eef5ff")
+            rect(9,10,2,1,"#a0abbc")
+        } else if (kind === "Shulkers") {
+            rect(2,2,16,16,"#522570")
+            rect(3,3,14,13,"#9754bb")
+            rect(3,3,14,2,"#d59cef")
+            rect(4,5,2,4,"#b473d5")
+            rect(13,5,3,3,"#a963ce")
+            rect(2,10,16,3,"#663285")
+            rect(6,10,8,4,"#e2d4a1")
+            rect(7,11,2,2,"#392447")
+            rect(11,11,2,2,"#392447")
+            rect(3,15,14,2,"#bf7dda")
+        } else if (kind === "Stacks") {
+            for (var i=0; i<3; ++i) {
+                var y = 12 - i*5
+                rect(2,y,16,6,"#253145")
+                rect(3,y,14,4,"#91a6c1")
+                rect(3,y,14,1,"#e3efff")
+                rect(13,y+1,4,3,"#586d88")
+            }
+        } else if (kind === "Exact") {
+            rect(6,3,2,14,ink)
+            rect(12,3,2,14,ink)
+            rect(3,6,14,2,ink)
+            rect(3,12,14,2,ink)
+        } else if (kind === "copy") {
+            outline(6,6,12,12)
+            rect(2,2,12,2,ink)
+            rect(2,4,2,10,ink)
+        } else if (kind === "note") {
+            outline(3,2,14,16)
+            rect(6,6,8,2,ink)
+            rect(6,10,5,2,ink)
+        } else if (kind === "list") {
+            for (var j=3; j<17; j+=6) {
+                rect(1,j,3,3,ink)
+                rect(7,j,12,2,ink)
+            }
+        } else if (kind === "more") {
+            for (var k=2; k<18; k+=6) rect(k,9,3,3,ink)
+        } else if (kind === "back" || kind === "next") {
+            if (kind === "next") { ctx.translate(20,0); ctx.scale(-1,1) }
+            for (var n=0; n<4; ++n) {
+                rect(4+n*2,8-n*2,3,2,ink)
+                rect(4+n*2,10+n*2,3,2,ink)
+            }
+            if (kind === "back") rect(5,9,13,2,ink)
+        }
+    }
+}

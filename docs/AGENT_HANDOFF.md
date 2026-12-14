@@ -1,6 +1,6 @@
 # Blaze Launcher developer handoff
 
-Updated 14 December 2026. This document covers the working tree based on Git commit **ce80e9b** plus the reliability and Scratchpad changes in the working tree. The project root on this machine is D:\NewGen\Blaze Launcher. Use the source checkout. The existing ZIP and packaged builds may be older.
+Updated 14 December 2026. This document covers the working tree based on Git commit **025c52b** plus the Scratchpad and materials redesign. The project root on this machine is D:\NewGen\Blaze Launcher. Use the source checkout. The existing ZIP and packaged builds may be older.
 
 ## Start here
 
@@ -28,7 +28,10 @@ Blaze Launcher/
       HomeDashboardView.qml            Dashboard
       HomeView.qml                     Instance tabs, schematic viewer and checklist export
       MaterialList.js                  Quantities, estimated difficulty and sort order
-      ScratchpadView.qml               Scoped editor, Markdown preview and interactive checklists
+      ScratchpadView.qml               Library, scope navigation and focused checklists
+      ScratchpadEditor.qml             Markdown note editing, preview, autosave and chat controls
+      MaterialAmount.qml               Full containers, stacks and loose items
+      MaterialIcon.qml                 Pixel icons for units and Scratchpad actions
       InstanceSnapshotsTab.qml         History, comparison and recovery
       SettingsView.qml                 Client and server backup preferences
       ServersView.qml                  Server management
@@ -98,8 +101,9 @@ Blaze Launcher/
 
 ### Materials and Scratchpad
 
-- The HomeView materials drawer offers exact counts, stacks, shulkers and single chests. Containers use 27 slots. The storage estimate totals the occupied slots for each visible material and excludes shulker boxes from nesting. The count stays in blocks and the display includes remainders. Easy and hard are survival estimates based on material names. Search only affects the view. To Scratchpad exports the full ordered list, including each stored quantity and a PNG icon generated on the viewer loading thread.
-- The scratchpad context object is created in main.cpp. It writes one UTF-8 note.md and one JSON file per schematic under scratchpad/global or scratchpad/<scope hash> in the launcher data directory. World identity combines instance ID and save folder. Servers use normalized addresses. These files are local, outside the game folder. Re-exporting the same schematic path updates its checklist and keeps checked items when their required count has not increased.
+- The HomeView materials drawer offers exact counts, stacks, shulkers and double chests. A shulker uses 27 slots and a double chest uses 54. Icons with multipliers represent full units. The view and clipboard recompute quantities from raw counts so older 27-slot chest exports still work. The storage estimate totals the occupied slots for each visible material and excludes shulker boxes from nesting. The count stays in blocks and the display includes remainders. Easy and hard are survival estimates based on material names. Search only affects the view. To Scratchpad exports the full ordered list, including each stored quantity and a PNG icon generated on the viewer loading thread.
+- The scratchpad context object is created in main.cpp. It stores UTF-8 Markdown files named by UUID, the original note.md if present, and one JSON file per schematic under scratchpad/global or scratchpad/<scope hash> in the launcher data directory. World identity combines instance ID and save folder. Servers use normalized addresses. These files are local, outside the game folder. Re-exporting the same schematic path updates its checklist and keeps checked items when their required count has not increased.
+- The Scratchpad library shows all notes and lists in the selected scope. A note uses its first line as its title. It saves automatically or with Save and Ctrl+S. Open a list to check items and copy individual rows. The three-dot menu provides Copy list and confirmed deletion. Only notes have chat controls.
 - Blaze Bar detects open local saves via the session lock and servers via Quick Play or client connection logs. The scope menu remains available when detection is inconclusive. The editor uses Qt GitHub-flavored Markdown with raw HTML disabled. Paste flattens lines, checks the 256-character limit and restores focus to the launching game. Open chat with T is optional. No Enter key is sent.
 - Rebuild the existing build directory for desktop testing. The desktop shortcut targets build/BlazeLauncher.exe. A separate build-review directory will not change that copy.
 

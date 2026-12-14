@@ -207,9 +207,9 @@ static void ScratchpadRegression(const fs::path& root) {
     const QString markdown = "# Base\n\n**Home** at ~ 68 ~\n\n- [x] Wood\n- [ ] Stone";
     {
         Scratchpad pad(root);
-        CHECK(pad.saveNote(world, markdown));
-        CHECK(pad.saveNote("global", "Shared"));
-        CHECK(pad.saveNote(server, "Server note"));
+        CHECK(pad.saveNote(world, "note", markdown));
+        CHECK(pad.saveNote("global", "note", "Shared"));
+        CHECK(pad.saveNote(server, "note", "Server note"));
         CHECK(pad.plainText("**Coordinates** [Home](https://example.com)") == "Coordinates Home");
         CHECK(pad.preview("~~old~~\n\n|a|b|\n|-|-|\n|c|d|").contains("<table"));
         CHECK(!pad.preview("<span style=\"color:#f00\">abc</span>").contains("color:#ff0000"));
@@ -224,13 +224,16 @@ static void ScratchpadRegression(const fs::path& root) {
              exportRows(sorted([a,b],'Hard first'),'Chests'), quantity(b, 'Chests'),
              line({displayName:'Dirt', quantity:'1 st + 2'}),
              quantity({blockId:'minecraft:oak_sign', count:33}, 'Stacks'),
-             quantity({blockId:'minecraft:red_bed', count:28}, 'Chests'),
+             quantity({blockId:'minecraft:red_bed', count:55}, 'Chests'),
              storage([a,b], 'Chests'),
-             storage([b, {blockId:'minecraft:shulker_box',count:2}], 'Shulkers')]
+             storage([b, {blockId:'minecraft:shulker_box',count:2}], 'Shulkers'),
+             quantity({blockId:'minecraft:stone',count:6977}, 'Chests'),
+             portions({blockId:'minecraft:stone',count:3456}, 'Shulkers'),
+             quantity({blockId:'minecraft:stone',count:3455}, 'Chests')]
         )");
         CHECK(!result.isError());
         CHECK(result.property(0).toString() == "1 sb + 1 st + 1");
-        CHECK(result.property(1).toString() == "1 ch + 1 st + 1");
+        CHECK(result.property(1).toString() == "28 st + 1");
         CHECK(result.property(2).toString() == "28 st + 1");
         CHECK(result.property(3).toString() == "1793");
         for (int k = 4; k < 8; ++k) CHECK(result.property(k).toBool());
@@ -238,28 +241,45 @@ static void ScratchpadRegression(const fs::path& root) {
         CHECK(result.property(10).toString() == QStringLiteral("Dirt \u00d7 1 stack + 2"));
         CHECK(result.property(11).toString() == "2 st + 1");
         CHECK(result.property(12).toString() == "1 ch + 1");
-        CHECK(result.property(13).toString() == QStringLiteral("30 slots \u00b7 2 chests"));
+        CHECK(result.property(13).toString() == QStringLiteral("30 slots \u00b7 1 double chest"));
         CHECK(result.property(14).toString() == QStringLiteral("1 slot \u00b7 1 shulker + 2 carried separately"));
+        CHECK(result.property(15).toString() == "2 ch + 1 st + 1");
+        CHECK(result.property(16).property(0).property("count").toInt() == 2);
+        CHECK(result.property(16).property(0).property("kind").toString() == "Shulkers");
+        CHECK(result.property(17).toString() == "53 st + 63");
         CHECK(pad.storeList(world, "house", "House", "Chests", "Hard first", result.property(8).toVariant().toList()));
         const auto id = pad.lists(world).first().toMap().value("id").toString();
         CHECK(pad.checkItem(world, id, 0, true));
         CHECK(!pad.checkItem(world, id, 2, true));
     }
     Scratchpad reopened(root);
-    CHECK(reopened.readNote("global").value("text") == "Shared");
-    CHECK(reopened.readNote(server).value("text") == "Server note");
-    CHECK(reopened.readNote(world).value("text") == markdown);
+    CHECK(reopened.readNote("global", "note").value("text") == "Shared");
+    CHECK(reopened.readNote(server, "note").value("text") == "Server note");
+    CHECK(reopened.readNote(world, "note").value("text") == markdown);
+    const auto second = reopened.newNoteId();
+    CHECK(reopened.saveNote(world, second, "# Supplies\n\nWood"));
+    CHECK(reopened.notes(world).size() == 2);
+    CHECK(reopened.notes(server).size() == 1);
+    CHECK(!reopened.saveNote(world, "../note", "unsafe"));
+    CHECK(!reopened.removeNote(world, "../note"));
+    CHECK(!reopened.readNote(server, second)["ok"].toBool());
+    CHECK(reopened.saveNote(world, second, "# Updated\n\nGlass"));
+    Scratchpad again(root);
+    CHECK(again.readNote(world, second)["text"] == "# Updated\n\nGlass");
+    CHECK(again.removeNote(world, second));
+    CHECK(again.notes(world).size() == 1);
+    CHECK(again.notes(world).first().toMap()["title"] == "Base");
     CHECK(reopened.lists(server).isEmpty());
     CHECK(reopened.lists("world/other/Base").isEmpty());
     auto saved = reopened.lists(world).first().toMap();
     CHECK(saved["unit"] == "Chests" && saved["order"] == "Hard first");
     const auto rows = saved["rows"].toList();
     CHECK(rows[0].toMap()["checked"].toBool() && rows[0].toMap()["icon"] == "icon2");
-    CHECK(rows[1].toMap()["quantity"] == "1 ch + 1 st + 1");
+    CHECK(rows[1].toMap()["quantity"] == "28 st + 1");
     CHECK(reopened.storeList(world, "house", "House", "Chests", "Hard first", rows));
     CHECK(reopened.lists(world).size() == 1);
     CHECK(reopened.removeList(world, saved["id"].toString()));
-    CHECK(reopened.lists(world).isEmpty() && reopened.readNote(world).value("text") == markdown);
+    CHECK(reopened.lists(world).isEmpty() && reopened.readNote(world, "note").value("text") == markdown);
 }
 
 int main(int argc, char** argv) try {
