@@ -1,3 +1,5 @@
+#include <QSaveFile>
+#include <QCryptographicHash>
 #include "core/http_client.h"
 #include "core/paths.h"
 
@@ -78,6 +80,9 @@ bool CrackUrl(const std::string& url, ParsedUrl& out, std::string& err) {
     return true;
 }
 
+// File lengths and digests describe the downloaded bytes. Only negotiate
+// automatic content decoding on the separate API session.
+template<bool Decode = true>
 HINTERNET SharedSession() {
     static WinHttpHandle session = []() {
 #ifdef WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY
@@ -97,8 +102,10 @@ HINTERNET SharedSession() {
             DWORD max_conns = 16;
             WinHttpSetOption(h, WINHTTP_OPTION_MAX_CONNS_PER_SERVER, &max_conns, sizeof(max_conns));
 #ifdef WINHTTP_OPTION_DECOMPRESSION
-            DWORD decomp = WINHTTP_DECOMPRESSION_FLAG_ALL;
-            WinHttpSetOption(h, WINHTTP_OPTION_DECOMPRESSION, &decomp, sizeof(decomp));
+            if constexpr (Decode) {
+                DWORD decomp = WINHTTP_DECOMPRESSION_FLAG_ALL;
+                WinHttpSetOption(h, WINHTTP_OPTION_DECOMPRESSION, &decomp, sizeof(decomp));
+            }
 #endif
 #if defined(WINHTTP_OPTION_ENABLE_HTTP_PROTOCOL) && defined(WINHTTP_PROTOCOL_FLAG_HTTP2)
             DWORD http2 = WINHTTP_PROTOCOL_FLAG_HTTP2;
@@ -351,9 +358,12 @@ bool Client::DownloadFile(const std::string& url,
                           std::string& out_error,
                           ProgressCallback progress,
                           const std::atomic<bool>* cancel_flag,
-                          const std::map<std::string, std::string>& headers) {
+                          const std::map<std::string, std::string>& headers,
+                          const std::string& expected_sha1,
+                          uint64_t expected_size) {
 #ifdef _WIN32
-    HINTERNET session = SharedSession();
+    HINTERNET session = SharedSession<false>();
+    out_error.clear();
     if (!session) {
         out_error = "Failed to initialize WinHTTP session";
         return false;
@@ -421,78 +431,79 @@ bool Client::DownloadFile(const std::string& url,
     uint64_t total_bytes = 0;
     wchar_t cl_buf[64]{};
     DWORD cl_size = sizeof(cl_buf);
-    if (WinHttpQueryHeaders(req.h, WINHTTP_QUERY_CONTENT_LENGTH, WINHTTP_HEADER_NAME_BY_INDEX, cl_buf, &cl_size, WINHTTP_NO_HEADER_INDEX)) {
-        try {
-            total_bytes = std::stoull(paths::WideToUtf8(cl_buf));
-        } catch (...) {
-            total_bytes = 0;
+    const bool has_length = WinHttpQueryHeaders(req.h, WINHTTP_QUERY_CONTENT_LENGTH,
+        WINHTTP_HEADER_NAME_BY_INDEX, cl_buf, &cl_size, WINHTTP_NO_HEADER_INDEX);
+    if (has_length) {
+        bool parsed_length = false;
+        total_bytes = QString::fromWCharArray(cl_buf).toULongLong(&parsed_length);
+        if (!parsed_length || (expected_size && expected_size != total_bytes)) {
+            out_error = "Unexpected Content-Length for " + destination.string();
+            return false;
         }
+    } else {
+        total_bytes = expected_size;
     }
 
     std::error_code ec;
-    std::filesystem::create_directories(destination.parent_path(), ec);
-    auto temp_path = destination;
-    temp_path += ".part";
-
-    {
-        std::ofstream ofs(temp_path, std::ios::binary | std::ios::trunc);
-        if (!ofs) {
-            out_error = "Cannot open file for writing: " + destination.string();
+    if (!destination.parent_path().empty()) std::filesystem::create_directories(destination.parent_path(), ec);
+    QSaveFile file(QString::fromStdWString(destination.wstring()));
+    if (ec || !file.open(QIODevice::WriteOnly)) {
+        out_error = "Cannot open file for writing: " + destination.string();
+        return false;
+    }
+    QCryptographicHash hash(QCryptographicHash::Sha1);
+    std::array<char, 32768> buf{};
+    uint64_t downloaded = 0;
+    for (;;) {
+        if (cancel_flag && cancel_flag->load()) {
+            out_error = "Download cancelled";
             return false;
         }
-
-        std::array<char, 32768> buf{};
-        uint64_t downloaded = 0;
-        for (;;) {
+        DWORD avail = 0;
+        if (!WinHttpQueryDataAvailable(req.h, &avail)) {
+            out_error = LastWinError("WinHttpQueryDataAvailable");
+            return false;
+        }
+        if (avail == 0) break;
+        while (avail > 0) {
             if (cancel_flag && cancel_flag->load()) {
                 out_error = "Download cancelled";
-                ofs.close();
-                std::filesystem::remove(temp_path, ec);
                 return false;
             }
-            DWORD avail = 0;
-            if (!WinHttpQueryDataAvailable(req.h, &avail)) {
-                out_error = LastWinError("WinHttpQueryDataAvailable");
-                ofs.close();
-                std::filesystem::remove(temp_path, ec);
+            DWORD to_read = (avail < buf.size()) ? avail : static_cast<DWORD>(buf.size());
+            DWORD read = 0;
+            if (!WinHttpReadData(req.h, buf.data(), to_read, &read)) {
+                out_error = LastWinError("WinHttpReadData");
                 return false;
             }
-            if (avail == 0) break;
-            while (avail > 0) {
-                if (cancel_flag && cancel_flag->load()) {
-                    out_error = "Download cancelled";
-                    ofs.close();
-                    std::filesystem::remove(temp_path, ec);
-                    return false;
-                }
-                DWORD to_read = (avail < buf.size()) ? avail : static_cast<DWORD>(buf.size());
-                DWORD read = 0;
-                if (!WinHttpReadData(req.h, buf.data(), to_read, &read)) {
-                    out_error = LastWinError("WinHttpReadData");
-                    ofs.close();
-                    std::filesystem::remove(temp_path, ec);
-                    return false;
-                }
-                if (read == 0) break;
-                ofs.write(buf.data(), static_cast<std::streamsize>(read));
-                if (!ofs) {
-                    out_error = "Disk write error: " + destination.string();
-                    ofs.close();
-                    std::filesystem::remove(temp_path, ec);
-                    return false;
-                }
-                downloaded += read;
-                avail -= read;
-                if (progress) progress(downloaded, total_bytes);
+            if (read == 0) {
+                out_error = "Unexpected end of download for " + destination.string();
+                return false;
             }
+            if (file.write(buf.data(), read) != read) {
+                out_error = "Disk write error: " + destination.string();
+                return false;
+            }
+            if (!expected_sha1.empty()) hash.addData(QByteArrayView(buf.data(), read));
+            downloaded += read;
+            avail -= read;
+            if (progress) progress(downloaded, total_bytes);
         }
     }
-
-    std::filesystem::remove(destination, ec);
-    std::filesystem::rename(temp_path, destination, ec);
-    if (ec) {
-        out_error = "Failed to finalize downloaded file: " + ec.message();
-        std::filesystem::remove(temp_path, ec);
+    if ((has_length || expected_size) && downloaded != total_bytes) {
+        out_error = "Incorrect download length for " + destination.string();
+        return false;
+    }
+    if (!expected_sha1.empty() && hash.result().toHex().compare(QByteArray::fromStdString(expected_sha1), Qt::CaseInsensitive)) {
+        out_error = "SHA-1 mismatch for " + destination.string();
+        return false;
+    }
+    if (cancel_flag && cancel_flag->load()) {
+        out_error = "Download cancelled";
+        return false;
+    }
+    if (!file.commit()) {
+        out_error = "Failed to finalize download: " + file.errorString().toStdString();
         return false;
     }
     return true;

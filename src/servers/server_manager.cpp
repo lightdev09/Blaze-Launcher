@@ -620,7 +620,7 @@ ServerInstance& ServerManager::CreateServer(const std::string& name,
     std::string base = MakeSlug(name);
     std::string id = base;
     int suffix = 2;
-    while (FindById(id) != nullptr) {
+    while (FindById(id) != nullptr || std::filesystem::exists(ServersRootDir() / id)) {
         id = base + "-" + std::to_string(suffix++);
     }
 
@@ -1331,7 +1331,7 @@ bool ServerManager::EnsureServerJar(const ServerInstance& srv,
             out_error = "Could not open Mojang version JSON for " + srv.mc_version;
             return false;
         }
-        std::string srv_url;
+        std::string srv_url, srv_sha1;
         try {
             json vj;
             ifs >> vj;
@@ -1340,6 +1340,7 @@ bool ServerManager::EnsureServerJar(const ServerInstance& srv,
                 out_java_component = vj["javaVersion"].value("component", out_java_component);
             }
             if (vj.contains("downloads") && vj["downloads"].contains("server")) {
+                srv_sha1 = vj["downloads"]["server"].value("sha1", "");
                 srv_url = vj["downloads"]["server"].value("url", "");
             }
         } catch (const std::exception& e) {
@@ -1353,7 +1354,7 @@ bool ServerManager::EnsureServerJar(const ServerInstance& srv,
         }
 
         if (on_status) on_status("Downloading official Vanilla server.jar (" + srv.mc_version + ")...");
-        return http::Client::DownloadFile(srv_url, jar_path, out_error, nullptr, &cancel_flag);
+        return http::Client::DownloadFile(srv_url, jar_path, out_error, nullptr, &cancel_flag, {}, srv_sha1);
     }
 
     // 2. FABRIC SERVER (Direct executable server launcher JAR from Fabric Meta v2)
@@ -1977,117 +1978,6 @@ std::vector<ModServerAnalysis> ServerManager::AnalyzeInstanceModsForServer(
         return Lower(a.display_name) < Lower(b.display_name);
     });
     return results;
-}
-
-bool ServerManager::SyncFilesFromInstance(const std::filesystem::path& instance_game_dir,
-                                          const std::filesystem::path& server_dir,
-                                          const std::set<std::string>& included_mod_files,
-                                          bool copy_configs,
-                                          bool clean_removed_mods,
-                                          int& out_mods_copied,
-                                          int& out_config_files_copied,
-                                          std::string& out_error) {
-    out_mods_copied = 0;
-    out_config_files_copied = 0;
-    std::error_code ec;
-
-    auto src_mods = instance_game_dir / "mods";
-    auto dst_mods = server_dir / "mods";
-    std::filesystem::create_directories(dst_mods, ec);
-
-    if (clean_removed_mods && std::filesystem::exists(dst_mods, ec)) {
-        for (const auto& entry : std::filesystem::directory_iterator(dst_mods, ec)) {
-            if (!entry.is_regular_file(ec)) continue;
-            std::string fn = entry.path().filename().string();
-            std::string low = Lower(fn);
-            bool is_jar = (low.size() > 4 && low.substr(low.size() - 4) == ".jar") ||
-                          (low.size() > 13 && low.substr(low.size() - 13) == ".jar.disabled");
-            if (is_jar && included_mod_files.count(fn) == 0) {
-                std::filesystem::remove(entry.path(), ec);
-            }
-        }
-    }
-
-    if (std::filesystem::exists(src_mods, ec)) {
-        for (const auto& fn : included_mod_files) {
-            auto src_f = src_mods / fn;
-            if (!std::filesystem::exists(src_f, ec) || !std::filesystem::is_regular_file(src_f, ec)) continue;
-            auto dst_f = dst_mods / fn;
-            ec.clear();
-            std::filesystem::copy_file(src_f, dst_f, std::filesystem::copy_options::overwrite_existing, ec);
-            if (!ec) {
-                ++out_mods_copied;
-            }
-        }
-    }
-
-    // Copy tracked Modrinth/CurseForge metadata (icons, titles, authors, project IDs) for synced mods
-    {
-        auto strip_dis = [](std::string s) {
-            s = Lower(std::move(s));
-            if (s.size() > 9 && s.substr(s.size() - 9) == ".disabled") s.resize(s.size() - 9);
-            return s;
-        };
-        std::set<std::string> included_low;
-        for (const auto& fn : included_mod_files) included_low.insert(strip_dis(fn));
-
-        auto src_manifest = mods::ModPlatform::LoadContentManifest(instance_game_dir);
-        auto dst_manifest = mods::ModPlatform::LoadContentManifest(server_dir);
-
-        if (clean_removed_mods) {
-            dst_manifest.erase(
-                std::remove_if(dst_manifest.begin(), dst_manifest.end(), [&](const mods::InstalledContentMeta& m) {
-                    if (m.category != "mods") return false;
-                    return !std::filesystem::exists(dst_mods / m.file_name, ec) &&
-                           !std::filesystem::exists(dst_mods / (m.file_name + ".disabled"), ec);
-                }),
-                dst_manifest.end());
-        }
-
-        bool manifest_changed = clean_removed_mods;
-        for (const auto& sm : src_manifest) {
-            if (sm.category != "mods") continue;
-            std::string key = strip_dis(sm.file_name);
-            if (included_low.count(key) == 0) continue;
-            auto it = std::find_if(dst_manifest.begin(), dst_manifest.end(), [&](const mods::InstalledContentMeta& dm) {
-                return dm.category == "mods" && strip_dis(dm.file_name) == key;
-            });
-            if (it == dst_manifest.end()) {
-                dst_manifest.push_back(sm);
-                manifest_changed = true;
-            } else {
-                *it = sm;
-                manifest_changed = true;
-            }
-        }
-        if (manifest_changed) {
-            mods::ModPlatform::SaveContentManifest(server_dir, dst_manifest);
-        }
-    }
-
-    if (copy_configs) {
-        static const char* kSyncDirs[] = {"config", "defaultconfigs", "kubejs", "scripts", "global_packs"};
-        for (const char* dname : kSyncDirs) {
-            auto sdir = instance_game_dir / dname;
-            if (!std::filesystem::exists(sdir, ec) || !std::filesystem::is_directory(sdir, ec)) continue;
-            for (auto it = std::filesystem::recursive_directory_iterator(
-                     sdir, std::filesystem::directory_options::skip_permission_denied, ec);
-                 !ec && it != std::filesystem::recursive_directory_iterator();
-                 it.increment(ec)) {
-                if (!it->is_regular_file(ec)) continue;
-                auto rel = std::filesystem::relative(it->path(), instance_game_dir, ec);
-                if (ec) continue;
-                auto dst_p = server_dir / rel;
-                std::filesystem::create_directories(dst_p.parent_path(), ec);
-                ec.clear();
-                std::filesystem::copy_file(it->path(), dst_p, std::filesystem::copy_options::overwrite_existing, ec);
-                if (!ec) ++out_config_files_copied;
-            }
-        }
-    }
-
-    (void)out_error;
-    return true;
 }
 
 // =============================================================================

@@ -1638,7 +1638,7 @@ CrashDiagnosis CrashAnalyzer::Analyze(const std::string& log_text,
     // 10. SHADER / OPTIFINE / SODIUM / IRIS CONFLICT
     // -------------------------------------------------------------------------
     else if ((low.find("optifine") != std::string::npos && (low.find("sodium") != std::string::npos || low.find("iris") != std::string::npos)) ||
-             low.find("shaderpack") != std::string::npos && (low.find("exception") != std::string::npos || low.find("failed to compile") != std::string::npos)) {
+             (low.find("shaderpack") != std::string::npos && (low.find("exception") != std::string::npos || low.find("failed to compile") != std::string::npos))) {
         d.has_crash = true;
         d.category = "shader_conflict";
         d.category_label = "SHADER / RENDERER CONFLICT";

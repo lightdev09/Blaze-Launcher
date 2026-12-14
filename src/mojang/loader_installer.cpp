@@ -493,12 +493,8 @@ bool DownloadLibraryWithMirrors(const DownloadItem& item,
             out_error = "Download cancelled.";
             return false;
         }
-        if (http::Client::DownloadFile(url, item.path, last_err, nullptr, &cancel_flag)) {
-            if (item.sha1.empty()) return true;
-            auto h = crypto::Sha1FileHex(item.path);
-            if (h && Lower(*h) == Lower(item.sha1)) return true;
-            last_err = "SHA-1 mismatch for " + item.path.filename().string();
-        }
+        if (http::Client::DownloadFile(url, item.path, last_err, nullptr, &cancel_flag, {}, item.sha1))
+            return true;
     }
     out_error = last_err.empty() ? ("Could not download library " + item.path.filename().string()) : last_err;
     return false;

@@ -310,7 +310,7 @@ bool ManifestService::FetchVersionDetails(const VersionSummary& summary, Version
     }
 
     if (!cache_valid) {
-        if (!http::Client::DownloadFile(summary.url, json_path, out_error)) {
+        if (!http::Client::DownloadFile(summary.url, json_path, out_error, nullptr, nullptr, {}, summary.sha1)) {
             if (!std::filesystem::exists(json_path, ec)) {
                 return false;
             }

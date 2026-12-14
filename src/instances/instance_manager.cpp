@@ -280,8 +280,8 @@ void InstanceManager::Load() {
             config_.max_auto_snapshots = std::clamp(cj.value("max_auto_snapshots", 15), 1, 100);
             config_.snapshot_backup_jars = cj.value("snapshot_backup_jars", true);
             {
-                std::string ssm = LowerAscii(TrimAscii(cj.value("snapshot_storage_mode", "hardlink")));
-                config_.snapshot_storage_mode = (ssm == "redownload" || ssm == "copy") ? ssm : "hardlink";
+                std::string ssm = LowerAscii(TrimAscii(cj.value("snapshot_storage_mode", "copy")));
+                config_.snapshot_storage_mode = ssm == "redownload" ? "redownload" : "copy";
             }
             config_.snapshot_ignore_customized = cj.value("snapshot_ignore_customized", false);
             if (config_.snapshot_ignore_customized && cj.contains("snapshot_ignore_patterns")) {
@@ -294,8 +294,8 @@ void InstanceManager::Load() {
             config_.server_max_auto_snapshots = std::clamp(cj.value("server_max_auto_snapshots", 15), 1, 100);
             config_.server_snapshot_backup_jars = cj.value("server_snapshot_backup_jars", true);
             {
-                std::string ssm = LowerAscii(TrimAscii(cj.value("server_snapshot_storage_mode", "hardlink")));
-                config_.server_snapshot_storage_mode = (ssm == "redownload" || ssm == "copy") ? ssm : "hardlink";
+                std::string ssm = LowerAscii(TrimAscii(cj.value("server_snapshot_storage_mode", "copy")));
+                config_.server_snapshot_storage_mode = ssm == "redownload" ? "redownload" : "copy";
             }
             config_.server_snapshot_ignore_customized = cj.value("server_snapshot_ignore_customized", false);
             if (config_.server_snapshot_ignore_customized && cj.contains("server_snapshot_ignore_patterns")) {

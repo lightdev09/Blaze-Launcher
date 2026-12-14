@@ -1,3 +1,4 @@
+#include "core/file_batch.h"
 #include "instances/snapshot_manager.h"
 
 #include "core/crypto.h"
@@ -106,26 +107,11 @@ bool ReadFileBytes(const std::filesystem::path& p, std::string& out) {
 }
 
 bool WriteTextAtomic(const std::filesystem::path& p, const std::string& content) {
-    std::error_code ec;
-    std::filesystem::create_directories(p.parent_path(), ec);
-    auto tmp = p;
-    tmp += ".tmp";
-    {
-        std::ofstream ofs(tmp, std::ios::binary | std::ios::trunc);
-        if (!ofs) return false;
-        ofs.write(content.data(), static_cast<std::streamsize>(content.size()));
-        if (!ofs.good()) return false;
-    }
-    std::filesystem::rename(tmp, p, ec);
-    if (ec) {
-        std::filesystem::remove(p, ec);
-        ec.clear();
-        std::filesystem::rename(tmp, p, ec);
-    }
-    return !ec;
+    return files::WriteAtomic(p, content);
 }
 
 struct SnapshotManifestData {
+    std::string capture_error;
     bool has_runtime = false;
     SnapshotRuntimeState runtime;
     std::vector<SnapshotModEntry> mods;
@@ -384,6 +370,8 @@ bool LoadManifest(const std::filesystem::path& root,
     if (!ReadFileBytes(root / snapshot_id / "manifest.json", raw)) return false;
     try {
         auto j = json::parse(raw);
+        if (!j.contains("mods") || !j["mods"].is_array() ||
+            !j.contains("files") || !j["files"].is_array()) return false;
         if (j.contains("runtime") && j["runtime"].is_object()) {
             const auto& jr = j["runtime"];
             out.has_runtime = true;
@@ -422,7 +410,8 @@ bool LoadManifest(const std::filesystem::path& root,
                 f.rel_path = jf.value("rel_path", "");
                 f.sha1 = jf.value("sha1", "");
                 f.size_bytes = jf.value("size_bytes", uint64_t{0});
-                if (!f.rel_path.empty()) out.files.push_back(std::move(f));
+                if (f.rel_path.empty()) return false;
+                out.files.push_back(std::move(f));
             }
         }
         return true;
@@ -582,22 +571,20 @@ std::vector<std::filesystem::path> EnumerateTrackedConfigRelPaths(const std::fil
 
 std::string NormalizeStorageMode(const std::string& raw) {
     std::string low = ToLower(Trim(raw));
-    if (low == "redownload" || low == "copy") return low;
-    return "hardlink";
+    return low == "redownload" ? low : "copy";
 }
 
-bool StoreBinaryFile(const std::filesystem::path& src,
-                     const std::filesystem::path& dst,
-                     bool use_hardlink) {
+// Detach old hard links when an existing cache entry is reused.
+bool StoreBinaryFile(const std::filesystem::path& src, const std::filesystem::path& dst,
+                     const std::string& hash) {
     std::error_code ec;
-    if (std::filesystem::exists(dst, ec)) return true;
-    if (use_hardlink) {
-        std::filesystem::create_hard_link(src, dst, ec);
-        if (!ec && std::filesystem::exists(dst, ec)) return true;
-        ec.clear();
-    }
-    std::filesystem::copy_file(src, dst, std::filesystem::copy_options::overwrite_existing, ec);
-    return !ec && std::filesystem::exists(dst, ec);
+    if (std::filesystem::hard_link_count(dst, ec) == 1 && !ec && crypto::Sha1FileHex(dst) == hash)
+        return true;
+    files::FileBatch batch(dst.parent_path());
+    std::string error;
+    if (!batch.Stage(src, dst, error, hash) || !batch.Apply(error)) return false;
+    batch.Commit();
+    return true;
 }
 
 // Captures live runtime, mods, resourcepacks, shaderpacks, datapacks & config manifest
@@ -610,7 +597,6 @@ SnapshotManifestData CaptureLiveState(const std::filesystem::path& game_dir,
                                       int& out_jar_backups) {
     out_jar_backups = 0;
     const std::string storage_mode = NormalizeStorageMode(storage_mode_raw);
-    const bool use_hardlink = (storage_mode != "copy");
     SnapshotManifestData data;
     data.has_runtime = true;
     data.runtime = runtime;
@@ -666,8 +652,9 @@ SnapshotManifestData CaptureLiveState(const std::filesystem::path& game_dir,
         apply_tracked_meta(e);
 
         const auto jar_path = mods_dir / im.file_name;
-        if (e.sha1.empty() || (!store_root.empty() && backup_jars)) {
+        if (e.sha1.empty() || !store_root.empty()) {
             if (auto h = crypto::Sha1FileHex(jar_path)) e.sha1 = *h;
+            else data.capture_error = "Could not hash " + e.file_name;
         }
 
         const bool is_online_tracked = !e.platform.empty() && !e.project_id.empty() && !e.version_id.empty();
@@ -675,10 +662,10 @@ SnapshotManifestData CaptureLiveState(const std::filesystem::path& game_dir,
                                       !(storage_mode == "redownload" && is_online_tracked);
         if (should_store_bin) {
             auto dst_jar = jars_dir / (e.sha1 + ".jar");
-            if (StoreBinaryFile(jar_path, dst_jar, use_hardlink)) {
+            if (StoreBinaryFile(jar_path, dst_jar, e.sha1)) {
                 e.jar_backed_up = true;
                 ++out_jar_backups;
-            }
+            } else data.capture_error = "Could not back up " + e.file_name;
         }
         data.mods.push_back(std::move(e));
     }
@@ -705,16 +692,17 @@ SnapshotManifestData CaptureLiveState(const std::filesystem::path& game_dir,
                 e.display_name = e.display_name.substr(0, e.display_name.size() - 4);
             }
             apply_tracked_meta(e);
-            if (e.sha1.empty() || (!store_root.empty() && backup_jars)) {
+            if (e.sha1.empty() || !store_root.empty()) {
                 if (auto h = crypto::Sha1FileHex(entry.path())) e.sha1 = *h;
+                else data.capture_error = "Could not hash " + e.file_name;
             }
             const bool should_store_bin = !store_root.empty() && backup_jars && !e.sha1.empty();
             if (should_store_bin) {
                 auto dst_jar = jars_dir / (e.sha1 + ".jar");
-                if (StoreBinaryFile(entry.path(), dst_jar, use_hardlink)) {
+                if (StoreBinaryFile(entry.path(), dst_jar, e.sha1)) {
                     e.jar_backed_up = true;
                     ++out_jar_backups;
-                }
+                } else data.capture_error = "Could not back up " + e.file_name;
             }
             data.mods.push_back(std::move(e));
         }
@@ -725,7 +713,6 @@ SnapshotManifestData CaptureLiveState(const std::filesystem::path& game_dir,
                              const std::string& category,
                              const std::string& world_name) {
         if (!std::filesystem::exists(dir, ec) || !std::filesystem::is_directory(dir, ec)) return;
-        constexpr uint64_t kMaxPackBackupBytes = 128ULL * 1024ULL * 1024ULL; // 128 MB per pack guard
         for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
             std::string fn = entry.path().filename().string();
             if (fn.empty() || fn[0] == '.') continue;
@@ -760,21 +747,20 @@ SnapshotManifestData CaptureLiveState(const std::filesystem::path& game_dir,
             apply_tracked_meta(e);
 
             if (is_file) {
-                uint64_t sz = entry.file_size(ec);
-                if (e.sha1.empty() || (!store_root.empty() && backup_jars)) {
+                if (e.sha1.empty() || !store_root.empty()) {
                     if (auto h = crypto::Sha1FileHex(entry.path())) e.sha1 = *h;
+                    else data.capture_error = "Could not hash " + e.file_name;
                 }
                 const bool is_online_pack = !e.platform.empty() && !e.project_id.empty() && !e.version_id.empty() &&
                                             (category == "resourcepacks" || category == "shaderpacks");
-                const bool should_store_pack = !store_root.empty() && backup_jars && !e.sha1.empty() && !ec &&
-                                               sz <= kMaxPackBackupBytes &&
+                const bool should_store_pack = !store_root.empty() && backup_jars && !e.sha1.empty() &&
                                                !(storage_mode == "redownload" && is_online_pack);
                 if (should_store_pack) {
                     auto dst_pack = packs_dir / (e.sha1 + ".pack");
-                    if (StoreBinaryFile(entry.path(), dst_pack, use_hardlink)) {
+                    if (StoreBinaryFile(entry.path(), dst_pack, e.sha1)) {
                         e.jar_backed_up = true;
                         ++out_jar_backups;
-                    }
+                    } else data.capture_error = "Could not back up " + e.file_name;
                 }
             }
             data.mods.push_back(std::move(e));
@@ -824,13 +810,17 @@ SnapshotManifestData CaptureLiveState(const std::filesystem::path& game_dir,
         std::string rel_s = rel.generic_string();
         auto abs_p = game_dir / rel;
         std::string bytes;
-        if (!ReadFileBytes(abs_p, bytes)) continue;
+        if (!ReadFileBytes(abs_p, bytes)) {
+            data.capture_error = "Cannot read " + rel_s;
+            return data;
+        }
         std::string h = crypto::Sha1Hex(bytes);
 
         if (!store_root.empty()) {
             auto blob_p = blobs_dir / h;
-            if (!std::filesystem::exists(blob_p, ec)) {
-                WriteTextAtomic(blob_p, bytes);
+            if (crypto::Sha1FileHex(blob_p) != h && !WriteTextAtomic(blob_p, bytes)) {
+                data.capture_error = "Cannot store " + rel_s;
+                return data;
             }
         }
 
@@ -1303,6 +1293,10 @@ bool SnapshotManager::CreateSnapshot(const std::filesystem::path& game_dir,
 
     int jar_backups = 0;
     SnapshotManifestData manifest = CaptureLiveState(game_dir, runtime, rules, root, backup_jars, storage_mode, jar_backups);
+    if (!manifest.capture_error.empty()) {
+        out_error = manifest.capture_error;
+        return false;
+    }
 
     SnapshotMeta meta;
     meta.id = MakeSnapshotId();
@@ -1336,7 +1330,7 @@ bool SnapshotManager::CreateSnapshot(const std::filesystem::path& game_dir,
     idx.head_id = meta.id;
 
     // Retention pruning for auto-snapshots only (manual snapshots are preserved)
-    bool pruned = false;
+    std::vector<std::string> pruned;
     if (is_auto && max_auto_snapshots > 0) {
         int auto_seen = 0;
         std::vector<SnapshotMeta> kept;
@@ -1347,8 +1341,7 @@ bool SnapshotManager::CreateSnapshot(const std::filesystem::path& game_dir,
                 ++auto_seen;
                 if (auto_seen > max_auto_snapshots) {
                     pruned_parents[m.id] = m.parent_id;
-                    std::filesystem::remove_all(root / m.id, ec);
-                    pruned = true;
+                    pruned.push_back(m.id);
                     continue;
                 }
             }
@@ -1367,7 +1360,8 @@ bool SnapshotManager::CreateSnapshot(const std::filesystem::path& game_dir,
         out_error = "Failed to update snapshots index.";
         return false;
     }
-    if (pruned) {
+    if (!pruned.empty()) {
+        for (const auto& id : pruned) std::filesystem::remove_all(root / id, ec);
         GarbageCollect(game_dir);
     }
 
@@ -1542,7 +1536,7 @@ bool SnapshotManager::ComputeDiff(const std::filesystem::path& game_dir,
     if (target_snapshot_id.empty()) {
         int dummy = 0;
         const auto rules = ParseIgnoreRules(ignore_patterns);
-        target_data = CaptureLiveState(game_dir, current_runtime, rules, {}, false, "hardlink", dummy);
+        target_data = CaptureLiveState(game_dir, current_runtime, rules, {}, false, "copy", dummy);
         out_diff.target_label = "Working Tree (Uncommitted)";
     } else {
         if (!LoadManifest(root, target_snapshot_id, target_data)) {
@@ -1991,7 +1985,6 @@ bool SnapshotManager::RollbackSnapshot(const std::filesystem::path& game_dir,
     const auto root = SnapshotsRoot(game_dir);
     const auto rules = ParseIgnoreRules(ignore_patterns);
     const std::string storage_mode = NormalizeStorageMode(storage_mode_raw);
-    const bool use_hardlink = (storage_mode != "copy");
 
     auto metas = ListSnapshots(game_dir);
     SnapshotMeta target_meta;
@@ -2015,6 +2008,23 @@ bool SnapshotManager::RollbackSnapshot(const std::filesystem::path& game_dir,
     }
 
     std::error_code ec;
+
+    // A partial manifest must never be interpreted as a request to empty a category.
+    const auto expected_entries = static_cast<size_t>(target_meta.mod_count) +
+        target_meta.resourcepack_count + target_meta.shader_count + target_meta.datapack_count;
+    if ((restore_mods && snap.mods.size() != expected_entries) ||
+        (restore_configs && snap.files.size() != static_cast<size_t>(target_meta.config_file_count))) {
+        out_error = "Snapshot contents do not match the index.";
+        return false;
+    }
+    for (const auto& entry : snap.mods) {
+        if (entry.file_name.empty() || (!entry.is_dir && entry.sha1.empty()) ||
+            (entry.category != "mods" && entry.category != "plugins" && entry.category != "resourcepacks" &&
+             entry.category != "shaderpacks" && entry.category != "datapacks")) {
+            out_error = "Invalid or incomplete snapshot entry: " + entry.file_name;
+            return false;
+        }
+    }
 
     // Resolve target runtime state up front
     if (restore_mods) {
@@ -2041,14 +2051,19 @@ bool SnapshotManager::RollbackSnapshot(const std::filesystem::path& game_dir,
     // Pre-fetch and hash-verify ALL missing remote files BEFORE touching any
     // live instance files so network drops leave the instance 100% untouched.
     // -------------------------------------------------------------------------
-    const auto preflight_dir = root / ("_preflight_dl_" + snapshot_id);
-    std::filesystem::remove_all(preflight_dir, ec);
+    QTemporaryDir downloads(QString::fromStdWString((root / "_preflight_XXXXXX").wstring()));
+    if (!downloads.isValid()) {
+        out_error = "Unable to create a snapshot staging directory.";
+        return false;
+    }
+    const std::filesystem::path preflight_dir(downloads.path().toStdWString());
     std::unordered_map<size_t, std::filesystem::path> preflight_files;
     int preflight_redownloaded = 0;
 
     if (restore_mods) {
         auto dir_for_entry = [&](const SnapshotModEntry& sm) -> std::filesystem::path {
             if (sm.category == "datapacks" && !sm.world_name.empty()) {
+                if (sm.world_name.starts_with("server:")) return game_dir / sm.world_name.substr(7) / "datapacks";
                 return game_dir / "saves" / sm.world_name / "datapacks";
             }
             return game_dir / (sm.category.empty() ? "mods" : sm.category);
@@ -2076,19 +2091,13 @@ bool SnapshotManager::RollbackSnapshot(const std::filesystem::path& game_dir,
         for (size_t i = 0; i < snap.mods.size(); ++i) {
             const auto& sm = snap.mods[i];
             if (sm.is_dir) continue;
-            const bool is_mods_cat = (sm.category.empty() || sm.category == "mods");
+            const bool is_mods_cat = (sm.category.empty() || sm.category == "mods" || sm.category == "plugins");
             auto cached = is_mods_cat ? (root / "jars" / (sm.sha1 + ".jar"))
                                       : (root / "packs" / (sm.sha1 + ".pack"));
-            if (!sm.sha1.empty() && std::filesystem::exists(cached, ec)) continue;
+            if (!sm.sha1.empty() && crypto::Sha1FileHex(cached) == ToLower(sm.sha1)) continue;
 
             const auto target_dir = dir_for_entry(sm);
             if (has_live_sha(target_dir, sm.sha1)) continue;
-            if (sm.sha1.empty() &&
-                (std::filesystem::exists(target_dir / sm.file_name, ec) ||
-                 std::filesystem::exists(target_dir / sm.base_name, ec) ||
-                 std::filesystem::exists(target_dir / (sm.base_name + ".disabled"), ec))) {
-                continue;
-            }
 
             // Missing locally: if it has remote coordinates, download & SHA-1 verify right now
             if (!sm.platform.empty() && !sm.project_id.empty() && !sm.version_id.empty() &&
@@ -2106,7 +2115,7 @@ bool SnapshotManager::RollbackSnapshot(const std::filesystem::path& game_dir,
 
                 auto dl_file = item_dl_root / sm.category / installed_fn;
                 if (!dl_ok || installed_fn.empty() || !std::filesystem::exists(dl_file, ec)) {
-                    std::filesystem::remove_all(preflight_dir, ec);
+
                     const std::string item_name = sm.display_name.empty() ? sm.base_name : sm.display_name;
                     out_error = "Rollback aborted (instance left untouched): failed to re-download '" +
                                 item_name + "'" + (dl_err.empty() ? "." : (": " + dl_err));
@@ -2117,7 +2126,7 @@ bool SnapshotManager::RollbackSnapshot(const std::filesystem::path& game_dir,
                 if (!sm.sha1.empty()) {
                     auto actual_sha = crypto::Sha1FileHex(dl_file);
                     if (!actual_sha || ToLower(*actual_sha) != ToLower(sm.sha1)) {
-                        std::filesystem::remove_all(preflight_dir, ec);
+
                         const std::string item_name = sm.display_name.empty() ? sm.base_name : sm.display_name;
                         out_error = "Rollback aborted (instance left untouched): SHA-1 checksum mismatch for re-downloaded '" +
                                     item_name + "'. Upstream file changed or download was corrupted.";
@@ -2132,66 +2141,27 @@ bool SnapshotManager::RollbackSnapshot(const std::filesystem::path& game_dir,
     }
 
     // -------------------------------------------------------------------------
-    // PHASE B: Dirty Working Tree Safety Backup + Checkout Transaction Journal
-    // -------------------------------------------------------------------------
-    if (create_safety_snapshot) {
-        std::string head_id = GetHeadSnapshotId(game_dir);
-        bool dirty = head_id.empty();
-        if (!head_id.empty()) {
-            SnapshotDiffResult head_diff;
-            std::string derr;
-            if (ComputeDiff(game_dir, head_id, "", current_runtime, ignore_patterns, head_diff, derr)) {
-                dirty = !head_diff.runtime_diffs.empty() || !head_diff.mod_diffs.empty() || !head_diff.file_diffs.empty();
-            } else {
-                dirty = true;
-            }
-        }
-        if (dirty) {
-            SnapshotMeta safety_meta;
-            std::string safety_err;
-            if (CreateSnapshot(game_dir, current_runtime,
-                               "Safety backup before rollback to '" + target_meta.label + "'",
-                               "auto_rollback", true, backup_jars, storage_mode, max_auto_snapshots,
-                               ignore_patterns, safety_meta, safety_err)) {
-                out_result.safety_snapshot_id = safety_meta.id;
-            }
-        }
-    }
-
-    // Write transaction journal BEFORE mutating live files for crash/power-loss recovery
-    {
-        json jdoc = {
-            {"target_snapshot_id", snapshot_id},
-            {"target_label", target_meta.label},
-            {"safety_snapshot_id", out_result.safety_snapshot_id},
-            {"restore_mods", restore_mods},
-            {"restore_configs", restore_configs},
-            {"started_at", NowIsoLocal()}
-        };
-        WriteTextAtomic(root / ".checkout-journal.json", jdoc.dump(2));
-    }
-
-    // -------------------------------------------------------------------------
-    // PHASE C: Restore Configs/Scripts + Mods/Packs/Shaders/Datapacks
-    // -------------------------------------------------------------------------
+    // Prepare every category and config before changing the live tree.
+    files::FileBatch batch(root);
+    std::vector<mods::InstalledContentMeta> existing_manifest;
     if (restore_configs) {
         std::unordered_set<std::string> snap_rels;
         for (const auto& f : snap.files) {
-            snap_rels.insert(f.rel_path);
-            std::string bytes;
-            if (!ReadFileBytes(root / "blobs" / f.sha1, bytes)) continue;
-            if (WriteTextAtomic(game_dir / f.rel_path, bytes)) {
-                ++out_result.files_restored;
+            snap_rels.insert(ToLower(f.rel_path));
+            if (f.sha1.empty() || !batch.Stage(root / "blobs" / f.sha1, game_dir / f.rel_path, out_error, f.sha1)) {
+                if (f.sha1.empty()) out_error = "Missing checksum for " + f.rel_path;
+                return false;
             }
+            ++out_result.files_restored;
         }
 
         // Remove tracked (non-ignored) config/script files that were added after this snapshot
         auto current_rels = EnumerateTrackedConfigRelPaths(game_dir, rules);
         for (const auto& rel : current_rels) {
             std::string rel_s = rel.generic_string();
-            if (!snap_rels.count(rel_s)) {
-                std::filesystem::remove(game_dir / rel, ec);
-                if (!ec) ++out_result.files_removed;
+            if (!snap_rels.count(ToLower(rel_s))) {
+                if (!batch.Remove(game_dir / rel, out_error)) return false;
+                ++out_result.files_removed;
             }
         }
     }
@@ -2210,14 +2180,14 @@ bool SnapshotManager::RollbackSnapshot(const std::filesystem::path& game_dir,
                     desired_indices.push_back(i);
                 }
             }
-            if (desired_indices.empty() && !std::filesystem::exists(target_dir, ec)) return;
-
-            std::filesystem::create_directories(target_dir, ec);
+            const bool exists = std::filesystem::exists(target_dir, ec);
+            if (ec) { out_error = ec.message(); return false; }
+            if (desired_indices.empty() && !exists) return true;
 
             // Index current (non-ignored) files by SHA-1 so unchanged files are preserved even without backup
             std::unordered_map<std::string, std::filesystem::path> cur_by_sha;
             std::vector<std::filesystem::path> cur_files;
-            for (const auto& entry : std::filesystem::directory_iterator(target_dir, ec)) {
+            if (exists) for (const auto& entry : std::filesystem::directory_iterator(target_dir, ec)) {
                 if (!entry.is_regular_file(ec)) continue;
                 std::string fn = entry.path().filename().string();
                 std::string fn_low = ToLower(fn);
@@ -2244,14 +2214,7 @@ bool SnapshotManager::RollbackSnapshot(const std::filesystem::path& game_dir,
                 }
             }
 
-            std::string safe_wn = world_name;
-            for (char& ch : safe_wn) {
-                if (ch == ':' || ch == '/' || ch == '\\') ch = '_';
-            }
-            const auto stage_dir = root / ("_stage_" + snapshot_id + "_" + category + (safe_wn.empty() ? "" : ("_" + safe_wn)));
-            std::filesystem::remove_all(stage_dir, ec);
-            std::filesystem::create_directories(stage_dir, ec);
-
+            if (ec) { out_error = ec.message(); return false; }
             std::unordered_set<std::string> desired_names_low;
             for (size_t idx : desired_indices) {
                 const auto& sm = snap.mods[idx];
@@ -2259,29 +2222,20 @@ bool SnapshotManager::RollbackSnapshot(const std::filesystem::path& game_dir,
                 std::filesystem::path src_file;
                 auto cached = is_mods_cat ? (root / "jars" / (sm.sha1 + ".jar"))
                                           : (root / "packs" / (sm.sha1 + ".pack"));
-                if (!sm.sha1.empty() && std::filesystem::exists(cached, ec)) {
+                if (!sm.sha1.empty() && crypto::Sha1FileHex(cached) == ToLower(sm.sha1)) {
                     src_file = cached;
                 } else if (auto pit = preflight_files.find(idx); pit != preflight_files.end() && std::filesystem::exists(pit->second, ec)) {
                     src_file = pit->second;
                 } else if (!sm.sha1.empty() && cur_by_sha.count(ToLower(sm.sha1))) {
                     src_file = cur_by_sha[ToLower(sm.sha1)];
-                } else if (std::filesystem::exists(target_dir / sm.file_name, ec)) {
-                    src_file = target_dir / sm.file_name;
-                } else if (std::filesystem::exists(target_dir / sm.base_name, ec)) {
-                    src_file = target_dir / sm.base_name;
-                } else if (std::filesystem::exists(target_dir / (sm.base_name + ".disabled"), ec)) {
-                    src_file = target_dir / (sm.base_name + ".disabled");
                 }
 
-                bool staged_ok = false;
-                if (!src_file.empty()) {
-                    staged_ok = StoreBinaryFile(src_file, stage_dir / sm.file_name, use_hardlink);
-                }
-
-                if (!staged_ok) {
+                if (src_file.empty()) {
                     ++out_result.mods_missing_jar;
-                    continue;
+                    out_error = "Rollback stopped. No backup or matching file for " + sm.file_name;
+                    return false;
                 }
+                if (!batch.Stage(src_file, target_dir / sm.file_name, out_error, sm.sha1)) return false;
 
                 desired_names_low.insert(ToLower(sm.file_name));
                 ++out_result.mods_restored;
@@ -2307,31 +2261,19 @@ bool SnapshotManager::RollbackSnapshot(const std::filesystem::path& game_dir,
             }
 
             for (const auto& p : cur_files) {
-                std::filesystem::remove(p, ec);
                 if (!desired_names_low.count(ToLower(p.filename().string()))) {
+                    if (!batch.Remove(p, out_error)) return false;
                     ++out_result.mods_removed;
                 }
             }
-            for (const auto& entry : std::filesystem::directory_iterator(stage_dir, ec)) {
-                if (!entry.is_regular_file(ec)) continue;
-                auto dst_p = target_dir / entry.path().filename();
-                ec.clear();
-                std::filesystem::rename(entry.path(), dst_p, ec);
-                if (ec) {
-                    ec.clear();
-                    std::filesystem::copy_file(entry.path(), dst_p,
-                                               std::filesystem::copy_options::overwrite_existing, ec);
-                }
-            }
-            std::filesystem::remove_all(stage_dir, ec);
             restored_categories.insert(category);
+            return true;
         };
 
-        restore_category_dir(game_dir / "mods", "mods", "", true);
-        restore_category_dir(game_dir / "plugins", "plugins", "", true);
-        restore_category_dir(game_dir / "resourcepacks", "resourcepacks", "", false);
-        restore_category_dir(game_dir / "shaderpacks", "shaderpacks", "", false);
-        restore_category_dir(game_dir / "datapacks", "datapacks", "", false);
+        for (const std::string category : {"mods", "plugins", "resourcepacks", "shaderpacks", "datapacks"}) {
+            if (!restore_category_dir(game_dir / category, category, "", category == "mods" || category == "plugins"))
+                return false;
+        }
 
         // Restore per-world datapacks for any worlds present in snapshot, saves/, or server <level-name>/datapacks/
         std::set<std::string> worlds;
@@ -2362,28 +2304,80 @@ bool SnapshotManager::RollbackSnapshot(const std::filesystem::path& game_dir,
         }
         for (const auto& w : worlds) {
             if (w.rfind("server:", 0) == 0) {
-                restore_category_dir(game_dir / w.substr(7) / "datapacks", "datapacks", w, false);
+                if (!restore_category_dir(game_dir / w.substr(7) / "datapacks", "datapacks", w, false)) return false;
             } else {
-                restore_category_dir(saves_dir / w / "datapacks", "datapacks", w, false);
+                if (!restore_category_dir(saves_dir / w / "datapacks", "datapacks", w, false)) return false;
             }
         }
 
         // Update blaze-content.json for restored categories
-        auto existing_manifest = mods::ModPlatform::LoadContentManifest(game_dir);
+        existing_manifest = mods::ModPlatform::LoadContentManifest(game_dir);
         existing_manifest.erase(
             std::remove_if(existing_manifest.begin(), existing_manifest.end(), [&](const mods::InstalledContentMeta& m) {
                 return restored_categories.count(ToLower(m.category)) > 0;
             }),
             existing_manifest.end());
         for (auto& m : restored_all_meta) existing_manifest.push_back(std::move(m));
-        mods::ModPlatform::SaveContentManifest(game_dir, existing_manifest);
 
         out_result.mods_redownloaded = preflight_redownloaded;
     }
 
-    std::filesystem::remove_all(preflight_dir, ec);
-
     // -------------------------------------------------------------------------
+    // PHASE B: Dirty Working Tree Safety Backup + Checkout Transaction Journal
+    // -------------------------------------------------------------------------
+    if (create_safety_snapshot) {
+        std::string head_id = GetHeadSnapshotId(game_dir);
+        bool dirty = head_id.empty();
+        if (!head_id.empty()) {
+            SnapshotDiffResult head_diff;
+            std::string derr;
+            if (ComputeDiff(game_dir, head_id, "", current_runtime, ignore_patterns, head_diff, derr)) {
+                dirty = !head_diff.runtime_diffs.empty() || !head_diff.mod_diffs.empty() || !head_diff.file_diffs.empty();
+            } else {
+                dirty = true;
+            }
+        }
+        if (dirty) {
+            // Defer retention to the next regular auto-snapshot. Pruning here
+            // could delete the rollback target while switching to it.
+            SnapshotMeta safety_meta;
+            std::string safety_err;
+            if (CreateSnapshot(game_dir, current_runtime,
+                               "Safety backup before rollback to '" + target_meta.label + "'",
+                               "auto_rollback", true, backup_jars, storage_mode, 0,
+                               ignore_patterns, safety_meta, safety_err)) {
+                out_result.safety_snapshot_id = safety_meta.id;
+            } else {
+                out_error = "Safety snapshot failed: " + safety_err;
+                return false;
+            }
+        }
+    }
+
+    // Write transaction journal BEFORE mutating live files for crash/power-loss recovery
+    {
+        json jdoc = {
+            {"target_snapshot_id", snapshot_id},
+            {"target_label", target_meta.label},
+            {"safety_snapshot_id", out_result.safety_snapshot_id},
+            {"restore_mods", restore_mods},
+            {"restore_configs", restore_configs},
+            {"started_at", NowIsoLocal()}
+        };
+        if (!WriteTextAtomic(root / ".checkout-journal.json", jdoc.dump(2))) {
+            out_error = "Cannot write the snapshot recovery journal.";
+            return false;
+        }
+    }
+
+    // PHASE C: Install staged files and metadata together.
+    if (!batch.Apply(out_error)) return false;
+    if (restore_mods && !mods::ModPlatform::SaveContentManifest(game_dir, existing_manifest)) {
+        out_error = "Cannot save restored content metadata.";
+        return false;
+    }
+    batch.Commit();
+
     // PHASE D: Non-Destructive Revert Commit OR Switch HEAD Pointer
     // -------------------------------------------------------------------------
     if (create_revert_commit) {
@@ -2395,11 +2389,17 @@ bool SnapshotManager::RollbackSnapshot(const std::filesystem::path& game_dir,
                            "manual", false, backup_jars, storage_mode, max_auto_snapshots,
                            ignore_patterns, rev_meta, rev_err)) {
             out_result.revert_commit_id = rev_meta.id;
+        } else {
+            out_error = "Files restored, but revert snapshot failed: " + rev_err;
+            return false;
         }
     } else if (restore_mods && restore_configs) {
         auto idx = LoadIndexData(root);
         idx.head_id = snapshot_id;
-        SaveIndexData(root, idx);
+        if (!SaveIndexData(root, idx)) {
+            out_error = "Files restored, but snapshot index update failed.";
+            return false;
+        }
     }
 
     // -------------------------------------------------------------------------

@@ -58,7 +58,9 @@ public:
                              std::string& out_error,
                              ProgressCallback progress = nullptr,
                              const std::atomic<bool>* cancel_flag = nullptr,
-                             const std::map<std::string, std::string>& headers = {});
+                             const std::map<std::string, std::string>& headers = {},
+                             const std::string& expected_sha1 = {},
+                             uint64_t expected_size = 0);
 
     static std::string UrlEncode(const std::string& value);
 };

@@ -1,3 +1,4 @@
+#include "core/file_batch.h"
 #include "mods/mod_platform.h"
 #include "core/crypto.h"
 #include "core/http_client.h"
@@ -255,7 +256,7 @@ bool DownloadTasksParallel(const std::vector<PackDownloadTask>& tasks,
                     kept_cnt.fetch_add(1);
                 } else {
                     std::string dl_err;
-                    if (!http::Client::DownloadFile(item.url, actual_dest, dl_err, nullptr, &cancel_flag, item.headers)) {
+                    if (!http::Client::DownloadFile(item.url, actual_dest, dl_err, nullptr, &cancel_flag, item.headers, item.sha1, item.expected_size)) {
                         failed.store(true);
                         std::lock_guard<std::mutex> lk(err_mtx);
                         if (first_err.empty()) first_err = dl_err;
@@ -303,7 +304,8 @@ bool SelectModrinthVersionFile(const std::string& project_id,
                                const std::string& specific_version_id = "",
                                std::string* out_version_id = nullptr,
                                std::string* out_version_number = nullptr,
-                               std::vector<std::pair<std::string, std::string>>* out_required_deps = nullptr) {
+                               std::vector<std::pair<std::string, std::string>>* out_required_deps = nullptr,
+                          std::string* out_sha1 = nullptr) {
     auto extract_mr_deps = [&](const json& ver) {
         if (!out_required_deps) return;
         out_required_deps->clear();
@@ -351,6 +353,8 @@ bool SelectModrinthVersionFile(const std::string& project_id,
                 if (f.value("primary", false)) { chosen = &f; break; }
             }
             out_url = chosen->value("url", "");
+            if (out_sha1 && chosen->contains("hashes") && (*chosen)["hashes"].is_object())
+                *out_sha1 = (*chosen)["hashes"].value("sha1", "");
             out_filename = chosen->value("filename", "");
             if (out_version_id) *out_version_id = ver.value("id", specific_version_id);
             if (out_version_number) *out_version_number = ver.value("version_number", "");
@@ -432,6 +436,8 @@ bool SelectModrinthVersionFile(const std::string& project_id,
     }
 
     out_url = chosen->value("url", "");
+    if (out_sha1 && chosen->contains("hashes") && (*chosen)["hashes"].is_object())
+        *out_sha1 = (*chosen)["hashes"].value("sha1", "");
     out_filename = chosen->value("filename", "");
     if (out_version_id) *out_version_id = ver.value("id", "");
     if (out_version_number) *out_version_number = ver.value("version_number", "");
@@ -464,8 +470,14 @@ bool SelectCurseForgeFile(const std::string& project_id,
                           const std::string& specific_version_id = "",
                           std::string* out_version_id = nullptr,
                           std::string* out_version_number = nullptr,
-                          std::vector<std::pair<std::string, std::string>>* out_required_deps = nullptr) {
+                          std::vector<std::pair<std::string, std::string>>* out_required_deps = nullptr,
+                          std::string* out_sha1 = nullptr) {
     auto extract_cf_deps = [&](const json& f) {
+        if (out_sha1 && f.contains("hashes") && f["hashes"].is_array()) {
+            for (const auto& hash : f["hashes"]) {
+                if (hash.value("algo", 0) == 1) *out_sha1 = hash.value("value", "");
+            }
+        }
         if (!out_required_deps) return;
         out_required_deps->clear();
         if (!f.contains("dependencies") || !f["dependencies"].is_array()) return;
@@ -979,7 +991,7 @@ std::vector<InstalledContentMeta> ModPlatform::LoadContentManifest(const std::fi
     return out;
 }
 
-void ModPlatform::SaveContentManifest(const std::filesystem::path& instance_game_dir,
+bool ModPlatform::SaveContentManifest(const std::filesystem::path& instance_game_dir,
                                       const std::vector<InstalledContentMeta>& entries) {
     auto mf_path = ContentManifestPath(instance_game_dir);
     std::error_code ec;
@@ -1005,10 +1017,7 @@ void ModPlatform::SaveContentManifest(const std::filesystem::path& instance_game
         });
     }
     json root = {{"schema", 1}, {"items", arr}};
-    std::ofstream ofs(mf_path, std::ios::binary | std::ios::trunc);
-    if (ofs) {
-        ofs << root.dump(2);
-    }
+    return files::WriteAtomic(mf_path, root.dump(2));
 }
 
 void ModPlatform::SyncAndCheckInstalledContent(const std::filesystem::path& instance_game_dir,
@@ -1547,15 +1556,15 @@ bool ModPlatform::InstallProjectToInstance(const std::string& platform,
                                            InstalledContentMeta* out_meta,
                                            const std::string& old_file_to_replace,
                                            const std::string& specific_version_id) {
-    std::string dl_url;
+    std::string dl_url, expected_sha1;
     std::string file_name;
     std::string resolved_vid;
     std::string resolved_vnum;
     bool ok = (Lower(platform) == "curseforge")
                   ? SelectCurseForgeFile(project_id, project_type, mc_version, loader, cf_api_key,
-                                         dl_url, file_name, out_error, specific_version_id, &resolved_vid, &resolved_vnum)
+                                         dl_url, file_name, out_error, specific_version_id, &resolved_vid, &resolved_vnum, nullptr, &expected_sha1)
                   : SelectModrinthVersionFile(project_id, project_type, mc_version, loader,
-                                              dl_url, file_name, out_error, specific_version_id, &resolved_vid, &resolved_vnum);
+                                              dl_url, file_name, out_error, specific_version_id, &resolved_vid, &resolved_vnum, nullptr, &expected_sha1);
     if (!ok) return false;
 
     auto target_folder = SubfolderForProjectType(instance_game_dir, project_type);
@@ -1563,7 +1572,7 @@ bool ModPlatform::InstallProjectToInstance(const std::string& platform,
     std::filesystem::create_directories(target_folder, ec);
     auto dest_path = target_folder / file_name;
 
-    if (!http::Client::DownloadFile(dl_url, dest_path, out_error)) {
+    if (!http::Client::DownloadFile(dl_url, dest_path, out_error, nullptr, nullptr, {}, expected_sha1)) {
         return false;
     }
 
@@ -2250,19 +2259,19 @@ bool ModPlatform::InstallDatapackToWorld(const std::string& platform,
                                          std::string& out_installed_filename,
                                          std::string& out_error,
                                          const std::string& specific_version_id) {
-    std::string dl_url;
+    std::string dl_url, expected_sha1;
     std::string file_name;
     bool ok = (Lower(platform) == "curseforge")
                   ? SelectCurseForgeFile(project_id, "datapack", mc_version, "", cf_api_key,
-                                         dl_url, file_name, out_error, specific_version_id)
+                                         dl_url, file_name, out_error, specific_version_id, nullptr, nullptr, nullptr, &expected_sha1)
                   : SelectModrinthVersionFile(project_id, "datapack", mc_version, "datapack",
-                                              dl_url, file_name, out_error, specific_version_id);
+                                              dl_url, file_name, out_error, specific_version_id, nullptr, nullptr, nullptr, &expected_sha1);
     if (!ok) return false;
 
     std::error_code ec;
     std::filesystem::create_directories(world_datapacks_dir, ec);
     auto dest_path = world_datapacks_dir / file_name;
-    if (!http::Client::DownloadFile(dl_url, dest_path, out_error)) {
+    if (!http::Client::DownloadFile(dl_url, dest_path, out_error, nullptr, nullptr, {}, expected_sha1)) {
         return false;
     }
     out_installed_filename = file_name;
@@ -2401,13 +2410,13 @@ bool ModPlatform::DownloadAndExtractModpack(
     bool reconfigure_existing) {
     if (on_progress) on_progress("Resolving modpack archive...", 4);
 
-    std::string dl_url;
+    std::string dl_url, expected_sha1;
     std::string file_name;
     std::string resolved_vid;
     std::string resolved_vnum;
     bool ok = (Lower(platform) == "curseforge")
-                  ? SelectCurseForgeFile(project_id, "modpack", mc_version_filter, "", cf_api_key, dl_url, file_name, out_error, specific_version_id, &resolved_vid, &resolved_vnum)
-                  : SelectModrinthVersionFile(project_id, "modpack", mc_version_filter, "", dl_url, file_name, out_error, specific_version_id, &resolved_vid, &resolved_vnum);
+                  ? SelectCurseForgeFile(project_id, "modpack", mc_version_filter, "", cf_api_key, dl_url, file_name, out_error, specific_version_id, &resolved_vid, &resolved_vnum, nullptr, &expected_sha1)
+                  : SelectModrinthVersionFile(project_id, "modpack", mc_version_filter, "", dl_url, file_name, out_error, specific_version_id, &resolved_vid, &resolved_vnum, nullptr, &expected_sha1);
     if (!ok) return false;
 
     auto temp_archive = paths::DataDir() / "cache" / file_name;
@@ -2423,7 +2432,7 @@ bool ModPlatform::DownloadAndExtractModpack(
         }
         on_progress("Downloading archive " + file_name + "...", std::clamp(pct, 6, 18));
     };
-    if (!http::Client::DownloadFile(dl_url, temp_archive, out_error, dl_cb, &cancel_flag)) {
+    if (!http::Client::DownloadFile(dl_url, temp_archive, out_error, dl_cb, &cancel_flag, {}, expected_sha1)) {
         return false;
     }
 

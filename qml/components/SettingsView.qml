@@ -2853,20 +2853,18 @@ Rectangle {
                                     enabled: blaze.snapshotBackupJars
                                     opacity: blaze.snapshotBackupJars ? 1.0 : 0.45
                                     label: "MOD & PACK SNAPSHOT STORAGE MODE"
-                                    readonly property var keys: ["hardlink", "redownload", "copy"]
+                                    readonly property var keys: ["redownload", "copy"]
                                     readonly property var labels: [
-                                        "Hard Link",
                                         "On-Demand Re-download",
                                         "Full Copy"
                                     ]
                                     model: labels
                                     itemTooltips: [
-                                        "Saves almost zero extra disk space by linking directly to your existing mod and pack files. If you later delete or update a mod, the snapshot still keeps the old copy safe for instant offline rollbacks.",
                                         "Does not store copies of Modrinth or CurseForge mods/packs, keeping snapshots tiny. When you roll back, Blaze Launcher automatically re-downloads any missing older versions from the internet (custom local mods are still kept offline).",
-                                        "Makes a completely separate copy of every mod and pack file inside your snapshots folder. Uses more disk space, but keeps every snapshot 100% independent and available offline."
+                                        "Makes a completely separate copy of every mod and pack file inside your snapshots folder. Identical files share one backup. Unpacked folders stay in place."
                                     ]
-                                    currentIndex: Math.max(0, keys.indexOf(blaze.snapshotStorageMode || "hardlink"))
-                                    displayValue: labels[Math.max(0, keys.indexOf(blaze.snapshotStorageMode || "hardlink"))]
+                                    currentIndex: Math.max(0, keys.indexOf(blaze.snapshotStorageMode || "copy"))
+                                    displayValue: labels[Math.max(0, keys.indexOf(blaze.snapshotStorageMode || "copy"))]
                                     onActivated: function(idx) {
                                         if (idx >= 0 && idx < keys.length) {
                                             blaze.setGlobalSnapshotSettings(
@@ -3103,20 +3101,18 @@ Rectangle {
                                         enabled: blaze.serverSnapshotBackupJars
                                         opacity: blaze.serverSnapshotBackupJars ? 1.0 : 0.45
                                         label: "PLUGIN, MOD & PACK SNAPSHOT STORAGE MODE"
-                                        readonly property var keys: ["hardlink", "redownload", "copy"]
+                                        readonly property var keys: ["redownload", "copy"]
                                         readonly property var labels: [
-                                            "Hard Link",
                                             "On-Demand Re-download",
                                             "Full Copy"
                                         ]
                                         model: labels
                                         itemTooltips: [
-                                            "Saves almost zero extra disk space by linking directly to your existing server plugin and mod files. If you later delete or update a plugin, the snapshot still keeps the old copy safe for instant offline rollbacks.",
                                             "Does not store copies of Modrinth plugins/mods, keeping server snapshots tiny. When you roll back, Blaze Launcher automatically re-downloads any missing older versions from the internet (custom local JARs are still kept offline).",
-                                            "Makes a completely separate copy of every server plugin, mod, and datapack inside your snapshots folder. Uses more disk space, but keeps every snapshot 100% independent and available offline."
+                                            "Makes a completely separate copy of every server plugin, mod, and datapack inside your snapshots folder. Identical files share one backup. Unpacked folders stay in place."
                                         ]
-                                        currentIndex: Math.max(0, keys.indexOf(blaze.serverSnapshotStorageMode || "hardlink"))
-                                        displayValue: labels[Math.max(0, keys.indexOf(blaze.serverSnapshotStorageMode || "hardlink"))]
+                                        currentIndex: Math.max(0, keys.indexOf(blaze.serverSnapshotStorageMode || "copy"))
+                                        displayValue: labels[Math.max(0, keys.indexOf(blaze.serverSnapshotStorageMode || "copy"))]
                                         onActivated: function(idx) {
                                             if (idx >= 0 && idx < keys.length) {
                                                 blaze.setGlobalServerSnapshotSettings(

@@ -1,0 +1,283 @@
+#include "core/crypto.h"
+#include "core/file_batch.h"
+#include "core/http_client.h"
+#include "core/schematic_parser.h"
+#include "instances/snapshot_manager.h"
+#include "servers/server_manager.h"
+
+#include "core/scratchpad.h"
+#include <QGuiApplication>
+#include <QJSEngine>
+#include <QTcpServer>
+#include <QTcpSocket>
+#include <fstream>
+#include <future>
+#include <iostream>
+#include <stdexcept>
+
+namespace fs = std::filesystem;
+using namespace blaze;
+using instances::SnapshotManager;
+using servers::ServerManager;
+
+#define CHECK(expr) do { if (!(expr)) throw std::runtime_error( \
+    std::string("line ") + std::to_string(__LINE__) + " failed: " #expr); } while (false)
+
+static void Write(const fs::path& file, const std::string& data) {
+    fs::create_directories(file.parent_path());
+    std::ofstream stream(file, std::ios::binary | std::ios::trunc);
+    stream.write(data.data(), data.size());
+    stream.close();
+    CHECK(stream.good());
+}
+
+static std::string Read(const fs::path& file) {
+    std::ifstream stream(file, std::ios::binary);
+    CHECK(stream.good());
+    return {std::istreambuf_iterator<char>(stream), {}};
+}
+
+static void Files(const fs::path& root) {
+    Write(root / "a", "old");
+    Write(root / "b", "new");
+    fs::create_directory(root / "blocked");
+    std::string error;
+    {
+        files::FileBatch batch(root);
+        CHECK(batch.Stage(root / "b", root / "a", error));
+        CHECK(batch.Stage(root / "b", root / "blocked", error));
+        CHECK(!batch.Apply(error));
+        CHECK(!error.empty());
+    }
+    CHECK(Read(root / "a") == "old");
+    CHECK(fs::is_directory(root / "blocked"));
+}
+
+static void Snapshots(const fs::path& root) {
+    for (const std::string mode : {"copy", "hardlink", "missing", "corrupt", "config", "manifest", "legacy"}) {
+        const auto dir = root / mode;
+        const auto jar = dir / "mods/test.jar";
+        const auto config = dir / "config/test.json";
+        Write(jar, "original");
+        Write(config, "{}");
+        instances::SnapshotMeta meta;
+        instances::SnapshotRollbackResult result;
+        std::string error;
+        const bool backup = mode != "missing";
+        CHECK(SnapshotManager::CreateSnapshot(dir, {}, "before", "manual", false, backup,
+                                              mode, 10, "", meta, error));
+        const auto store = SnapshotManager::SnapshotsRoot(dir);
+        const auto cache = store / "jars" / (crypto::Sha1Hex("original") + ".jar");
+        if (mode == "legacy") {
+            fs::remove(cache);
+            fs::create_hard_link(jar, cache);
+            CHECK(SnapshotManager::CreateSnapshot(dir, {}, "reuse", "manual", false, true,
+                                                  "copy", 10, "", meta, error));
+            CHECK(fs::hard_link_count(cache) == 1);
+        }
+        Write(jar, "edited");
+        Write(config, "changed");
+        Write(dir / "mods/extra.jar", "extra");
+        if (backup) CHECK(Read(cache) == "original");
+        if (mode == "manifest") Write(store / meta.id / "manifest.json", R"({"mods":[],"files":[]})");
+        if (mode == "missing") fs::remove(jar);
+        if (mode == "corrupt") Write(cache, "bad");
+        if (mode == "config") fs::remove(store / "blobs" / crypto::Sha1Hex("{}"));
+        bool ok = SnapshotManager::RollbackSnapshot(dir, {}, meta.id, true, true, true,
+                                                    backup, mode, "", 10, "", result, error);
+        if (mode == "copy" || mode == "hardlink" || mode == "legacy") {
+            if (!ok) std::cerr << error << '\n';
+            CHECK(ok);
+            CHECK(Read(jar) == "original");
+            CHECK(Read(config) == "{}");
+            CHECK(!fs::exists(dir / "mods/extra.jar"));
+            Write(jar, "edited again");
+            CHECK(Read(cache) == "original");
+        } else {
+            CHECK(!ok && !error.empty());
+            CHECK(Read(dir / "mods/extra.jar") == "extra");
+            CHECK(Read(config) == "changed");
+            if (mode != "missing") CHECK(Read(jar) == "edited");
+            CHECK(!fs::exists(store / ".checkout-journal.json"));
+            CHECK(SnapshotManager::GetHeadSnapshotId(dir) == meta.id);
+        }
+    }
+}
+
+static void Server(const fs::path& root) {
+    auto src = root / "client", dst = root / "server";
+    Write(src / "mods/test.jar", "new");
+    Write(dst / "mods/test.jar", "old");
+    Write(dst / "mods/stale.jar", "keep");
+    Write(src / "config/test", "settings");
+    Write(dst / "config/test", "previous");
+    std::string error;
+    int mods, configs;
+    CHECK(!ServerManager::SyncFilesFromInstance(src, dst, {"missing.jar"}, true, true, mods, configs, error));
+    CHECK(!error.empty() && Read(dst / "mods/stale.jar") == "keep");
+    CHECK(ServerManager::SyncFilesFromInstance(src, dst, {"test.jar"}, true, true, mods, configs, error));
+    CHECK(mods == 1 && configs == 1 && Read(dst / "mods/test.jar") == "new");
+    CHECK(Read(dst / "config/test") == "settings");
+    CHECK(!fs::exists(dst / "mods/stale.jar"));
+    Write(src / "mods/test.jar", "two");
+    int removed, skipped;
+    bool lookup;
+    CHECK(ServerManager::SyncInstanceModsToServerIncremental(src, dst, "Fabric", {}, mods,
+                                                            removed, skipped, lookup, error));
+    CHECK(Read(dst / "mods/test.jar") == "two");
+    CHECK(!ServerManager::ImportWorld(src, dst, "example", error));
+    CHECK(!fs::exists(dst / "world"));
+    Write(src / "saves/example/level.dat", "world data");
+    Write(src / "saves/example/session.lock", "lock");
+    CHECK(ServerManager::ImportWorld(src, dst, "example", error));
+    CHECK(!fs::exists(dst / "world/session.lock"));
+    Write(src / "saves/example/level.dat", "different");
+    CHECK(!ServerManager::ImportWorld(src, dst, "example", error));
+    CHECK(Read(dst / "world/level.dat") == "world data");
+}
+
+static void Schematics(const fs::path& root) {
+    auto parse = [&](std::string bytes) {
+        std::string nbt;
+        auto tag = [&](char type, std::string name) {
+            nbt += type;
+            nbt += '\0';
+            nbt += static_cast<char>(name.size());
+            nbt += name;
+        };
+        tag(10, "Schematic");
+        for (const std::string name : {"Width", "Length", "Height"}) {
+            tag(2, name);
+            nbt += '\0';
+            nbt += (name == "Width" ? 2 : 1);
+        }
+        tag(10, "Palette");
+        tag(3, "minecraft:stone");
+        nbt.append(5, '\0');
+        tag(7, "BlockData");
+        nbt.append(3, '\0');
+        nbt += static_cast<char>(bytes.size());
+        nbt += bytes;
+        nbt += '\0';
+        Write(root / "test.schem", nbt);
+        return core::ParseSchematicFile(root / "test.schem");
+    };
+    auto valid = parse({0, 0});
+    CHECK(valid.ok && valid.total_blocks == 2);
+    CHECK(!parse({0}).ok);
+    CHECK(!parse({0, 1}).ok);
+    CHECK(!parse({0, 0, 0}).ok);
+    CHECK(!parse({0, char(0x80)}).ok);
+}
+
+static void Downloads(const fs::path& root) {
+    const auto file = root / "download.jar";
+    Write(file, "original");
+    auto request = [&](int length, const std::string& hash) {
+        QTcpServer server;
+        CHECK(server.listen(QHostAddress::LocalHost, 0));
+        auto url = "http://127.0.0.1:" + std::to_string(server.serverPort()) + "/test";
+        std::string error;
+        auto result = std::async(std::launch::async, [&] {
+            return http::Client::DownloadFile(url, file, error, nullptr, nullptr, {}, hash);
+        });
+        CHECK(server.waitForNewConnection(5000));
+        auto socket = server.nextPendingConnection();
+        CHECK(socket && (socket->bytesAvailable() || socket->waitForReadyRead(5000)));
+        socket->readAll();
+        socket->write("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: " +
+                      QByteArray::number(length) + "\r\n\r\nnew");
+        socket->disconnectFromHost();
+        if (socket->state() != QAbstractSocket::UnconnectedState) socket->waitForDisconnected(5000);
+        bool ok = result.get();
+        CHECK(ok || !error.empty());
+        return ok;
+    };
+    CHECK(!request(6, ""));
+    CHECK(Read(file) == "original");
+    CHECK(!request(3, crypto::Sha1Hex("wrong")));
+    CHECK(Read(file) == "original");
+    CHECK(request(3, crypto::Sha1Hex("new")));
+    CHECK(Read(file) == "new");
+}
+
+static void ScratchpadRegression(const fs::path& root) {
+    const QString world = "world/vanilla/Base";
+    const QString server = "server/play.example";
+    const QString markdown = "# Base\n\n**Home** at ~ 68 ~\n\n- [x] Wood\n- [ ] Stone";
+    {
+        Scratchpad pad(root);
+        CHECK(pad.saveNote(world, markdown));
+        CHECK(pad.saveNote("global", "Shared"));
+        CHECK(pad.saveNote(server, "Server note"));
+        CHECK(pad.plainText("**Coordinates** [Home](https://example.com)") == "Coordinates Home");
+        CHECK(pad.preview("~~old~~\n\n|a|b|\n|-|-|\n|c|d|").contains("<table"));
+        CHECK(!pad.preview("<span style=\"color:#f00\">abc</span>").contains("color:#ff0000"));
+        QJSEngine js;
+        auto script = QString::fromUtf8(Read(MATERIAL_SCRIPT)).section('\n', 1);
+        auto result = js.evaluate(script + R"(
+            var a = {blockId:'minecraft:dirt',displayName:'Dirt',count:1793,icon:'icon'};
+            var b = {blockId:'minecraft:beacon',displayName:'Beacon',count:12,icon:'icon2'};
+            [quantity(a,'Shulkers'), quantity(a,'Chests'), quantity(a,'Stacks'), quantity(a,'Exact'),
+             sorted([a,b],'Lowest first')[0] === b, sorted([a,b],'Highest first')[0] === a,
+             sorted([a,b],'Easy first')[0] === a, sorted([a,b],'Hard first')[0] === b,
+             exportRows(sorted([a,b],'Hard first'),'Chests'), quantity(b, 'Chests'),
+             line({displayName:'Dirt', quantity:'1 st + 2'}),
+             quantity({blockId:'minecraft:oak_sign', count:33}, 'Stacks'),
+             quantity({blockId:'minecraft:red_bed', count:28}, 'Chests'),
+             storage([a,b], 'Chests'),
+             storage([b, {blockId:'minecraft:shulker_box',count:2}], 'Shulkers')]
+        )");
+        CHECK(!result.isError());
+        CHECK(result.property(0).toString() == "1 sb + 1 st + 1");
+        CHECK(result.property(1).toString() == "1 ch + 1 st + 1");
+        CHECK(result.property(2).toString() == "28 st + 1");
+        CHECK(result.property(3).toString() == "1793");
+        for (int k = 4; k < 8; ++k) CHECK(result.property(k).toBool());
+        CHECK(result.property(9).toString() == "12");
+        CHECK(result.property(10).toString() == QStringLiteral("Dirt \u00d7 1 stack + 2"));
+        CHECK(result.property(11).toString() == "2 st + 1");
+        CHECK(result.property(12).toString() == "1 ch + 1");
+        CHECK(result.property(13).toString() == QStringLiteral("30 slots \u00b7 2 chests"));
+        CHECK(result.property(14).toString() == QStringLiteral("1 slot \u00b7 1 shulker + 2 carried separately"));
+        CHECK(pad.storeList(world, "house", "House", "Chests", "Hard first", result.property(8).toVariant().toList()));
+        const auto id = pad.lists(world).first().toMap().value("id").toString();
+        CHECK(pad.checkItem(world, id, 0, true));
+        CHECK(!pad.checkItem(world, id, 2, true));
+    }
+    Scratchpad reopened(root);
+    CHECK(reopened.readNote("global").value("text") == "Shared");
+    CHECK(reopened.readNote(server).value("text") == "Server note");
+    CHECK(reopened.readNote(world).value("text") == markdown);
+    CHECK(reopened.lists(server).isEmpty());
+    CHECK(reopened.lists("world/other/Base").isEmpty());
+    auto saved = reopened.lists(world).first().toMap();
+    CHECK(saved["unit"] == "Chests" && saved["order"] == "Hard first");
+    const auto rows = saved["rows"].toList();
+    CHECK(rows[0].toMap()["checked"].toBool() && rows[0].toMap()["icon"] == "icon2");
+    CHECK(rows[1].toMap()["quantity"] == "1 ch + 1 st + 1");
+    CHECK(reopened.storeList(world, "house", "House", "Chests", "Hard first", rows));
+    CHECK(reopened.lists(world).size() == 1);
+    CHECK(reopened.removeList(world, saved["id"].toString()));
+    CHECK(reopened.lists(world).isEmpty() && reopened.readNote(world).value("text") == markdown);
+}
+
+int main(int argc, char** argv) try {
+    QGuiApplication app(argc, argv);
+    QTemporaryDir temp;
+    CHECK(argc == 2 && temp.isValid());
+    qputenv("APPDATA", temp.path().toLocal8Bit());
+    const fs::path root(temp.path().toStdWString());
+    const std::string suite(argv[1]);
+    if (suite == "files") Files(root);
+    else if (suite == "snapshots") Snapshots(root);
+    else if (suite == "server") Server(root);
+    else if (suite == "schematics") Schematics(root);
+    else if (suite == "downloads") Downloads(root);
+    else if (suite == "scratchpad") ScratchpadRegression(root);
+    else return 2;
+    return 0;
+} catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return 1;
+}

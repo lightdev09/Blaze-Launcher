@@ -438,7 +438,7 @@ bool ParseLitematic(const NbtTag& root, SchematicData& out) {
     for (const auto& [rname, rtag] : regions->compound) {
         const auto* pos_tag = rtag.Find("Position");
         const auto* size_tag = rtag.Find("Size");
-        if (!pos_tag || !size_tag) continue;
+        if (!pos_tag || !size_tag) { out.error = "Missing Litematica region bounds."; return false; }
 
         const int px = static_cast<int>(pos_tag->Find("x") ? pos_tag->Find("x")->AsInt() : 0);
         const int py = static_cast<int>(pos_tag->Find("y") ? pos_tag->Find("y")->AsInt() : 0);
@@ -451,7 +451,7 @@ bool ParseLitematic(const NbtTag& root, SchematicData& out) {
         const int sx = std::abs(raw_sx);
         const int sy = std::abs(raw_sy);
         const int sz = std::abs(raw_sz);
-        if (sx <= 0 || sy <= 0 || sz <= 0) continue;
+        if (sx <= 0 || sy <= 0 || sz <= 0) { out.error = "Empty Litematica region."; return false; }
 
         const int rx0 = raw_sx < 0 ? (px + raw_sx + 1) : px;
         const int ry0 = raw_sy < 0 ? (py + raw_sy + 1) : py;
@@ -495,10 +495,11 @@ bool ParseLitematic(const NbtTag& root, SchematicData& out) {
         const auto* pal_tag = rb.tag->Find("BlockStatePalette");
         const auto* states_tag = rb.tag->Find("BlockStates");
         if (!pal_tag || pal_tag->type != NbtTag::List || !states_tag || states_tag->type != NbtTag::LongArray) {
-            continue;
+            out.error = "Missing Litematica region block data.";
+            return false;
         }
         const size_t pal_size = pal_tag->list.size();
-        if (pal_size == 0) continue;
+        if (pal_size == 0) { out.error = "Empty Litematica palette."; return false; }
 
         std::vector<uint16_t> local_map(pal_size, 0);
         for (size_t i = 0; i < pal_size; ++i) {
@@ -510,9 +511,12 @@ bool ParseLitematic(const NbtTag& root, SchematicData& out) {
         while ((1ull << bits) < pal_size && bits < 32) ++bits;
         const uint64_t mask = (1ull << bits) - 1ull;
         const auto& longs = states_tag->long_arr;
-        if (longs.empty()) continue;
 
         const size_t reg_vol = static_cast<size_t>(rb.sx) * static_cast<size_t>(rb.sy) * static_cast<size_t>(rb.sz);
+        if (longs.size() < (reg_vol * bits + 63) / 64) {
+            out.error = "Incomplete Litematica block data.";
+            return false;
+        }
         for (size_t idx = 0; idx < reg_vol; ++idx) {
             const uint64_t bit_pos = static_cast<uint64_t>(idx) * static_cast<uint64_t>(bits);
             const size_t long_idx = static_cast<size_t>(bit_pos >> 6);
@@ -524,7 +528,7 @@ bool ParseLitematic(const NbtTag& root, SchematicData& out) {
                 val |= static_cast<uint64_t>(longs[long_idx + 1]) << (64u - bit_off);
             }
             val &= mask;
-            if (val >= pal_size) continue;
+            if (val >= pal_size) { out.error = "Invalid Litematica palette index."; return false; }
             const uint16_t global_id = local_map[static_cast<size_t>(val)];
             if (global_id == 0) continue;
 
@@ -610,22 +614,31 @@ bool ParseSpongeSchem(const NbtTag& root, SchematicData& out) {
 
     const auto& bytes = data_tag->byte_arr;
     size_t bpos = 0;
-    size_t vidx = 0;
-    while (bpos < bytes.size() && vidx < total_voxels) {
-        int val = 0;
-        int shift = 0;
-        while (bpos < bytes.size()) {
-            const uint8_t b = bytes[bpos++];
-            val |= static_cast<int>(b & 0x7Fu) << shift;
-            if ((b & 0x80u) == 0) break;
-            shift += 7;
-            if (shift > 28) break;
+    for (size_t i = 0; i < total_voxels; ++i) {
+        uint32_t value = 0;
+        for (unsigned shift = 0; ; shift += 7) {
+            if (bpos == bytes.size()) {
+                out.error = "Incomplete Sponge block data.";
+                return false;
+            }
+            const uint8_t byte = bytes[bpos++];
+            if (shift == 28 && byte > 7) {
+                out.error = "Invalid Sponge block index.";
+                return false;
+            }
+            value |= static_cast<uint32_t>(byte & 0x7f) << shift;
+            if (!(byte & 0x80)) break;
         }
-        auto it = index_map.find(val);
-        if (it != index_map.end() && it->second != 0) {
-            out.blocks[vidx] = it->second;
+        auto it = index_map.find(static_cast<int>(value));
+        if (it == index_map.end()) {
+            out.error = "Unknown Sponge palette index.";
+            return false;
         }
-        ++vidx;
+        out.blocks[i] = it->second;
+    }
+    if (bpos != bytes.size()) {
+        out.error = "Unexpected trailing Sponge block data.";
+        return false;
     }
 
     FinalizeMaterials(out);
@@ -679,13 +692,19 @@ bool ParseStructureNbt(const NbtTag& root, SchematicData& out) {
     for (const auto& b : blocks_tag->list) {
         const auto* pos = b.Find("pos");
         const auto* state = b.Find("state");
-        if (!pos || pos->type != NbtTag::List || pos->list.size() < 3 || !state) continue;
+        if (!pos || pos->type != NbtTag::List || pos->list.size() < 3 || !state) {
+            out.error = "Incomplete structure block entry.";
+            return false;
+        }
         const int x = static_cast<int>(pos->list[0].AsInt());
         const int y = static_cast<int>(pos->list[1].AsInt());
         const int z = static_cast<int>(pos->list[2].AsInt());
         const int st_idx = static_cast<int>(state->AsInt(-1));
-        if (x < 0 || y < 0 || z < 0 || x >= W || y >= H || z >= L) continue;
-        if (st_idx < 0 || static_cast<size_t>(st_idx) >= local_map.size()) continue;
+        if (x < 0 || y < 0 || z < 0 || x >= W || y >= H || z >= L ||
+            st_idx < 0 || static_cast<size_t>(st_idx) >= local_map.size()) {
+            out.error = "Invalid structure block position or palette index.";
+            return false;
+        }
         const uint16_t gid = local_map[static_cast<size_t>(st_idx)];
         if (gid == 0) continue;
         const size_t gidx = (static_cast<size_t>(y) * static_cast<size_t>(L) + static_cast<size_t>(z)) *
@@ -825,7 +844,11 @@ bool ParseLegacySchematic(const NbtTag& root, SchematicData& out) {
     std::unordered_map<std::string, uint16_t> dedup;
     const auto& b = blocks_tag->byte_arr;
     const bool has_meta = data_tag && data_tag->type == NbtTag::ByteArray && data_tag->byte_arr.size() == b.size();
-    const size_t n = std::min(total_voxels, b.size());
+    if (b.size() != total_voxels || (data_tag && !has_meta)) {
+        out.error = "Incorrect legacy schematic block count.";
+        return false;
+    }
+    const size_t n = total_voxels;
     for (size_t i = 0; i < n; ++i) {
         if (b[i] == 0) continue;
         const uint8_t meta = has_meta ? data_tag->byte_arr[i] : 0;

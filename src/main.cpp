@@ -1,4 +1,5 @@
 #include "core/paths.h"
+#include "core/scratchpad.h"
 #include "ui/blaze_backend.h"
 #include "ui/global_hotkey_filter.h"
 #include "ui/hero_scene_3d.h"
@@ -103,7 +104,9 @@ int main(int argc, char* argv[]) {
         });
     }
 
+    blaze::Scratchpad scratchpad(blaze::paths::DataDir() / "scratchpad");
     QQmlApplicationEngine engine;
+    engine.rootContext()->setContextProperty(QStringLiteral("scratchpad"), &scratchpad);
     backend.SetQmlEngine(&engine);
     engine.addImageProvider(QStringLiteral("blaze"), head_provider);
     engine.addImageProvider(QStringLiteral("modicon"), new blaze::ui::ModIconProvider());

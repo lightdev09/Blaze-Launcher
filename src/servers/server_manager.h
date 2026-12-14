@@ -203,6 +203,15 @@ public:
         const std::filesystem::path& instance_game_dir,
         bool allow_network = true);
 
+    static bool ImportWorld(const std::filesystem::path& instance_dir,
+                            const std::filesystem::path& server_dir,
+                            const std::string& world, std::string& error);
+
+    static bool SyncInstanceModsToServerIncremental(
+        const std::filesystem::path& instance_dir, const std::filesystem::path& server_dir,
+        const std::string& platform, const std::vector<std::string>& removed_files,
+        int& copied, int& removed, int& skipped_client, bool& needs_meta_lookup, std::string& error);
+
     // Copies selected mods + optional configs/scripts/kubejs/defaultconfigs/global_packs from a client
     // instance into a dedicated server directory.
     static bool SyncFilesFromInstance(const std::filesystem::path& instance_game_dir,

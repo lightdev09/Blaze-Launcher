@@ -1154,7 +1154,7 @@ bool DownloadTrackedContentItem(const json& mj,
             }
         }
         std::string dl_err;
-        if (url.empty() || !http::Client::DownloadFile(url, dst, dl_err, nullptr, &cancel_flag)) {
+        if (url.empty() || !http::Client::DownloadFile(url, dst, dl_err, nullptr, &cancel_flag, {}, sha1)) {
             return false;
         }
     }
@@ -1998,7 +1998,7 @@ SyncPullResult GitHubSyncManager::PullFromOrigin(const Instance& inst,
             }
 
             std::string dl_err;
-            if (!url.empty() && http::Client::DownloadFile(url, dst, dl_err, nullptr, &cancel_flag)) {
+            if (!url.empty() && http::Client::DownloadFile(url, dst, dl_err, nullptr, &cancel_flag, {}, rm.sha1)) {
                 ++res.mods_added_or_updated;
             } else {
                 ++res.mods_failed;

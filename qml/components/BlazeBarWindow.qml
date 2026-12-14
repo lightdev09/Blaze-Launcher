@@ -7,7 +7,7 @@ Window {
     id: barWin
     title: "Blaze Bar"
     flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
-    color: blaze.themeBgWindow
+    color: "transparent"
     visible: blaze.blazeBarVisible
 
     readonly property bool dockLeft: blaze.blazeBarEdge === "left"
@@ -494,7 +494,7 @@ Window {
         ToolTip.text: brb.tip
     }
 
-    // Opaque Full-Height Docked Blaze Bar Drawer (background dim handled by flicker-free native Win32 scrim)
+    // Full-height docked drawer (background dim handled by flicker-free native Win32 scrim)
     FocusScope {
         id: barKeyScope
         anchors.fill: parent
@@ -504,7 +504,7 @@ Window {
         Rectangle {
             id: shellCard
             anchors.fill: parent
-            color: blaze.themeBgWindow
+            color: blaze.blazeBarActiveTab === "scratchpad" ? Qt.alpha(blaze.themeBgWindow, 0.86) : blaze.themeBgWindow
             border.color: blaze.privacyMode ? "#D97724" : blaze.themeBorderStrong
             border.width: 1
 
@@ -1697,10 +1697,16 @@ Window {
                         }
 
                         // =====================================================
-                        // TABS 2–7: REGISTERED PLACEHOLDER VIEWS
-                        // =====================================================
+                        // Persistent notes and imported material checklists
+                        ScratchpadView {
+                            objectName: "scratchpadView"
+                            anchors.fill: parent
+                            visible: blaze.blazeBarActiveTab === "scratchpad"
+                            opened: visible && barWin.visible
+                        }
+
                         ColumnLayout {
-                            visible: blaze.blazeBarActiveTab !== "quick"
+                            visible: blaze.blazeBarActiveTab !== "quick" && blaze.blazeBarActiveTab !== "scratchpad"
                             anchors.centerIn: parent
                             width: parent.width - 52
                             spacing: 10
@@ -1732,7 +1738,6 @@ Window {
                                         Layout.alignment: Qt.AlignHCenter
                                         text: {
                                             if (blaze.blazeBarActiveTab === "tools")      return "TOOLS"
-                                            if (blaze.blazeBarActiveTab === "scratchpad") return "SCRATCHPAD"
                                             if (blaze.blazeBarActiveTab === "skins")      return "SKIN SELECTOR"
                                             if (blaze.blazeBarActiveTab === "console")    return "CONSOLE"
                                             if (blaze.blazeBarActiveTab === "perf")       return "PERFORMANCE ANALYZER"
@@ -1752,8 +1757,6 @@ Window {
                                         text: {
                                             if (blaze.blazeBarActiveTab === "tools")
                                                 return "Placeholder — Playthrough helper with recipe list, potion crafter, and command crafter."
-                                            if (blaze.blazeBarActiveTab === "scratchpad")
-                                                return "Placeholder — Per-world translucent Markdown notes, coordinate calculator, and reusable command macros."
                                             if (blaze.blazeBarActiveTab === "skins")
                                                 return "Placeholder — Quick skin & cape selector (updates Mojang profile live; reconnect to multiplayer server to see changes immediately)."
                                             if (blaze.blazeBarActiveTab === "console")

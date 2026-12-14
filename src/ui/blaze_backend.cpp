@@ -1,3 +1,4 @@
+#include "ui/backend_format.h"
 #include "ui/blaze_backend.h"
 #include "core/crypto.h"
 #include "core/http_client.h"
@@ -95,9 +96,12 @@ BlazeBackend::BlazeBackend(PlayerHeadProvider* head_provider, QObject* parent)
         const uintptr_t hwnd = prev_external_hwnd_;
         prev_external_hwnd_ = 0;
         if (should_restore && hwnd != 0) {
-            QTimer::singleShot(20, this, [hwnd]() {
+            QTimer::singleShot(20, this, [this, hwnd]() {
                 GlobalHotkeyFilter::RestoreForegroundWindow(hwnd);
+                DeliverScratchpadPaste(hwnd);
             });
+        } else {
+            scratchpad_paste_.clear();
         }
     });
     log_flush_timer_.setInterval(85);
@@ -664,11 +668,6 @@ bool DecompressGzipBytes(const std::string& raw, std::string& out_text) {
     return true;
 }
 
-std::string ToLowerAscii(std::string s) {
-    for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    return s;
-}
-
 QVariantList BuildContentVariantList(const std::filesystem::path& game_dir,
                                      const std::string& category,
                                      const std::vector<mods::InstalledContentMeta>& tracked,
@@ -812,13 +811,6 @@ QString FormatCompactNumber(uint64_t val) {
     if (val >= 1000000) return QString::number(val / 1000000.0, 'f', 1) + QStringLiteral("M");
     if (val >= 1000) return QString::number(val / 1000.0, 'f', 1) + QStringLiteral("K");
     return QString::number(val);
-}
-
-QString FormatBytesCompact(uint64_t bytes) {
-    if (bytes >= 1048576) return QString::number(bytes / 1048576.0, 'f', 2) + QStringLiteral(" MB");
-    if (bytes >= 1024) return QString::number(bytes / 1024.0, 'f', 0) + QStringLiteral(" KB");
-    if (bytes > 0) return QString::number(bytes) + QStringLiteral(" B");
-    return QStringLiteral("-");
 }
 
 QString EncodeModIconKey(const std::string& url, bool full_res = false) {
@@ -2002,6 +1994,7 @@ void BlazeBackend::FlushPendingLogs() {
             QString qline = QString::fromStdString(entry.line);
             logs_.append(qline);
             if (!entry.instance_id.empty()) {
+                TrackScratchpadServer(entry.instance_id, qline);
                 auto& per_inst = live_instance_logs_[entry.instance_id];
                 per_inst.append(qline);
                 if (viewing_live && entry.instance_id == sel_id) {
@@ -4103,7 +4096,9 @@ void BlazeBackend::StartLaunchWorkflow(const std::string& instance_id,
         auto runner = std::make_shared<proc::ProcessRunner>();
 
         // Register runner on UI thread before spawning so live logs & status track this instance cleanly
-        QMetaObject::invokeMethod(this, [this, inst_id = inst_copy.id, runner]() {
+        QMetaObject::invokeMethod(this, [this, inst_id = inst_copy.id, runner, quick_play_multiplayer]() {
+            scratchpad_servers_.erase(inst_id);
+            if (!quick_play_multiplayer.empty()) scratchpad_servers_[inst_id] = QString::fromStdString(quick_play_multiplayer);
             live_instance_logs_[inst_id].clear();
             running_processes_[inst_id] = runner;
         }, Qt::BlockingQueuedConnection);
@@ -7012,160 +7007,6 @@ std::string StripDisabledLower(std::string s) {
     return s;
 }
 
-void SyncInstanceModsToServerIncremental(const std::filesystem::path& inst_dir,
-                                         const std::filesystem::path& srv_dir,
-                                         const std::string& srv_platform,
-                                         const std::vector<std::string>& removed_files,
-                                         int& out_copied,
-                                         int& out_removed,
-                                         int& out_skipped_client,
-                                         bool& out_needs_meta_lookup) {
-    out_copied = 0;
-    out_removed = 0;
-    out_skipped_client = 0;
-    out_needs_meta_lookup = false;
-
-    if (!servers::ServerManager::IsModdedPlatform(srv_platform)) return;
-
-    std::error_code ec;
-    const auto inst_mods = inst_dir / "mods";
-    const auto srv_mods = srv_dir / "mods";
-    if (!std::filesystem::exists(inst_mods, ec) || !std::filesystem::is_directory(inst_mods, ec)) return;
-    std::filesystem::create_directories(srv_mods, ec);
-
-    // 1. Analyze enabled instance mods (3-layer client-only filter)
-    const auto analyzed = servers::ServerManager::AnalyzeInstanceModsForServer(inst_dir, true);
-
-    // 2. Load source instance manifest & server manifest so icons/titles/authors travel immediately
-    const auto inst_manifest = mods::ModPlatform::LoadContentManifest(inst_dir);
-    std::unordered_map<std::string, mods::InstalledContentMeta> inst_meta_by_base;
-    for (const auto& entry : inst_manifest) {
-        if (entry.category == "mods" && !entry.file_name.empty()) {
-            inst_meta_by_base[StripDisabledLower(entry.file_name)] = entry;
-        }
-    }
-
-    auto srv_manifest = mods::ModPlatform::LoadContentManifest(srv_dir);
-    std::unordered_map<std::string, size_t> srv_meta_idx;
-    for (size_t i = 0; i < srv_manifest.size(); ++i) {
-        if (srv_manifest[i].category == "mods" && !srv_manifest[i].file_name.empty()) {
-            srv_meta_idx[StripDisabledLower(srv_manifest[i].file_name)] = i;
-        }
-    }
-    bool manifest_dirty = false;
-
-    // 3. Copy or update compatible mods (skipping client-only and server-disabled mods)
-    for (const auto& m : analyzed) {
-        if (m.client_only) {
-            ++out_skipped_client;
-            continue;
-        }
-        const auto src = inst_mods / m.file_name;
-        if (!std::filesystem::exists(src, ec)) continue;
-
-        const auto dst_disabled = srv_mods / (m.file_name + ".disabled");
-        if (std::filesystem::exists(dst_disabled, ec)) {
-            // Respect explicit disable on the server side
-            continue;
-        }
-
-        const auto dst = srv_mods / m.file_name;
-        bool need_copy = true;
-        if (std::filesystem::exists(dst, ec)) {
-            const auto src_sz = std::filesystem::file_size(src, ec);
-            const auto dst_sz = std::filesystem::file_size(dst, ec);
-            if (!ec && src_sz == dst_sz) {
-                const auto src_mt = std::filesystem::last_write_time(src, ec);
-                const auto dst_mt = std::filesystem::last_write_time(dst, ec);
-                if (!ec && dst_mt >= src_mt) {
-                    need_copy = false;
-                }
-            }
-        }
-        if (need_copy) {
-            std::filesystem::copy_file(src, dst, std::filesystem::copy_options::overwrite_existing, ec);
-            if (!ec) ++out_copied;
-        }
-
-        const std::string base = StripDisabledLower(m.file_name);
-        auto im_it = inst_meta_by_base.find(base);
-        auto sm_it = srv_meta_idx.find(base);
-        if (im_it != inst_meta_by_base.end()) {
-            if (sm_it == srv_meta_idx.end()) {
-                mods::InstalledContentMeta copy_meta = im_it->second;
-                copy_meta.category = "mods";
-                copy_meta.file_name = m.file_name;
-                copy_meta.pinned = false;
-                srv_meta_idx[base] = srv_manifest.size();
-                srv_manifest.push_back(std::move(copy_meta));
-                manifest_dirty = true;
-            } else {
-                auto& dst_meta = srv_manifest[sm_it->second];
-                if (dst_meta.icon_url.empty() && !im_it->second.icon_url.empty()) {
-                    dst_meta.icon_url = im_it->second.icon_url;
-                    manifest_dirty = true;
-                }
-                if (dst_meta.title.empty() && !im_it->second.title.empty()) {
-                    dst_meta.title = im_it->second.title;
-                    manifest_dirty = true;
-                }
-                if (dst_meta.author.empty() && !im_it->second.author.empty()) {
-                    dst_meta.author = im_it->second.author;
-                    manifest_dirty = true;
-                }
-                if (dst_meta.project_id.empty() && !im_it->second.project_id.empty()) {
-                    dst_meta.platform = im_it->second.platform;
-                    dst_meta.project_id = im_it->second.project_id;
-                    dst_meta.slug = im_it->second.slug;
-                    dst_meta.version_id = im_it->second.version_id;
-                    dst_meta.version_number = im_it->second.version_number;
-                    manifest_dirty = true;
-                }
-            }
-        } else if (sm_it == srv_meta_idx.end() || srv_manifest[sm_it->second].icon_url.empty()) {
-            out_needs_meta_lookup = true;
-        }
-    }
-
-    // 4. Remove explicitly removed/disabled mods & any mod currently .disabled in the instance
-    std::unordered_set<std::string> remove_bases;
-    for (const auto& rf : removed_files) {
-        std::string b = StripDisabledLower(rf);
-        if (!b.empty()) remove_bases.insert(std::move(b));
-    }
-    for (const auto& entry : std::filesystem::directory_iterator(inst_mods, ec)) {
-        if (!entry.is_regular_file(ec)) continue;
-        std::string fn = entry.path().filename().string();
-        std::string low = fn;
-        for (char& c : low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-        if (low.size() > 13 && low.compare(low.size() - 13, 13, ".jar.disabled") == 0) {
-            remove_bases.insert(StripDisabledLower(fn));
-        }
-    }
-
-    if (!remove_bases.empty()) {
-        for (const auto& entry : std::filesystem::directory_iterator(srv_mods, ec)) {
-            if (!entry.is_regular_file(ec)) continue;
-            const std::string base = StripDisabledLower(entry.path().filename().string());
-            if (remove_bases.count(base) > 0) {
-                std::filesystem::remove(entry.path(), ec);
-                if (!ec) ++out_removed;
-            }
-        }
-        const size_t before = srv_manifest.size();
-        srv_manifest.erase(
-            std::remove_if(srv_manifest.begin(), srv_manifest.end(), [&](const mods::InstalledContentMeta& e) {
-                return e.category == "mods" && remove_bases.count(StripDisabledLower(e.file_name)) > 0;
-            }),
-            srv_manifest.end());
-        if (srv_manifest.size() != before) manifest_dirty = true;
-    }
-
-    if (manifest_dirty) {
-        mods::ModPlatform::SaveContentManifest(srv_dir, srv_manifest);
-    }
-}
-
 } // namespace
 
 void BlazeBackend::startSelectedServer() {
@@ -7238,8 +7079,13 @@ void BlazeBackend::startSelectedServer() {
             set_srv_status("Auto-syncing mods from '" + auto_sync_inst_name + "'...");
             int copied = 0, removed = 0, skipped = 0;
             bool needs_lookup = false;
-            SyncInstanceModsToServerIncremental(auto_sync_inst_dir, srv_dir, srv_copy.platform, {},
-                                                copied, removed, skipped, needs_lookup);
+            std::string sync_error;
+            if (!servers::ServerManager::SyncInstanceModsToServerIncremental(
+                    auto_sync_inst_dir, srv_dir, srv_copy.platform, {},
+                    copied, removed, skipped, needs_lookup, sync_error)) {
+                fail_srv("Server auto-sync failed: " + sync_error);
+                return;
+            }
             if (copied > 0 || removed > 0) {
                 AppendServerLog("[SYNC] Auto-synced mods from '" + auto_sync_inst_name + "' (+" +
                                 std::to_string(copied) + " added/updated, -" + std::to_string(removed) +
@@ -8312,25 +8158,16 @@ void BlazeBackend::createServerFromInstance(const QString& instanceId,
     int mods_copied = 0;
     int cfgs_copied = 0;
     std::string err;
-    servers::ServerManager::SyncFilesFromInstance(inst_dir, srv_dir, mod_set, copyConfigs, false, mods_copied, cfgs_copied, err);
-
-    std::string copied_world_name;
-    const std::string wf = sourceWorldFolder.trimmed().toStdString();
-    if (!wf.empty() && wf.find("..") == std::string::npos &&
-        wf.find('/') == std::string::npos && wf.find('\\') == std::string::npos) {
-        std::error_code wec;
-        const auto src_world_dir = inst_dir / "saves" / wf;
-        if (std::filesystem::exists(src_world_dir, wec) && std::filesystem::is_directory(src_world_dir, wec)) {
-            const auto dst_world_dir = srv_dir / "world";
-            std::filesystem::remove_all(dst_world_dir, wec);
-            std::filesystem::create_directories(dst_world_dir, wec);
-            std::filesystem::copy(src_world_dir, dst_world_dir,
-                                  std::filesystem::copy_options::recursive |
-                                      std::filesystem::copy_options::overwrite_existing,
-                                  wec);
-            std::filesystem::remove(dst_world_dir / "session.lock", wec);
-            if (!wec) copied_world_name = wf;
-        }
+    const std::string copied_world_name = sourceWorldFolder.trimmed().toStdString();
+    if (!servers::ServerManager::SyncFilesFromInstance(inst_dir, srv_dir, mod_set, copyConfigs, false,
+                                                       mods_copied, cfgs_copied, err) ||
+        (!copied_world_name.empty() && !servers::ServerManager::ImportWorld(inst_dir, srv_dir, copied_world_name, err))) {
+        error_banner_ = QString::fromStdString("Server created, but import failed: " + err);
+        AppendServerLog("[ERROR] " + err, srv.id);
+        emit serversChanged();
+        emit stateChanged();
+        refreshSelectedServerContent();
+        return;
     }
 
     // Create an automatic initial server snapshot so changes & updates can always be rolled back
@@ -8348,7 +8185,7 @@ void BlazeBackend::createServerFromInstance(const QString& instanceId,
         bool backup_jars = true;
         EffectiveSnapshotSettingsForServer(srv, do_auto, max_auto, backup_jars);
         const std::string ignore_pat = EffectiveSnapshotIgnorePatternsForServer(srv);
-        instances::SnapshotManager::CreateSnapshot(
+        if (!instances::SnapshotManager::CreateSnapshot(
             srv_dir,
             rt,
             "Initial Server Snapshot",
@@ -8359,7 +8196,13 @@ void BlazeBackend::createServerFromInstance(const QString& instanceId,
             max_auto,
             ignore_pat,
             smeta,
-            serr);
+            serr)) {
+            error_banner_ = QString::fromStdString("Server created, but initial snapshot failed: " + serr);
+            AppendServerLog("[ERROR] " + serr, srv.id);
+            emit serversChanged();
+            emit stateChanged();
+            return;
+        }
     }
 
     server_crash_mod_alert_.clear();
@@ -8417,7 +8260,7 @@ void BlazeBackend::syncSelectedServerFromSourceInstance(bool copyConfigs,
     auto inst_dir = instances_.InstanceGameDir(*inst);
 
     // Pre-update safety snapshot honoring this server's snapshot settings
-    TryAutoSnapshotServer(*srv, "Auto-Snapshot before Instance Sync", "auto_update");
+    if (!TryAutoSnapshotServer(*srv, "Auto-Snapshot before Instance Sync", "auto_update")) return;
 
     std::set<std::string> mod_set;
     for (const auto& f : includedModFiles) {
@@ -8427,11 +8270,17 @@ void BlazeBackend::syncSelectedServerFromSourceInstance(bool copyConfigs,
     int mods_copied = 0;
     int cfgs_copied = 0;
     std::string err;
-    servers::ServerManager::SyncFilesFromInstance(inst_dir, srv_dir, mod_set, copyConfigs, true, mods_copied, cfgs_copied, err);
+    if (!servers::ServerManager::SyncFilesFromInstance(inst_dir, srv_dir, mod_set, copyConfigs, true,
+                                                       mods_copied, cfgs_copied, err)) {
+        error_banner_ = QString::fromStdString("Server sync failed: " + err);
+        AppendServerLog("[ERROR] " + err, srv->id);
+        emit stateChanged();
+        return;
+    }
 
     AppendServerLog("[SERVER] Synced " + std::to_string(mods_copied) + " mods and " +
-                    std::to_string(cfgs_copied) + " config files from '" + inst->name + "' (pre-sync snapshot saved).", srv->id);
-    notice_banner_ = QString("Synced %1 mods and %2 config files from '%3' (auto-snapshot saved).")
+                    std::to_string(cfgs_copied) + " config files from '" + inst->name + "'.", srv->id);
+    notice_banner_ = QString("Synced %1 mods and %2 config files from '%3'.")
                          .arg(mods_copied)
                          .arg(cfgs_copied)
                          .arg(QString::fromStdString(inst->name));
@@ -8492,6 +8341,7 @@ void BlazeBackend::AutoSyncLinkedServersForInstance(const std::string& instance_
             int removed = 0;
             int skipped = 0;
             bool needs_lookup = false;
+            std::string error;
         };
         std::vector<SyncOutcome> outcomes;
         outcomes.reserve(targets.size());
@@ -8499,8 +8349,8 @@ void BlazeBackend::AutoSyncLinkedServersForInstance(const std::string& instance_
         for (const auto& t : targets) {
             SyncOutcome o;
             o.server_id = t.id;
-            SyncInstanceModsToServerIncremental(inst_dir, t.srv_dir, t.platform, removed_files,
-                                                o.copied, o.removed, o.skipped, o.needs_lookup);
+            servers::ServerManager::SyncInstanceModsToServerIncremental(inst_dir, t.srv_dir, t.platform, removed_files,
+                                                o.copied, o.removed, o.skipped, o.needs_lookup, o.error);
             outcomes.push_back(std::move(o));
         }
 
@@ -8511,6 +8361,12 @@ void BlazeBackend::AutoSyncLinkedServersForInstance(const std::string& instance_
             const std::string selected_srv_id = servers_.SelectedServer() ? servers_.SelectedServer()->id : std::string{};
 
             for (const auto& o : outcomes) {
+                if (!o.error.empty()) {
+                    AppendServerLog("[ERROR] Auto-sync failed: " + o.error, o.server_id);
+                    error_banner_ = QString::fromStdString("Server auto-sync failed: " + o.error);
+                    emit stateChanged();
+                    continue;
+                }
                 if (o.copied > 0 || o.removed > 0) {
                     AppendServerLog("[SYNC] Auto-synced mods from '" + inst_name + "' (+" +
                                     std::to_string(o.copied) + " added/updated, -" + std::to_string(o.removed) +
@@ -8930,7 +8786,7 @@ void BlazeBackend::deleteServerContentItem(const QString& fileName) {
     const auto* srv = servers_.SelectedServer();
     if (!srv) return;
     std::string cat = servers::ServerManager::IsPluginPlatform(srv->platform) ? "plugins" : "mods";
-    TryAutoSnapshotServer(*srv, "Before removing " + fileName.toStdString(), "auto_delete");
+    if (!TryAutoSnapshotServer(*srv, "Before removing " + fileName.toStdString(), "auto_delete")) return;
     std::string err;
     if (!instances::InstanceContent::DeleteItem(servers_.ServerDir(*srv), cat, fileName.toStdString(), err)) {
         error_banner_ = QString::fromStdString(err);
@@ -9032,7 +8888,7 @@ void BlazeBackend::bulkDeleteServerContent(const QStringList& fileNames) {
     }
     if (to_delete.empty()) return;
 
-    TryAutoSnapshotServer(*srv, "Before bulk removing " + std::to_string(to_delete.size()) + " " + cat, "auto_bulk");
+    if (!TryAutoSnapshotServer(*srv, "Before bulk removing " + std::to_string(to_delete.size()) + " " + cat, "auto_bulk")) return;
 
     int removed = 0;
     for (const auto& fn : to_delete) {
@@ -9407,7 +9263,10 @@ void BlazeBackend::bulkUpdateServerContent(const QStringList& fileNames) {
                                     std::filesystem::exists(target_dir / (job.meta.file_name + ".disabled"), ec);
                 std::string dl_err;
                 auto dst = target_dir / (was_disabled ? (new_fn + ".disabled") : new_fn);
-                if (!http::Client::DownloadFile(dl_url, dst, dl_err)) continue;
+                if (!http::Client::DownloadFile(dl_url, dst, dl_err, nullptr, nullptr, {}, new_sha1)) {
+                    AppendServerLog("[ERROR] " + new_fn + ": " + dl_err, srv_id);
+                    continue;
+                }
 
                 if (ToLowerAscii(job.meta.file_name) != ToLowerAscii(new_fn)) {
                     std::filesystem::remove(target_dir / job.meta.file_name, ec);
@@ -9432,8 +9291,13 @@ void BlazeBackend::bulkUpdateServerContent(const QStringList& fileNames) {
             mods::ModPlatform::SaveContentManifest(srv_dir, mf);
         }
 
-        QMetaObject::invokeMethod(this, [this, srv_id, cat, updated_count, updated_pids]() {
+        const int failed_count = static_cast<int>(jobs.size()) - updated_count;
+        QMetaObject::invokeMethod(this, [this, srv_id, cat, updated_count, updated_pids, failed_count]() {
             server_content_updating_ = false;
+            if (failed_count > 0) {
+                error_banner_ = QString("%1 server update(s) failed. Check the server log.").arg(failed_count);
+                AppendServerLog("[ERROR] " + std::to_string(failed_count) + " server updates failed.", srv_id);
+            }
             for (const auto& pid : updated_pids) {
                 server_updates_by_key_.erase(srv_id + "|" + pid);
             }
@@ -9977,7 +9841,7 @@ void BlazeBackend::installServerHubProject(const QString& projectId,
             }
 
             auto dst = target_dir / file_name;
-            ok = http::Client::DownloadFile(dl_url, dst, err);
+            ok = http::Client::DownloadFile(dl_url, dst, err, nullptr, nullptr, {}, sha1);
             if (ok) {
                 if (!prev_fn.empty() && ToLowerAscii(prev_fn) != ToLowerAscii(file_name)) {
                     std::filesystem::remove(target_dir / prev_fn, ec);
@@ -10369,25 +10233,6 @@ bool IsSubpathOrEqual(const std::filesystem::path& candidate, const std::filesys
         if (towlower(c[i]) != towlower(a[i])) return false;
     }
     return c.size() == a.size() || c[a.size()] == L'\\' || c[a.size()] == L'/';
-}
-
-QString FormatFileModifiedTime(const std::filesystem::file_time_type& ftime) {
-    try {
-        auto sctp = std::chrono::time_point_cast<std::chrono::system_clock::duration>(
-            ftime - std::filesystem::file_time_type::clock::now() + std::chrono::system_clock::now());
-        std::time_t tt = std::chrono::system_clock::to_time_t(sctp);
-        std::tm tm_buf{};
-#ifdef _WIN32
-        localtime_s(&tm_buf, &tt);
-#else
-        localtime_r(&tt, &tm_buf);
-#endif
-        std::ostringstream oss;
-        oss << std::put_time(&tm_buf, "%Y-%m-%d %H:%M");
-        return QString::fromStdString(oss.str());
-    } catch (...) {
-        return QString();
-    }
 }
 
 } // namespace
@@ -11903,165 +11748,6 @@ void BlazeBackend::revealScreenshot(const QString& fileName) {
     ShellExecuteW(nullptr, L"open", L"explorer.exe", arg.c_str(), nullptr, SW_SHOWNORMAL);
 #else
     proc::OpenFolderInExplorer(dir);
-#endif
-}
-
-// =============================================================================
-// Built-In 3D Schematics Browser (<instance>/.minecraft/schematics & WorldEdit)
-// =============================================================================
-void BlazeBackend::refreshInstanceSchematics() {
-    cached_schematics_list_.clear();
-    const auto* inst = instances_.SelectedInstance();
-    if (!inst) {
-        emit schematicsChanged();
-        return;
-    }
-
-    const auto game_dir = instances_.InstanceGameDir(*inst);
-    std::error_code ec;
-
-    struct SchemRow {
-        std::string file_name;
-        std::string rel_path;
-        std::filesystem::path full_path;
-        std::string format;
-        std::string source_label;
-        uint64_t bytes = 0;
-        std::filesystem::file_time_type mtime{};
-    };
-    std::vector<SchemRow> rows;
-    std::unordered_set<std::string> seen;
-
-    auto scan_root = [&](const std::filesystem::path& root_dir, const std::string& source_lbl) {
-        if (!std::filesystem::exists(root_dir, ec) || !std::filesystem::is_directory(root_dir, ec)) return;
-        for (const auto& entry : std::filesystem::recursive_directory_iterator(
-                 root_dir, std::filesystem::directory_options::skip_permission_denied, ec)) {
-            if (!entry.is_regular_file(ec)) continue;
-            const std::string ext = ToLowerAscii(entry.path().extension().string());
-            if (ext != ".litematic" && ext != ".schem" && ext != ".nbt" && ext != ".schematic") continue;
-            const std::string key = ToLowerAscii(entry.path().string());
-            if (!seen.insert(key).second) continue;
-
-            SchemRow r;
-            r.file_name = entry.path().filename().string();
-            const auto rel = std::filesystem::relative(entry.path(), root_dir, ec);
-            r.rel_path = ec ? r.file_name : rel.generic_string();
-            r.full_path = entry.path();
-            r.format = ext.substr(1);
-            for (char& c : r.format) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-            r.source_label = source_lbl;
-            r.bytes = entry.file_size(ec);
-            r.mtime = entry.last_write_time(ec);
-            rows.push_back(std::move(r));
-        }
-    };
-
-    scan_root(game_dir / "schematics", "schematics");
-    scan_root(game_dir / "config" / "worldedit" / "schematics", "worldedit");
-
-    std::sort(rows.begin(), rows.end(), [](const SchemRow& a, const SchemRow& b) {
-        if (a.mtime != b.mtime) return a.mtime > b.mtime;
-        return a.file_name < b.file_name;
-    });
-
-    cached_schematics_list_.reserve(static_cast<qsizetype>(rows.size()));
-    for (const auto& r : rows) {
-        QVariantMap m;
-        m["fileName"] = QString::fromStdString(r.file_name);
-        m["displayName"] = QString::fromStdString(r.full_path.stem().string());
-        m["relPath"] = QString::fromStdString(r.rel_path);
-        m["fullPath"] = QString::fromStdString(r.full_path.string());
-        m["format"] = QString::fromStdString(r.format);
-        m["sourceLabel"] = QString::fromStdString(r.source_label);
-        m["sizeLabel"] = FormatBytesCompact(r.bytes);
-        m["dateLabel"] = FormatFileModifiedTime(r.mtime);
-        cached_schematics_list_.append(std::move(m));
-    }
-    emit schematicsChanged();
-}
-
-void BlazeBackend::importSchematicFile(const QString& fileUrlOrPath) {
-    const auto* inst = instances_.SelectedInstance();
-    if (!inst || fileUrlOrPath.trimmed().isEmpty()) return;
-
-    QString local = fileUrlOrPath.trimmed();
-    if (local.startsWith(QStringLiteral("file://"), Qt::CaseInsensitive)) {
-        local = QUrl(local).toLocalFile();
-    }
-    const std::filesystem::path src(paths::Utf8ToWide(local.toStdString()));
-    std::error_code ec;
-    if (!std::filesystem::exists(src, ec) || !std::filesystem::is_regular_file(src, ec)) {
-        error_banner_ = QStringLiteral("Schematic file not found.");
-        emit stateChanged();
-        return;
-    }
-    const std::string ext = ToLowerAscii(src.extension().string());
-    if (ext != ".litematic" && ext != ".schem" && ext != ".nbt" && ext != ".schematic") {
-        error_banner_ = QStringLiteral("Unsupported schematic format. Use .litematic, .schem, .nbt, or .schematic.");
-        emit stateChanged();
-        return;
-    }
-
-    const auto dst_dir = instances_.InstanceGameDir(*inst) / "schematics";
-    std::filesystem::create_directories(dst_dir, ec);
-    const auto dst = dst_dir / src.filename();
-    std::filesystem::copy_file(src, dst, std::filesystem::copy_options::overwrite_existing, ec);
-    if (ec) {
-        error_banner_ = QString::fromStdString("Failed to import schematic: " + ec.message());
-    } else {
-        notice_banner_ = QString("Imported schematic '%1'.").arg(QString::fromStdString(src.filename().string()));
-        error_banner_.clear();
-        refreshInstanceSchematics();
-    }
-    emit stateChanged();
-}
-
-void BlazeBackend::deleteSchematicFile(const QString& fullPath) {
-    const auto* inst = instances_.SelectedInstance();
-    if (!inst || fullPath.trimmed().isEmpty()) return;
-
-    std::error_code ec;
-    const auto game_dir = std::filesystem::weakly_canonical(instances_.InstanceGameDir(*inst), ec);
-    const auto target = std::filesystem::weakly_canonical(paths::Utf8ToWide(fullPath.trimmed().toStdString()), ec);
-    // Safety check: only allow deleting files inside this instance's game directory
-    const std::string g_low = ToLowerAscii(game_dir.string());
-    const std::string t_low = ToLowerAscii(target.string());
-    if (g_low.empty() || t_low.rfind(g_low, 0) != 0) return;
-
-    const std::string fname = target.filename().string();
-    std::filesystem::remove(target, ec);
-    if (ec) {
-        error_banner_ = QString::fromStdString("Failed to delete schematic: " + ec.message());
-    } else {
-        notice_banner_ = QString("Deleted schematic '%1'.").arg(QString::fromStdString(fname));
-        error_banner_.clear();
-        refreshInstanceSchematics();
-    }
-    emit stateChanged();
-}
-
-void BlazeBackend::revealSchematicFile(const QString& fullPath) {
-    const auto* inst = instances_.SelectedInstance();
-    if (!inst) return;
-
-    const auto schem_dir = instances_.InstanceGameDir(*inst) / "schematics";
-    std::error_code ec;
-    if (fullPath.trimmed().isEmpty()) {
-        std::filesystem::create_directories(schem_dir, ec);
-        proc::OpenFolderInExplorer(schem_dir);
-        return;
-    }
-    const std::filesystem::path target(paths::Utf8ToWide(fullPath.trimmed().toStdString()));
-    if (!std::filesystem::exists(target, ec)) {
-        std::filesystem::create_directories(schem_dir, ec);
-        proc::OpenFolderInExplorer(schem_dir);
-        return;
-    }
-#ifdef _WIN32
-    std::wstring arg = L"/select,\"" + target.wstring() + L"\"";
-    ShellExecuteW(nullptr, L"open", L"explorer.exe", arg.c_str(), nullptr, SW_SHOWNORMAL);
-#else
-    proc::OpenFolderInExplorer(target.parent_path());
 #endif
 }
 
@@ -13655,7 +13341,7 @@ void BlazeBackend::setGlobalServerSnapshotSettings(bool autoBeforeUpdates,
     cfg.server_snapshot_backup_jars = backupJars;
     if (!storageMode.trimmed().isEmpty()) {
         std::string sm = ToLowerAscii(storageMode.trimmed().toStdString());
-        cfg.server_snapshot_storage_mode = (sm == "redownload" || sm == "copy") ? sm : "hardlink";
+        cfg.server_snapshot_storage_mode = sm == "redownload" ? "redownload" : "copy";
     }
     instances_.SaveConfig();
     settings_notice_ = QStringLiteral("Saved global server snapshot settings.");
@@ -13684,14 +13370,14 @@ void BlazeBackend::resetGlobalServerSnapshotIgnorePatterns() {
     emit snapshotsChanged();
 }
 
-void BlazeBackend::TryAutoSnapshotServer(const servers::ServerInstance& srv,
+bool BlazeBackend::TryAutoSnapshotServer(const servers::ServerInstance& srv,
                                          const std::string& label,
                                          const std::string& trigger) {
     bool do_auto = false;
     int max_auto = 15;
     bool backup_jars = true;
     EffectiveSnapshotSettingsForServer(srv, do_auto, max_auto, backup_jars);
-    if (!do_auto) return;
+    if (!do_auto) return true;
 
     const instances::SnapshotRuntimeState rt{
         srv.mc_version, srv.platform, srv.loader_version, srv.custom_jvm_args};
@@ -13709,7 +13395,11 @@ void BlazeBackend::TryAutoSnapshotServer(const servers::ServerInstance& srv,
         if (snapshot_target_is_server_) {
             refreshInstanceSnapshots();
         }
+        return true;
     }
+    error_banner_ = QString::fromStdString("Server snapshot failed: " + err);
+    emit stateChanged();
+    return false;
 }
 
 void BlazeBackend::saveSelectedServerSnapshotSettings(const QVariantMap& cfg) {
@@ -13752,7 +13442,7 @@ void BlazeBackend::setGlobalSnapshotSettings(bool autoBeforeUpdates,
     cfg.snapshot_backup_jars = backupJars;
     if (!storageMode.trimmed().isEmpty()) {
         std::string sm = ToLowerAscii(storageMode.trimmed().toStdString());
-        cfg.snapshot_storage_mode = (sm == "redownload" || sm == "copy") ? sm : "hardlink";
+        cfg.snapshot_storage_mode = sm == "redownload" ? "redownload" : "copy";
     }
     instances_.SaveConfig();
     settings_notice_ = QStringLiteral("Saved global snapshot settings.");

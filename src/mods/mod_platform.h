@@ -177,7 +177,7 @@ public:
     static std::string ProjectTypeForCategory(const std::string& category);
 
     static std::vector<InstalledContentMeta> LoadContentManifest(const std::filesystem::path& instance_game_dir);
-    static void SaveContentManifest(const std::filesystem::path& instance_game_dir,
+    static bool SaveContentManifest(const std::filesystem::path& instance_game_dir,
                                     const std::vector<InstalledContentMeta>& entries);
 
     // Tracks files bundled/installed by a 3rd-party modpack (lowercase base filenames without ".disabled")

@@ -70,6 +70,15 @@ windeployqt.exe --qmldir qml build\BlazeLauncher.exe
 - **Development Testing Flag:** Offline profiles are disabled in standard and release builds. The `BLAZE_ENABLE_DEV_OFFLINE` CMake option (`OFF` by default) exists solely for local development and testing while Microsoft/Mojang API approval is pending and will not be enabled in public releases.
 - **CurseForge:** Modrinth requires no API key. CurseForge browsing requires a CurseForge Eternal API key configured in **Settings**.
 
+## Development and testing
+
+See the [developer handoff](docs/AGENT_HANDOFF.md) for the source map, snapshot migration notes, and regression coverage. With testing enabled, build all targets and run the suites from the project root.
+
+~~~powershell
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
+~~~
+
 ## License
 
 Blaze Launcher is licensed under the **GNU General Public License v3.0 (GPL-3.0)**. See [LICENSE](LICENSE) for the full text.

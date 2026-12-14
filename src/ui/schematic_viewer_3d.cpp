@@ -4,6 +4,9 @@
 #include "core/paths.h"
 
 #include <QColor>
+#include <QBuffer>
+#include <QPainter>
+#include <QPainterPath>
 #include <QMatrix4x4>
 #include <QMetaObject>
 #include <QOpenGLFramebufferObject>
@@ -127,18 +130,65 @@ std::string PrettyBlockDisplayName(const std::string& full_id) {
     return out;
 }
 
-QString FormatStackCount(int count) {
-    if (count < 64) return QString::number(count);
-    const int stacks = count / 64;
-    const int rem = count % 64;
-    if (stacks >= 27) {
-        const int sb = stacks / 27;
-        const int rem_st = stacks % 27;
-        if (rem_st > 0) return QString("%1 SB + %2 st").arg(sb).arg(rem_st);
-        return QString("%1 SB").arg(sb);
+// Draw a small orthographic inventory view using the same resolved geometry
+// and UVs as the preview. Bake once per material on the loading thread.
+QString MaterialIcon(const schematic::Model& model, const BlockFaceTextures& ft,
+                     const std::unordered_map<std::string, QImage>& tiles) {
+    QImage image(40, 40, QImage::Format_ARGB32_Premultiplied);
+    image.fill(Qt::transparent);
+    const QVector3D eye(.72f, .8f, 1);
+    struct Surface { const schematic::Face* face; float depth; QPolygonF polygon; };
+    std::vector<Surface> visible;
+    QRectF bounds;
+    for (const auto& face : model.faces) {
+        if (QVector3D::dotProduct(face.normal, eye) <= .001f || !tiles.contains(face.texture)) continue;
+        Surface surface{&face, 0, {}};
+        for (const auto& p : face.corners) {
+            surface.depth += QVector3D::dotProduct(p, eye);
+            surface.polygon << QPointF(p.x() - .72 * p.z(), .40 * p.x() + .55 * p.z() - 1.4 * p.y());
+        }
+        bounds |= surface.polygon.boundingRect();
+        visible.push_back(std::move(surface));
     }
-    if (rem > 0) return QString("%1 st + %2").arg(stacks).arg(rem);
-    return QString("%1 st").arg(stacks);
+    std::stable_sort(visible.begin(), visible.end(), [](const auto& a, const auto& b) {
+        return a.depth < b.depth;
+    });
+    if (bounds.isEmpty()) {
+        if (!tiles.contains(ft.side)) return {};
+        image = tiles.at(ft.side);
+    } else {
+        QPainter painter(&image);
+        const auto scale = 38.0 / std::max(bounds.width(), bounds.height());
+        for (auto& surface : visible) {
+            const auto& face = *surface.face;
+            QPolygonF uv;
+            for (const auto& point : face.uv) uv << point.toPointF();
+            for (auto& point : surface.polygon) point = (point - bounds.center()) * scale + QPointF(20,20);
+            QTransform mapping;
+            if (!QTransform::quadToQuad(uv, surface.polygon, mapping)) continue;
+            auto tile = tiles.at(face.texture);
+            const auto tint = face.tinted ? ft.side_tint : std::array<float,3>{1,1,1};
+            const float light = .73f + .27f * face.normal.y() + .12f * face.normal.z();
+            for (int y = 0; y < tile.height(); ++y) {
+                auto* pixel = tile.scanLine(y);
+                for (int x = 0; x < tile.width(); ++x, pixel += 4)
+                    for (int c = 0; c < 3; ++c)
+                        pixel[c] = static_cast<uchar>(std::min(255.f, pixel[c] * tint[c] * light));
+            }
+            painter.save();
+            QPainterPath clip;
+            clip.addPolygon(surface.polygon);
+            painter.setClipPath(clip);
+            painter.setTransform(mapping);
+            painter.drawImage(0, 0, tile);
+            painter.restore();
+        }
+    }
+    QByteArray bytes;
+    QBuffer buffer(&bytes);
+    buffer.open(QIODevice::WriteOnly);
+    image.save(&buffer, "PNG");
+    return "data:image/png;base64," + QString::fromLatin1(bytes.toBase64());
 }
 
 // Resolve derived material base texture for stairs, slabs, walls, fences, etc.
@@ -1810,6 +1860,7 @@ void SchematicViewportItem::StartLoadAsync() {
         auto cached = std::make_shared<CachedAtlasData>();
         cached->atlas_image = std::move(atlas_img);
         cached->visuals.resize(data->palette.size());
+        std::unordered_map<std::string, QString> icons;
         for (size_t i = 1; i < data->palette.size(); ++i) {
             const auto& st = data->palette[i];
             auto& pv = cached->visuals[i];
@@ -1845,6 +1896,8 @@ void SchematicViewportItem::StartLoadAsync() {
             pv.tint_extra = ft.extra_tint;
 
             auto& model = models[i];
+            if (!st.IsAir() && !icons.contains(st.name))
+                icons.emplace(st.name, MaterialIcon(model, ft, tiles));
             if (model.faces.empty() || !std::all_of(model.faces.begin(), model.faces.end(),
                     [&](const auto& face) { return tiles.contains(face.texture); })) continue;
             for (auto& face : model.faces) {
@@ -1893,7 +1946,7 @@ void SchematicViewportItem::StartLoadAsync() {
             row["blockId"] = QString::fromStdString(mc.block_name);
             row["displayName"] = QString::fromStdString(PrettyBlockDisplayName(mc.block_name));
             row["count"] = mc.count;
-            row["stacksLabel"] = FormatStackCount(mc.count);
+            row["icon"] = icons[mc.block_name];
             mats.push_back(std::move(row));
         }
 

@@ -173,7 +173,7 @@ public:
     static std::string GetHeadSnapshotId(const std::filesystem::path& game_dir);
     static uint64_t GetTotalStorageBytes(const std::filesystem::path& game_dir);
 
-    // storage_mode: "hardlink" (0 extra space, instant offline), "redownload" (skip Modrinth/CF binaries, backup locals only), "copy" (independent full copies)
+    // storage_mode: "redownload" (skip Modrinth/CF binaries, backup locals only), "copy" (independent full copies)
     static bool CreateSnapshot(const std::filesystem::path& game_dir,
                                const SnapshotRuntimeState& runtime,
                                const std::string& label,

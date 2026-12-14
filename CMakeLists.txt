@@ -125,12 +125,16 @@ FetchContent_Declare(
     GIT_SHALLOW    TRUE
 )
 FetchContent_MakeAvailable(miniz)
+# Keep project warnings enabled without reporting unused compatibility wrappers in miniz.
+target_include_directories(miniz SYSTEM INTERFACE "${miniz_SOURCE_DIR}" "${miniz_BINARY_DIR}")
 
 # ------------------------------------------------------------------------------
 # Blaze Launcher Executable (Qt 6 Quick / QML + Pure C++20 Core)
 # ------------------------------------------------------------------------------
-qt_add_executable(BlazeLauncher
-    src/main.cpp
+add_library(BlazeCore STATIC
+    src/core/file_batch.cpp
+    src/core/scratchpad.cpp
+    src/core/scratchpad.h
     src/core/paths.cpp
     src/core/crypto.cpp
     src/core/http_client.cpp
@@ -155,8 +159,15 @@ qt_add_executable(BlazeLauncher
     src/instances/snapshot_manager.cpp
     src/instances/github_sync_manager.cpp
     src/servers/server_manager.cpp
+    src/servers/server_sync.cpp
     src/servers/playit_manager.cpp
     src/servers/server_network_manager.cpp
+)
+
+qt_add_executable(BlazeLauncher
+    src/main.cpp
+    src/ui/blaze_backend_schematics.cpp
+    src/ui/blaze_backend_scratchpad.cpp
     src/ui/hero_scene_3d.h
     src/ui/hero_scene_3d.cpp
     src/ui/schematic_viewer_3d.h
@@ -175,6 +186,8 @@ qt_add_qml_module(BlazeLauncher
     QML_FILES
         qml/Main.qml
         qml/components/BlazeBarWindow.qml
+        qml/components/ScratchpadView.qml
+        qml/components/MaterialList.js
         qml/components/TactileButton.qml
         qml/components/OreComboBox.qml
         qml/components/BlazeSpinner.qml
@@ -222,13 +235,13 @@ qt_add_qml_module(BlazeLauncher
         assets/skins/zuri.png
 )
 
-target_include_directories(BlazeLauncher PRIVATE
+target_include_directories(BlazeCore PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons"
     "${CMAKE_CURRENT_BINARY_DIR}/generated"
 )
 
-target_compile_definitions(BlazeLauncher PRIVATE
+target_compile_definitions(BlazeCore PUBLIC
     UNICODE
     _UNICODE
     NOMINMAX
@@ -239,9 +252,9 @@ target_compile_definitions(BlazeLauncher PRIVATE
 )
 
 if(MINGW OR CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-    target_compile_options(BlazeLauncher PRIVATE -Wall -Wextra -Wno-unused-parameter)
+    target_compile_options(BlazeCore PUBLIC -Wall -Wextra -Wno-unused-parameter)
 elseif(MSVC)
-    target_compile_options(BlazeLauncher PRIVATE /W4 /utf-8)
+    target_compile_options(BlazeCore PUBLIC /W4 /utf-8)
 endif()
 
 set_target_properties(BlazeLauncher PROPERTIES
@@ -249,6 +262,7 @@ set_target_properties(BlazeLauncher PROPERTIES
 )
 
 target_link_libraries(BlazeLauncher PRIVATE
+    BlazeCore
     Qt6::Core
     Qt6::Gui
     Qt6::Qml
@@ -256,6 +270,10 @@ target_link_libraries(BlazeLauncher PRIVATE
     Qt6::QuickControls2
     Qt6::QuickLayouts
     Qt6::OpenGL
+)
+target_link_libraries(BlazeCore PUBLIC
+    Qt6::Core
+    Qt6::Gui
     nlohmann_json::nlohmann_json
     miniz
 )
@@ -280,7 +298,7 @@ if(WIN32)
             assets/icons/blaze_launcher.rc
         )
     endif()
-    target_link_libraries(BlazeLauncher PRIVATE
+    target_link_libraries(BlazeCore PUBLIC
         winhttp
         crypt32
         shell32
@@ -293,4 +311,20 @@ if(WIN32)
         opengl32
         windowscodecs
     )
+endif()
+
+include(CTest)
+if(BUILD_TESTING)
+    find_package(Qt6 6.5 REQUIRED COMPONENTS Network)
+    add_executable(BlazeTests tests/regression.cpp)
+    target_link_libraries(BlazeTests PRIVATE BlazeCore Qt6::Network Qt6::Qml)
+    target_compile_definitions(BlazeTests PRIVATE MATERIAL_SCRIPT="${CMAKE_CURRENT_SOURCE_DIR}/qml/components/MaterialList.js")
+    foreach(suite IN ITEMS files snapshots server schematics downloads scratchpad)
+        add_test(NAME ${suite} COMMAND BlazeTests ${suite})
+        set_tests_properties(${suite} PROPERTIES TIMEOUT 45)
+        if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.22)
+            set_tests_properties(${suite} PROPERTIES
+                ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+        endif()
+    endforeach()
 endif()

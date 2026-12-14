@@ -1010,6 +1010,8 @@ public:
                                                     bool autoSync);
 
     // Blaze Bar Overlay & Streamer Privacy Mode
+    Q_INVOKABLE QVariantList scratchpadTargets(bool inGame) const;
+    Q_INVOKABLE bool pasteScratchpad(const QString& text, bool openChat);
     Q_INVOKABLE void toggleBlazeBar();
     Q_INVOKABLE void showBlazeBar(const QString& tab = QString());
     Q_INVOKABLE void hideBlazeBar();
@@ -1566,7 +1568,7 @@ private:
                                             int& out_max_auto,
                                             bool& out_backup_jars) const;
     std::string EffectiveSnapshotIgnorePatternsForServer(const servers::ServerInstance& srv) const;
-    void TryAutoSnapshotServer(const servers::ServerInstance& srv,
+    bool TryAutoSnapshotServer(const servers::ServerInstance& srv,
                                const std::string& label,
                                const std::string& trigger);
 
@@ -1639,6 +1641,12 @@ private:
     double bar_slide_progress_ = 0.0;
     QVariantAnimation bar_slide_anim_;
     QString blaze_bar_active_tab_ = QStringLiteral("quick");
+    void DeliverScratchpadPaste(uintptr_t hwnd);
+    QString scratchpad_paste_;
+    uint32_t scratchpad_pid_ = 0;
+    bool scratchpad_open_chat_ = false;
+    std::unordered_map<std::string, QString> scratchpad_servers_;
+    void TrackScratchpadServer(const std::string& instance, const QString& line);
     std::string active_bar_instance_id_;
     uintptr_t prev_external_hwnd_ = 0;
     int blaze_bar_x_ = 0;

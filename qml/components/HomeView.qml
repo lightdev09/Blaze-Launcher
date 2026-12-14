@@ -3,6 +3,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Dialogs
 import BlazeLauncher
+import "MaterialList.js" as Materials
 
 Rectangle {
     id: homeRoot
@@ -68,8 +69,11 @@ Rectangle {
     property string schematicMaterialsSearch: ""
     property string schemMenuTargetPath: ""
     property string schemMenuTargetName: ""
+    property string materialUnit: "Stacks"
+    property string materialOrder: "Highest first"
+    readonly property var orderedMaterials: Materials.sorted(schematicViewer3d ? schematicViewer3d.materialList : [], materialOrder)
     readonly property var filteredSchematicMaterials: {
-        var src = schematicViewer3d ? (schematicViewer3d.materialList || []) : []
+        var src = orderedMaterials
         var q = homeRoot.schematicMaterialsSearch.trim().toLowerCase()
         if (q.length === 0) return src
         var out = []
@@ -4006,6 +4010,8 @@ Rectangle {
                     homeRoot.activeSchematicPath = ""
                     homeRoot.showSchematicMaterials = false
                     homeRoot.schematicMaterialsSearch = ""
+                    padExport.visible = false
+                    exportMessage.text = ""
                 }
             }
 
@@ -4317,7 +4323,7 @@ Rectangle {
                         anchors.top: parent.top
                         anchors.bottom: parent.bottom
                         anchors.right: parent.right
-                        width: homeRoot.showSchematicMaterials ? 276 : 0
+                        width: homeRoot.showSchematicMaterials ? Math.min(322, schematicViewer3d.width * 0.62) : 0
                         clip: true
                         color: "#F00D121C"
                         border.color: blaze.themeBorderStrong
@@ -4342,9 +4348,101 @@ Rectangle {
                                     font.family: blaze.pixelFontFamily
                                     font.pixelSize: 10
                                     Layout.fillWidth: true
+                                    elide: Text.ElideRight
+                                }
+                                TactileButton {
+                                    objectName: "exportToggle"
+                                    text: padExport.visible ? "Cancel" : "To Scratchpad"
+                                    variant: "ghost"
+                                    pixelFont: false
+                                    fontSize: 11
+                                    implicitHeight: 28
+                                    onClicked: {
+                                        exportMessage.text = ""
+                                        if (!padExport.visible) {
+                                            padExport.targets = blaze.scratchpadTargets(false)
+                                            padTarget.currentIndex = 0
+                                        }
+                                        padExport.visible = !padExport.visible
+                                    }
+                                }
+                            }
+                            ColumnLayout {
+                                id: padExport
+                                property var targets: []
+                                visible: false
+                                spacing: 6
+                                Layout.fillWidth: true
+                                OreComboBox {
+                                    id: padTarget
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: 34
+                                    textRole: "label"
+                                    model: padExport.targets
+                                }
+                                TactileButton {
+                                    Layout.fillWidth: true
+                                    implicitHeight: 30
+                                    objectName: "exportSave"
+                                    text: "Save all " + homeRoot.orderedMaterials.length + " as checklist"
+                                    pixelFont: false
+                                    enabledButton: padTarget.currentIndex >= 0
+                                    onClicked: {
+                                        var target = padExport.targets[padTarget.currentIndex]
+                                        var title = homeRoot.activeSchematicTitle || schematicViewer3d.schematicMeta.name
+                                        var ok = scratchpad.storeList(target.key, homeRoot.activeSchematicPath, title,
+                                                homeRoot.materialUnit, homeRoot.materialOrder,
+                                                Materials.exportRows(homeRoot.orderedMaterials, homeRoot.materialUnit))
+                                        exportMessage.text = ok ? "Saved to " + target.label : "Could not save checklist. Try again."
+                                        if (ok) padExport.visible = false
+                                        exportTimeout.restart()
+                                    }
+                                }
+                            }
+                            Text {
+                                id: exportMessage
+                                visible: text.length > 0
+                                Layout.fillWidth: true
+                                elide: Text.ElideRight
+                                font.family: blaze.uiFontFamily
+                                font.pixelSize: 11
+                                color: blaze.accentSoft
+                                Timer { id: exportTimeout; interval: 4500; onTriggered: exportMessage.text = "" }
+                            }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 6
+                                OreComboBox {
+                                    Layout.fillWidth: true
+                                    Layout.preferredWidth: 124
+                                    Layout.preferredHeight: 32
+                                    popupMinWidth: 136
+                                    model: Materials.units
+                                    itemTooltips: Materials.unitHints
+                                    currentIndex: Materials.units.indexOf(homeRoot.materialUnit)
+                                    onActivated: function(i) { homeRoot.materialUnit = Materials.units[i] }
+                                }
+                                OreComboBox {
+                                    Layout.fillWidth: true
+                                    Layout.preferredWidth: 166
+                                    Layout.preferredHeight: 32
+                                    popupMinWidth: 160
+                                    model: Materials.orders
+                                    itemTooltips: Materials.orderHints
+                                    currentIndex: Materials.orders.indexOf(homeRoot.materialOrder)
+                                    onActivated: function(i) { homeRoot.materialOrder = Materials.orders[i] }
                                 }
                             }
 
+                            Text {
+                                Layout.fillWidth: true
+                                visible: text.length > 0
+                                text: Materials.storage(homeRoot.filteredSchematicMaterials, homeRoot.materialUnit)
+                                font.family: blaze.uiFontFamily
+                                font.pixelSize: 11
+                                color: blaze.themeTextMuted
+                                wrapMode: Text.WordWrap
+                            }
                             TextField {
                                 id: schemMatSearchField
                                 Layout.fillWidth: true
@@ -4370,6 +4468,10 @@ Rectangle {
 
                                 delegate: Rectangle {
                                     width: ListView.view ? ListView.view.width - 8 : 244
+                                    HoverHandler { id: materialHover }
+                                    ToolTip.visible: materialHover.hovered
+                                    ToolTip.delay: 350
+                                    ToolTip.text: modelData.displayName + " × " + modelData.count + "  •  " + Materials.stackSize(modelData.blockId) + " per stack"
                                     height: 32
                                     radius: blaze.themeRadiusSmall
                                     color: blaze.themeBgCardAlt
@@ -4381,6 +4483,13 @@ Rectangle {
                                         anchors.leftMargin: 8
                                         anchors.rightMargin: 8
                                         spacing: 6
+                                        Image {
+                                            Layout.preferredWidth: 23
+                                            Layout.preferredHeight: 23
+                                            source: modelData.icon || "qrc:/qt/qml/BlazeLauncher/assets/icons/default_mc_icon.png"
+                                            fillMode: Image.PreserveAspectFit
+                                            smooth: false
+                                        }
                                         Text {
                                             text: modelData.displayName || ""
                                             color: blaze.themeTextPrimary
@@ -4390,7 +4499,7 @@ Rectangle {
                                             Layout.fillWidth: true
                                         }
                                         Text {
-                                            text: modelData.stacksLabel || String(modelData.count || 0)
+                                            text: Materials.quantity(modelData, homeRoot.materialUnit)
                                             color: blaze.accentSoft
                                             font.family: blaze.monoFontFamily
                                             font.pixelSize: 10

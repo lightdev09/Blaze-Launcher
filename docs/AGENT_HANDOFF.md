@@ -1,0 +1,132 @@
+# Blaze Launcher developer handoff
+
+Updated 14 December 2026. This document covers the working tree based on Git commit **ce80e9b** plus the reliability and Scratchpad changes in the working tree. The project root on this machine is D:\NewGen\Blaze Launcher. Use the source checkout. The existing ZIP and packaged builds may be older.
+
+## Start here
+
+Blaze Launcher is a Windows Minecraft Java launcher written in C++20 and Qt Quick. CMake now defines three project targets.
+
+| Target | Responsibility |
+| --- | --- |
+| BlazeCore | Static library shared by the app and tests. Owns the non-UI implementation under src. |
+| BlazeLauncher | GUI executable with main.cpp, src/ui, QML and bundled assets. |
+| BlazeTests | Console regression runner enabled by BUILD_TESTING. CTest registers six suites. |
+
+The entry point registers the 3D viewports and publishes BlazeBackend to QML as **blaze**. It loads Main.qml and the separate BlazeBarWindow.qml overlay. Keep the public properties, invokables and signals in blaze_backend.h. Add implementation files to the appropriate CMake target. Keep filesystem work in BlazeCore so tests can exercise it without launching the GUI.
+
+## Source map
+
+~~~text
+Blaze Launcher/
+  CMakeLists.txt                       Build targets, Qt resources, dependencies and tests
+  CMakePresets.json                    source, dev and official-release configurations
+  cmake/blaze_build_secrets.h.in       Generated build header template
+  assets/                              Fonts, icons and bundled skins
+  qml/
+    Main.qml                           Main window and navigation
+    components/
+      HomeDashboardView.qml            Dashboard
+      HomeView.qml                     Instance tabs, schematic viewer and checklist export
+      MaterialList.js                  Quantities, estimated difficulty and sort order
+      ScratchpadView.qml               Scoped editor, Markdown preview and interactive checklists
+      InstanceSnapshotsTab.qml         History, comparison and recovery
+      SettingsView.qml                 Client and server backup preferences
+      ServersView.qml                  Server management
+      ServerSettingsModal.qml          Server configuration
+      ModsBrowserView.qml              Catalog
+      InstanceContentBrowserView.qml   Add Content
+      BlazeBarWindow.qml               Independent overlay
+      ...                              Authentication, skins, worlds, dialogs and controls
+  src/
+    main.cpp                           Startup, QML context, CLI and UI captures
+    core/
+      scratchpad.h/.cpp                Scoped Markdown and checklist persistence
+      file_batch.h/.cpp                NEW staged replacements, undo and atomic writes
+      http_client.h/.cpp               WinHTTP API requests and file downloads
+      crypto.h/.cpp                    File digests and local crypto
+      paths.h/.cpp                     Data directory selection
+      schematic_parser.h/.cpp          NBT formats, block grids and material counts
+      ...                              ZIP, processes, shortcuts and Discord integration
+    auth/                              Microsoft account and skin/cape services
+    debug/crash_analyzer.cpp           Crash diagnosis and mod indexing
+    instances/
+      instance_manager.h/.cpp          Persistence, settings and defaults
+      snapshot_manager.h/.cpp          Snapshot storage, comparison and restore
+      github_sync_manager.cpp          GitHub sharing, pulls and synchronization
+      ...                              Content, external imports and settings profiles
+    mods/mod_platform.h/.cpp           Modrinth, CurseForge, packs and content manifests
+    mojang/                            Version metadata, Java, loaders, downloads and worlds
+    servers/
+      server_manager.h                 Shared server API, including sync methods
+      server_manager.cpp               Server lifecycle, platforms and mod analysis
+      server_sync.cpp                  NEW manual sync, incremental sync and world import
+      ...                              Playit and networking
+    ui/
+      blaze_backend.h/.cpp             QML interface, state, workers and orchestration
+      blaze_backend_schematics.cpp     NEW list, import, delete and reveal schematics
+      backend_format.h                 NEW shared case, size and timestamp helpers
+      blaze_backend_scratchpad.cpp     Scope discovery and guarded Minecraft chat paste
+      schematic_block_models.h         Client JAR model and UV resolution
+      schematic_viewer_3d.cpp          Rendering, 3D interaction and material icons
+      ...                              Hero scene, icons and global hotkeys
+  tests/regression.cpp                 NEW isolated fixtures and loopback HTTP tests
+  docs/AGENT_HANDOFF.md                This file
+~~~
+
+## Changes that affect future work
+
+### Snapshots and file safety
+
+- Full Copy is the default for instances and servers. A legacy hardlink preference resolves to copy. On-Demand Re-download remains available for eligible online content. Local backups use independent files deduplicated by SHA-1. Large pack files are no longer silently skipped at 128 MiB. Allow disk space for backups and staging.
+- Existing archives have no bulk migration. Capture detaches reused cache files with multiple links. A legacy backup already changed through a hard link may be unrecoverable unless matching live bytes or the original remote version are available.
+- Rollback checks manifest counts, stages replacements and verifies hashes before changing live content. Missing files, bad hashes and incomplete manifests stop the restore. Safety snapshots defer retention pruning to a later regular automatic snapshot to protect the rollback target.
+- FileBatch stages replacements on the destination volume. Apply keeps originals until Commit. An early return before Commit attempts to undo changes in reverse order. If undo fails, keep the .blaze-stage-* folder for investigation. Power loss is a separate case. Inspect .checkout-journal.json before intervening. Index errors after the files commit are reported separately.
+- Coverage depends on ignore patterns and JAR backup settings. Unpacked pack folders stay in place. Keep separate full backups of saved worlds.
+
+### Server creation and sync
+
+- ServerManager::SyncFilesFromInstance handles manual selection and optional configs. SyncInstanceModsToServerIncremental handles linked servers and pre-launch updates. Incremental sync compares hashes even when sizes and timestamps match. Both use FileBatch. ModPlatform::SaveContentManifest returns a success flag.
+- ImportWorld stages a world, checks for level.dat, removes the copied session.lock and renames the staged directory. It refuses an existing destination. A server record can exist after import failure. The launcher reports partial creation and leaves the client save untouched.
+- Server UI callbacks, status messages and thread ownership remain in blaze_backend.cpp. Failed startup sync stops that launch.
+
+### Downloads and schematics
+
+- Client::DownloadFile accepts optional expected_sha1 and expected_size after headers. Pass known values. QSaveFile commits only after the length, supplied hash and cancellation checks. File transfers use a separate WinHTTP session from compressed API responses.
+- Modrinth and CurseForge selection pass available SHA-1 values through installs, datapacks and pack archives. Server updates, Mojang downloads and GitHub sync also pass available digests.
+- Sponge previews require the exact block count, complete variable-length integers and known palette entries. Litematica, vanilla structure and legacy parsing have additional structural checks. Rendering stays separate from parsing.
+- The crash analyzer now groups the shader condition explicitly. CMake treats miniz headers as third-party system includes.
+
+### Materials and Scratchpad
+
+- The HomeView materials drawer offers exact counts, stacks, shulkers and single chests. Containers use 27 slots. The storage estimate totals the occupied slots for each visible material and excludes shulker boxes from nesting. The count stays in blocks and the display includes remainders. Easy and hard are survival estimates based on material names. Search only affects the view. To Scratchpad exports the full ordered list, including each stored quantity and a PNG icon generated on the viewer loading thread.
+- The scratchpad context object is created in main.cpp. It writes one UTF-8 note.md and one JSON file per schematic under scratchpad/global or scratchpad/<scope hash> in the launcher data directory. World identity combines instance ID and save folder. Servers use normalized addresses. These files are local, outside the game folder. Re-exporting the same schematic path updates its checklist and keeps checked items when their required count has not increased.
+- Blaze Bar detects open local saves via the session lock and servers via Quick Play or client connection logs. The scope menu remains available when detection is inconclusive. The editor uses Qt GitHub-flavored Markdown with raw HTML disabled. Paste flattens lines, checks the 256-character limit and restores focus to the launching game. Open chat with T is optional. No Enter key is sent.
+- Rebuild the existing build directory for desktop testing. The desktop shortcut targets build/BlazeLauncher.exe. A separate build-review directory will not change that copy.
+
+## Storage and repository boundaries
+
+The default root is %APPDATA%\BlazeLauncher. Check storage_location.json there for a custom root. Instance files live under instances/<id>/.minecraft with snapshots in the sibling snapshots/ directory. Server backups live under servers/<id>/.blaze-snapshots. Stores include index.json, per-snapshot manifest.json, jars/, packs/ and blobs/.
+
+Keep local API keys, generated headers, profile data and build output out of source control and handoffs. The ignored .agent directory contains historical notes. Prefer this document and the current checkout when they differ.
+
+## Build and verify
+
+These PowerShell commands use Qt 6.8.3 and MinGW 13.1 on this workstation. CMake fetches miniz and nlohmann/json unless local source overrides are supplied. Testing uses Qt Network.
+
+~~~powershell
+$env:PATH = "C:\Qt\Tools\mingw1310_64\bin;C:\Qt\6.8.3\mingw_64\bin;$env:PATH"
+cmake -S . -B build-review -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DCMAKE_C_COMPILER=C:/Qt/Tools/mingw1310_64/bin/gcc.exe -DCMAKE_CXX_COMPILER=C:/Qt/Tools/mingw1310_64/bin/g++.exe -DCMAKE_PREFIX_PATH=C:/Qt/6.8.3/mingw_64
+cmake --build build-review --parallel 5
+ctest --test-dir build-review --output-on-failure
+~~~
+
+| CTest suite | What it checks |
+| --- | --- |
+| files | Undo a replacement when the next destination is blocked |
+| snapshots | Independent copies, legacy links, missing JARs, corrupt backups, missing configs and incomplete manifests |
+| server | Existing mods and configs, stale files, same-size incremental changes and world import |
+| schematics | Valid and incomplete Sponge data, invalid palette entries, trailing bytes and incomplete integers |
+| downloads | Local HTTP responses with short bodies, bad hashes and valid replacement data |
+| scratchpad | Markdown, scope isolation, counts, sorting, icons, re-export and checkbox persistence |
+
+Tests create temporary files and the HTTP fixture binds to loopback. The desktop official Release configuration was also built and tested locally. Release QA still needs a disposable instance and server for Microsoft login, gameplay, live mod services, GPU rendering and multiplayer.

@@ -42,7 +42,7 @@ struct LauncherConfig {
     bool auto_snapshot_before_updates = true;
     int max_auto_snapshots = 15;
     bool snapshot_backup_jars = true;
-    std::string snapshot_storage_mode = "hardlink"; // "hardlink", "redownload", "copy"
+    std::string snapshot_storage_mode = "copy"; // "redownload", "copy"
     bool snapshot_ignore_customized = false;
     std::string snapshot_ignore_patterns;
 
@@ -50,7 +50,7 @@ struct LauncherConfig {
     bool server_auto_snapshot_before_updates = true;
     int server_max_auto_snapshots = 15;
     bool server_snapshot_backup_jars = true;
-    std::string server_snapshot_storage_mode = "hardlink"; // "hardlink", "redownload", "copy"
+    std::string server_snapshot_storage_mode = "copy"; // "redownload", "copy"
     bool server_snapshot_ignore_customized = false;
     std::string server_snapshot_ignore_patterns;
     bool hide_server_network_guide = false;

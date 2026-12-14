@@ -43,14 +43,9 @@ bool DownloadWithRetry(const DownloadItem& item, const std::atomic<bool>& cancel
             return false;
         }
         std::string err;
-        if (http::Client::DownloadFile(item.url, item.path, err, nullptr, &cancel_flag)) {
-            if (item.sha1.empty()) return true;
-            auto h = crypto::Sha1FileHex(item.path);
-            if (h && *h == item.sha1) return true;
-            out_error = "SHA-1 mismatch for " + item.path.filename().string();
-        } else {
-            out_error = err;
-        }
+        if (http::Client::DownloadFile(item.url, item.path, err, nullptr, &cancel_flag, {}, item.sha1, item.size))
+            return true;
+        out_error = err;
     }
     return false;
 }
