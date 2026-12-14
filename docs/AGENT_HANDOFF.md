@@ -1,6 +1,6 @@
 # Blaze Launcher developer handoff
 
-Updated 14 December 2026. This document covers the working tree based on Git commit **025c52b** plus the Scratchpad and materials redesign. The project root on this machine is D:\NewGen\Blaze Launcher. Use the source checkout. The existing ZIP and packaged builds may be older.
+Updated 14 December 2026. This document covers the resource pack preview, material quantities and Blaze Bar theme updates. Use the source checkout and follow the project workflow in AGENTS.md. The existing ZIP and packaged builds may be older.
 
 ## Start here
 
@@ -27,6 +27,7 @@ Blaze Launcher/
     components/
       HomeDashboardView.qml            Dashboard
       HomeView.qml                     Instance tabs, schematic viewer and checklist export
+      SchematicPacks.qml               Available and Selected lists with pack icons and priority controls
       MaterialList.js                  Quantities, estimated difficulty and sort order
       ScratchpadView.qml               Library, scope navigation and focused checklists
       ScratchpadEditor.qml             Markdown note editing, preview, autosave and chat controls
@@ -49,6 +50,7 @@ Blaze Launcher/
       crypto.h/.cpp                    File digests and local crypto
       paths.h/.cpp                     Data directory selection
       schematic_parser.h/.cpp          NBT formats, block grids and material counts
+      schematic_resources.h/.cpp       ZIP and folder layers, texture decoding and animation frames
       ...                              ZIP, processes, shortcuts and Discord integration
     auth/                              Microsoft account and skin/cape services
     debug/crash_analyzer.cpp           Crash diagnosis and mod indexing
@@ -69,7 +71,7 @@ Blaze Launcher/
       blaze_backend_schematics.cpp     NEW list, import, delete and reveal schematics
       backend_format.h                 NEW shared case, size and timestamp helpers
       blaze_backend_scratchpad.cpp     Scope discovery and guarded Minecraft chat paste
-      schematic_block_models.h         Client JAR model and UV resolution
+      schematic_block_models.h         Layered blockstate, model and UV resolution
       schematic_viewer_3d.cpp          Rendering, 3D interaction and material icons
       ...                              Hero scene, icons and global hotkeys
   tests/regression.cpp                 NEW isolated fixtures and loopback HTTP tests
@@ -99,9 +101,16 @@ Blaze Launcher/
 - Sponge previews require the exact block count, complete variable-length integers and known palette entries. Litematica, vanilla structure and legacy parsing have additional structural checks. Rendering stays separate from parsing.
 - The crash analyzer now groups the shader condition explicitly. CMake treats miniz headers as third-party system includes.
 
+### Resource pack previews
+
+- The viewer defaults to the enabled file packs from the selected instance's options.txt. The Available and Selected lists stage changes locally. Hovering over the pack icon reveals arrows for adding, removing or reordering packs. The first selected pack has highest priority. Default stays at the bottom. Clear all previews vanilla, Use instance packs restores the active order, Done applies and closing cancels. No preview operation writes Minecraft settings.
+- The picker reads pack.png and pack.mcmeta from each visible ZIP or folder. The viewer caches thumbnails and descriptions until the next pack scan. Returning from Open Pack Folder refreshes both lists.
+- The load worker resolves each model, blockstate and texture separately down the stack with the client JAR and mod resources as fallbacks. Changing packs retains the camera and slice. Material icons come from the same resolved textures.
+- The atlas allows up to 512 pixels per tile, reduced for larger palettes. Vertical animation strips support frame lists and tick durations. Custom mod rendering, connected-texture rules, interpolation and Iris shaders are outside the preview. Keep shader compatibility for a future optional plugin.
+
 ### Materials and Scratchpad
 
-- The HomeView materials drawer offers exact counts, stacks, shulkers and double chests. A shulker uses 27 slots and a double chest uses 54. Icons with multipliers represent full units. The view and clipboard recompute quantities from raw counts so older 27-slot chest exports still work. The storage estimate totals the occupied slots for each visible material and excludes shulker boxes from nesting. The count stays in blocks and the display includes remainders. Easy and hard are survival estimates based on material names. Search only affects the view. To Scratchpad exports the full ordered list, including each stored quantity and a PNG icon generated on the viewer loading thread.
+- The HomeView materials drawer offers exact counts, stacks, shulkers and double chests. A shulker uses 27 slots and a double chest uses 54. In container modes the row shows full boxes, then full slots, then loose items. A requirement below one stack stays a plain number. For example, 385 ordinary blocks use 6 full slots plus 1 loose block. The storage estimate counts all 7 occupied slots. MaterialUnitProvider renders the selector icons from the installed client textures. Stack rows use the actual material icon and its stack limit. The storage summary estimates space for the entire filtered list separately. The view and clipboard recompute quantities from raw counts so older 27-slot chest exports still work. The storage estimate totals the occupied slots for each visible material and excludes shulker boxes from nesting. The count stays in blocks and the display includes remainders. Easy and hard are survival estimates based on material names. Search only affects the view. To Scratchpad exports the full ordered list, including each stored quantity and a PNG icon generated on the viewer loading thread.
 - The scratchpad context object is created in main.cpp. It stores UTF-8 Markdown files named by UUID, the original note.md if present, and one JSON file per schematic under scratchpad/global or scratchpad/<scope hash> in the launcher data directory. World identity combines instance ID and save folder. Servers use normalized addresses. These files are local, outside the game folder. Re-exporting the same schematic path updates its checklist and keeps checked items when their required count has not increased.
 - The Scratchpad library shows all notes and lists in the selected scope. A note uses its first line as its title. It saves automatically or with Save and Ctrl+S. Open a list to check items and copy individual rows. The three-dot menu provides Copy list and confirmed deletion. Only notes have chat controls.
 - Blaze Bar detects open local saves via the session lock and servers via Quick Play or client connection logs. The scope menu remains available when detection is inconclusive. The editor uses Qt GitHub-flavored Markdown with raw HTML disabled. Paste flattens lines, checks the 256-character limit and restores focus to the launching game. Open chat with T is optional. No Enter key is sent.
@@ -129,7 +138,7 @@ ctest --test-dir build-review --output-on-failure
 | files | Undo a replacement when the next destination is blocked |
 | snapshots | Independent copies, legacy links, missing JARs, corrupt backups, missing configs and incomplete manifests |
 | server | Existing mods and configs, stale files, same-size incremental changes and world import |
-| schematics | Valid and incomplete Sponge data, invalid palette entries, trailing bytes and incomplete integers |
+| schematics | Valid and incomplete Sponge data, invalid palette entries, trailing bytes, incomplete integers, pack priority, pack descriptions and icons, model references, HD textures and animation timing |
 | downloads | Local HTTP responses with short bodies, bad hashes and valid replacement data |
 | scratchpad | Markdown, scope isolation, counts, sorting, icons, re-export and checkbox persistence |
 

@@ -10,7 +10,7 @@
 #include <QVector3D>
 #include <QtMath>
 #include <QVariant>
-#include <miniz.h>
+#include "core/schematic_resources.h"
 
 #include <algorithm>
 #include <array>
@@ -37,22 +37,20 @@ struct Model {
 // Read only the models referenced by this schematic. Keep the archive and
 // parsed JSON on the loading thread, never on the render or slice threads.
 class BlockModels {
-    mz_zip_archive zip_{};
-    bool open_;
+    const core::SchematicResources& resources_;
     std::unordered_map<std::string, QJsonObject> cache_;
 
     QJsonObject Read(const std::string& path) {
         auto [it, inserted] = cache_.try_emplace(path);
-        if (inserted) {
-            size_t size = 0;
-            void* bytes = mz_zip_reader_extract_file_to_heap(&zip_, path.c_str(), &size, 0);
-            if (bytes) {
-                it->second = QJsonDocument::fromJson(QByteArray::fromRawData(
-                    static_cast<const char*>(bytes), static_cast<qsizetype>(size))).object();
-                mz_free(bytes);
-            }
-        }
+        if (inserted) it->second = resources_.Json(path);
         return it->second;
+    }
+
+    static std::string Asset(const std::string& key, const std::string& category) {
+        const auto sep = key.find(':');
+        const auto ns = sep == std::string::npos ? "minecraft" : key.substr(0, sep);
+        return "assets/" + ns + "/" + category + "/" +
+               (sep == std::string::npos ? key : key.substr(sep + 1)) + ".json";
     }
 
     static bool Matches(const QJsonObject& when, const core::SchematicBlockState& state) {
@@ -121,11 +119,11 @@ class BlockModels {
                 const auto ref = textures.value(key.mid(1));
                 key = ref.isObject() ? ref.toObject()["sprite"].toString() : ref.toString();
             }
-            if (key.startsWith("minecraft:")) key.remove(0, 10);
-            if (!key.startsWith("block/")) return false;
-
+            if (key.isEmpty() || key.startsWith('#')) return false;
+            const QString ns = key.contains(':') ? key.section(':', 0, 0) : QStringLiteral("minecraft");
+            const auto sprite = key.section(':', -1);
             Face face;
-            face.texture = "minecraft:" + key.mid(6).toStdString();
+            face.texture = (ns + ":" + (sprite.startsWith("block/") ? sprite.mid(6) : "@" + sprite)).toStdString();
             face.tinted = spec.contains("tintindex");
             const auto normal = Normal(it.key());
             if (normal.isNull()) return false;
@@ -167,8 +165,7 @@ class BlockModels {
         QJsonObject textures;
         QJsonArray elements;
         for (int depth = 0; !name.isEmpty() && depth < 16; ++depth) {
-            if (name.startsWith("minecraft:")) name.remove(0, 10);
-            const auto json = Read("assets/minecraft/models/" + name.toStdString() + ".json");
+            const auto json = Read(Asset(name.toStdString(), "models"));
             const auto refs = json["textures"].toObject();
             for (auto it = refs.begin(); it != refs.end(); ++it)
                 if (!textures.contains(it.key())) textures.insert(it.key(), it.value());
@@ -191,18 +188,14 @@ class BlockModels {
     }
 
 public:
-    explicit BlockModels(const std::filesystem::path& jar)
-        : open_(!jar.empty() && mz_zip_reader_init_file(&zip_, jar.string().c_str(), 0)) {}
-    ~BlockModels() { if (open_) mz_zip_reader_end(&zip_); }
-    BlockModels(const BlockModels&) = delete;
-    BlockModels& operator=(const BlockModels&) = delete;
+    explicit BlockModels(const core::SchematicResources& resources) : resources_(resources) {}
 
     Model Resolve(const core::SchematicBlockState& state) {
-        if (!open_ || !state.name.starts_with("minecraft:")) return {};
-        auto id = state.name.substr(10);
+        if (state.IsAir()) return {};
+        auto id = state.name.starts_with("minecraft:") ? state.name.substr(10) : state.name;
         // These use the viewer's biome composite or fluid rendering path.
-        if (state.IsAir() || id == "grass_block" || id == "water" || id == "lava") return {};
-        auto block = Read("assets/minecraft/blockstates/" + id + ".json");
+        if (id == "grass_block" || id == "water" || id == "lava") return {};
+        auto block = Read(Asset(state.name, "blockstates"));
         if (block.isEmpty() && (id == "chain" || id == "iron_chain"))
             block = Read(id == "chain" ? "assets/minecraft/blockstates/iron_chain.json"
                                        : "assets/minecraft/blockstates/chain.json");

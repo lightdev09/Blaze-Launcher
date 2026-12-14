@@ -4,6 +4,7 @@
 #include "core/paths.h"
 
 #include <QColor>
+#include <QElapsedTimer>
 #include <QBuffer>
 #include <QPainter>
 #include <QPainterPath>
@@ -17,7 +18,7 @@
 #include <QVector3D>
 #include <QtMath>
 
-#include <miniz.h>
+#include <QDir>
 
 #include <algorithm>
 #include <array>
@@ -155,7 +156,7 @@ QString MaterialIcon(const schematic::Model& model, const BlockFaceTextures& ft,
     });
     if (bounds.isEmpty()) {
         if (!tiles.contains(ft.side)) return {};
-        image = tiles.at(ft.side);
+        image = tiles.at(ft.side).scaled(40, 40);
     } else {
         QPainter painter(&image);
         const auto scale = 38.0 / std::max(bounds.width(), bounds.height());
@@ -166,7 +167,7 @@ QString MaterialIcon(const schematic::Model& model, const BlockFaceTextures& ft,
             for (auto& point : surface.polygon) point = (point - bounds.center()) * scale + QPointF(20,20);
             QTransform mapping;
             if (!QTransform::quadToQuad(uv, surface.polygon, mapping)) continue;
-            auto tile = tiles.at(face.texture);
+            auto tile = tiles.at(face.texture).scaled(32, 32);
             const auto tint = face.tinted ? ft.side_tint : std::array<float,3>{1,1,1};
             const float light = .73f + .27f * face.normal.y() + .12f * face.normal.z();
             for (int y = 0; y < tile.height(); ++y) {
@@ -180,7 +181,7 @@ QString MaterialIcon(const schematic::Model& model, const BlockFaceTextures& ft,
             clip.addPolygon(surface.polygon);
             painter.setClipPath(clip);
             painter.setTransform(mapping);
-            painter.drawImage(0, 0, tile);
+            painter.drawImage(QRectF(0, 0, 16, 16), tile);
             painter.restore();
         }
     }
@@ -746,73 +747,6 @@ QImage MakeFallbackTile(const std::string& key) {
     return img;
 }
 
-void ExtractTexturesFromJar(const std::filesystem::path& jar_path,
-                            const std::unordered_set<std::string>& needed_keys,
-                            std::unordered_map<std::string, QImage>& out_tiles) {
-    if (needed_keys.empty()) return;
-    mz_zip_archive zip{};
-    const std::string path_u8 = jar_path.string();
-    if (!mz_zip_reader_init_file(&zip, path_u8.c_str(), 0)) {
-        return;
-    }
-    std::unordered_map<std::string, QImage> item_fallbacks;
-    const mz_uint num_files = mz_zip_reader_get_num_files(&zip);
-    for (mz_uint i = 0; i < num_files; ++i) {
-        char fname[512];
-        const mz_uint len = mz_zip_reader_get_filename(&zip, i, fname, sizeof(fname));
-        if (len == 0 || len >= sizeof(fname)) continue;
-        std::string entry(fname, len - 1); // len includes null terminator
-        if (entry.rfind("assets/", 0) != 0) continue;
-        if (!EndsWith(entry, ".png")) continue;
-
-        bool is_block_tex = true;
-        size_t tb = entry.find("/textures/block/");
-        size_t prefix_len = 16;
-        if (tb == std::string::npos) {
-            tb = entry.find("/textures/item/");
-            if (tb == std::string::npos) continue;
-            is_block_tex = false;
-            prefix_len = 15;
-        }
-
-        const std::string ns = entry.substr(7, tb - 7);
-        std::string tex_name = entry.substr(tb + prefix_len);
-        tex_name = tex_name.substr(0, tex_name.size() - 4); // strip .png
-        const std::string key = ns + ":" + tex_name;
-        if (needed_keys.find(key) == needed_keys.end()) continue;
-        if (is_block_tex && out_tiles.find(key) != out_tiles.end()) continue;
-        if (!is_block_tex && (out_tiles.find(key) != out_tiles.end() || item_fallbacks.find(key) != item_fallbacks.end())) continue;
-
-        size_t sz = 0;
-        void* buf = mz_zip_reader_extract_to_heap(&zip, i, &sz, 0);
-        if (!buf || sz == 0) {
-            if (buf) mz_free(buf);
-            continue;
-        }
-        QImage img;
-        if (img.loadFromData(static_cast<const uchar*>(buf), static_cast<int>(sz), "PNG") && !img.isNull()) {
-            // Animated Minecraft textures are vertical strips (16 x 16*N); take the top 16x16 frame
-            if (img.height() > img.width() && img.width() > 0) {
-                img = img.copy(0, 0, img.width(), img.width());
-            }
-            if (img.width() != kTileSize || img.height() != kTileSize) {
-                img = img.scaled(kTileSize, kTileSize, Qt::IgnoreAspectRatio, Qt::FastTransformation);
-            }
-            QImage rgba = img.convertToFormat(QImage::Format_RGBA8888);
-            if (is_block_tex) out_tiles.emplace(key, std::move(rgba));
-            else item_fallbacks.emplace(key, std::move(rgba));
-        }
-        mz_free(buf);
-    }
-    mz_zip_reader_end(&zip);
-
-    for (auto& [k, img] : item_fallbacks) {
-        if (out_tiles.find(k) == out_tiles.end()) {
-            out_tiles.emplace(k, std::move(img));
-        }
-    }
-}
-
 std::filesystem::path FindMinecraftClientJar(const std::string& mc_version) {
     std::error_code ec;
     const auto vdir = blaze::paths::VersionsDir();
@@ -987,6 +921,7 @@ void main() {
 // Cached atlas + resolved palette so Y-slice re-meshing is instant without re-reading JARs
 struct SchematicViewportItem::CachedAtlasData {
     QImage atlas_image;
+    std::vector<AnimatedTile> animations;
     std::vector<PaletteVisual> visuals;
     std::vector<float> grid_lines;
 };
@@ -997,15 +932,12 @@ std::shared_ptr<SchematicRenderPayload> BuildMeshFromCached(
     const core::SchematicData& data,
     const SchematicViewportItem::CachedAtlasData& atlas,
     int max_slice_y,
-    uint64_t revision,
-    bool include_atlas) {
+    uint64_t revision) {
     auto out = std::make_shared<SchematicRenderPayload>();
     out->revision = revision;
     out->grid_lines = atlas.grid_lines;
-    if (include_atlas) {
-        out->atlas_image = atlas.atlas_image;
-        out->atlas_dirty = true;
-    }
+    out->atlas_image = atlas.atlas_image;
+    out->animations = atlas.animations;
 
     const int W = data.width;
     const int H = data.height;
@@ -1300,6 +1232,20 @@ public:
             payload_dirty_ = false;
         }
 
+        if (!animations_.empty()) {
+            const auto tick = animation_clock_.elapsed() / 50;
+            glBindTexture(GL_TEXTURE_2D, atlas_tex_);
+            for (auto& tile : animations_) {
+                const int frame = tile.animation.FrameAt(tick);
+                if (frame == tile.lastFrame) continue;
+                const auto image = tile.animation.Image(frame, tile.size);
+                glTexSubImage2D(GL_TEXTURE_2D, 0, tile.x, tile.y, tile.size, tile.size,
+                                GL_RGBA, GL_UNSIGNED_BYTE, image.constBits());
+                tile.lastFrame = frame;
+            }
+            glBindTexture(GL_TEXTURE_2D, 0);
+        }
+
         const QSize fb = framebufferObject()->size();
         const int w = std::max(1, fb.width());
         const int h = std::max(1, fb.height());
@@ -1493,7 +1439,13 @@ private:
     }
 
     void UploadPayload(const SchematicRenderPayload& p) {
-        if (p.atlas_dirty && !p.atlas_image.isNull()) {
+        if (p.atlas_image.isNull()) {
+            animations_.clear();
+            atlas_key_ = 0;
+        } else if (p.atlas_image.cacheKey() != atlas_key_) {
+            atlas_key_ = p.atlas_image.cacheKey();
+            animations_ = p.animations;
+            animation_clock_.start();
             QImage rgba = p.atlas_image.convertToFormat(QImage::Format_RGBA8888);
             if (!atlas_tex_) glGenTextures(1, &atlas_tex_);
             glBindTexture(GL_TEXTURE_2D, atlas_tex_);
@@ -1549,6 +1501,9 @@ private:
     GLuint trans_vao_ = 0, trans_vbo_ = 0;
     GLuint grid_vao_ = 0, grid_vbo_ = 0;
     GLuint atlas_tex_ = 0;
+    qint64 atlas_key_ = 0;
+    QElapsedTimer animation_clock_;
+    std::vector<AnimatedTile> animations_;
 
     int opaque_count_ = 0;
     int cutout_count_ = 0;
@@ -1566,9 +1521,90 @@ private:
 // =============================================================================
 // SchematicViewportItem
 // =============================================================================
+QImage MaterialUnitProvider::requestImage(const QString& id, QSize* size, const QSize&) {
+    const auto unit = id.section('/', 0, 0);
+    const auto version = id.section('/', 1, 1);
+    if (version.contains("..") || version.contains('\\') || version.contains(':')) return {};
+    const auto jar = FindMinecraftClientJar(version.toStdString());
+    core::SchematicResources assets;
+    if (!assets.Add(QString::fromStdWString(jar.wstring()))) return {};
+
+    // Chest and shulker inventory items use entity skins. Assemble the visible
+    // faces in the skin's 64x64 UV space, then project them like an inventory cube.
+    QImage top, front, side;
+    if (unit == "Chests" || unit == "Shulkers") {
+        const bool chest = unit == "Chests";
+        auto skin = assets.Texture(chest ? "minecraft:@entity/chest/normal"
+                                         : "minecraft:@entity/shulker/shulker", 256);
+        if (skin.isNull()) return {};
+        skin = skin.scaled(64, 64);
+        if (chest) {
+            top = skin.copy(28, 0, 14, 14);
+            front = QImage(14, 14, QImage::Format_RGBA8888);
+            side = QImage(14, 14, QImage::Format_RGBA8888);
+            for (auto* face : {&front, &side}) {
+                face->fill(Qt::transparent);
+                QPainter painter(face);
+                const int x = face == &front ? 14 : 0;
+                painter.drawImage(0, 0, skin.copy(x, 14, 14, 5).mirrored(false, true));
+                painter.drawImage(0, 5, skin.copy(x, 33, 14, 9).mirrored(false, true));
+                if (face == &front) painter.drawImage(6, 3, skin.copy(1, 1, 2, 4).mirrored(false, true));
+            }
+        } else {
+            top = skin.copy(16, 0, 16, 16);
+            front = QImage(16, 16, QImage::Format_RGBA8888);
+            side = QImage(16, 16, QImage::Format_RGBA8888);
+            for (auto* face : {&front, &side}) {
+                face->fill(Qt::transparent);
+                QPainter painter(face);
+                const int x = face == &front ? 16 : 0;
+                painter.drawImage(0, 8, skin.copy(x, 44, 16, 8));
+                painter.drawImage(0, 0, skin.copy(x, 16, 16, 12));
+            }
+        }
+    } else if (unit == "Stacks") {
+        top = assets.Texture("minecraft:grass_block_top", 64);
+        front = assets.Texture("minecraft:grass_block_side", 64);
+        auto grass = assets.Texture("minecraft:grass_block_side_overlay", 64);
+        if (top.isNull() || front.isNull()) return {};
+        for (auto* surface : {&top, &grass}) {
+            if (surface->isNull()) continue;
+            for (int y = 0; y < surface->height(); ++y) {
+                auto* px = surface->scanLine(y);
+                for (int x = 0; x < surface->width(); ++x, px += 4) {
+                    px[0] = px[0] * 132 / 255;
+                    px[1] = px[1] * 203 / 255;
+                    px[2] = px[2] * 85 / 255;
+                }
+            }
+        }
+        if (!grass.isNull()) QPainter(&front).drawImage(front.rect(), grass);
+        side = front;
+    } else {
+        return {};
+    }
+
+    QImage icon(48, 48, QImage::Format_ARGB32_Premultiplied);
+    icon.fill(Qt::transparent);
+    QPainter painter(&icon);
+    auto face = [&](const QImage& texture, QTransform matrix, int shade) {
+        painter.setTransform(matrix);
+        painter.drawImage(QRect(0, 0, 1, 1), texture);
+        if (shade) painter.fillRect(QRect(0, 0, 1, 1), QColor(0, 0, 0, shade));
+    };
+    face(top,   QTransform(23, 11, -23, 11, 24, 1), 0);
+    face(front, QTransform(23, 11, 0, 24, 1, 12), 30);
+    face(side,  QTransform(23, -11, 0, 24, 24, 23), 68);
+    if (size) *size = icon.size();
+    return icon;
+}
+
 SchematicViewportItem::SchematicViewportItem(QQuickItem* parent)
     : QQuickFramebufferObject(parent) {
     setMirrorVertically(true);
+    connect(&texture_timer_, &QTimer::timeout, this, [this]() {
+        if (isVisible() && window() && window()->isExposed()) update();
+    });
 }
 
 SchematicViewportItem::~SchematicViewportItem() {
@@ -1585,6 +1621,7 @@ QQuickFramebufferObject::Renderer* SchematicViewportItem::createRenderer() const
 void SchematicViewportItem::setSchematicPath(const QString& path) {
     if (schematic_path_ == path) return;
     schematic_path_ = path;
+    if (!path.isEmpty()) refreshPacks();
     emit schematicPathChanged();
     StartLoadAsync();
 }
@@ -1592,13 +1629,50 @@ void SchematicViewportItem::setSchematicPath(const QString& path) {
 void SchematicViewportItem::setInstanceGameDir(const QString& dir) {
     if (instance_game_dir_ == dir) return;
     instance_game_dir_ = dir;
+    pack_mode_ = "instance";
+    custom_packs_.clear();
+    refreshPacks();
+    if (!schematic_path_.isEmpty()) StartLoadAsync();
     emit contextChanged();
 }
 
 void SchematicViewportItem::setMcVersion(const QString& ver) {
     if (mc_version_ == ver) return;
     mc_version_ = ver;
+    if (!schematic_path_.isEmpty()) StartLoadAsync();
     emit contextChanged();
+}
+
+QStringList SchematicViewportItem::selectedPacks() const {
+    if (pack_mode_ == "instance") return packs_.active;
+    return pack_mode_ == "custom" ? custom_packs_ : QStringList{};
+}
+
+QVariantMap SchematicViewportItem::packInfo(const QString& name) {
+    if (!packs_.installed.contains(name)) return {};
+    if (!pack_info_.contains(name)) {
+        const auto path = QDir(instance_game_dir_ + "/resourcepacks").filePath(name);
+        pack_info_.insert(name, core::SchematicResources::DescribePack(path));
+    }
+    return pack_info_.value(name);
+}
+
+void SchematicViewportItem::refreshPacks() {
+    pack_info_.clear();
+    packs_ = core::ResourcePacks::Scan(instance_game_dir_);
+    custom_packs_.removeIf([&](const QString& name) { return !packs_.installed.contains(name); });
+    emit packsChanged();
+}
+
+void SchematicViewportItem::applyPacks(const QString& mode, const QStringList& names) {
+    if (mode != "instance" && mode != "vanilla" && mode != "custom") return;
+    pack_mode_ = mode;
+    custom_packs_.clear();
+    for (const auto& name : names) {
+        if (packs_.installed.contains(name) && !custom_packs_.contains(name)) custom_packs_.append(name);
+    }
+    emit packsChanged();
+    StartLoadAsync(true);
 }
 
 void SchematicViewportItem::setMaxSliceY(int y) {
@@ -1681,7 +1755,7 @@ void SchematicViewportItem::RebuildMeshForSlice() {
     }
     if (!data || !data->ok || !atlas) return;
     const uint64_t rev = ++payload_rev_;
-    auto next = BuildMeshFromCached(*data, *atlas, max_slice_y_, rev, false);
+    auto next = BuildMeshFromCached(*data, *atlas, max_slice_y_, rev);
     {
         QMutexLocker lk(&state_mutex_);
         payload_ = std::move(next);
@@ -1689,7 +1763,8 @@ void SchematicViewportItem::RebuildMeshForSlice() {
     update();
 }
 
-void SchematicViewportItem::StartLoadAsync() {
+void SchematicViewportItem::StartLoadAsync(bool preserveView) {
+    texture_timer_.stop();
     const uint64_t gen = load_generation_.fetch_add(1) + 1;
     if (load_thread_.joinable()) {
         load_thread_.join();
@@ -1717,12 +1792,15 @@ void SchematicViewportItem::StartLoadAsync() {
     error_text_.clear();
     emit loadStateChanged();
 
-    const std::filesystem::path file_path(schematic_path_.toStdString());
-    const std::filesystem::path game_dir(instance_game_dir_.toStdString());
+    const std::filesystem::path file_path(schematic_path_.toStdWString());
+    const std::filesystem::path game_dir(instance_game_dir_.toStdWString());
     const std::string mc_ver = mc_version_.toStdString();
+    const auto packNames = selectedPacks();
+    auto previous = preserveView ? loaded_data_ : nullptr;
+    const int slice = previous ? max_slice_y_ : 0;
 
-    load_thread_ = std::thread([this, gen, file_path, game_dir, mc_ver]() {
-        auto data = std::make_shared<core::SchematicData>(core::ParseSchematicFile(file_path));
+    load_thread_ = std::thread([this, gen, file_path, game_dir, mc_ver, packNames, previous, slice]() {
+        auto data = previous ? previous : std::make_shared<core::SchematicData>(core::ParseSchematicFile(file_path));
         if (load_generation_.load() != gen) return;
 
         if (!data->ok) {
@@ -1758,32 +1836,57 @@ void SchematicViewportItem::StartLoadAsync() {
 
         std::unordered_map<std::string, QImage> tiles;
         const auto mc_jar = FindMinecraftClientJar(mc_ver);
-        // Resolve model references before scanning the texture archive. Old
-        // schematics can reference ids that were renamed in a newer client.
-        std::vector<schematic::Model> models(data->palette.size());
-        if (!mc_jar.empty()) {
-            schematic::BlockModels reader(mc_jar);
-            for (size_t i = 1; i < data->palette.size(); ++i) {
+        core::SchematicResources resources;
+        QStringList skipped;
+        for (const auto& name : packNames) {
+            if (load_generation_.load() != gen) return;
+            const auto path = game_dir / "resourcepacks" / name.toStdWString();
+            if (!resources.Add(QString::fromStdWString(path.wstring()), true)) skipped.append(name);
+        }
+        resources.Add(QString::fromStdWString(mc_jar.wstring()));
+        if (has_modded_ns && !game_dir.empty()) {
+            QDir mods(QString::fromStdWString((game_dir / "mods").wstring()));
+            for (const auto& file : mods.entryInfoList({"*.jar"}, QDir::Files)) {
                 if (load_generation_.load() != gen) return;
-                models[i] = reader.Resolve(data->palette[i]);
-                for (const auto& face : models[i].faces) needed_keys.insert(face.texture);
-            }
-            const std::pair<const char*, const char*> aliases[] = {
-                {"minecraft:chain", "minecraft:iron_chain"},
-                {"minecraft:grass", "minecraft:short_grass"}
-            };
-            for (const auto& [old_id, new_id] : aliases) {
-                if (needed_keys.contains(old_id) || needed_keys.contains(new_id)) {
-                    needed_keys.insert(old_id);
-                    needed_keys.insert(new_id);
-                }
-            }
-            ExtractTexturesFromJar(mc_jar, needed_keys, tiles);
-            for (const auto& [old_id, new_id] : aliases) {
-                if (!tiles.contains(old_id) && tiles.contains(new_id)) tiles.emplace(old_id, tiles.at(new_id));
-                if (!tiles.contains(new_id) && tiles.contains(old_id)) tiles.emplace(new_id, tiles.at(old_id));
+                resources.Add(file.absoluteFilePath());
             }
         }
+
+        std::vector<schematic::Model> models(data->palette.size());
+        schematic::BlockModels reader(resources);
+        for (size_t i = 1; i < data->palette.size(); ++i) {
+            if (load_generation_.load() != gen) return;
+            models[i] = reader.Resolve(data->palette[i]);
+            for (const auto& face : models[i].faces) needed_keys.insert(face.texture);
+        }
+
+        // Bound the atlas while retaining high-resolution packs on normal builds.
+        const int cols = std::max(1, int(std::ceil(std::sqrt(double(needed_keys.size())))));
+        const int maxTile = std::clamp(4096 / cols, kTileSize, 512);
+        int tileSize = kTileSize;
+        std::unordered_map<std::string, core::TextureAnimation> animated;
+        qint64 animationBytes = 0;
+        for (const auto& key : needed_keys) {
+            if (load_generation_.load() != gen) return;
+            core::TextureAnimation animation;
+            auto tile = resources.Texture(key, maxTile, &animation);
+            if (!animation.strip.isNull() && animationBytes + animation.strip.sizeInBytes() <= 64 * 1024 * 1024) {
+                animationBytes += animation.strip.sizeInBytes();
+                animated.emplace(key, std::move(animation));
+            }
+            if (tile.isNull()) {
+                if (key == "minecraft:chain") tile = resources.Texture("minecraft:iron_chain", maxTile);
+                if (key == "minecraft:iron_chain") tile = resources.Texture("minecraft:chain", maxTile);
+                if (key == "minecraft:grass") tile = resources.Texture("minecraft:short_grass", maxTile);
+                if (key == "minecraft:short_grass") tile = resources.Texture("minecraft:grass", maxTile);
+            }
+            if (!tile.isNull()) {
+                tileSize = std::max(tileSize, tile.width());
+                tiles.emplace(key, std::move(tile));
+            }
+        }
+        for (auto& [key, image] : tiles)
+            if (image.width() != tileSize) image = image.scaled(tileSize, tileSize);
 
         // Composite green-tinted grass_block_side_overlay onto grass_block_side so grass blocks look authentic
         auto gs_it = tiles.find("minecraft:grass_block_side");
@@ -1791,8 +1894,8 @@ void SchematicViewportItem::StartLoadAsync() {
         if (gs_it != tiles.end() && gso_it != tiles.end()) {
             QImage& base = gs_it->second;
             const QImage& ovl = gso_it->second;
-            for (int py = 0; py < kTileSize; ++py) {
-                for (int px = 0; px < kTileSize; ++px) {
+            for (int py = 0; py < tileSize; ++py) {
+                for (int px = 0; px < tileSize; ++px) {
                     const QColor oc = ovl.pixelColor(px, py);
                     if (oc.alpha() > 16) {
                         const float a = oc.alpha() / 255.0f;
@@ -1806,30 +1909,15 @@ void SchematicViewportItem::StartLoadAsync() {
             }
         }
 
-        // Scan mod JARs only if schematic uses modded blocks (or missing vanilla textures)
-        if (has_modded_ns && !game_dir.empty()) {
-            std::error_code ec;
-            const auto mods_dir = game_dir / "mods";
-            if (std::filesystem::exists(mods_dir, ec) && std::filesystem::is_directory(mods_dir, ec)) {
-                for (const auto& entry : std::filesystem::directory_iterator(mods_dir, ec)) {
-                    if (load_generation_.load() != gen) return;
-                    if (!entry.is_regular_file(ec)) continue;
-                    const std::string ext = entry.path().extension().string();
-                    if (ext == ".jar" || ext == ".JAR") {
-                        ExtractTexturesFromJar(entry.path(), needed_keys, tiles);
-                    }
-                }
-            }
-        }
-
-        // Pack all needed textures into a power-of-two square atlas
+        // Pack only resources used by the schematic.
         std::vector<std::string> ordered_keys(needed_keys.begin(), needed_keys.end());
         if (ordered_keys.empty()) ordered_keys.push_back("minecraft:stone");
         const int tile_count = static_cast<int>(ordered_keys.size());
         int grid_cols = 1;
         while (grid_cols * grid_cols < tile_count) ++grid_cols;
-        const int atlas_px = std::max(kTileSize, grid_cols * kTileSize);
+        const int atlas_px = std::max(tileSize, grid_cols * tileSize);
 
+        auto cached = std::make_shared<CachedAtlasData>();
         QImage atlas_img(atlas_px, atlas_px, QImage::Format_RGBA8888);
         atlas_img.fill(Qt::transparent);
 
@@ -1842,11 +1930,13 @@ void SchematicViewportItem::StartLoadAsync() {
             const int col = i % grid_cols;
             const int row = i / grid_cols;
             auto it = tiles.find(key);
-            QImage tile = (it != tiles.end()) ? it->second : MakeFallbackTile(key);
-            const int ox = col * kTileSize;
-            const int oy = row * kTileSize;
-            for (int py = 0; py < kTileSize; ++py) {
-                std::memcpy(atlas_img.scanLine(oy + py) + ox * 4, tile.constScanLine(py), kTileSize * 4);
+            QImage tile = (it != tiles.end()) ? it->second : MakeFallbackTile(key).scaled(tileSize, tileSize);
+            const int ox = col * tileSize;
+            const int oy = row * tileSize;
+            if (auto anim = animated.find(key); anim != animated.end())
+                cached->animations.push_back({std::move(anim->second), ox, oy, tileSize});
+            for (int py = 0; py < tileSize; ++py) {
+                std::memcpy(atlas_img.scanLine(oy + py) + ox * 4, tile.constScanLine(py), tileSize * 4);
             }
             // Note: OpenGL texture V=0 is top of QImage scanLine(0), and PushQuad maps v0->top, v1->bottom
             TileRect tr;
@@ -1857,7 +1947,6 @@ void SchematicViewportItem::StartLoadAsync() {
             uv_map.emplace(key, tr);
         }
 
-        auto cached = std::make_shared<CachedAtlasData>();
         cached->atlas_image = std::move(atlas_img);
         cached->visuals.resize(data->palette.size());
         std::unordered_map<std::string, QString> icons;
@@ -1925,11 +2014,15 @@ void SchematicViewportItem::StartLoadAsync() {
 
         if (load_generation_.load() != gen) return;
 
-        // Build initial full-height mesh
+        // Retain the current cutaway when changing only the appearance.
         const uint64_t next_rev = gen * 10000ull + 1ull;
-        auto payload = BuildMeshFromCached(*data, *cached, data->height, next_rev, true);
+        const int height = previous ? slice : data->height;
+        auto payload = BuildMeshFromCached(*data, *cached, height, next_rev);
 
         QVariantMap meta;
+        meta["skippedPacks"] = skipped;
+        meta["tileSize"] = tileSize;
+        meta["animatedTiles"] = static_cast<int>(cached->animations.size());
         meta["name"] = QString::fromStdString(data->name);
         meta["author"] = QString::fromStdString(data->author);
         meta["format"] = QString::fromStdString(data->format).toUpper();
@@ -1961,7 +2054,7 @@ void SchematicViewportItem::StartLoadAsync() {
         init_cam.pitch_deg = 25.0f;
         init_cam.distance = std::clamp(radius * 2.25f, 6.0f, 320.0f);
 
-        QMetaObject::invokeMethod(this, [this, gen, data, cached, payload, meta, mats, init_cam, radius]() {
+        QMetaObject::invokeMethod(this, [this, gen, data, cached, payload, meta, mats, init_cam, radius, height, preserve = bool(previous)]() {
             if (load_generation_.load() != gen) return;
             {
                 QMutexLocker lk(&state_mutex_);
@@ -1971,9 +2064,10 @@ void SchematicViewportItem::StartLoadAsync() {
                 payload_rev_ = payload->revision;
                 scene_radius_ = radius;
                 default_camera_ = init_cam;
-                camera_ = init_cam;
+                if (!preserve) camera_ = init_cam;
             }
-            max_slice_y_ = data->height;
+            if (!cached->animations.empty()) texture_timer_.start(50);
+            max_slice_y_ = height;
             schematic_meta_ = meta;
             material_list_ = mats;
             loading_ = false;

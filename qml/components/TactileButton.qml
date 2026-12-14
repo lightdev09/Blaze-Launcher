@@ -251,7 +251,19 @@ Item {
                         ctx.clearRect(0, 0, width, height)
                         ctx.fillStyle = fg
                         ctx.strokeStyle = fg
-                        if (volcanic) {
+                        if (kind === "copy") {
+                            ctx.lineWidth = volcanic ? 2 : 1.5
+                            ctx.strokeRect(6, 6, 8, 8)
+                            ctx.beginPath()
+                            ctx.moveTo(2, 11); ctx.lineTo(2, 2); ctx.lineTo(11, 2)
+                            ctx.stroke()
+                        } else if (kind === "arrow_down") {
+                            ctx.lineWidth = volcanic ? 2 : 1.5
+                            ctx.beginPath()
+                            ctx.moveTo(8, 2); ctx.lineTo(8, 13)
+                            ctx.moveTo(3, 8); ctx.lineTo(8, 13); ctx.lineTo(13, 8)
+                            ctx.stroke()
+                        } else if (volcanic) {
                             ctx.lineWidth = 1.6
                             if (kind === "dots") {
                                 ctx.fillRect(2, 6.5, 3, 3)

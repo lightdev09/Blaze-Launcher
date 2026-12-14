@@ -140,6 +140,8 @@ add_library(BlazeCore STATIC
     src/core/http_client.cpp
     src/core/zip_util.cpp
     src/core/schematic_parser.cpp
+    src/core/schematic_resources.cpp
+    src/core/schematic_resources.h
     src/core/process.cpp
     src/core/shortcut.cpp
     src/core/discord_rpc.cpp
@@ -188,6 +190,7 @@ qt_add_qml_module(BlazeLauncher
         qml/components/BlazeBarWindow.qml
         qml/components/ScratchpadView.qml
         qml/components/MaterialAmount.qml
+        qml/components/SchematicPacks.qml
         qml/components/MaterialIcon.qml
         qml/components/ScratchpadEditor.qml
         qml/components/MaterialList.js

@@ -5,6 +5,7 @@ import "MaterialList.js" as Materials
 
 Item {
     id: pad
+    clip: true
     property bool opened: false
     property string page: "library"
     property string scopeKey: ""
@@ -125,24 +126,50 @@ Item {
         textFormat: Text.PlainText
         elide: Text.ElideRight
     }
-    component IconAction: ToolButton {
-        id: action
+    component IconAction: TactileButton {
         required property string glyph
         required property string hint
+        text: ""
+        iconKind: glyph
+        variant: "ghost"
         implicitWidth: 32
         implicitHeight: 32
+        Layout.minimumWidth: implicitWidth
+        Accessible.role: Accessible.Button
         Accessible.name: hint
-        ToolTip.visible: hovered
+        Accessible.onPressAction: clicked()
+        activeFocusOnTab: true
+        Keys.onSpacePressed: clicked()
+        Keys.onReturnPressed: clicked()
+        ToolTip.visible: isHovered || activeFocus
         ToolTip.delay: 380
         ToolTip.text: hint
-        background: Rectangle {
-            color: action.hovered || action.visualFocus ? blaze.themeBgCardHover : "transparent"
+    }
+    component PadFrame: Rectangle {
+        property bool highlighted: false
+        property bool selected: false
+        color: blaze.themeBgFrame
+        radius: blaze.themeRadiusControl
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: blaze.themeFrameWidth
+            color: parent.highlighted ? blaze.themeBgCardHover : Qt.alpha(blaze.themeBgCardAlt, .92)
+            border.color: parent.highlighted ? blaze.accentBright : blaze.themeBorderSubtle
             radius: blaze.themeRadiusSmall
-        }
-        MaterialIcon {
-            anchors.centerIn: parent
-            kind: action.glyph
-            ink: action.hovered ? blaze.accentSoft : blaze.themeTextMuted
+            Rectangle {
+                visible: blaze.isVolcanicTheme && !parent.parent.selected
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                height: 1
+                color: blaze.themeBorderStrong
+            }
+            Rectangle {
+                visible: parent.parent.selected
+                width: 3
+                height: parent.height
+                color: blaze.accentBright
+            }
         }
     }
     component LibraryButton: Button {
@@ -150,16 +177,21 @@ Item {
         property string glyph: ""
         property string detail: ""
         implicitHeight: 48
-        padding: 10
-        background: Rectangle {
-            color: card.hovered || card.visualFocus ? blaze.themeBgCardHover : Qt.alpha(blaze.themeBgCardAlt, .85)
-            border.color: card.hovered ? blaze.accentSoft : blaze.themeBorderSubtle
-            radius: blaze.themeRadiusSmall
+        padding: 12
+        clip: true
+        background: PadFrame {
+            highlighted: card.hovered || card.visualFocus
+            selected: card.glyph === "list"
         }
         contentItem: RowLayout {
             spacing: 10
             MaterialIcon { visible: !!card.glyph; kind: card.glyph; ink: card.glyph === "list" ? blaze.accentSoft : blaze.themeTextMuted }
-            LabelText { id: titleText; Layout.fillWidth: true; text: card.text }
+            LabelText {
+                id: titleText
+                Layout.fillWidth: true
+                Layout.preferredWidth: 1
+                text: card.text
+            }
             LabelText { visible: !!text; text: card.detail; color: blaze.themeTextMuted; font.pixelSize: 12 }
             MaterialIcon { kind: "next"; ink: blaze.themeTextMuted; implicitWidth: 14; implicitHeight: 14 }
         }
@@ -177,7 +209,7 @@ Item {
             spacing: 6
             IconAction {
                 visible: pad.page !== "library"
-                glyph: "back"
+                glyph: "arrow_left"
                 hint: "Back to Scratchpad"
                 onClicked: pad.back()
             }
@@ -185,16 +217,16 @@ Item {
                 Layout.fillWidth: true
                 text: pad.page === "library" ? "SCRATCHPAD" : pad.page === "scopes" ? "Choose a scope"
                       : pad.page === "note" ? noteEditor.title : pad.list ? pad.list.title : ""
-                font.family: pad.page === "library" ? blaze.pixelFontFamily : blaze.uiFontFamily
-                font.pixelSize: pad.page === "library" ? 13 : 16
-                font.bold: pad.page !== "library"
+                Layout.preferredWidth: 1
+                font.family: blaze.pixelFontFamily
+                font.pixelSize: blaze.isVolcanicTheme ? 12 : 15
             }
             TactileButton {
                 visible: pad.page === "library"
                 text: "+ New note"
                 objectName: "newNote"
-                fontSize: 12
-                pixelFont: false
+                fontSize: 11
+                pixelFont: true
                 implicitHeight: 32
                 onClicked: pad.openNote("")
             }
@@ -207,7 +239,7 @@ Item {
             IconAction {
                 objectName: "moreActions"
                 visible: pad.page === "list" || pad.page === "note"
-                glyph: "more"
+                glyph: "dots"
                 hint: "More options"
                 onClicked: actions.open()
             }
@@ -268,6 +300,7 @@ Item {
 
         ScratchpadEditor {
             id: noteEditor
+            Layout.preferredWidth: 1
             objectName: "noteEditor"
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -285,25 +318,28 @@ Item {
             spacing: 3
             model: pad.list ? pad.list.rows : []
             ScrollBar.vertical: ScrollBar {}
-            delegate: Rectangle {
+            delegate: PadFrame {
                 id: itemRow
                 required property var modelData
                 required property int index
                 readonly property bool done: !!pad.checkedRows[index]
                 width: checklist.width - 8
-                height: 42
-                color: rowHover.hovered ? blaze.themeBgCardHover : Qt.alpha(blaze.themeBgCardAlt, .78)
-                radius: blaze.themeRadiusSmall
+                height: 48
+                clip: true
+                highlighted: rowHover.hovered || check.visualFocus
+                selected: done
                 HoverHandler { id: rowHover }
                 RowLayout {
                     anchors.fill: parent
-                    anchors.leftMargin: 9
-                    anchors.rightMargin: 4
+                    anchors.leftMargin: 10
+                    anchors.rightMargin: 7
                     spacing: 6
                     CheckBox {
                         id: check
                         objectName: "materialCheck"
                         Layout.fillWidth: true
+                        Layout.preferredWidth: 1
+                        clip: true
                         Layout.fillHeight: true
                         checked: itemRow.done
                         Accessible.name: itemRow.modelData.displayName
@@ -329,12 +365,17 @@ Item {
                             }
                             LabelText {
                                 Layout.fillWidth: true
+                                Layout.preferredWidth: 1
+                                maximumLineCount: 2
+                                wrapMode: Text.Wrap
+                                font.pixelSize: 12
                                 color: itemRow.done ? blaze.themeTextDim : blaze.themeTextPrimary
                                 font.strikeout: itemRow.done
                                 text: itemRow.modelData.displayName
                             }
                             MaterialAmount {
                                 entry: itemRow.modelData
+                                Layout.minimumWidth: implicitWidth
                                 unit: pad.list ? pad.list.unit : "Exact"
                                 tint: itemRow.done ? blaze.themeTextDim : blaze.accentSoft
                                 opacity: itemRow.done ? .65 : 1
@@ -345,6 +386,7 @@ Item {
                         ToolTip.text: itemRow.modelData.displayName + " × " + itemRow.modelData.count
                     }
                     IconAction {
+                        objectName: "copyMaterial"
                         glyph: "copy"
                         hint: "Copy " + itemRow.modelData.displayName
                         onClicked: {
@@ -361,7 +403,7 @@ Item {
         id: actions
         x: pad.width - width - 14
         y: 50
-        width: Math.min(242, pad.width - 28)
+        width: Math.min(250, pad.width - 28)
         padding: 8
         focus: true
         onAboutToShow: pad.confirming = false
@@ -393,9 +435,10 @@ Item {
                 objectName: "copyList"
                 Layout.fillWidth: true
                 text: "Copy list"
+                iconKind: "copy"
                 variant: "ghost"
-                pixelFont: false
-                implicitHeight: 32
+                fontSize: 11
+                implicitHeight: 34
                 onClicked: pad.copyList()
             }
             LabelText {
@@ -408,8 +451,8 @@ Item {
                 objectName: "deleteEntry"
                 text: pad.confirming ? "Confirm deletion" : pad.page === "list" ? "Delete list" : "Delete note"
                 variant: pad.confirming ? "danger" : "ghost"
-                pixelFont: false
-                implicitHeight: 32
+                fontSize: 11
+                implicitHeight: 34
                 onClicked: pad.removeCurrent()
             }
             TactileButton {
@@ -417,7 +460,7 @@ Item {
                 Layout.fillWidth: true
                 text: "Cancel"
                 variant: "ghost"
-                pixelFont: false
+                pixelFont: true
                 implicitHeight: 32
                 onClicked: actions.close()
             }

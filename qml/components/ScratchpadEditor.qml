@@ -5,6 +5,7 @@ import QtQuick.Layouts
 ColumnLayout {
     id: pad
     spacing: 10
+    clip: true
     property string scopeKey: ""
     property string noteId: ""
     property bool loading: false
@@ -71,7 +72,9 @@ ColumnLayout {
         Layout.fillWidth: true
         Text {
             Layout.fillWidth: true
-            text: pad.dirty ? "Unsaved" : pad.previewMode ? "Markdown preview" : "First line names your note"
+            Layout.preferredWidth: 1
+            text: pad.dirty ? "Unsaved" : pad.previewMode ? (width < 114 ? "Preview" : "Markdown preview")
+                  : (width < 150 ? "Markdown" : "First line names your note")
             color: pad.dirty ? blaze.accentSoft : blaze.themeTextMuted
             font.family: blaze.uiFontFamily
             font.pixelSize: 12
@@ -95,8 +98,12 @@ ColumnLayout {
     Rectangle {
         Layout.fillHeight: true
         Layout.fillWidth: true
+        Layout.preferredWidth: 1
+        Layout.preferredHeight: 1
+        clip: true
         radius: blaze.themeRadiusControl
         color: Qt.alpha(blaze.themeBgInput, 0.65)
+        border.width: blaze.themeFrameWidth
         border.color: !pad.previewMode && editor.activeFocus ? blaze.accentBright : blaze.themeBorderStrong
         ScrollView {
             anchors.fill: parent
@@ -160,6 +167,7 @@ ColumnLayout {
 
     CheckBox {
         id: openChat
+        Layout.fillWidth: true
         text: "Open chat with T before pasting"
         implicitHeight: 24
         indicator: Rectangle {
@@ -176,13 +184,15 @@ ColumnLayout {
             font.pixelSize: 12
             verticalAlignment: Text.AlignVCenter
             color: blaze.themeTextPrimary
+            elide: Text.ElideRight
         }
     }
     RowLayout {
         Layout.fillWidth: true
         NoteButton {
             Layout.fillWidth: true
-            text: "Copy text"
+            text: pad.width < 320 ? "Copy" : "Copy text"
+            iconKind: "copy"
             enabledButton: editor.length > 0
             onClicked: {
                 blaze.copyToClipboard(pad.content())
@@ -191,7 +201,7 @@ ColumnLayout {
         }
         NoteButton {
             Layout.fillWidth: true
-            text: "Paste to chat"
+            text: pad.width < 320 ? "Paste" : "Paste to chat"
             variant: "primary"
             enabledButton: editor.length > 0
             onClicked: pad.paste()
@@ -201,9 +211,9 @@ ColumnLayout {
     }
     component NoteButton: TactileButton {
         variant: "ghost"
-        pixelFont: false
-        fontSize: 12
+        pixelFont: true
+        fontSize: 10
         implicitHeight: 32
-        implicitWidth: 74
+        implicitWidth: 84
     }
 }

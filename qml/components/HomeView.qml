@@ -4024,6 +4024,8 @@ Rectangle {
                 font.pixelSize: 14
                 elide: Text.ElideRight
                 Layout.maximumWidth: 380
+                Layout.minimumWidth: 0
+                Layout.fillWidth: true
             }
 
             Rectangle {
@@ -4070,6 +4072,18 @@ Rectangle {
             }
 
             Item { Layout.fillWidth: true }
+
+            TactileButton {
+                text: schematicViewer3d.packMode === "vanilla" ? "Packs: Vanilla" :
+                      (schematicViewer3d.packMode === "custom" ? "Custom" : "Packs") + " (" + schematicViewer3d.selectedPacks.length + ")"
+                variant: "ghost"
+                fontSize: 11
+                implicitHeight: 36
+                enabledButton: !schematicViewer3d.loading
+                objectName: "showPacks"
+                onClicked: packPicker.open()
+            }
+            SchematicPacks { id: packPicker; objectName: "packPicker"; viewer: schematicViewer3d }
 
             // Icon-Only Reset View Button
             TactileButton {
@@ -4275,7 +4289,7 @@ Rectangle {
                         anchors.verticalCenter: parent.verticalCenter
                         width: 32
                         height: 118
-                        color: matTabHover.hovered ? blaze.themeBgCardHover : "#E60D121C"
+                        color: matTabHover.hovered ? blaze.themeBgCardHover : Qt.alpha(blaze.themeBgCard, .96)
                         border.color: homeRoot.showSchematicMaterials ? blaze.accentBright : blaze.themeBorderStrong
                         border.width: 1
                         radius: blaze.themeRadiusControl
@@ -4323,9 +4337,9 @@ Rectangle {
                         anchors.top: parent.top
                         anchors.bottom: parent.bottom
                         anchors.right: parent.right
-                        width: homeRoot.showSchematicMaterials ? Math.min(322, schematicViewer3d.width * 0.62) : 0
+                        width: homeRoot.showSchematicMaterials ? Math.min(348, Math.max(290, schematicViewer3d.width * 0.64), schematicViewer3d.width - 32) : 0
                         clip: true
-                        color: "#F00D121C"
+                        color: Qt.alpha(blaze.themeBgWindow, .98)
                         border.color: blaze.themeBorderStrong
                         border.width: width > 0 ? 1 : 0
 
@@ -4336,6 +4350,7 @@ Rectangle {
                         ColumnLayout {
                             anchors.fill: parent
                             anchors.margins: 10
+                            clip: true
                             spacing: 8
                             opacity: materialsBody.width > 80 ? 1.0 : 0.0
                             Behavior on opacity { NumberAnimation { duration: 120 } }
@@ -4354,8 +4369,8 @@ Rectangle {
                                     objectName: "exportToggle"
                                     text: padExport.visible ? "Cancel" : "To Scratchpad"
                                     variant: "ghost"
-                                    pixelFont: false
-                                    fontSize: 11
+                                    pixelFont: true
+                                    fontSize: 10
                                     implicitHeight: 28
                                     onClicked: {
                                         exportMessage.text = ""
@@ -4379,7 +4394,7 @@ Rectangle {
                                 }
                                 ListView {
                                     Layout.fillWidth: true
-                                    Layout.preferredHeight: Math.min(144, contentHeight)
+                                    Layout.preferredHeight: Math.min(144, materialsBody.height * .3, contentHeight)
                                     clip: true
                                     spacing: 3
                                     model: padExport.targets
@@ -4430,31 +4445,58 @@ Rectangle {
                                 spacing: 4
                                 Repeater {
                                     model: Materials.units
-                                    delegate: ToolButton {
+                                    delegate: TactileButton {
                                         id: unitButton
+                                        text: ""
+                                        variant: "ghost"
                                         required property string modelData
                                         required property int index
-                                        Layout.preferredHeight: 32
-                                        Layout.preferredWidth: 34
+                                        Layout.preferredHeight: 38
+                                        Layout.preferredWidth: 40
+                                        objectName: "unit" + modelData
                                         Accessible.name: modelData
-                                        ToolTip.visible: hovered
-                                        ToolTip.delay: 250
-                                        ToolTip.text: modelData + "  -  " + Materials.unitHints[index]
-                                        onClicked: homeRoot.materialUnit = modelData
-                                        background: Rectangle {
-                                            color: unitButton.hovered ? blaze.themeBgCardHover : blaze.themeBgCardAlt
-                                            border.color: homeRoot.materialUnit === unitButton.modelData ? blaze.accentBright : blaze.themeBorderStrong
-                                            radius: blaze.themeRadiusSmall
+                                        Accessible.checkable: true
+                                        Accessible.checked: homeRoot.materialUnit === modelData
+                                        ToolTip {
+                                            id: unitTip
+                                            visible: unitButton.isHovered
+                                            delay: 450
+                                            text: unitButton.modelData + "  -  " + Materials.unitHints[unitButton.index]
+                                            background: Rectangle {
+                                                color: blaze.themeBgPopup
+                                                border.color: blaze.themeBorderStrong
+                                                radius: blaze.themeRadiusSmall
+                                            }
+                                            contentItem: Text {
+                                                text: unitTip.text
+                                                font.family: blaze.uiFontFamily
+                                                font.pixelSize: 12
+                                                color: blaze.themeTextPrimary
+                                            }
                                         }
-                                        MaterialIcon { anchors.centerIn: parent; kind: unitButton.modelData }
+                                        onClicked: homeRoot.materialUnit = modelData
+                                        Rectangle {
+                                            anchors.fill: parent
+                                            visible: homeRoot.materialUnit === unitButton.modelData
+                                            color: blaze.accentTint
+                                            border.color: blaze.accentBright
+                                            radius: blaze.themeRadiusControl
+                                        }
+                                        MaterialIcon {
+                                            anchors.centerIn: parent
+                                            anchors.verticalCenterOffset: unitButton.activePressOffset
+                                            kind: unitButton.modelData
+                                            width: unitButton.modelData === "Exact" ? 20 : 27
+                                            height: width
+                                        }
                                     }
                                 }
                                 TactileButton {
                                     Layout.fillWidth: true
-                                    implicitHeight: 32
+                                    implicitHeight: 38
                                     variant: "ghost"
-                                    pixelFont: false
-                                    fontSize: 12
+                                    pixelFont: true
+                                    fontSize: 10
                                     text: homeRoot.materialOrder
                                     onClicked: {
                                         padExport.visible = false
@@ -4475,8 +4517,8 @@ Rectangle {
                                         Layout.fillWidth: true
                                         implicitHeight: 28
                                         variant: modelData === homeRoot.materialOrder ? "primary" : "ghost"
-                                        pixelFont: false
-                                        fontSize: 11
+                                        pixelFont: true
+                                        fontSize: 10
                                         text: modelData
                                         ToolTip.visible: isHovered
                                         ToolTip.text: Materials.orderHints[index]
@@ -4487,14 +4529,24 @@ Rectangle {
                                     }
                                 }
                             }
-                            Text {
+                            RowLayout {
                                 Layout.fillWidth: true
-                                visible: text.length > 0
-                                text: Materials.storage(homeRoot.filteredSchematicMaterials, homeRoot.materialUnit)
-                                font.family: blaze.uiFontFamily
-                                font.pixelSize: 11
-                                color: blaze.themeTextMuted
-                                wrapMode: Text.WordWrap
+                                visible: storageEstimate.text.length > 0
+                                spacing: 6
+                                MaterialIcon {
+                                    kind: homeRoot.materialUnit
+                                    Layout.preferredWidth: 20
+                                    Layout.preferredHeight: 20
+                                }
+                                Text {
+                                    id: storageEstimate
+                                    Layout.fillWidth: true
+                                    text: Materials.storage(homeRoot.filteredSchematicMaterials, homeRoot.materialUnit)
+                                    font.family: blaze.uiFontFamily
+                                    font.pixelSize: 11
+                                    color: blaze.themeTextMuted
+                                    wrapMode: Text.WordWrap
+                                }
                             }
                             TextField {
                                 id: schemMatSearchField
@@ -4525,9 +4577,10 @@ Rectangle {
                                     ToolTip.visible: materialHover.hovered
                                     ToolTip.delay: 350
                                     ToolTip.text: modelData.displayName + " × " + modelData.count + "  •  " + Materials.stackSize(modelData.blockId) + " per stack"
-                                    height: 32
+                                    height: 39
+                                    clip: true
                                     radius: blaze.themeRadiusSmall
-                                    color: blaze.themeBgCardAlt
+                                    color: materialHover.hovered ? blaze.themeBgCardHover : blaze.themeBgCardAlt
                                     border.color: blaze.themeBorderSubtle
                                     border.width: 1
 
@@ -4548,10 +4601,15 @@ Rectangle {
                                             color: blaze.themeTextPrimary
                                             font.family: blaze.uiFontFamily
                                             font.pixelSize: 11
+                                            textFormat: Text.PlainText
                                             elide: Text.ElideRight
+                                            wrapMode: Text.Wrap
+                                            maximumLineCount: 2
+                                            Layout.preferredWidth: 1
                                             Layout.fillWidth: true
                                         }
                                         MaterialAmount {
+                                            Layout.minimumWidth: implicitWidth
                                             entry: modelData
                                             unit: homeRoot.materialUnit
                                         }

@@ -2,6 +2,10 @@
 #include "core/file_batch.h"
 #include "core/http_client.h"
 #include "core/schematic_parser.h"
+#include "core/schematic_resources.h"
+#include "ui/schematic_block_models.h"
+#include <QBuffer>
+#include <miniz.h>
 #include "instances/snapshot_manager.h"
 #include "servers/server_manager.h"
 
@@ -136,7 +140,73 @@ static void Server(const fs::path& root) {
     CHECK(Read(dst / "world/level.dat") == "world data");
 }
 
+static void ResourcePacks(const fs::path& root) {
+    const auto folder = root / "resourcepacks" / "Loose";
+    const auto zip = root / "resourcepacks" / "HD.zip";
+    Write(folder / "pack.mcmeta", R"({"pack":{"description":["\u00a7aTest ",{"text":"Pack","extra":[{"text":"!"}]}]}})");
+    CHECK(core::SchematicResources::DescribePack(QString::fromStdWString(folder.wstring()))["description"] == "Test Pack!");
+    Write(folder / "assets/minecraft/blockstates/stone.json", R"({"variants":{"":{"model":"demo:block/test"}}})");
+    Write(folder / "assets/demo/models/block/test.json", R"({"textures":{"side":"demo:block/stone"},
+        "elements":[{"from":[0,0,0],"to":[16,16,16],"faces":{"up":{"texture":"#side"}}}]})");
+    auto png = [](int side, Qt::GlobalColor color) {
+        QImage tile(side, side, QImage::Format_RGBA8888);
+        tile.fill(color);
+        QBuffer buf;
+        CHECK(buf.open(QIODevice::WriteOnly) && tile.save(&buf, "PNG"));
+        return buf.data();
+    };
+    constexpr auto name = "assets/demo/textures/block/stone.png";
+    Write(folder / name, png(16, Qt::red).toStdString());
+    Write(folder / "assets/demo/textures/block/wood.png", png(16, Qt::yellow).toStdString());
+    auto blue = png(64, Qt::blue);
+    mz_zip_archive archive{};
+    CHECK(mz_zip_writer_init_heap(&archive, 0, 0));
+    CHECK(mz_zip_writer_add_mem(&archive, "pack.mcmeta", "{}", 2, 0));
+    CHECK(mz_zip_writer_add_mem(&archive, name, blue.data(), blue.size(), 6));
+    CHECK(mz_zip_writer_add_mem(&archive, "pack.png", blue.data(), blue.size(), 6));
+    void* data = nullptr;
+    size_t size = 0;
+    CHECK(mz_zip_writer_finalize_heap_archive(&archive, &data, &size));
+    Write(zip, std::string(static_cast<char*>(data), size));
+    mz_free(data);
+    mz_zip_writer_end(&archive);
+    const auto info = core::SchematicResources::DescribePack(QString::fromStdWString(zip.wstring()));
+    CHECK(info["icon"].toString().startsWith("data:image/png;base64,"));
+    const std::string options = R"(resourcePacks:["vanilla","file/Loose","file/missing.zip","file/HD.zip"])";
+    Write(root / "options.txt", options);
+    const auto packs = core::ResourcePacks::Scan(QString::fromStdWString(root.wstring()));
+    CHECK(packs.installed.size() == 2);
+    CHECK(packs.active == QStringList({"HD.zip", "Loose"}));
+    core::SchematicResources sources;
+    CHECK(sources.Add(QString::fromStdWString(zip.wstring()), true));
+    CHECK(sources.Add(QString::fromStdWString(folder.wstring()), true));
+    ui::schematic::BlockModels models(sources);
+    core::SchematicBlockState state;
+    state.name = "minecraft:stone";
+    const auto model = models.Resolve(state);
+    CHECK(model.faces.size() == 1 && model.faces.front().texture == "demo:stone");
+    const auto image = sources.Texture("demo:stone", 512);
+    CHECK(image.width() == 64 && image.pixelColor(0, 0) == QColor(Qt::blue));
+    CHECK(sources.Texture("demo:stone", 32).width() == 32);
+    CHECK(sources.Texture("demo:wood", 512).pixelColor(0, 0) == QColor(Qt::yellow));
+    QImage strip(16, 32, QImage::Format_RGBA8888);
+    strip.fill(Qt::green);
+    strip.setPixelColor(0, 16, Qt::red);
+    QBuffer stripBytes;
+    CHECK(stripBytes.open(QIODevice::WriteOnly) && strip.save(&stripBytes, "PNG"));
+    Write(folder / "assets/demo/textures/block/light.png", stripBytes.data().toStdString());
+    Write(folder / "assets/demo/textures/block/light.png.mcmeta",
+          R"({"animation":{"frametime":2,"frames":[1,{"index":0,"time":3}]}})");
+    core::TextureAnimation animation;
+    CHECK(sources.Texture("demo:light", 64, &animation).pixelColor(0, 0) == QColor(Qt::red));
+    CHECK(animation.FrameAt(0) == 1 && animation.FrameAt(1) == 1 && animation.FrameAt(2) == 0);
+    CHECK(animation.FrameAt(4) == 0 && animation.FrameAt(5) == 1);
+    CHECK(sources.Json("assets/../pack.mcmeta").isEmpty());
+    CHECK(Read(root / "options.txt") == options);
+}
+
 static void Schematics(const fs::path& root) {
+    ResourcePacks(root);
     auto parse = [&](std::string bytes) {
         std::string nbt;
         auto tag = [&](char type, std::string name) {
@@ -229,24 +299,60 @@ static void ScratchpadRegression(const fs::path& root) {
              storage([b, {blockId:'minecraft:shulker_box',count:2}], 'Shulkers'),
              quantity({blockId:'minecraft:stone',count:6977}, 'Chests'),
              portions({blockId:'minecraft:stone',count:3456}, 'Shulkers'),
-             quantity({blockId:'minecraft:stone',count:3455}, 'Chests')]
+             quantity({blockId:'minecraft:stone',count:3455}, 'Chests'),
+             quantity({blockId:'minecraft:stone',count:4}, 'Shulkers'),
+             quantity({blockId:'minecraft:stone',count:1727}, 'Shulkers'),
+             quantity({blockId:'minecraft:stone',count:1728}, 'Shulkers'),
+             quantity({blockId:'minecraft:stone',count:1729}, 'Shulkers'),
+             quantity({blockId:'minecraft:stone',count:3456}, 'Chests'),
+             quantity({blockId:'minecraft:stone',count:64}, 'Stacks'),
+             quantity({blockId:'minecraft:stone',count:63}, 'Stacks'),
+             quantity({blockId:'minecraft:shulker_box',count:27}, 'Shulkers')]
         )");
         CHECK(!result.isError());
-        CHECK(result.property(0).toString() == "1 sb + 1 st + 1");
-        CHECK(result.property(1).toString() == "28 st + 1");
+        CHECK(result.property(0).toString() == "1 sb + 1 slot + 1");
+        CHECK(result.property(1).toString() == "28 slots + 1");
         CHECK(result.property(2).toString() == "28 st + 1");
         CHECK(result.property(3).toString() == "1793");
         for (int k = 4; k < 8; ++k) CHECK(result.property(k).toBool());
         CHECK(result.property(9).toString() == "12");
         CHECK(result.property(10).toString() == QStringLiteral("Dirt \u00d7 1 stack + 2"));
         CHECK(result.property(11).toString() == "2 st + 1");
-        CHECK(result.property(12).toString() == "1 ch + 1");
+        CHECK(result.property(12).toString() == "1 ch + 1 slot");
         CHECK(result.property(13).toString() == QStringLiteral("30 slots \u00b7 1 double chest"));
         CHECK(result.property(14).toString() == QStringLiteral("1 slot \u00b7 1 shulker + 2 carried separately"));
-        CHECK(result.property(15).toString() == "2 ch + 1 st + 1");
+        CHECK(result.property(15).toString() == "2 ch + 1 slot + 1");
         CHECK(result.property(16).property(0).property("count").toInt() == 2);
         CHECK(result.property(16).property(0).property("kind").toString() == "Shulkers");
-        CHECK(result.property(17).toString() == "53 st + 63");
+        CHECK(result.property(17).toString() == "53 slots + 63");
+        CHECK(result.property(18).toString() == "4");
+        CHECK(result.property(19).toString() == "26 slots + 63");
+        CHECK(result.property(20).toString() == "1 sb");
+        CHECK(result.property(21).toString() == "1 sb + 1");
+        CHECK(result.property(22).toString() == "1 ch");
+        CHECK(result.property(23).toString() == "1 st");
+        CHECK(result.property(24).toString() == "63");
+        CHECK(result.property(25).toString() == "27");
+        auto checkQuantity = [&](const char* unit, int count, const char* expected, const char* block = "minecraft:stone") {
+            auto row = js.newObject();
+            row.setProperty("blockId", QString::fromLatin1(block));
+            row.setProperty("count", count);
+            auto formatted = js.globalObject().property("quantity").call({row, QString::fromLatin1(unit)});
+            CHECK(!formatted.isError() && formatted.toString() == QString::fromLatin1(expected));
+        };
+        for (auto unit : {"Shulkers", "Chests"}) {
+            checkQuantity(unit, 32, "32");
+            checkQuantity(unit, 63, "63");
+            checkQuantity(unit, 64, "1 slot");
+            checkQuantity(unit, 384, "6 slots");
+            checkQuantity(unit, 385, "6 slots + 1");
+            checkQuantity(unit, 15, "15", "minecraft:oak_sign");
+            checkQuantity(unit, 96, "6 slots", "minecraft:oak_sign");
+        }
+        checkQuantity("Shulkers", 2112, "1 sb + 6 slots");
+        checkQuantity("Chests", 1728, "27 slots");
+        checkQuantity("Stacks", 384, "6 st");
+        checkQuantity("Exact", 384, "384");
         CHECK(pad.storeList(world, "house", "House", "Chests", "Hard first", result.property(8).toVariant().toList()));
         const auto id = pad.lists(world).first().toMap().value("id").toString();
         CHECK(pad.checkItem(world, id, 0, true));
@@ -275,7 +381,7 @@ static void ScratchpadRegression(const fs::path& root) {
     CHECK(saved["unit"] == "Chests" && saved["order"] == "Hard first");
     const auto rows = saved["rows"].toList();
     CHECK(rows[0].toMap()["checked"].toBool() && rows[0].toMap()["icon"] == "icon2");
-    CHECK(rows[1].toMap()["quantity"] == "28 st + 1");
+    CHECK(rows[1].toMap()["quantity"] == "28 slots + 1");
     CHECK(reopened.storeList(world, "house", "House", "Chests", "Hard first", rows));
     CHECK(reopened.lists(world).size() == 1);
     CHECK(reopened.removeList(world, saved["id"].toString()));

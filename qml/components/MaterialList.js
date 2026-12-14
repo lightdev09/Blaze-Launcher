@@ -2,7 +2,7 @@
 
 var units = ["Stacks", "Shulkers", "Chests", "Exact"]
 var orders = ["Highest first", "Lowest first", "Easy first", "Hard first"]
-var unitHints = ["Full stacks plus loose items", "27 stacks per shulker box", "54 stacks per double chest", "Exact number of blocks"]
+var unitHints = ["Full stacks plus loose items", "27 slots per box, then full slots and loose items", "54 slots per double chest, then full slots and loose items", "Exact number of blocks"]
 var orderHints = ["Highest count first", "Lowest count first", "Estimated survival difficulty, easiest first", "Estimated survival difficulty, hardest first"]
 
 function stackSize(id) {
@@ -30,31 +30,37 @@ function storage(rows, unit) {
     }
     var count = Math.ceil(slots / capacity(unit))
     var label = unit === "Chests" ? "double chest" : "shulker"
-    return slots + (slots === 1 ? " slot" : " slots") + " \u00b7 " + count + " " + label +
+    return slotLabel(slots) + " \u00b7 " + count + " " + label +
            (count === 1 ? "" : "s") + (separate ? " + " + separate + " carried separately" : "")
 }
 
-// Only full containers and stacks get a multiplier. Loose items stay exact.
+// Count full slots per material. The storage estimate above also includes
+// the extra slot occupied by a loose remainder.
 function portions(row, unit) {
     var count = row.count
-    if (unit === "Exact") return [{kind:"", count:count}]
     var size = stackSize(row.blockId)
-    var volume = capacity(unit) * size
+    var container = canPack(row, unit)
+    if (count < size || (!container && (unit !== "Stacks" || size === 1)))
+        return [{kind:"", count:count}]
+
     var parts = []
-    if (canPack(row, unit) && count >= volume) {
-        parts.push({kind:unit, count:Math.floor(count / volume)})
-        count %= volume
+    var slots = Math.floor(count / size)
+    if (container && slots >= capacity(unit)) {
+        parts.push({kind:unit, count:Math.floor(slots / capacity(unit))})
+        slots %= capacity(unit)
     }
-    if (size > 1 && count >= size) {
-        parts.push({kind:"Stacks", count:Math.floor(count / size)})
-        count %= size
-    }
-    if (count || !parts.length) parts.push({kind:"", count:count})
+    if (slots) parts.push({kind:container ? "Slots" : "Stacks", count:slots})
+    if (count % size) parts.push({kind:"", count:count % size})
     return parts
+}
+
+function slotLabel(count) {
+    return count + (count === 1 ? " slot" : " slots")
 }
 
 function quantity(row, unit) {
     return portions(row, unit).map(function(p) {
+        if (p.kind === "Slots") return slotLabel(p.count)
         var suffix = {Stacks:" st", Shulkers:" sb", Chests:" ch"}
         return p.count + (suffix[p.kind] || "")
     }).join(" + ")
@@ -92,7 +98,7 @@ function exportRows(rows, unit) {
 }
 
 function line(row, unit) {
-    // Recompute older saved checklists that used 27 slots for a chest.
+    // Recompute older checklists from raw counts using the selected unit.
     var readable = (unit ? quantity(row, unit) : row.quantity).replace(/(\d+) (st|sb|ch)\b/g, function(_, amount, unit) {
         var name = unit === "st" ? "stack" : unit === "sb" ? "shulker" : "double chest"
         return amount + " " + name + (amount === "1" ? "" : "s")

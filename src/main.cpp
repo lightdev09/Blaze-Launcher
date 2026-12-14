@@ -114,6 +114,7 @@ int main(int argc, char* argv[]) {
     backend.SetQmlEngine(&engine);
     engine.addImageProvider(QStringLiteral("blaze"), head_provider);
     engine.addImageProvider(QStringLiteral("modicon"), new blaze::ui::ModIconProvider());
+    engine.addImageProvider(QStringLiteral("materialunit"), new blaze::ui::MaterialUnitProvider());
     engine.rootContext()->setContextProperty(QStringLiteral("blaze"), &backend);
 
     backend.Initialize();

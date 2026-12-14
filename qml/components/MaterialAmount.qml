@@ -12,7 +12,9 @@ Row {
         delegate: Row {
             required property var modelData
             required property int index
-            spacing: 2
+            readonly property bool isSlots: modelData.kind === "Slots"
+            height: 24
+            spacing: 3
             Text {
                 visible: index > 0
                 text: "+"
@@ -22,14 +24,16 @@ Row {
                 anchors.verticalCenter: parent.verticalCenter
             }
             MaterialIcon {
-                visible: !!modelData.kind
+                visible: !!modelData.kind && !isSlots
                 kind: modelData.kind
-                width: 18
-                height: 18
+                blockIcon: amount.entry.icon || ""
+                stackSize: Materials.stackSize(amount.entry.blockId)
+                width: 24
+                height: 24
                 anchors.verticalCenter: parent.verticalCenter
             }
             Text {
-                text: (modelData.kind ? "×" : "") + modelData.count
+                text: isSlots ? Materials.slotLabel(modelData.count) : (modelData.kind ? "×" : "") + modelData.count
                 color: amount.tint
                 font.family: blaze.monoFontFamily
                 font.pixelSize: 11
