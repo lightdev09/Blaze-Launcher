@@ -13,7 +13,10 @@ Item {
     readonly property bool online: blaze.hasMicrosoftAccount
     readonly property bool busy: blaze.skinsBusy
     readonly property bool savingCape: blaze.capePending
-    readonly property var currentSkin: saved.find(s => s.active) || defaults.find(s => s.active)
+    readonly property bool savingSkin: blaze.skinPending
+    readonly property bool previewing: savingCape || savingSkin
+    readonly property var currentSkin: saved.find(s => s.source === blaze.activeSkinPath)
+                                       || defaults.find(s => s.source === blaze.activeSkinPath)
     readonly property var currentCape: capes.find(c => c.id === blaze.activeCapeId)
     property string page: saved.length ? "Saved" : "Defaults"
     property bool adding: false
@@ -32,7 +35,7 @@ Item {
             if ((!busy || savingCape) && entry.id !== blaze.activeCapeId) blaze.equipCape(entry.id)
             return
         }
-        if (busy || entry.active) return
+        if ((busy && !savingSkin) || entry.source === blaze.activeSkinPath) return
         if (page === "Defaults") blaze.equipPresetSkin(entry.id)
         else blaze.equipWardrobeSkin(entry.pngPath, entry.slim)
     }
@@ -43,6 +46,13 @@ Item {
     }
     Behavior on yaw { enabled: !rotate.pressed; NumberAnimation { duration: 270; easing.type: Easing.OutCubic } }
     onBusyChanged: if (busy) feedback = ""
+    onSavingSkinChanged: {
+        if (savingSkin && adding) {
+            adding = false
+            page = "Saved"
+            grid.positionViewAtBeginning()
+        }
+    }
     Connections {
         target: blaze
         function onAppearanceResult(success, message) {
@@ -148,7 +158,7 @@ Item {
                     Layout.minimumWidth: 0
                     spacing: 5
                     Caption {
-                        text: panel.savingCape ? "PREVIEW" : "EQUIPPED"
+                        text: panel.previewing ? "PREVIEW" : "EQUIPPED"
                         color: blaze.accentBright
                         font.family: blaze.monoFontFamily
                         font.pixelSize: 11
@@ -187,7 +197,7 @@ Item {
                     Layout.fillWidth: true
                     Layout.preferredWidth: 1
                     text: modelData
-                    enabledButton: !panel.busy || panel.savingCape
+                    enabledButton: !panel.busy || panel.previewing
                     variant: panel.page === modelData ? "primary" : "ghost"
                     onClicked: panel.page = modelData
                 }
@@ -197,10 +207,11 @@ Item {
         RowLayout {
             visible: blaze.hasAccount
             Layout.fillWidth: true
-            BlazeSpinner { visible: panel.busy && !panel.savingCape; size: 18; running: visible }
+            BlazeSpinner { visible: panel.busy && !panel.previewing; size: 18; running: visible }
             Caption {
                 Layout.fillWidth: true
-                text: panel.savingCape ? "Saving cape…" : panel.busy ? "Updating…" : panel.feedback || (panel.adding ? "Add a skin" :
+                text: panel.savingSkin ? "Saving skin…" : panel.savingCape ? "Saving cape…" :
+                      panel.busy ? "Updating…" : panel.feedback || (panel.adding ? "Add a skin" :
                       panel.online ? "Select a card to equip on your Minecraft profile." : "Local preview only")
                 color: panel.busy || !panel.feedback ? blaze.themeTextMuted :
                        panel.failed ? blaze.themeDangerFg : blaze.themeSuccessFg
@@ -228,7 +239,8 @@ Item {
                     id: cell
                     required property var modelData
                     readonly property bool cape: panel.page === "Capes"
-                    readonly property bool selected: cape ? modelData.id === blaze.activeCapeId : !!modelData.active
+                    readonly property bool selected: cape ? modelData.id === blaze.activeCapeId
+                                                         : modelData.source === blaze.activeSkinPath
                     readonly property string label: cape ? modelData.alias : panel.skinName(modelData)
                     width: grid.cellWidth
                     height: grid.cellHeight
@@ -281,7 +293,7 @@ Item {
                         MouseArea {
                             id: hit
                             anchors.fill: parent
-                            enabled: !panel.busy || (cell.cape && panel.savingCape)
+                            enabled: !panel.busy || (cell.cape ? panel.savingCape : panel.savingSkin)
                             hoverEnabled: true
                             cursorShape: cell.selected ? Qt.ArrowCursor : Qt.PointingHandCursor
                             onClicked: panel.equip(cell.modelData)
@@ -290,7 +302,7 @@ Item {
                             Accessible.checkable: true
                             Accessible.checked: cell.selected
                             Accessible.onPressAction: panel.equip(cell.modelData)
-                            ToolTip.visible: containsMouse
+                            ToolTip.visible: containsMouse && !panel.busy && !panel.feedback
                             ToolTip.delay: 500
                             ToolTip.text: cell.label + (cell.cape ? "" : cell.modelData.slim ? " · Slim" : " · Classic")
                         }

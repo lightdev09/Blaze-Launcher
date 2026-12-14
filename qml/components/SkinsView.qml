@@ -664,8 +664,8 @@ Rectangle {
                             delegate: SkinPortraitCard {
                                 skinName: modelData.name
                                 portraitSource: modelData.portraitUrl
-                                isActive: Boolean(modelData.active)
-                                isRemovable: modelData.id !== "__active_profile__"
+                                isActive: modelData.source === blaze.activeSkinPath
+                                isRemovable: !blaze.skinPending && modelData.id !== "__active_profile__"
                                 onSelectSkin: {
                                     root.uploadAsSlim = Boolean(modelData.slim)
                                     blaze.equipWardrobeSkin(modelData.pngPath, Boolean(modelData.slim))
@@ -697,7 +697,7 @@ Rectangle {
                             delegate: SkinPortraitCard {
                                 skinName: modelData.name + (modelData.slim ? " (Slim)" : "")
                                 portraitSource: modelData.portraitUrl
-                                isActive: Boolean(modelData.active)
+                                isActive: modelData.source === blaze.activeSkinPath
                                 isRemovable: false
                                 onSelectSkin: {
                                     root.uploadAsSlim = Boolean(modelData.slim)

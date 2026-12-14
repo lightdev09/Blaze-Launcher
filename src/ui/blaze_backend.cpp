@@ -24,6 +24,7 @@
 #include <QRegularExpression>
 #include <QScreen>
 #include <QStyleHints>
+#include <QTemporaryFile>
 #include <QUrl>
 #include <QVariantMap>
 #include <QWindow>
@@ -57,6 +58,8 @@ BlazeBackend::BlazeBackend(PlayerHeadProvider* head_provider, QObject* parent)
     : QObject(parent), head_provider_(head_provider) {
     // A selection changes the preview without rebuilding the wardrobe or its portraits.
     connect(this, &BlazeBackend::skinsChanged, this, &BlazeBackend::appearanceStateChanged);
+    skin_debounce_timer_.setSingleShot(true);
+    connect(&skin_debounce_timer_, &QTimer::timeout, this, &BlazeBackend::FlushPendingSkinEquip);
     cape_debounce_timer_.setSingleShot(true);
     connect(&cape_debounce_timer_, &QTimer::timeout, this, [this]() {
         FlushPendingCapeEquip();
@@ -148,6 +151,7 @@ BlazeBackend::BlazeBackend(PlayerHeadProvider* head_provider, QObject* parent)
 
 BlazeBackend::~BlazeBackend() {
     discord_rpc_.Shutdown();
+    skin_debounce_timer_.stop();
     cape_debounce_timer_.stop();
     log_flush_timer_.stop();
     server_stats_timer_.stop();
@@ -1197,6 +1201,7 @@ QString BlazeBackend::activeCapeId() const {
 }
 
 bool BlazeBackend::activeSkinSlim() const {
+    if (pending_skin_) return pending_skin_->slim;
     if (const auto* a = accounts_.ActiveAccount()) {
         return a->skin_slim;
     }
@@ -1207,7 +1212,6 @@ QVariantList BlazeBackend::skinWardrobe() const {
     QVariantList out;
     auto list = auth::SkinCapeService::LoadWardrobe();
     const auto* acc = accounts_.ActiveAccount();
-    const QImage active_img = active_skin_path_.isEmpty() ? QImage() : LoadNormalizedSkinImage(active_skin_path_);
 
     auto make_portrait_url = [](const QString& png_path, bool slim) {
         QByteArray b64 = png_path.toUtf8().toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals);
@@ -1218,65 +1222,54 @@ QVariantList BlazeBackend::skinWardrobe() const {
     bool active_in_list = false;
     for (const auto& s : list) {
         QString qpath = QString::fromStdString(s.png_path);
-        bool is_active = false;
-        if (!active_in_list && active_preset_id_.isEmpty() && !active_img.isNull() && s.slim == activeSkinSlim()) {
-            is_active = (LoadNormalizedSkinImage(qpath) == active_img);
-            if (is_active) active_in_list = true;
-        }
+        if (qpath == active_skin_path_) active_in_list = true;
 
         QVariantMap m;
         m["id"] = QString::fromStdString(s.id);
         m["name"] = QString::fromStdString(s.name);
+        m["source"] = qpath;
         m["pngPath"] = qpath;
         m["fileUrl"] = QUrl::fromLocalFile(qpath).toString();
         m["portraitUrl"] = make_portrait_url(qpath, s.slim);
         m["slim"] = s.slim;
-        m["active"] = is_active;
         out.append(m);
     }
 
-    // Surface an account's existing custom skin at slot 0 only if it is a valid Minecraft skin texture and not yet in wardrobe
-    if (!active_in_list && active_preset_id_.isEmpty() && acc && !acc->cached_skin_path.empty()) {
-        std::error_code ec;
-        if (std::filesystem::exists(acc->cached_skin_path, ec)) {
-            QString qpath = QString::fromStdString(acc->cached_skin_path);
-            QImage probe(qpath);
-            const int pw = probe.width();
-            const int ph = probe.height();
-            const bool valid_dims = (pw == 64 && (ph == 64 || ph == 32)) || (pw == 128 && (ph == 128 || ph == 64));
-            if (valid_dims) {
-                QVariantMap m;
-                m["id"] = QStringLiteral("__active_profile__");
-                m["name"] = QString::fromStdString(acc->username);
-                m["pngPath"] = qpath;
-                m["fileUrl"] = QUrl::fromLocalFile(qpath).toString();
-                m["portraitUrl"] = make_portrait_url(qpath, acc->skin_slim);
-                m["slim"] = acc->skin_slim;
-                m["active"] = true;
-                out.prepend(m);
-            }
-        }
+    // Keep the confirmed custom texture available while previewing another skin.
+    if (!active_in_list && acc && !active_skin_path_.startsWith("preset:")) {
+        QVariantMap m;
+        m["id"] = QStringLiteral("__active_profile__");
+        m["name"] = QString::fromStdString(acc->username);
+        m["source"] = active_skin_path_;
+        m["pngPath"] = active_skin_path_;
+        m["fileUrl"] = QUrl::fromLocalFile(active_skin_path_).toString();
+        m["portraitUrl"] = make_portrait_url(active_skin_path_, acc->skin_slim);
+        m["slim"] = acc->skin_slim;
+        out.prepend(m);
     }
     return out;
 }
 
+namespace {
+struct PresetDef {
+    const char* id;
+    const char* name;
+    bool slim;
+};
+static constexpr PresetDef kPresets[] = {
+    {"steve",  "Steve",  false},
+    {"alex",   "Alex",   true},
+    {"ari",    "Ari",    false},
+    {"efe",    "Efe",    true},
+    {"kai",    "Kai",    false},
+    {"makena", "Makena", true},
+    {"noor",   "Noor",   true},
+    {"sunny",  "Sunny",  false},
+    {"zuri",   "Zuri",   false},
+};
+} // namespace
+
 QVariantList BlazeBackend::defaultSkins() const {
-    struct PresetDef {
-        const char* id;
-        const char* name;
-        bool slim;
-    };
-    static constexpr PresetDef kPresets[] = {
-        {"steve",  "Steve",  false},
-        {"alex",   "Alex",   true},
-        {"ari",    "Ari",    false},
-        {"efe",    "Efe",    true},
-        {"kai",    "Kai",    false},
-        {"makena", "Makena", true},
-        {"noor",   "Noor",   true},
-        {"sunny",  "Sunny",  false},
-        {"zuri",   "Zuri",   false},
-    };
     QVariantList out;
     for (const auto& p : kPresets) {
         QString qid = QString::fromLatin1(p.id);
@@ -1284,7 +1277,7 @@ QVariantList BlazeBackend::defaultSkins() const {
         m["id"] = qid;
         m["name"] = QString::fromLatin1(p.name);
         m["slim"] = p.slim;
-        m["active"] = (active_preset_id_ == qid);
+        m["source"] = QStringLiteral("preset:") + qid;
         m["portraitUrl"] = QString("image://blaze/portrait/preset:%1").arg(qid);
         out.append(m);
     }
@@ -2093,6 +2086,10 @@ void BlazeBackend::FlushPendingLogs() {
 
 void BlazeBackend::RefreshSkinPreview(bool clear_portrait_cache) {
     const auto* acc = accounts_.ActiveAccount();
+    if (pending_skin_ && (!acc || acc->id != pending_skin_->account)) {
+        skin_debounce_timer_.stop();
+        pending_skin_.reset();
+    }
     if (has_pending_cape_ && (!acc || acc->id != pending_cape_account_)) {
         cape_debounce_timer_.stop();
         has_pending_cape_ = false;
@@ -2110,21 +2107,26 @@ void BlazeBackend::RefreshSkinPreview(bool clear_portrait_cache) {
             path.clear();
         }
     }
-    active_skin_path_ = path;
-
-    active_preset_id_.clear();
-    if (active_skin_path_.isEmpty()) {
-        active_preset_id_ = QStringLiteral("steve");
-    } else {
-        QImage active_img = LoadNormalizedSkinImage(active_skin_path_);
-        static const char* kIds[] = {
-            "steve", "alex", "ari", "efe", "kai", "makena", "noor", "sunny", "zuri"
-        };
-        for (const char* pid : kIds) {
-            QString qid = QString::fromLatin1(pid);
-            if (active_img == BuildPresetSkinImage(qid)) {
-                active_preset_id_ = qid;
+    // Resolve the confirmed profile to a card once. Further clicks only change
+    // the preview source, without rescanning the wardrobe or rebuilding the grid.
+    active_skin_path_ = QStringLiteral("preset:steve");
+    if (!path.isEmpty()) {
+        const QImage image = LoadNormalizedSkinImage(path);
+        active_skin_path_ = path;
+        for (const auto& preset : kPresets) {
+            const auto id = QString::fromLatin1(preset.id);
+            if (preset.slim == acc->skin_slim && image == BuildPresetSkinImage(id)) {
+                active_skin_path_ = QStringLiteral("preset:") + id;
                 break;
+            }
+        }
+        if (active_skin_path_ == path) {
+            for (const auto& skin : auth::SkinCapeService::LoadWardrobe()) {
+                const auto file = QString::fromStdString(skin.png_path);
+                if (skin.slim == acc->skin_slim && image == LoadNormalizedSkinImage(file)) {
+                    active_skin_path_ = file;
+                    break;
+                }
             }
         }
     }
@@ -4461,65 +4463,96 @@ void BlazeBackend::importSkinFromUsername(const QString& mcUsername) {
 }
 
 void BlazeBackend::equipWardrobeSkin(const QString& pngPath, bool slim) {
-    if (skinsBusy() || pngPath.trimmed().isEmpty()) return;
-    auto* active = accounts_.ActiveAccount();
+    if (!pngPath.trimmed().isEmpty()) QueueSkinEquip(pngPath, slim);
+}
+
+void BlazeBackend::equipPresetSkin(const QString& presetId) {
+    const auto id = presetId.trimmed().toLower();
+    for (const auto& preset : kPresets) {
+        if (id == QString::fromLatin1(preset.id)) {
+            QueueSkinEquip(QStringLiteral("preset:") + id, preset.slim);
+            return;
+        }
+    }
+}
+
+void BlazeBackend::QueueSkinEquip(const QString& source, bool slim) {
+    if (skinsBusy() && !skinPending()) return;
+    const auto* active = accounts_.ActiveAccount();
     if (!active) {
         emit requestAuthModal();
+        return;
+    }
+    if (source == activeSkinPath() && slim == activeSkinSlim()) return;
+    if (!skins_busy_ && source == active_skin_path_ && slim == active->skin_slim) {
+        skin_debounce_timer_.stop();
+        pending_skin_.reset();
+    } else {
+        pending_skin_ = SkinSelection{source, slim, active->id};
+        skin_debounce_timer_.start(active->is_microsoft ? 1100 : 0);
+    }
+    emit appearanceStateChanged();
+}
+
+void BlazeBackend::FlushPendingSkinEquip() {
+    if (!pending_skin_ || skins_busy_) return;
+    const auto* active = accounts_.ActiveAccount();
+    const auto pick = *pending_skin_;
+    if (!active || active->id != pick.account ||
+        (pick.source == active_skin_path_ && pick.slim == active->skin_slim)) {
+        pending_skin_.reset();
+        emit appearanceStateChanged();
         return;
     }
 
     if (skins_thread_.joinable()) skins_thread_.join();
     skins_busy_ = true;
-    emit skinsChanged();
-
-    auth::Account acc_copy = *active;
-    std::string client_id = instances_.Config().EffectiveMsClientId();
-    std::filesystem::path p(paths::Utf8ToWide(pngPath.toStdString()));
-
-    skins_thread_ = std::thread([this, p, slim, client_id, acc_copy]() mutable {
+    const auto client_id = instances_.Config().EffectiveMsClientId();
+    skins_thread_ = std::thread([this, pick, client_id, account = *active]() mutable {
         std::string err;
-        bool ok = auth::SkinCapeService::EquipSkinFromFile(p, slim, client_id, acc_copy, err);
-
-        QMetaObject::invokeMethod(this, [this, ok, acc_copy, err]() {
-            if (!AcceptAppearanceResult(acc_copy, ok)) return;
-            if (ok) {
-                RefreshSkinPreview();
-                notice_banner_ = acc_copy.is_microsoft
-                                     ? QStringLiteral("Uploaded and equipped skin on your Microsoft Minecraft profile!")
-                                     : QStringLiteral("Equipped skin on your active profile!");
-                AppendLog("[SKINS] Equipped skin for " + acc_copy.username);
+        auto path = pick.source;
+        // The viewport reads bundled presets directly. Only the final upload needs a file.
+        QTemporaryFile preset;
+        if (path.startsWith("preset:")) {
+            if (preset.open() && BuildPresetSkinImage(path.mid(7)).save(&preset, "PNG")) {
+                path = preset.fileName();
+                preset.close();
             } else {
+                err = "Could not prepare the preset skin.";
+            }
+        }
+        const bool ok = err.empty() && auth::SkinCapeService::EquipSkinFromFile(
+            std::filesystem::path(path.toStdWString()), pick.slim, client_id, account, err);
+
+        QMetaObject::invokeMethod(this, [this, pick, ok, account, err]() {
+            if (!AcceptAppearanceResult(account, ok)) return;
+            // Preserve a newer preview even if this older response changes
+            // which skin we must restore on a subsequent failure.
+            if (pending_skin_ && *pending_skin_ != pick) {
+                if (ok) RefreshSkinPreview(false);
+                if (!skin_debounce_timer_.isActive()) FlushPendingSkinEquip();
+                return;
+            }
+            skin_debounce_timer_.stop();
+            pending_skin_.reset();
+            if (ok) {
+                RefreshSkinPreview(false);
+                error_banner_.clear();
+                notice_banner_ = QStringLiteral("Skin equipped.");
+                AppendLog("[SKINS] Equipped skin for " + account.username);
+            } else {
+                emit appearanceStateChanged();
                 error_banner_ = QString::fromStdString(err);
                 AppendLog("[SKINS ERROR] " + err);
             }
-            emit appearanceResult(ok, ok ? QStringLiteral("Skin equipped.") : error_banner_);
-            emit skinsChanged();
+            emit appearanceResult(ok, ok ? notice_banner_ : error_banner_);
             emit stateChanged();
         }, Qt::QueuedConnection);
     });
 }
 
-void BlazeBackend::equipPresetSkin(const QString& presetId) {
-    if (skinsBusy() || presetId.trimmed().isEmpty()) return;
-    QString pid = presetId.trimmed().toLower();
-    bool slim = (pid == "alex" || pid == "efe" || pid == "makena" || pid == "noor");
-
-    QImage img = BuildPresetSkinImage(pid);
-    auto dst = paths::SkinsCacheDir() / ("preset_" + pid.toStdString() + ".png");
-    std::error_code ec;
-    std::filesystem::create_directories(dst.parent_path(), ec);
-    std::filesystem::remove(dst, ec);
-    QString qdst = QString::fromStdString(dst.string());
-    if (!img.save(qdst, "PNG")) {
-        error_banner_ = QStringLiteral("Could not write preset skin PNG.");
-        emit appearanceResult(false, error_banner_);
-        emit stateChanged();
-        return;
-    }
-    equipWardrobeSkin(qdst, slim);
-}
-
 void BlazeBackend::removeWardrobeSkin(const QString& skinId) {
+    if (skinPending()) return;
     auto list = auth::SkinCapeService::LoadWardrobe();
     QString removed_path;
     for (const auto& s : list) {
@@ -4548,7 +4581,7 @@ void BlazeBackend::removeWardrobeSkin(const QString& skinId) {
 }
 
 void BlazeBackend::equipCape(const QString& capeId) {
-    if (skins_busy_ && !has_pending_cape_) return;
+    if (skinPending() || (skins_busy_ && !has_pending_cape_)) return;
     auto* active = accounts_.ActiveAccount();
     if (!active) {
         emit requestAuthModal();

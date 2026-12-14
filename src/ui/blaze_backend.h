@@ -28,6 +28,7 @@
 #include <atomic>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <thread>
 #include <unordered_map>
@@ -87,11 +88,12 @@ class BlazeBackend : public QObject {
     Q_PROPERTY(bool hasAccount READ hasAccount NOTIFY stateChanged)
     Q_PROPERTY(bool hasMicrosoftAccount READ hasMicrosoftAccount NOTIFY stateChanged)
     Q_PROPERTY(bool devOfflineEnabled READ devOfflineEnabled CONSTANT)
-    Q_PROPERTY(QString activeSkinPath READ activeSkinPath NOTIFY stateChanged)
+    Q_PROPERTY(QString activeSkinPath READ activeSkinPath NOTIFY appearanceStateChanged)
+    Q_PROPERTY(bool skinPending READ skinPending NOTIFY appearanceStateChanged)
     Q_PROPERTY(QString activeCapePath READ activeCapePath NOTIFY appearanceStateChanged)
     Q_PROPERTY(QString activeCapeId READ activeCapeId NOTIFY appearanceStateChanged)
     Q_PROPERTY(bool capePending READ capePending NOTIFY appearanceStateChanged)
-    Q_PROPERTY(bool activeSkinSlim READ activeSkinSlim NOTIFY stateChanged)
+    Q_PROPERTY(bool activeSkinSlim READ activeSkinSlim NOTIFY appearanceStateChanged)
     Q_PROPERTY(int skinRevision READ skinRevision NOTIFY stateChanged)
     Q_PROPERTY(QVariantList skinWardrobe READ skinWardrobe NOTIFY skinsChanged)
     Q_PROPERTY(QVariantList defaultSkins READ defaultSkins NOTIFY skinsChanged)
@@ -410,7 +412,8 @@ public:
         return account && account->is_microsoft;
     }
     bool devOfflineEnabled() const;
-    QString activeSkinPath() const { return active_skin_path_; }
+    QString activeSkinPath() const { return pending_skin_ ? pending_skin_->source : active_skin_path_; }
+    bool skinPending() const { return pending_skin_.has_value(); }
     QString activeCapePath() const;
     QString activeCapeId() const;
     bool capePending() const { return has_pending_cape_; }
@@ -419,7 +422,7 @@ public:
     QVariantList skinWardrobe() const;
     QVariantList defaultSkins() const;
     QVariantList ownedCapes() const;
-    bool skinsBusy() const { return skins_busy_ || has_pending_cape_; }
+    bool skinsBusy() const { return skins_busy_ || has_pending_cape_ || skinPending(); }
 
     bool isBusy() const { return is_busy_; }
     bool isRunning() const { return !running_processes_.empty(); }
@@ -1224,6 +1227,8 @@ private:
     void UpdateDiscordPresence();
     void RefreshSkinPreview(bool clear_portrait_cache = true);
     bool AcceptAppearanceResult(const auth::Account& account, bool success);
+    void QueueSkinEquip(const QString& source, bool slim);
+    void FlushPendingSkinEquip();
     void FlushPendingCapeEquip();
     void LoadTrackedContentFast();
     void RebuildContentCache();
@@ -1412,8 +1417,15 @@ private:
     QString server_voice_tunnel_error_;
     std::vector<std::string> server_session_logs_;
     std::mutex server_session_logs_mutex_;
-    QString active_skin_path_;
-    QString active_preset_id_ = QStringLiteral("steve");
+    struct SkinSelection {
+        QString source;
+        bool slim;
+        std::string account;
+        bool operator==(const SkinSelection&) const = default;
+    };
+    QString active_skin_path_ = QStringLiteral("preset:steve");
+    std::optional<SkinSelection> pending_skin_;
+    QTimer skin_debounce_timer_;
     QTimer cape_debounce_timer_;
     QString pending_cape_id_;
     std::string pending_cape_account_;
