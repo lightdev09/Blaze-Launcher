@@ -626,7 +626,7 @@ Window {
                             BarRailBtn { tabId: "quick";      iconKind: "quick";      tip: "Quick Actions" }
                             BarRailBtn { tabId: "tools";      iconKind: "tools";      tip: "Tools" }
                             BarRailBtn { tabId: "scratchpad"; iconKind: "scratchpad"; tip: "ScratchPad" }
-                            BarRailBtn { tabId: "skins";      iconKind: "skins";      tip: "Skin Selector" }
+                            BarRailBtn { tabId: "skins";      iconKind: "skins";      tip: "Skins and capes" }
                             BarRailBtn { tabId: "console";    iconKind: "console";    tip: "Console" }
                             BarRailBtn { tabId: "perf";       iconKind: "perf";       tip: "Performance Analyzer" }
                             BarRailBtn { tabId: "snapshots";  iconKind: "snapshots";  tip: "Snapshot Manager" }
@@ -1704,8 +1704,15 @@ Window {
                             opened: visible && barWin.visible
                         }
 
+                        Loader {
+                            anchors.fill: parent
+                            active: blaze.blazeBarActiveTab === "skins" && barWin.visible
+                            sourceComponent: BarAppearance {}
+                        }
+
                         ColumnLayout {
                             visible: blaze.blazeBarActiveTab !== "quick" && blaze.blazeBarActiveTab !== "scratchpad"
+                                     && blaze.blazeBarActiveTab !== "skins"
                             anchors.centerIn: parent
                             width: parent.width - 52
                             spacing: 10
@@ -1737,7 +1744,6 @@ Window {
                                         Layout.alignment: Qt.AlignHCenter
                                         text: {
                                             if (blaze.blazeBarActiveTab === "tools")      return "TOOLS"
-                                            if (blaze.blazeBarActiveTab === "skins")      return "SKIN SELECTOR"
                                             if (blaze.blazeBarActiveTab === "console")    return "CONSOLE"
                                             if (blaze.blazeBarActiveTab === "perf")       return "PERFORMANCE ANALYZER"
                                             if (blaze.blazeBarActiveTab === "snapshots")  return "SNAPSHOT MANAGER"
@@ -1756,8 +1762,6 @@ Window {
                                         text: {
                                             if (blaze.blazeBarActiveTab === "tools")
                                                 return "Placeholder — Playthrough helper with recipe list, potion crafter, and command crafter."
-                                            if (blaze.blazeBarActiveTab === "skins")
-                                                return "Placeholder — Quick skin & cape selector (updates Mojang profile live; reconnect to multiplayer server to see changes immediately)."
                                             if (blaze.blazeBarActiveTab === "console")
                                                 return "Placeholder — World/server-aware live console with Error, Warn, Chat, and Mod filter chips plus regex search."
                                             if (blaze.blazeBarActiveTab === "perf")

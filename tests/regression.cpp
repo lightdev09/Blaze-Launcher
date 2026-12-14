@@ -1,4 +1,6 @@
+#include "auth/skin_cape_service.h"
 #include "core/crypto.h"
+#include "core/paths.h"
 #include "core/file_batch.h"
 #include "core/http_client.h"
 #include "core/schematic_parser.h"
@@ -11,6 +13,7 @@
 
 #include "core/scratchpad.h"
 #include <QGuiApplication>
+#include <QImage>
 #include <QJSEngine>
 #include <QTcpServer>
 #include <QTcpSocket>
@@ -271,6 +274,46 @@ static void Downloads(const fs::path& root) {
     CHECK(Read(file) == "new");
 }
 
+static void Appearance(const fs::path& root) {
+    using auth::MicrosoftAuth;
+    using auth::SkinCapeService;
+    CHECK(fs::equivalent(paths::DataDir().parent_path(), root));
+    auto profile = MicrosoftAuth::CreateDevOfflineAccount("Test");
+    const auto png = root / "skin.png";
+    auth::WardrobeSkin skin;
+    std::string error;
+    Write(png, "invalid");
+    CHECK(!SkinCapeService::AddLocalSkinToWardrobe(png, "Test", true, skin, error));
+    QImage image(64, 64, QImage::Format_ARGB32);
+    image.fill(Qt::blue);
+    CHECK(image.save(QString::fromStdWString(png.wstring())));
+    CHECK(SkinCapeService::AddLocalSkinToWardrobe(png, "Test", true, skin, error));
+    auto library = SkinCapeService::LoadWardrobe();
+    CHECK(library.size() == 1 && library.front().slim);
+    CHECK(SkinCapeService::EquipSkinFromFile(skin.png_path, skin.slim, "", profile, error));
+    CHECK(profile.skin_slim && Read(profile.cached_skin_path) == Read(png));
+    CHECK(!SkinCapeService::EquipOwnedCape("cape", "", profile, error));
+
+    // Simulate two immutable profile textures and a cape already in the cache.
+    profile.is_microsoft = true;
+    profile.capes = {{"one", "Test cape", "https://example.invalid/cape", "ACTIVE", ""}};
+    profile.active_cape_id = "one";
+    auto cape = paths::SkinsCacheDir() / "cape_one.png";
+    Write(cape, Read(png));
+    for (auto name : {"first", "second"}) {
+        profile.skin_url = std::string("https://example.invalid/") + name;
+        auto texture = paths::SkinsCacheDir() / ("skin_" + crypto::Sha1Hex(profile.skin_url) + ".png");
+        Write(texture, Read(png));
+        auto previous = profile.cached_skin_path;
+        MicrosoftAuth::CacheAccountSkin(profile);
+        CHECK(profile.cached_skin_path != previous && profile.cached_skin_path == texture.string());
+        CHECK(profile.cached_cape_path == cape.string());
+    }
+    profile.skin_url.clear();
+    MicrosoftAuth::CacheAccountSkin(profile);
+    CHECK(profile.cached_skin_path.empty());
+}
+
 static void ScratchpadRegression(const fs::path& root) {
     const QString world = "world/vanilla/Base";
     const QString server = "server/play.example";
@@ -401,6 +444,7 @@ int main(int argc, char** argv) try {
     else if (suite == "schematics") Schematics(root);
     else if (suite == "downloads") Downloads(root);
     else if (suite == "scratchpad") ScratchpadRegression(root);
+    else if (suite == "appearance") Appearance(root);
     else return 2;
     return 0;
 } catch (const std::exception& e) {

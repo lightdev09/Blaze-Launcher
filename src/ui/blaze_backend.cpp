@@ -1205,7 +1205,7 @@ QVariantList BlazeBackend::skinWardrobe() const {
     for (const auto& s : list) {
         QString qpath = QString::fromStdString(s.png_path);
         bool is_active = false;
-        if (!active_in_list && active_preset_id_.isEmpty() && !active_img.isNull()) {
+        if (!active_in_list && active_preset_id_.isEmpty() && !active_img.isNull() && s.slim == activeSkinSlim()) {
             is_active = (LoadNormalizedSkinImage(qpath) == active_img);
             if (is_active) active_in_list = true;
         }
@@ -2084,6 +2084,11 @@ void BlazeBackend::FlushPendingLogs() {
 
 void BlazeBackend::RefreshSkinPreview(bool clear_portrait_cache) {
     const auto* acc = accounts_.ActiveAccount();
+    if (has_pending_cape_ && (!acc || acc->id != pending_cape_account_)) {
+        cape_debounce_timer_.stop();
+        has_pending_cape_ = false;
+        pending_cape_id_.clear();
+    }
     QString path = (acc && !acc->cached_skin_path.empty())
                        ? QString::fromStdString(acc->cached_skin_path)
                        : QString();
@@ -4391,8 +4396,21 @@ void BlazeBackend::copyToClipboard(const QString& text) {
     }
 }
 
+bool BlazeBackend::AcceptAppearanceResult(const auth::Account& account, bool success) {
+    skins_busy_ = false;
+    // A request started in the overlay can finish after a profile switch or sign-out.
+    const auto& profiles = accounts_.Accounts();
+    if (success && std::any_of(profiles.begin(), profiles.end(), [&](const auto& a) { return a.id == account.id; })) {
+        accounts_.UpsertAccount(account, false);
+    }
+    if (const auto* active = accounts_.ActiveAccount(); active && active->id == account.id) return true;
+    emit skinsChanged();
+    emit stateChanged();
+    return false;
+}
+
 void BlazeBackend::uploadAndEquipSkin(const QString& fileUrlOrPath, bool slim) {
-    if (skins_busy_ || fileUrlOrPath.trimmed().isEmpty()) return;
+    if (skinsBusy() || fileUrlOrPath.trimmed().isEmpty()) return;
     QUrl qurl(fileUrlOrPath);
     QString local_str = qurl.isLocalFile() ? qurl.toLocalFile() : fileUrlOrPath;
     std::filesystem::path src(paths::Utf8ToWide(local_str.toStdString()));
@@ -4401,6 +4419,7 @@ void BlazeBackend::uploadAndEquipSkin(const QString& fileUrlOrPath, bool slim) {
     std::string add_err;
     if (!auth::SkinCapeService::AddLocalSkinToWardrobe(src, "", slim, added, add_err)) {
         error_banner_ = QString::fromStdString(add_err);
+        emit appearanceResult(false, error_banner_);
         emit stateChanged();
         return;
     }
@@ -4409,7 +4428,7 @@ void BlazeBackend::uploadAndEquipSkin(const QString& fileUrlOrPath, bool slim) {
 }
 
 void BlazeBackend::importSkinFromUsername(const QString& mcUsername) {
-    if (skins_busy_ || mcUsername.trimmed().isEmpty()) return;
+    if (skinsBusy() || mcUsername.trimmed().isEmpty()) return;
     if (skins_thread_.joinable()) skins_thread_.join();
 
     skins_busy_ = true;
@@ -4429,6 +4448,7 @@ void BlazeBackend::importSkinFromUsername(const QString& mcUsername) {
             } else {
                 error_banner_ = QString::fromStdString(err);
             }
+            emit appearanceResult(ok, ok ? QStringLiteral("Skin saved. Select it to equip.") : error_banner_);
             emit skinsChanged();
             emit stateChanged();
         }, Qt::QueuedConnection);
@@ -4436,7 +4456,7 @@ void BlazeBackend::importSkinFromUsername(const QString& mcUsername) {
 }
 
 void BlazeBackend::equipWardrobeSkin(const QString& pngPath, bool slim) {
-    if (skins_busy_ || pngPath.trimmed().isEmpty()) return;
+    if (skinsBusy() || pngPath.trimmed().isEmpty()) return;
     auto* active = accounts_.ActiveAccount();
     if (!active) {
         emit requestAuthModal();
@@ -4456,9 +4476,8 @@ void BlazeBackend::equipWardrobeSkin(const QString& pngPath, bool slim) {
         bool ok = auth::SkinCapeService::EquipSkinFromFile(p, slim, client_id, acc_copy, err);
 
         QMetaObject::invokeMethod(this, [this, ok, acc_copy, err]() {
-            skins_busy_ = false;
+            if (!AcceptAppearanceResult(acc_copy, ok)) return;
             if (ok) {
-                accounts_.UpsertAccount(acc_copy, true);
                 RefreshSkinPreview();
                 notice_banner_ = acc_copy.is_microsoft
                                      ? QStringLiteral("Uploaded and equipped skin on your Microsoft Minecraft profile!")
@@ -4468,6 +4487,7 @@ void BlazeBackend::equipWardrobeSkin(const QString& pngPath, bool slim) {
                 error_banner_ = QString::fromStdString(err);
                 AppendLog("[SKINS ERROR] " + err);
             }
+            emit appearanceResult(ok, ok ? QStringLiteral("Skin equipped.") : error_banner_);
             emit skinsChanged();
             emit stateChanged();
         }, Qt::QueuedConnection);
@@ -4475,7 +4495,7 @@ void BlazeBackend::equipWardrobeSkin(const QString& pngPath, bool slim) {
 }
 
 void BlazeBackend::equipPresetSkin(const QString& presetId) {
-    if (skins_busy_ || presetId.trimmed().isEmpty()) return;
+    if (skinsBusy() || presetId.trimmed().isEmpty()) return;
     QString pid = presetId.trimmed().toLower();
     bool slim = (pid == "alex" || pid == "efe" || pid == "makena" || pid == "noor");
 
@@ -4487,6 +4507,7 @@ void BlazeBackend::equipPresetSkin(const QString& presetId) {
     QString qdst = QString::fromStdString(dst.string());
     if (!img.save(qdst, "PNG")) {
         error_banner_ = QStringLiteral("Could not write preset skin PNG.");
+        emit appearanceResult(false, error_banner_);
         emit stateChanged();
         return;
     }
@@ -4522,6 +4543,7 @@ void BlazeBackend::removeWardrobeSkin(const QString& skinId) {
 }
 
 void BlazeBackend::equipCape(const QString& capeId) {
+    if (skins_busy_) return;
     auto* active = accounts_.ActiveAccount();
     if (!active) {
         emit requestAuthModal();
@@ -4551,6 +4573,7 @@ void BlazeBackend::equipCape(const QString& capeId) {
 
     // Instant local 3D preview + debounce the Mojang API PUT/DELETE so browsing capes never trips HTTP 429!
     pending_cape_id_ = cid;
+    pending_cape_account_ = active->id;
     has_pending_cape_ = true;
     error_banner_.clear();
     if (cid_std.empty()) {
@@ -4580,7 +4603,7 @@ void BlazeBackend::FlushPendingCapeEquip() {
     }
 
     auto* active = accounts_.ActiveAccount();
-    if (!active || !active->is_microsoft) {
+    if (!active || !active->is_microsoft || active->id != pending_cape_account_) {
         has_pending_cape_ = false;
         pending_cape_id_.clear();
         emit skinsChanged();
@@ -4620,9 +4643,8 @@ void BlazeBackend::FlushPendingCapeEquip() {
                       : auth::SkinCapeService::EquipOwnedCape(cid, client_id, acc_copy, err);
 
         QMetaObject::invokeMethod(this, [this, ok, cid, cape_alias, acc_copy, err]() {
-            skins_busy_ = false;
+            if (!AcceptAppearanceResult(acc_copy, ok)) return;
             if (ok) {
-                accounts_.UpsertAccount(acc_copy, true);
                 if (has_pending_cape_ && pending_cape_id_.toStdString() == cid) {
                     has_pending_cape_ = false;
                     pending_cape_id_.clear();
@@ -4646,6 +4668,7 @@ void BlazeBackend::FlushPendingCapeEquip() {
                 error_banner_ = QString::fromStdString(err);
                 AppendLog("[CAPES ERROR] " + err);
             }
+            emit appearanceResult(ok, ok ? (cid.empty() ? QStringLiteral("Cape removed.") : QStringLiteral("Cape equipped.")) : error_banner_);
             emit skinsChanged();
             emit stateChanged();
         }, Qt::QueuedConnection);
@@ -4653,10 +4676,7 @@ void BlazeBackend::FlushPendingCapeEquip() {
 }
 
 void BlazeBackend::refreshOwnedCapes() {
-    if (skins_busy_) return;
-    cape_debounce_timer_.stop();
-    has_pending_cape_ = false;
-    pending_cape_id_.clear();
+    if (skinsBusy()) return;
 
     auto* active = accounts_.ActiveAccount();
     if (!active || !active->is_microsoft) {
@@ -4678,14 +4698,14 @@ void BlazeBackend::refreshOwnedCapes() {
                   auth::MicrosoftAuth::RefreshMinecraftProfile(acc_copy, err);
 
         QMetaObject::invokeMethod(this, [this, ok, acc_copy, err]() {
-            skins_busy_ = false;
+            if (!AcceptAppearanceResult(acc_copy, ok)) return;
             if (ok) {
-                accounts_.UpsertAccount(acc_copy, true);
                 RefreshSkinPreview(true);
                 notice_banner_ = QString("Synced %1 owned cape(s) from Mojang.").arg(acc_copy.capes.size());
             } else {
                 error_banner_ = QString::fromStdString(err);
             }
+            emit appearanceResult(ok, ok ? QStringLiteral("Skin and capes synced.") : error_banner_);
             emit skinsChanged();
             emit stateChanged();
         }, Qt::QueuedConnection);

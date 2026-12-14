@@ -85,6 +85,7 @@ class BlazeBackend : public QObject {
     Q_PROPERTY(QString accountName READ accountName NOTIFY stateChanged)
     Q_PROPERTY(QString accountType READ accountType NOTIFY stateChanged)
     Q_PROPERTY(bool hasAccount READ hasAccount NOTIFY stateChanged)
+    Q_PROPERTY(bool hasMicrosoftAccount READ hasMicrosoftAccount NOTIFY stateChanged)
     Q_PROPERTY(bool devOfflineEnabled READ devOfflineEnabled CONSTANT)
     Q_PROPERTY(QString activeSkinPath READ activeSkinPath NOTIFY stateChanged)
     Q_PROPERTY(QString activeCapePath READ activeCapePath NOTIFY stateChanged)
@@ -403,6 +404,10 @@ public:
     QString accountName() const;
     QString accountType() const;
     bool hasAccount() const;
+    bool hasMicrosoftAccount() const {
+        const auto* account = accounts_.ActiveAccount();
+        return account && account->is_microsoft;
+    }
     bool devOfflineEnabled() const;
     QString activeSkinPath() const { return active_skin_path_; }
     QString activeCapePath() const { return active_cape_path_; }
@@ -1154,6 +1159,7 @@ signals:
     void storageChanged();
     void authChanged();
     void skinsChanged();
+    void appearanceResult(bool success, const QString& message);
     void modsChanged();
     void projectDetailsChanged();
     void versionChangelogChanged();
@@ -1214,6 +1220,7 @@ private:
     void UpdateRunningStatusText();
     void UpdateDiscordPresence();
     void RefreshSkinPreview(bool clear_portrait_cache = true);
+    bool AcceptAppearanceResult(const auth::Account& account, bool success);
     void FlushPendingCapeEquip();
     void LoadTrackedContentFast();
     void RebuildContentCache();
@@ -1407,6 +1414,7 @@ private:
     QString active_preset_id_ = QStringLiteral("steve");
     QTimer cape_debounce_timer_;
     QString pending_cape_id_;
+    std::string pending_cape_account_;
     bool has_pending_cape_ = false;
     bool skins_busy_ = false;
     int skin_revision_ = 1;

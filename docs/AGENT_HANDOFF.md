@@ -40,6 +40,7 @@ Blaze Launcher/
       ModsBrowserView.qml              Catalog
       InstanceContentBrowserView.qml   Add Content
       BlazeBarWindow.qml               Independent overlay
+      BarAppearance.qml                Blaze Bar wardrobe, cape selector and 3D preview
       ...                              Authentication, skins, worlds, dialogs and controls
   src/
     main.cpp                           Startup, QML context, CLI and UI captures
@@ -108,6 +109,11 @@ Blaze Launcher/
 - The load worker resolves each model, blockstate and texture separately down the stack with the client JAR and mod resources as fallbacks. Changing packs retains the camera and slice. Material icons come from the same resolved textures.
 - The atlas allows up to 512 pixels per tile, reduced for larger palettes. Vertical animation strips support frame lists and tick durations. Custom mod rendering, connected-texture rules, interpolation and Iris shaders are outside the preview. Keep shader compatibility for a future optional plugin.
 
+### Blaze Bar appearance
+
+- The skins tab loads BarAppearance.qml only while visible. Selecting a card equips it for the active launcher account. PNG uploads equip immediately. Username imports save a skin for later selection. The Capes tab lists owned capes and a removal card.
+- SkinsView and Blaze Bar share BlazeBackend, SkinCapeService and the account store. MicrosoftAuth caches skins by texture URL so the preview reloads after a change. Sync refreshes the launcher profile. A connected Minecraft client keeps its own player data and may need to rejoin.
+
 ### Materials and Scratchpad
 
 - The HomeView materials drawer offers exact counts, stacks, shulkers and double chests. A shulker uses 27 slots and a double chest uses 54. In container modes the row shows full boxes, then full slots, then loose items. A requirement below one stack stays a plain number. For example, 385 ordinary blocks use 6 full slots plus 1 loose block. The storage estimate counts all 7 occupied slots. MaterialUnitProvider renders the selector icons from the installed client textures. Stack rows use the actual material icon and its stack limit. The storage summary estimates space for the entire filtered list separately. The view and clipboard recompute quantities from raw counts so older 27-slot chest exports still work. The storage estimate totals the occupied slots for each visible material and excludes shulker boxes from nesting. The count stays in blocks and the display includes remainders. Easy and hard are survival estimates based on material names. Search only affects the view. To Scratchpad exports the full ordered list, including each stored quantity and a PNG icon generated on the viewer loading thread.
@@ -141,5 +147,6 @@ ctest --test-dir build-review --output-on-failure
 | schematics | Valid and incomplete Sponge data, invalid palette entries, trailing bytes, incomplete integers, pack priority, pack descriptions and icons, model references, HD textures and animation timing |
 | downloads | Local HTTP responses with short bodies, bad hashes and valid replacement data |
 | scratchpad | Markdown, scope isolation, counts, sorting, icons, re-export and checkbox persistence |
+| appearance | Wardrobe import, slim model, offline cape restriction and texture cache changes |
 
 Tests create temporary files and the HTTP fixture binds to loopback. The desktop official Release configuration was also built and tested locally. Release QA still needs a disposable instance and server for Microsoft login, gameplay, live mod services, GPU rendering and multiplayer.

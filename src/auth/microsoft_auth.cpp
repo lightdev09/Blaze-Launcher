@@ -607,10 +607,14 @@ bool MicrosoftAuth::ExchangeTokensToMinecraft(const std::string& ms_access_token
 }
 
 void MicrosoftAuth::CacheAccountSkin(Account& account) {
+    // Mojang texture URLs identify immutable images. Give a new skin a new
+    // path so the 3D viewport and QML portrait cache both see the change.
+    account.cached_skin_path.clear();
     if (!account.skin_url.empty()) {
-        auto dest = paths::SkinsCacheDir() / (account.id + ".png");
+        auto dest = paths::SkinsCacheDir() / ("skin_" + crypto::Sha1Hex(account.skin_url) + ".png");
         std::string err;
-        if (http::Client::DownloadFile(account.skin_url, dest, err)) {
+        std::error_code ec;
+        if (std::filesystem::is_regular_file(dest, ec) || http::Client::DownloadFile(account.skin_url, dest, err)) {
             account.cached_skin_path = dest.string();
         }
     }

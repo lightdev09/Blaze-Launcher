@@ -188,6 +188,7 @@ qt_add_qml_module(BlazeLauncher
     QML_FILES
         qml/Main.qml
         qml/components/BlazeBarWindow.qml
+        qml/components/BarAppearance.qml
         qml/components/ScratchpadView.qml
         qml/components/MaterialAmount.qml
         qml/components/SchematicPacks.qml
@@ -325,7 +326,7 @@ if(BUILD_TESTING)
     add_executable(BlazeTests tests/regression.cpp)
     target_link_libraries(BlazeTests PRIVATE BlazeCore Qt6::Network Qt6::Qml)
     target_compile_definitions(BlazeTests PRIVATE MATERIAL_SCRIPT="${CMAKE_CURRENT_SOURCE_DIR}/qml/components/MaterialList.js")
-    foreach(suite IN ITEMS files snapshots server schematics downloads scratchpad)
+    foreach(suite IN ITEMS files snapshots server schematics downloads scratchpad appearance)
         add_test(NAME ${suite} COMMAND BlazeTests ${suite})
         set_tests_properties(${suite} PROPERTIES TIMEOUT 45)
         if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.22)
