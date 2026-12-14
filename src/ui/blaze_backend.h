@@ -88,14 +88,15 @@ class BlazeBackend : public QObject {
     Q_PROPERTY(bool hasMicrosoftAccount READ hasMicrosoftAccount NOTIFY stateChanged)
     Q_PROPERTY(bool devOfflineEnabled READ devOfflineEnabled CONSTANT)
     Q_PROPERTY(QString activeSkinPath READ activeSkinPath NOTIFY stateChanged)
-    Q_PROPERTY(QString activeCapePath READ activeCapePath NOTIFY stateChanged)
-    Q_PROPERTY(QString activeCapeId READ activeCapeId NOTIFY stateChanged)
+    Q_PROPERTY(QString activeCapePath READ activeCapePath NOTIFY appearanceStateChanged)
+    Q_PROPERTY(QString activeCapeId READ activeCapeId NOTIFY appearanceStateChanged)
+    Q_PROPERTY(bool capePending READ capePending NOTIFY appearanceStateChanged)
     Q_PROPERTY(bool activeSkinSlim READ activeSkinSlim NOTIFY stateChanged)
     Q_PROPERTY(int skinRevision READ skinRevision NOTIFY stateChanged)
     Q_PROPERTY(QVariantList skinWardrobe READ skinWardrobe NOTIFY skinsChanged)
     Q_PROPERTY(QVariantList defaultSkins READ defaultSkins NOTIFY skinsChanged)
     Q_PROPERTY(QVariantList ownedCapes READ ownedCapes NOTIFY skinsChanged)
-    Q_PROPERTY(bool skinsBusy READ skinsBusy NOTIFY skinsChanged)
+    Q_PROPERTY(bool skinsBusy READ skinsBusy NOTIFY appearanceStateChanged)
 
     Q_PROPERTY(bool isBusy READ isBusy NOTIFY stateChanged)
     Q_PROPERTY(bool isRunning READ isRunning NOTIFY stateChanged)
@@ -410,8 +411,9 @@ public:
     }
     bool devOfflineEnabled() const;
     QString activeSkinPath() const { return active_skin_path_; }
-    QString activeCapePath() const { return active_cape_path_; }
+    QString activeCapePath() const;
     QString activeCapeId() const;
+    bool capePending() const { return has_pending_cape_; }
     bool activeSkinSlim() const;
     int skinRevision() const { return skin_revision_; }
     QVariantList skinWardrobe() const;
@@ -1159,6 +1161,7 @@ signals:
     void storageChanged();
     void authChanged();
     void skinsChanged();
+    void appearanceStateChanged();
     void appearanceResult(bool success, const QString& message);
     void modsChanged();
     void projectDetailsChanged();
@@ -1410,7 +1413,6 @@ private:
     std::vector<std::string> server_session_logs_;
     std::mutex server_session_logs_mutex_;
     QString active_skin_path_;
-    QString active_cape_path_;
     QString active_preset_id_ = QStringLiteral("steve");
     QTimer cape_debounce_timer_;
     QString pending_cape_id_;

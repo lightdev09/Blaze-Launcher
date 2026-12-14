@@ -55,6 +55,8 @@ namespace blaze::ui {
 
 BlazeBackend::BlazeBackend(PlayerHeadProvider* head_provider, QObject* parent)
     : QObject(parent), head_provider_(head_provider) {
+    // A selection changes the preview without rebuilding the wardrobe or its portraits.
+    connect(this, &BlazeBackend::skinsChanged, this, &BlazeBackend::appearanceStateChanged);
     cape_debounce_timer_.setSingleShot(true);
     connect(&cape_debounce_timer_, &QTimer::timeout, this, [this]() {
         FlushPendingCapeEquip();
@@ -1172,6 +1174,18 @@ bool BlazeBackend::hasAccount() const {
     return a != nullptr && (devOfflineEnabled() || a->is_microsoft);
 }
 
+QString BlazeBackend::activeCapePath() const {
+    const auto* account = accounts_.ActiveAccount();
+    if (!account) return {};
+    if (!has_pending_cape_) return QString::fromStdString(account->cached_cape_path);
+    if (pending_cape_id_.isEmpty()) return {};
+    const auto id = pending_cape_id_.toStdString();
+    for (const auto& cape : account->capes) {
+        if (cape.id == id) return QString::fromStdString(cape.cached_path);
+    }
+    return {};
+}
+
 QString BlazeBackend::activeCapeId() const {
     if (has_pending_cape_) {
         return pending_cape_id_;
@@ -1281,8 +1295,6 @@ QVariantList BlazeBackend::ownedCapes() const {
     QVariantList out;
     const auto* acc = accounts_.ActiveAccount();
     if (!acc) return out;
-    const std::string effective_active_id =
-        has_pending_cape_ ? pending_cape_id_.toStdString() : acc->active_cape_id;
 
     for (const auto& c : acc->capes) {
         QVariantMap m;
@@ -1294,9 +1306,6 @@ QVariantList BlazeBackend::ownedCapes() const {
         }
         m["id"] = QString::fromStdString(c.id);
         m["alias"] = QString::fromStdString(c.alias);
-        m["active"] = has_pending_cape_
-                          ? (c.id == effective_active_id)
-                          : (c.id == acc->active_cape_id || c.state == "ACTIVE");
         m["cachedPath"] = cpath;
         m["fileUrl"] = cpath.isEmpty() ? QString() : QUrl::fromLocalFile(cpath).toString();
         m["portraitUrl"] = portrait_url;
@@ -2092,9 +2101,6 @@ void BlazeBackend::RefreshSkinPreview(bool clear_portrait_cache) {
     QString path = (acc && !acc->cached_skin_path.empty())
                        ? QString::fromStdString(acc->cached_skin_path)
                        : QString();
-    QString cpath = (acc && !acc->cached_cape_path.empty())
-                        ? QString::fromStdString(acc->cached_cape_path)
-                        : QString();
     if (!path.isEmpty()) {
         QImage probe(path);
         const int pw = probe.width();
@@ -2105,7 +2111,6 @@ void BlazeBackend::RefreshSkinPreview(bool clear_portrait_cache) {
         }
     }
     active_skin_path_ = path;
-    active_cape_path_ = cpath;
 
     active_preset_id_.clear();
     if (active_skin_path_.isEmpty()) {
@@ -4543,7 +4548,7 @@ void BlazeBackend::removeWardrobeSkin(const QString& skinId) {
 }
 
 void BlazeBackend::equipCape(const QString& capeId) {
-    if (skins_busy_) return;
+    if (skins_busy_ && !has_pending_cape_) return;
     auto* active = accounts_.ActiveAccount();
     if (!active) {
         emit requestAuthModal();
@@ -4557,67 +4562,31 @@ void BlazeBackend::equipCape(const QString& capeId) {
     }
 
     const QString cid = capeId.trimmed();
-    const std::string cid_std = cid.toStdString();
-
-    // If user clicked back to the cape already active on Mojang, cancel any pending request (0 API calls!)
-    if (cid_std == active->active_cape_id) {
+    if (cid == activeCapeId()) return;
+    // Returning to the confirmed cape cancels a queued change. Once a request
+    // has left, even a return to the original cape must wait for its result.
+    if (!skins_busy_ && cid.toStdString() == active->active_cape_id) {
         cape_debounce_timer_.stop();
         has_pending_cape_ = false;
         pending_cape_id_.clear();
-        active_cape_path_ = QString::fromStdString(active->cached_cape_path);
-        error_banner_.clear();
-        emit skinsChanged();
-        emit stateChanged();
-        return;
-    }
-
-    // Instant local 3D preview + debounce the Mojang API PUT/DELETE so browsing capes never trips HTTP 429!
-    pending_cape_id_ = cid;
-    pending_cape_account_ = active->id;
-    has_pending_cape_ = true;
-    error_banner_.clear();
-    if (cid_std.empty()) {
-        active_cape_path_.clear();
     } else {
-        QString next_path;
-        for (const auto& c : active->capes) {
-            if (c.id == cid_std) {
-                next_path = QString::fromStdString(c.cached_path);
-                break;
-            }
-        }
-        active_cape_path_ = next_path;
+        pending_cape_id_ = cid;
+        pending_cape_account_ = active->id;
+        has_pending_cape_ = true;
+        cape_debounce_timer_.start(1100);
     }
-
-    cape_debounce_timer_.start(1100);
-    emit skinsChanged();
-    emit stateChanged();
+    emit appearanceStateChanged();
 }
 
 void BlazeBackend::FlushPendingCapeEquip() {
-    if (!has_pending_cape_) return;
-    if (skins_busy_) {
-        // An earlier skin/cape request is still in flight; retry shortly so the latest selection is never dropped.
-        cape_debounce_timer_.start(350);
-        return;
-    }
-
-    auto* active = accounts_.ActiveAccount();
-    if (!active || !active->is_microsoft || active->id != pending_cape_account_) {
-        has_pending_cape_ = false;
-        pending_cape_id_.clear();
-        emit skinsChanged();
-        emit stateChanged();
-        return;
-    }
-
+    // If the timer expires during a request, its completion resumes the queue.
+    if (!has_pending_cape_ || skins_busy_) return;
+    const auto* active = accounts_.ActiveAccount();
     const std::string cid = pending_cape_id_.toStdString();
-    if (cid == active->active_cape_id) {
+    if (!active || !active->is_microsoft || active->id != pending_cape_account_ || cid == active->active_cape_id) {
         has_pending_cape_ = false;
         pending_cape_id_.clear();
-        active_cape_path_ = QString::fromStdString(active->cached_cape_path);
-        emit skinsChanged();
-        emit stateChanged();
+        emit appearanceStateChanged();
         return;
     }
 
@@ -4631,8 +4600,6 @@ void BlazeBackend::FlushPendingCapeEquip() {
 
     if (skins_thread_.joinable()) skins_thread_.join();
     skins_busy_ = true;
-    emit skinsChanged();
-
     auth::Account acc_copy = *active;
     std::string client_id = instances_.Config().EffectiveMsClientId();
 
@@ -4643,15 +4610,22 @@ void BlazeBackend::FlushPendingCapeEquip() {
                       : auth::SkinCapeService::EquipOwnedCape(cid, client_id, acc_copy, err);
 
         QMetaObject::invokeMethod(this, [this, ok, cid, cape_alias, acc_copy, err]() {
+            const auto previous_capes = ownedCapes();
             if (!AcceptAppearanceResult(acc_copy, ok)) return;
+            if (ok && previous_capes != ownedCapes()) emit skinsChanged();
+
+            // A later selection owns the preview. An older response can update
+            // the confirmed account, but must never replace that preview or report its result.
+            if (has_pending_cape_ && pending_cape_id_.toStdString() != cid) {
+                if (!cape_debounce_timer_.isActive()) FlushPendingCapeEquip();
+                return;
+            }
+            cape_debounce_timer_.stop();
+            has_pending_cape_ = false;
+            pending_cape_id_.clear();
+            emit appearanceStateChanged();
             if (ok) {
-                if (has_pending_cape_ && pending_cape_id_.toStdString() == cid) {
-                    has_pending_cape_ = false;
-                    pending_cape_id_.clear();
-                    RefreshSkinPreview(false);
-                } else if (has_pending_cape_ && !cape_debounce_timer_.isActive()) {
-                    cape_debounce_timer_.start(350);
-                }
+                error_banner_.clear();
                 notice_banner_ = cid.empty()
                                      ? QStringLiteral("Unequipped active cape.")
                                      : (cape_alias.empty()
@@ -4660,16 +4634,10 @@ void BlazeBackend::FlushPendingCapeEquip() {
                                                   .arg(QString::fromStdString(cape_alias)));
                 AppendLog(cid.empty() ? "[CAPES] Unequipped cape." : ("[CAPES] Equipped cape: " + (cape_alias.empty() ? cid : cape_alias)));
             } else {
-                if (!cape_debounce_timer_.isActive()) {
-                    has_pending_cape_ = false;
-                    pending_cape_id_.clear();
-                    RefreshSkinPreview(false);
-                }
                 error_banner_ = QString::fromStdString(err);
                 AppendLog("[CAPES ERROR] " + err);
             }
             emit appearanceResult(ok, ok ? (cid.empty() ? QStringLiteral("Cape removed.") : QStringLiteral("Cape equipped.")) : error_banner_);
-            emit skinsChanged();
             emit stateChanged();
         }, Qt::QueuedConnection);
     });

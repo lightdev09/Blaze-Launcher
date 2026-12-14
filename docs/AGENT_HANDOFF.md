@@ -113,6 +113,7 @@ Blaze Launcher/
 
 - The skins tab loads BarAppearance.qml only while visible. Selecting a card equips it for the active launcher account. PNG uploads equip immediately. Username imports save a skin for later selection. The Capes tab lists owned capes and a removal card.
 - SkinsView and Blaze Bar share BlazeBackend, SkinCapeService and the account store. MicrosoftAuth caches skins by texture URL so the preview reloads after a change. Sync refreshes the launcher profile. A connected Minecraft client keeps its own player data and may need to rejoin.
+- Both views bind the preview and checkmark to activeCapePath and activeCapeId. Cape clicks update those properties immediately through appearanceStateChanged. BlazeBackend waits 1.1 seconds after the last pick, then saves it in the background. A newer pick stays visible while an earlier request finishes. If the final request fails, the preview returns to the last confirmed cape and Blaze Bar displays the error.
 
 ### Materials and Scratchpad
 

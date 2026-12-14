@@ -762,10 +762,10 @@ Rectangle {
                             delegate: CapePortraitCard {
                                 capeName: modelData.alias
                                 portraitSource: modelData.portraitUrl || ""
-                                isActive: Boolean(modelData.active)
+                                isActive: modelData.id === blaze.activeCapeId
                                 onSelectCape: {
                                     root.previewYaw = 180
-                                    if (!modelData.active) blaze.equipCape(modelData.id)
+                                    if (!isActive) blaze.equipCape(modelData.id)
                                 }
                             }
                         }
