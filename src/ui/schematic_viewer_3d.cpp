@@ -1,4 +1,5 @@
 #include "ui/schematic_viewer_3d.h"
+#include "ui/schematic_block_models.h"
 
 #include "core/paths.h"
 
@@ -68,6 +69,7 @@ enum class BlockShape : uint8_t {
 };
 
 struct PaletteVisual {
+    schematic::Model model;
     BlockShape shape = BlockShape::Air;
     bool culls_neighbors = false;
     bool cutout = false;
@@ -593,11 +595,11 @@ BlockShape ClassifyBlockShape(const core::SchematicBlockState& st,
         out_cutout = true;
         return BlockShape::Trapdoor;
     }
-    if (id == "lantern" || id == "soul_lantern") {
+    if (id == "lantern" || id == "soul_lantern" || EndsWith(id, "copper_lantern")) {
         out_cutout = true;
         return BlockShape::Lantern;
     }
-    if (id == "chain") {
+    if (id == "chain" || EndsWith(id, "_chain")) {
         out_cutout = true;
         return BlockShape::Chain;
     }
@@ -872,7 +874,8 @@ layout(location = 3) in vec3 aTint;
 uniform mat4 uMvp;
 
 out vec3 vNorm;
-out vec2 vUv;
+// With MSAA the pixel center can fall outside a thin face and sample a neighboring tile.
+centroid out vec2 vUv;
 out vec3 vTint;
 
 void main() {
@@ -884,7 +887,7 @@ void main() {
 
 constexpr const char* kVoxelFs = R"(#version 330 core
 in vec3 vNorm;
-in vec2 vUv;
+centroid in vec2 vUv;
 in vec3 vTint;
 
 uniform sampler2D uAtlas;
@@ -1006,6 +1009,28 @@ std::shared_ptr<SchematicRenderPayload> BuildMeshFromCached(
                                 ? out->translucent_verts
                                 : (pv.cutout ? out->cutout_verts : out->opaque_verts);
                 if (dst.size() + 64 >= kMaxMeshVertices) continue;
+
+                if (!pv.model.faces.empty()) {
+                    for (const auto& face : pv.model.faces) {
+                        if (!face.cull.isNull()) {
+                            const int nx = x + qRound(face.cull.x());
+                            const int ny = y + qRound(face.cull.y());
+                            const int nz = z + qRound(face.cull.z());
+                            if (is_opaque_culler(nx, ny, nz) ||
+                                (pv.translucent && at_sliced(nx, ny, nz) == pid)) continue;
+                        }
+                        if (dst.size() + 6 > kMaxMeshVertices) break;
+                        const auto& n = face.normal;
+                        const auto tint = face.tinted ? pv.tint_side : std::array<float,3>{1,1,1};
+                        for (int i : {0,1,2,0,2,3}) {
+                            const auto& p = face.corners[i];
+                            const auto& uv = face.uv[i];
+                            dst.push_back({fx+p.x(), fy+p.y(), fz+p.z(), n.x(), n.y(), n.z(),
+                                           uv.x(), uv.y(), tint[0], tint[1], tint[2]});
+                        }
+                    }
+                    continue;
+                }
 
                 switch (pv.shape) {
                     case BlockShape::FullOpaque:
@@ -1683,8 +1708,31 @@ void SchematicViewportItem::StartLoadAsync() {
 
         std::unordered_map<std::string, QImage> tiles;
         const auto mc_jar = FindMinecraftClientJar(mc_ver);
+        // Resolve model references before scanning the texture archive. Old
+        // schematics can reference ids that were renamed in a newer client.
+        std::vector<schematic::Model> models(data->palette.size());
         if (!mc_jar.empty()) {
+            schematic::BlockModels reader(mc_jar);
+            for (size_t i = 1; i < data->palette.size(); ++i) {
+                if (load_generation_.load() != gen) return;
+                models[i] = reader.Resolve(data->palette[i]);
+                for (const auto& face : models[i].faces) needed_keys.insert(face.texture);
+            }
+            const std::pair<const char*, const char*> aliases[] = {
+                {"minecraft:chain", "minecraft:iron_chain"},
+                {"minecraft:grass", "minecraft:short_grass"}
+            };
+            for (const auto& [old_id, new_id] : aliases) {
+                if (needed_keys.contains(old_id) || needed_keys.contains(new_id)) {
+                    needed_keys.insert(old_id);
+                    needed_keys.insert(new_id);
+                }
+            }
             ExtractTexturesFromJar(mc_jar, needed_keys, tiles);
+            for (const auto& [old_id, new_id] : aliases) {
+                if (!tiles.contains(old_id) && tiles.contains(new_id)) tiles.emplace(old_id, tiles.at(new_id));
+                if (!tiles.contains(new_id) && tiles.contains(old_id)) tiles.emplace(new_id, tiles.at(old_id));
+            }
         }
 
         // Composite green-tinted grass_block_side_overlay onto grass_block_side so grass blocks look authentic
@@ -1795,6 +1843,19 @@ void SchematicViewportItem::StartLoadAsync() {
             pv.tint_side = ft.side_tint;
             pv.tint_bottom = ft.bottom_tint;
             pv.tint_extra = ft.extra_tint;
+
+            auto& model = models[i];
+            if (model.faces.empty() || !std::all_of(model.faces.begin(), model.faces.end(),
+                    [&](const auto& face) { return tiles.contains(face.texture); })) continue;
+            for (auto& face : model.faces) {
+                const auto& rect = uv_map.at(face.texture);
+                for (auto& uv : face.uv) {
+                    uv.setX(rect.u0 + (rect.u1 - rect.u0) * std::clamp(uv.x() / 16.f, 0.f, 1.f));
+                    uv.setY(rect.v0 + (rect.v1 - rect.v0) * std::clamp(uv.y() / 16.f, 0.f, 1.f));
+                }
+            }
+            pv.culls_neighbors = pv.culls_neighbors && model.cube;
+            pv.model = std::move(model);
         }
 
         // Build crisp ground reference grid around the schematic footprint
