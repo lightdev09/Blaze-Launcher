@@ -4192,6 +4192,10 @@ void BlazeBackend::StartLaunchWorkflow(const std::string& instance_id,
             is_busy_ = false;
             launching_instance_id_.clear();
             UpdateRunningStatusText();
+            // A previous launcher may still have owned the shortcuts at startup.
+            if (blazeBarEnabled() && (!blazeBarHotkeyOk() || !privacyHotkeyOk())) {
+                ApplyGlobalHotkeys();
+            }
             instances_.TouchLastPlayed(inst_id);
             refreshInstanceLogs();
             emit stateChanged();

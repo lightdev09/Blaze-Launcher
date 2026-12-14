@@ -53,10 +53,14 @@ int main(int argc, char* argv[]) {
     qmlRegisterType<blaze::ui::SchematicViewportItem>("BlazeLauncher", 1, 0, "SchematicViewport");
 
     auto* head_provider = new blaze::ui::PlayerHeadProvider();
-    blaze::ui::BlazeBackend backend(head_provider);
+    // The backend uses the filter during teardown, so the filter must outlive it.
     blaze::ui::GlobalHotkeyFilter hotkey_filter;
+    blaze::ui::BlazeBackend backend(head_provider);
     app.installNativeEventFilter(&hotkey_filter);
     backend.SetGlobalHotkeyFilter(&hotkey_filter);
+    QObject::connect(&app, &QCoreApplication::aboutToQuit, &backend, [&hotkey_filter]() {
+        hotkey_filter.UnregisterAll();
+    });
 
     int pixel_font_id = QFontDatabase::addApplicationFont(
         QStringLiteral(":/qt/qml/BlazeLauncher/assets/fonts/MinecraftOfficial.ttf"));

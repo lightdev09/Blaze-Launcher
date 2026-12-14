@@ -145,10 +145,9 @@ Window {
         }
     }
 
-    onClosing: function(close) {
-        close.accepted = false
-        blaze.hideBlazeBar()
-    }
+    // Qt also closes previously shown tool windows on quit. Rejecting the
+    // event here leaves the launcher running with its global shortcuts held.
+    onClosing: blaze.hideBlazeBar()
 
     // =========================================================================
     // REUSABLE LAUNCHER-THEMED COMPONENTS
