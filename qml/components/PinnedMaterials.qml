@@ -19,9 +19,29 @@ Item {
     }
 
     component Frame: Rectangle {
-        color: Qt.alpha(blaze.themeBgWindow, 0.88)
-        border.color: blaze.themeBorderStrong
+        id: frame
+        property bool slot: false
+        color: blaze.isVolcanicTheme ? blaze.themeBgFrame : Qt.alpha(blaze.themeBgWindow, .88)
+        border.color: blaze.isVolcanicTheme ? "transparent" : blaze.themeBorderStrong
         radius: blaze.themeRadiusControl
+        Rectangle {
+            visible: blaze.isVolcanicTheme
+            anchors.fill: parent
+            anchors.margins: blaze.themeFrameWidth
+            color: frame.slot ? blaze.themeBgInput : blaze.themeBgCardAlt
+            border.color: blaze.themeBorder
+            Rectangle {
+                width: parent.width
+                height: 2
+                color: frame.slot ? blaze.accentColor : blaze.themeBorderStrong
+            }
+            Rectangle {
+                visible: !frame.slot
+                height: parent.height
+                width: 3
+                color: blaze.accentColor
+            }
+        }
     }
 
     Frame {
@@ -44,16 +64,13 @@ Item {
                 visible: !panel.textOnly
                 width: panel.cell
                 height: panel.cell
-                Image {
-                    anchors.centerIn: parent
-                    width: parent.width - 10
-                    height: width
-                    readonly property string fallback: "qrc:/qt/qml/BlazeLauncher/assets/icons/default_mc_icon.png"
-                    source: panel.textOnly ? "" : (entry.modelData.icon || fallback)
-                    onStatusChanged: if (status === Image.Error && source.toString() !== fallback) source = fallback
-                    asynchronous: true
-                    smooth: false
-                    fillMode: Image.PreserveAspectFit
+                slot: true
+                MaterialSprite {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    anchors.top: parent.top
+                    anchors.topMargin: 5
+                    side: panel.cell - 18
+                    icon: panel.textOnly ? "" : (entry.modelData.icon || "")
                 }
             }
 
@@ -67,10 +84,10 @@ Item {
 
             Rectangle {
                 id: amount
-                x: panel.textOnly ? 0 : panel.cell - width - 2
-                y: panel.textOnly ? (parent.height - height) / 2 : parent.height - height - 2
-                width: Math.min(count.implicitWidth + 7, panel.textOnly ? parent.width * 0.48 : panel.cell - 4)
-                height: panel.textOnly ? parent.height : 17
+                x: panel.textOnly ? 0 : panel.cell - width - 3
+                y: panel.textOnly ? (parent.height - height) / 2 : parent.height - height - 3
+                width: Math.min(count.implicitWidth + 7, panel.textOnly ? parent.width * 0.48 : panel.cell - 6)
+                height: panel.textOnly ? parent.height : 14
                 color: panel.textOnly ? "transparent" : Qt.alpha(blaze.themeBgWindow, .92)
                 radius: blaze.themeRadiusSmall
                 Text {
@@ -79,7 +96,7 @@ Item {
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter
                     font.family: blaze.monoFontFamily
-                    font.pixelSize: panel.textOnly ? 15 : 12
+                    font.pixelSize: panel.textOnly ? 15 : 11
                     fontSizeMode: Text.HorizontalFit
                     minimumPixelSize: 7
                     font.bold: true
@@ -98,9 +115,9 @@ Item {
                 horizontalAlignment: panel.textOnly ? Text.AlignLeft : Text.AlignHCenter
                 text: entry.modelData.displayName
                 textFormat: Text.PlainText
-                font.family: blaze.uiFontFamily
-                font.pixelSize: 15
-                font.weight: Font.DemiBold
+                font.family: blaze.isVolcanicTheme ? blaze.pixelFontFamily : blaze.uiFontFamily
+                font.pixelSize: blaze.isVolcanicTheme ? 12 : 15
+                font.weight: blaze.isVolcanicTheme ? Font.Normal : Font.DemiBold
                 elide: Text.ElideRight
                 color: blaze.themeTextPrimary
             }

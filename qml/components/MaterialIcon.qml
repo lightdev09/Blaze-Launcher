@@ -42,12 +42,16 @@ Item {
         visible: !icon.isUnit || sprite.status === Image.Error
         property string kind: icon.kind
         property color ink: icon.ink
+        property bool volcanic: blaze.isVolcanicTheme
+        onVolcanicChanged: requestPaint()
         onKindChanged: requestPaint()
         onInkChanged: requestPaint()
         onPaint: {
             var ctx = getContext("2d")
             ctx.reset()
-            ctx.scale(width / 20, height / 20)
+            const side = Math.min(width, height)
+            ctx.translate((width - side) / 2, (height - side) / 2)
+            ctx.scale(side / 20, side / 20)
             function rect(x, y, w, h, fill) {
                 ctx.fillStyle = fill
                 ctx.fillRect(x, y, w, h)
@@ -85,6 +89,15 @@ Item {
                 rect(12,3,2,14,ink)
                 rect(3,6,14,2,ink)
                 rect(3,12,14,2,ink)
+            } else if (kind === "pin" && volcanic) {
+                ctx.scale(1.25, 1.25)
+                for (let p = 0; p < 5; ++p) {
+                    rect(7 + p, 1 + p, 3, 2, ink)
+                    rect(2 + p, 5 + p, 2, 3, ink)
+                    rect(1 + p, 13 - p, 2, 2, ink)
+                }
+                rect(6, 5, 5, 4, ink)
+                rect(5, 7, 4, 3, ink)
             } else if (kind === "pin") {
                 ctx.translate(10,10)
                 ctx.rotate(Math.PI/4)

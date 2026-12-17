@@ -26,12 +26,8 @@ CheckBox {
     contentItem: RowLayout {
         spacing: 8
         Item { Layout.preferredWidth: 16 }
-        Image {
-            source: check.entry.icon || "qrc:/qt/qml/BlazeLauncher/assets/icons/default_mc_icon.png"
-            Layout.preferredWidth: 24
-            Layout.preferredHeight: 24
-            asynchronous: true
-            smooth: false
+        MaterialSprite {
+            icon: check.entry.icon || ""
             opacity: check.done ? .6 : 1
         }
         Text {

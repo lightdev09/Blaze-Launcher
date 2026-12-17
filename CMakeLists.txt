@@ -200,6 +200,7 @@ qt_add_qml_module(BlazeLauncher
         qml/components/MaterialAmount.qml
         qml/components/SchematicPacks.qml
         qml/components/MaterialIcon.qml
+        qml/components/MaterialSprite.qml
         qml/components/ScratchpadEditor.qml
         qml/components/MaterialList.js
         qml/components/TactileButton.qml

@@ -190,6 +190,28 @@ class BlockModels {
 public:
     explicit BlockModels(const core::SchematicResources& resources) : resources_(resources) {}
 
+    Model Inventory(const std::string& id, std::string* sprite = nullptr) {
+        auto item = Read(Asset(id, "items"))["model"].toObject();
+        if (!item["model"].isString()) {
+            const auto split = id.find(':');
+            const auto path = split == std::string::npos ? "minecraft:item/" + id
+                : id.substr(0, split + 1) + "item/" + id.substr(split + 1);
+            item = QJsonObject{{"model", QString::fromStdString(path)}};
+        }
+        // Flat items can reference another block's texture, e.g. glass panes.
+        const auto json = Read(Asset(item["model"].toString().toStdString(), "models"));
+        const auto layer = json["textures"].toObject()["layer0"].toString().toStdString();
+        if (sprite && !layer.empty() && layer.front() != '#') {
+            const auto split = layer.find(':');
+            *sprite = split == std::string::npos ? "minecraft:@" + layer
+                : layer.substr(0, split + 1) + "@" + layer.substr(split + 1);
+            return {};
+        }
+        Model result;
+        if (!Append(result, item)) return {};
+        return result;
+    }
+
     Model Resolve(const core::SchematicBlockState& state) {
         if (state.IsAir()) return {};
         auto id = state.name.starts_with("minecraft:") ? state.name.substr(10) : state.name;

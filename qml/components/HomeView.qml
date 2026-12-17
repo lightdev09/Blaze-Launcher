@@ -4589,12 +4589,8 @@ Rectangle {
                                         anchors.leftMargin: 8
                                         anchors.rightMargin: 8
                                         spacing: 6
-                                        Image {
-                                            Layout.preferredWidth: 23
-                                            Layout.preferredHeight: 23
-                                            source: modelData.icon || "qrc:/qt/qml/BlazeLauncher/assets/icons/default_mc_icon.png"
-                                            fillMode: Image.PreserveAspectFit
-                                            smooth: false
+                                        MaterialSprite {
+                                            icon: modelData.icon || ""
                                         }
                                         Text {
                                             text: modelData.displayName || ""

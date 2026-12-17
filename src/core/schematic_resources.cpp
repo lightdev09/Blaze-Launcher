@@ -215,6 +215,7 @@ QImage SchematicResources::Texture(const std::string& key, int limit, TextureAni
             if (!size.isValid() || qint64(size.width()) * size.height() > 16777216) continue;
             auto image = reader.read();
             if (image.isNull()) continue;
+            const bool sprite = name.starts_with("@item/");
             if (image.height() > image.width()) {
                 const auto meta = QJsonDocument::fromJson(source->Read(path + ".mcmeta", 1024 * 1024)).object();
                 auto anim = ReadStrip(image, meta);
@@ -223,7 +224,13 @@ QImage SchematicResources::Texture(const std::string& key, int limit, TextureAni
                     if (animation && anim.frames.size() > 1) *animation = std::move(anim);
                     return first;
                 }
-                image = image.copy(0, 0, image.width(), image.width());
+                if (!sprite) image = image.copy(0, 0, image.width(), image.width());
+            }
+            // Standalone inventory sprites need not be square atlas tiles.
+            if (sprite) {
+                if (image.width() > limit || image.height() > limit)
+                    image = image.scaled(limit, limit, Qt::KeepAspectRatio, Qt::FastTransformation);
+                return image.convertToFormat(QImage::Format_RGBA8888);
             }
             const int side = std::min(limit, image.width());
             return image.scaled(side, side, Qt::IgnoreAspectRatio, Qt::FastTransformation)

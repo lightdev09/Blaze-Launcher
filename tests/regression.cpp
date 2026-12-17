@@ -187,6 +187,13 @@ static void ResourcePacks(const fs::path& root) {
     ui::schematic::BlockModels models(sources);
     core::SchematicBlockState state;
     state.name = "minecraft:stone";
+    Write(folder / "assets/minecraft/items/stone.json", R"({"model":{"type":"minecraft:model","model":"demo:block/test"}})");
+    Write(folder / "assets/demo/models/item/pane.json",
+          R"({"parent":"minecraft:item/generated","textures":{"layer0":"demo:block/stone"}})");
+    std::string sprite;
+    CHECK(models.Inventory("demo:pane", &sprite).faces.empty() && sprite == "demo:@block/stone");
+    const auto inventory = models.Inventory(state.name);
+    CHECK(inventory.faces.size() == 1 && inventory.faces.front().texture == "demo:stone");
     const auto model = models.Resolve(state);
     CHECK(model.faces.size() == 1 && model.faces.front().texture == "demo:stone");
     const auto image = sources.Texture("demo:stone", 512);
@@ -198,6 +205,12 @@ static void ResourcePacks(const fs::path& root) {
     strip.setPixelColor(0, 16, Qt::red);
     QBuffer stripBytes;
     CHECK(stripBytes.open(QIODevice::WriteOnly) && strip.save(&stripBytes, "PNG"));
+    Write(folder / "assets/demo/textures/item/tall.png", stripBytes.data().toStdString());
+    CHECK(sources.Texture("demo:@item/tall", 16).size() == QSize(8, 16));
+    QBuffer wideBytes;
+    CHECK(wideBytes.open(QIODevice::WriteOnly) && strip.transformed(QTransform().rotate(90)).save(&wideBytes, "PNG"));
+    Write(folder / "assets/demo/textures/item/wide.png", wideBytes.data().toStdString());
+    CHECK(sources.Texture("demo:@item/wide", 64).size() == QSize(32, 16));
     Write(folder / "assets/demo/textures/block/light.png", stripBytes.data().toStdString());
     Write(folder / "assets/demo/textures/block/light.png.mcmeta",
           R"({"animation":{"frametime":2,"frames":[1,{"index":0,"time":3}]}})");

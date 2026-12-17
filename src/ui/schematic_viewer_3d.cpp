@@ -137,7 +137,11 @@ QImage MaterialIcon(const schematic::Model& model, const BlockFaceTextures& ft,
                      const std::unordered_map<std::string, QImage>& tiles) {
     QImage image(40, 40, QImage::Format_ARGB32_Premultiplied);
     image.fill(Qt::transparent);
-    const QVector3D eye(.72f, .8f, 1);
+    // Orthogonal unit axes keep the inventory view at the same scale in
+    // every direction (45 degrees around the block, 30 degrees down).
+    const QVector3D right = QVector3D(1, 0, -1).normalized();
+    const QVector3D eye = QVector3D(std::sqrt(0.375f), .5f, std::sqrt(0.375f));
+    const QVector3D up = QVector3D::crossProduct(eye, right);
     struct Surface { const schematic::Face* face; float depth; QPolygonF polygon; };
     std::vector<Surface> visible;
     QRectF bounds;
@@ -146,7 +150,7 @@ QImage MaterialIcon(const schematic::Model& model, const BlockFaceTextures& ft,
         Surface surface{&face, 0, {}};
         for (const auto& p : face.corners) {
             surface.depth += QVector3D::dotProduct(p, eye);
-            surface.polygon << QPointF(p.x() - .72 * p.z(), .40 * p.x() + .55 * p.z() - 1.4 * p.y());
+            surface.polygon << QPointF(QVector3D::dotProduct(p, right), -QVector3D::dotProduct(p, up));
         }
         bounds |= surface.polygon.boundingRect();
         visible.push_back(std::move(surface));
@@ -156,7 +160,7 @@ QImage MaterialIcon(const schematic::Model& model, const BlockFaceTextures& ft,
     });
     if (bounds.isEmpty()) {
         if (!tiles.contains(ft.side)) return {};
-        image = tiles.at(ft.side).scaled(40, 40);
+        return tiles.at(ft.side).scaled(40, 40, Qt::KeepAspectRatio);
     } else {
         QPainter painter(&image);
         const auto scale = 38.0 / std::max(bounds.width(), bounds.height());
@@ -1504,53 +1508,7 @@ private:
     std::shared_ptr<SchematicRenderPayload> pending_payload_;
 };
 
-} // namespace
-
-// =============================================================================
-// SchematicViewportItem
-// =============================================================================
-QImage MaterialUnitProvider::requestImage(const QString& id, QSize* size, const QSize&) {
-    const auto unit = id.section('/', 0, 0);
-    const auto version = id.section('/', 1, 1);
-    if (version.contains("..") || version.contains('\\') || version.contains(':')) return {};
-    const auto jar = core::FindMinecraftClientJar(version.toStdString());
-    // Reuse the archive index on the image loading thread while typing.
-    thread_local std::filesystem::path cachedJar;
-    thread_local core::SchematicResources assets;
-    if (jar.empty()) return {};
-    if (jar != cachedJar) {
-        core::SchematicResources next;
-        if (!next.Add(QString::fromStdWString(jar.wstring()))) return {};
-        assets = std::move(next);
-        cachedJar = jar;
-    }
-    if (unit == "block") {
-        const auto name = id.section('/', 2, 2).toStdString();
-        if (name.empty() || name.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_") != std::string::npos)
-            return {};
-        if (name == "chest" || name == "shulker_box")
-            return requestImage((name == "chest" ? "Chests/" : "Shulkers/") + version, size, {});
-        const core::SchematicBlockState state{"minecraft:" + name, {}};
-        auto icon = assets.Texture("minecraft:@item/" + name, 64);
-        if (icon.isNull()) {
-            const auto model = schematic::BlockModels(assets).Resolve(state);
-            auto ft = ResolveFaceTextures(state);
-            std::unordered_map<std::string, QImage> tiles;
-            auto load = [&](const std::string& key) {
-                if (key.empty() || tiles.contains(key)) return;
-                auto tile = assets.Texture(key, 64);
-                if (!tile.isNull()) tiles.emplace(key, std::move(tile));
-            };
-            for (const auto& face : model.faces) load(face.texture);
-            load(ft.side);
-            icon = MaterialIcon(model, ft, tiles);
-        }
-        if (icon.isNull()) icon = assets.Texture(state.name, 64);
-        if (icon.isNull()) icon = QImage(":/qt/qml/BlazeLauncher/assets/icons/default_mc_icon.png");
-        if (size) *size = icon.size();
-        return icon;
-    }
-
+QImage UnitIcon(const core::SchematicResources& assets, const QString& unit) {
     // Chest and shulker inventory items use entity skins. Assemble the visible
     // faces in the skin's 64x64 UV space, then project them like an inventory cube.
     QImage top, front, side;
@@ -1617,6 +1575,81 @@ QImage MaterialUnitProvider::requestImage(const QString& id, QSize* size, const 
     face(top,   QTransform(23, 11, -23, 11, 24, 1), 0);
     face(front, QTransform(23, 11, 0, 24, 1, 12), 30);
     face(side,  QTransform(23, -11, 0, 24, 24, 23), 68);
+    return icon;
+}
+
+// Use the same inventory artwork for standalone suggestions and schematic
+// exports. The preview can reuse textures from the active pack's atlas.
+QImage InventoryIcon(const core::SchematicResources& assets, schematic::BlockModels& reader,
+                     const core::SchematicBlockState& state, const BlockFaceTextures& ft,
+                     const schematic::Model* placed = nullptr,
+                     const std::unordered_map<std::string, QImage>* atlas = nullptr) {
+    const auto& id = state.name;
+    if (id == "minecraft:chest" || id == "minecraft:shulker_box" || id == "minecraft:grass_block") {
+        auto unit = UnitIcon(assets, id == "minecraft:chest" ? "Chests" :
+                                      id == "minecraft:shulker_box" ? "Shulkers" : "Stacks");
+        if (!unit.isNull()) return unit;
+    }
+
+    std::string sprite;
+    auto model = reader.Inventory(id, &sprite);
+    if (model.faces.empty()) {
+        if (sprite.empty()) {
+            const auto split = id.find(':');
+            sprite = split == std::string::npos ? "minecraft:@item/" + id
+                : id.substr(0, split + 1) + "@item/" + id.substr(split + 1);
+        }
+        auto image = assets.Texture(sprite, 64);
+        if (!image.isNull()) return image;
+        if (!placed) model = reader.Resolve(state);
+    }
+    const auto& geometry = model.faces.empty() && placed ? *placed : model;
+    std::unordered_map<std::string, QImage> tiles;
+    auto load = [&](const std::string& key) {
+        if (key.empty() || tiles.contains(key)) return;
+        auto tile = atlas && atlas->contains(key) ? atlas->at(key) : assets.Texture(key, 64);
+        if (!tile.isNull()) tiles.emplace(key, std::move(tile));
+    };
+    for (const auto& face : geometry.faces) load(face.texture);
+    load(ft.side);
+    auto icon = MaterialIcon(geometry, ft, tiles);
+    if (icon.isNull()) icon = assets.Texture(id, 64);
+    return icon;
+}
+
+} // namespace
+
+// =============================================================================
+// SchematicViewportItem
+// =============================================================================
+QImage MaterialUnitProvider::requestImage(const QString& id, QSize* size, const QSize&) {
+    const auto unit = id.section('/', 0, 0);
+    const auto version = id.section('/', 1, 1);
+    if (version.contains("..") || version.contains('\\') || version.contains(':')) return {};
+    const auto jar = core::FindMinecraftClientJar(version.toStdString());
+    // Reuse the archive index on the image loading thread while typing.
+    thread_local std::filesystem::path cachedJar;
+    thread_local core::SchematicResources assets;
+    if (jar.empty()) return {};
+    if (jar != cachedJar) {
+        core::SchematicResources next;
+        if (!next.Add(QString::fromStdWString(jar.wstring()))) return {};
+        assets = std::move(next);
+        cachedJar = jar;
+    }
+    if (unit == "block") {
+        const auto name = id.section('/', 2, 2).toStdString();
+        if (name.empty() || name.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_") != std::string::npos)
+            return {};
+        const core::SchematicBlockState state{"minecraft:" + name, {}};
+        schematic::BlockModels reader(assets);
+        auto icon = InventoryIcon(assets, reader, state, ResolveFaceTextures(state));
+        if (icon.isNull()) icon = QImage(":/qt/qml/BlazeLauncher/assets/icons/default_mc_icon.png");
+        if (size) *size = icon.size();
+        return icon;
+    }
+
+    const auto icon = UnitIcon(assets, unit);
     if (size) *size = icon.size();
     return icon;
 }
@@ -2008,7 +2041,7 @@ void SchematicViewportItem::StartLoadAsync(bool preserveView) {
 
             auto& model = models[i];
             if (!st.IsAir() && !icons.contains(st.name))
-                icons.emplace(st.name, IconData(MaterialIcon(model, ft, tiles)));
+                icons.emplace(st.name, IconData(InventoryIcon(resources, reader, st, ft, &model, &tiles)));
             if (model.faces.empty() || !std::all_of(model.faces.begin(), model.faces.end(),
                     [&](const auto& face) { return tiles.contains(face.texture); })) continue;
             for (auto& face : model.faces) {

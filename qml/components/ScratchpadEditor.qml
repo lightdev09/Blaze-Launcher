@@ -225,12 +225,8 @@ ColumnLayout {
                     }
                     contentItem: RowLayout {
                         spacing: 7
-                        Image {
-                            Layout.preferredWidth: 24
-                            Layout.preferredHeight: 24
-                            asynchronous: true
-                            source: option.modelData.icon
-                            smooth: false
+                        MaterialSprite {
+                            icon: option.modelData.icon || ""
                         }
                         Text {
                             Layout.fillWidth: true

@@ -290,12 +290,8 @@ Item {
                     anchors.fill: parent
                     anchors.margins: 8
                     spacing: 8
-                    Image {
-                        Layout.preferredWidth: 24
-                        Layout.preferredHeight: 24
-                        source: modelData.icon || "qrc:/qt/qml/BlazeLauncher/assets/icons/default_mc_icon.png"
-                        asynchronous: true
-                        smooth: false
+                    MaterialSprite {
+                        icon: modelData.icon || ""
                     }
                     LabelText { Layout.fillWidth: true; Layout.preferredWidth: 1; text: modelData.displayName }
                     LabelText { text: "×" + modelData.count; color: blaze.accentSoft }
