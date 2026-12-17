@@ -4179,7 +4179,8 @@ void BlazeBackend::StartLaunchWorkflow(const std::string& instance_id,
                     if (exit_code != 0 && selectedId().toStdString() == inst_id) {
                         analyzeLatestInstanceCrash(exit_code);
                     }
-                    if (instances_.Config().refocus_on_exit) {
+                    if (instances_.Config().refocus_on_exit &&
+                        (instances_.Config().on_launch_behavior != "tray" || running_processes_.empty())) {
                         emit requestRefocusWindow();
                     }
                     if (exit_code != 0 && instances_.Config().auto_open_logs_on_crash) {
@@ -4212,7 +4213,7 @@ void BlazeBackend::StartLaunchWorkflow(const std::string& instance_id,
             refreshInstanceLogs();
             emit stateChanged();
             emit launchProgressChanged();
-            if (instances_.Config().on_launch_behavior == "minimize") {
+            if (instances_.Config().on_launch_behavior != "stay" && running_processes_.count(inst_id)) {
                 emit requestMinimizeWindow();
             }
         }, Qt::QueuedConnection);
@@ -6238,7 +6239,7 @@ void BlazeBackend::setLauncherBehavior(const QString& onLaunchBehavior,
                                        const QString& dependencyPolicy) {
     auto& cfg = instances_.Config();
     std::string beh = ToLowerAscii(onLaunchBehavior.trimmed().toStdString());
-    cfg.on_launch_behavior = (beh == "minimize") ? "minimize" : "stay";
+    cfg.SetLaunchBehavior(beh);
     cfg.refocus_on_exit = refocusOnExit;
     cfg.show_playtime = showPlaytime;
     cfg.auto_open_logs_on_crash = autoOpenLogsOnCrash;
@@ -15834,6 +15835,13 @@ void BlazeBackend::setBlazeBarEdge(const QString& edge) {
     }
     emit blazeBarChanged();
     emit settingsChanged();
+}
+
+void BlazeBackend::setPinDisplay(const QString& layout, int limit, int seconds) {
+    if (layout == pinLayout() && limit == pinLimit() && seconds == pinSeconds()) return;
+    instances_.Config().SetPinDisplay(layout.toStdString(), limit, seconds);
+    instances_.SaveConfig();
+    emit pinDisplayChanged();
 }
 
 void BlazeBackend::setBlazeBarDimPercent(int percent) {

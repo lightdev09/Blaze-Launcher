@@ -13,7 +13,7 @@ Rectangle {
     property string activeCategory: "appearance"
     property string snapshotsSubTab: "instances" // "instances" | "servers"
     onActiveCategoryChanged: {
-        settingsScroll.contentY = 0
+        settingsScroll.contentItem.contentY = 0
         catFadeAnim.restart()
     }
 
@@ -37,7 +37,7 @@ Rectangle {
         { id: "hooks",      title: "Launch Hooks",      subtitle: "Global pre-launch, wrapper, and post-exit commands",   icon: "hooks"     },
         { id: "profiles",   title: "Profile Syncing",   subtitle: "Saved settings presets and cross-instance sync",       icon: "sync"      },
         { id: "snapshots",  title: "Snapshots",         subtitle: "Global auto-snapshot, JAR backup, and retention rules", icon: "snapshots" },
-        { id: "blazebar",   title: "Blaze Bar",         subtitle: "In-game overlay toggle, keybinds, dock side, and dim", icon: "blazebar"  }
+        { id: "blazebar",   title: "Blaze Bar",         subtitle: "Pinned materials, dock side, dim and keybinds", icon: "blazebar"  }
     ]
 
     readonly property var activeCategoryMeta: {
@@ -1183,7 +1183,7 @@ Rectangle {
                                             font.weight: Font.DemiBold
                                         }
                                         Text {
-                                            text: "Choose whether Blaze Launcher stays open in the background or minimizes to the taskbar."
+                                            text: "Choose where the launcher goes during play. Click its tray icon to reopen it."
                                             color: blaze.themeTextMuted
                                             font.family: blaze.uiFontFamily
                                             font.pixelSize: 11
@@ -1197,7 +1197,8 @@ Rectangle {
                                         Repeater {
                                             model: [
                                                 { id: "stay",     label: "Stay Open" },
-                                                { id: "minimize", label: "Minimize" }
+                                                { id: "minimize", label: "Minimize" },
+                                                { id: "tray",     label: "System Tray" }
                                             ]
                                             delegate: Rectangle {
                                                 readonly property bool isSel: blaze.onLaunchBehavior === modelData.id
@@ -1244,7 +1245,9 @@ Rectangle {
 
                                 SettingsToggleRow {
                                     title: "Refocus launcher when an instance closes"
-                                    subtitle: "Automatically restore and bring Blaze Launcher to the foreground after Minecraft exits."
+                                    subtitle: blaze.onLaunchBehavior === "tray"
+                                            ? "Restore the launcher from the tray when the last game closes."
+                                            : "Automatically restore and bring Blaze Launcher to the foreground after Minecraft exits."
                                     checked: blaze.refocusOnExit
                                     onToggled: function(v) {
                                         settingsRoot.saveBehaviourImmediate(
@@ -3298,6 +3301,8 @@ Rectangle {
                         visible: settingsRoot.activeCategory === "blazebar"
                         Layout.fillWidth: true
                         spacing: 14
+
+                        BarSettings { Layout.fillWidth: true }
 
                         // Overlay Enable, Dock Side & Background Dim Card
                         Rectangle {

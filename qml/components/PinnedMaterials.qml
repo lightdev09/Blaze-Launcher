@@ -1,0 +1,109 @@
+import QtQuick
+
+Item {
+    id: panel
+    required property string styleName
+    required property var items
+    readonly property bool tiles: styleName === "tiles"
+    readonly property bool textOnly: styleName === "text"
+    readonly property int cell: tiles ? 52 : textOnly ? 28 : 44
+    readonly property int gap: textOnly ? 0 : 5
+    readonly property int inset: textOnly ? 7 : 0
+    readonly property int extent: Math.max(1, items.length * (cell + gap) - gap)
+    implicitWidth: tiles ? extent : 252
+    implicitHeight: tiles ? cell : extent + 2 * inset
+
+    function capacity(availableWidth, availableHeight) {
+        const span = tiles ? availableWidth : availableHeight - 2 * inset
+        return Math.max(1, Math.floor((span + gap) / (cell + gap)))
+    }
+
+    component Frame: Rectangle {
+        color: Qt.alpha(blaze.themeBgWindow, 0.88)
+        border.color: blaze.themeBorderStrong
+        radius: blaze.themeRadiusControl
+    }
+
+    Frame {
+        anchors.fill: parent
+        visible: panel.textOnly
+    }
+
+    Repeater {
+        model: panel.items
+        delegate: Item {
+            id: entry
+            required property int index
+            required property var modelData
+            x: panel.tiles ? index * (panel.cell + panel.gap) : panel.inset
+            y: panel.tiles ? 0 : panel.inset + index * (panel.cell + panel.gap)
+            width: panel.tiles ? panel.cell : panel.width - 2 * panel.inset
+            height: panel.cell
+
+            Frame {
+                visible: !panel.textOnly
+                width: panel.cell
+                height: panel.cell
+                Image {
+                    anchors.centerIn: parent
+                    width: parent.width - 10
+                    height: width
+                    readonly property string fallback: "qrc:/qt/qml/BlazeLauncher/assets/icons/default_mc_icon.png"
+                    source: panel.textOnly ? "" : (entry.modelData.icon || fallback)
+                    onStatusChanged: if (status === Image.Error && source.toString() !== fallback) source = fallback
+                    asynchronous: true
+                    smooth: false
+                    fillMode: Image.PreserveAspectFit
+                }
+            }
+
+            Frame {
+                visible: !panel.tiles && !panel.textOnly
+                anchors.left: parent.left
+                anchors.leftMargin: panel.tiles ? 0 : panel.cell + panel.gap
+                anchors.right: parent.right
+                height: parent.height
+            }
+
+            Rectangle {
+                id: amount
+                x: panel.textOnly ? 0 : panel.cell - width - 2
+                y: panel.textOnly ? (parent.height - height) / 2 : parent.height - height - 2
+                width: Math.min(count.implicitWidth + 7, panel.textOnly ? parent.width * 0.48 : panel.cell - 4)
+                height: panel.textOnly ? parent.height : 17
+                color: panel.textOnly ? "transparent" : Qt.alpha(blaze.themeBgWindow, .92)
+                radius: blaze.themeRadiusSmall
+                Text {
+                    id: count
+                    anchors.fill: parent
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
+                    font.family: blaze.monoFontFamily
+                    font.pixelSize: panel.textOnly ? 15 : 12
+                    fontSizeMode: Text.HorizontalFit
+                    minimumPixelSize: 7
+                    font.bold: true
+                    color: blaze.accentSoft
+                    text: "×" + entry.modelData.count
+                }
+            }
+
+            Text {
+                visible: !panel.tiles
+                anchors.left: parent.left
+                anchors.leftMargin: panel.tiles ? 0 : panel.textOnly ? amount.width + 5 : panel.cell + panel.gap + 8
+                anchors.right: parent.right
+                anchors.rightMargin: 8
+                anchors.verticalCenter: parent.verticalCenter
+                horizontalAlignment: panel.textOnly ? Text.AlignLeft : Text.AlignHCenter
+                text: entry.modelData.displayName
+                textFormat: Text.PlainText
+                font.family: blaze.uiFontFamily
+                font.pixelSize: 15
+                font.weight: Font.DemiBold
+                elide: Text.ElideRight
+                color: blaze.themeTextPrimary
+            }
+        }
+    }
+}

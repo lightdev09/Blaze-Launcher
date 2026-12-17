@@ -244,7 +244,7 @@ void InstanceManager::Load() {
             config_.default_wrapper_cmd = cj.value("default_wrapper_cmd", "");
             config_.default_post_exit_cmd = cj.value("default_post_exit_cmd", "");
             std::string launch_beh = LowerAscii(TrimAscii(cj.value("on_launch_behavior", "stay")));
-            config_.on_launch_behavior = (launch_beh == "minimize") ? "minimize" : "stay";
+            config_.SetLaunchBehavior(launch_beh);
             config_.refocus_on_exit = cj.value("refocus_on_exit", true);
             config_.show_playtime = cj.value("show_playtime", true);
             config_.auto_open_logs_on_crash = cj.value("auto_open_logs_on_crash", false);
@@ -316,6 +316,8 @@ void InstanceManager::Load() {
             }
             config_.blaze_bar_dim_percent = std::clamp(cj.value("blaze_bar_dim_percent", 35), 0, 70);
             config_.privacy_mode = cj.value("privacy_mode", false);
+            config_.SetPinDisplay(cj.value("pin_layout", "labels"), cj.value("pin_limit", 4),
+                                  cj.value("pin_seconds", 5));
         } catch (...) {}
     }
     if (!config_.snapshot_ignore_customized && config_.snapshot_ignore_patterns.empty()) {
@@ -464,6 +466,9 @@ void InstanceManager::SaveConfig() const {
         {"privacy_hotkey", config_.privacy_hotkey},
         {"blaze_bar_edge", config_.blaze_bar_edge},
         {"blaze_bar_dim_percent", config_.blaze_bar_dim_percent},
+        {"pin_layout", config_.pin_layout},
+        {"pin_limit", config_.pin_limit},
+        {"pin_seconds", config_.pin_seconds},
         {"privacy_mode", config_.privacy_mode}
     };
     std::ofstream ofs(paths::ConfigFile(), std::ios::trunc);

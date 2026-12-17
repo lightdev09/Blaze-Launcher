@@ -339,6 +339,9 @@ class BlazeBackend : public QObject {
     Q_PROPERTY(bool blazeBarEnabled READ blazeBarEnabled NOTIFY blazeBarChanged)
     Q_PROPERTY(QString blazeBarEdge READ blazeBarEdge NOTIFY blazeBarChanged)
     Q_PROPERTY(int blazeBarDimPercent READ blazeBarDimPercent NOTIFY blazeBarChanged)
+    Q_PROPERTY(QString pinLayout READ pinLayout NOTIFY pinDisplayChanged)
+    Q_PROPERTY(int pinLimit READ pinLimit NOTIFY pinDisplayChanged)
+    Q_PROPERTY(int pinSeconds READ pinSeconds NOTIFY pinDisplayChanged)
     Q_PROPERTY(int blazeBarX READ blazeBarX NOTIFY blazeBarChanged)
     Q_PROPERTY(int blazeBarY READ blazeBarY NOTIFY blazeBarChanged)
     Q_PROPERTY(int blazeBarWidth READ blazeBarWidth NOTIFY blazeBarChanged)
@@ -651,6 +654,10 @@ public:
     bool blazeBarEnabled() const { return instances_.Config().blaze_bar_enabled; }
     QString blazeBarEdge() const { return QString::fromStdString(instances_.Config().blaze_bar_edge); }
     int blazeBarDimPercent() const { return instances_.Config().blaze_bar_dim_percent; }
+    QString pinLayout() const { return QString::fromStdString(instances_.Config().pin_layout); }
+    int pinLimit() const { return instances_.Config().pin_limit; }
+    int pinSeconds() const { return instances_.Config().pin_seconds; }
+    Q_INVOKABLE void setPinDisplay(const QString& layout, int limit, int seconds);
     QString blazeBarHotkey() const { return QString::fromStdString(instances_.Config().blaze_bar_hotkey); }
     QString privacyHotkey() const { return QString::fromStdString(instances_.Config().privacy_hotkey); }
     bool blazeBarHotkeyOk() const { return hotkey_filter_ ? hotkey_filter_->IsBlazeBarRegistered() : false; }
@@ -1189,6 +1196,7 @@ signals:
     void serverTunnelChanged();
     void githubSyncChanged();
     void blazeBarChanged();
+    void pinDisplayChanged();
     void privacyModeChanged();
     void requestAuthModal();
     void requestMinimizeWindow();

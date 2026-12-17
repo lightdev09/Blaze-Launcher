@@ -40,7 +40,7 @@ Pre-built Windows releases are published on the [GitHub Releases](https://github
 | :--- | :--- |
 | Operating System | Windows 10 / 11 (`x64`) |
 | Language & Graphics | C++20, OpenGL 3.3 Core |
-| Framework | Qt 6.5+ (`Core`, `Gui`, `Qml`, `Quick`, `QuickControls2`, `QuickLayouts`, `OpenGL`) |
+| Framework | Qt 6.5+ (`Core`, `Gui`, `Widgets`, `Qml`, `Quick`, `QuickControls2`, `QuickLayouts`, `OpenGL`) |
 | Compiler | MinGW-w64 GCC 13+ (matching Qt) or MSVC 2022 |
 | Build Tools | CMake 3.21+, Ninja |
 | Auto-Fetched Libraries | `nlohmann/json`, `miniz` (via CMake `FetchContent`) |

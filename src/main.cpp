@@ -6,7 +6,10 @@
 #include "ui/mod_icon_provider.h"
 #include "ui/schematic_viewer_3d.h"
 
+#include <QApplication>
 #include <QCoreApplication>
+#include <QMenu>
+#include <QSystemTrayIcon>
 #include <QDir>
 #include <QFontDatabase>
 #include <QGuiApplication>
@@ -42,7 +45,7 @@ int main(int argc, char* argv[]) {
 
     QQuickStyle::setStyle(QStringLiteral("Basic"));
 
-    QGuiApplication app(argc, argv);
+    QApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("Blaze Launcher"));
     app.setOrganizationName(QStringLiteral("BlazeLauncher"));
     app.setWindowIcon(QIcon(QStringLiteral(":/qt/qml/BlazeLauncher/assets/icons/blaze_launcher.ico")));
@@ -141,6 +144,34 @@ int main(int argc, char* argv[]) {
         Qt::QueuedConnection);
 
     engine.load(main_url);
+
+    QMenu trayMenu;
+    QSystemTrayIcon tray(app.windowIcon());
+    if (auto* window = qobject_cast<QWindow*>(engine.rootObjects().value(0))) {
+        tray.setToolTip(app.applicationName());
+        trayMenu.addAction(QStringLiteral("Open Blaze Launcher"), &backend,
+                           &blaze::ui::BlazeBackend::focusMainLauncherWindow);
+        trayMenu.addAction(QStringLiteral("Quit"), &app, &QCoreApplication::quit);
+        tray.setContextMenu(&trayMenu);
+        QObject::connect(&tray, &QSystemTrayIcon::activated, &backend,
+                         [&backend](QSystemTrayIcon::ActivationReason reason) {
+            if (reason == QSystemTrayIcon::Trigger || reason == QSystemTrayIcon::DoubleClick)
+                backend.focusMainLauncherWindow();
+        });
+        QObject::connect(&backend, &blaze::ui::BlazeBackend::requestMinimizeWindow, window,
+                         [window, &backend, &tray]() {
+            if (backend.onLaunchBehavior() == "tray" && QSystemTrayIcon::isSystemTrayAvailable()
+                && !tray.icon().isNull()) {
+                tray.show();
+                window->hide();
+            } else {
+                window->showMinimized();
+            }
+        });
+        QObject::connect(window, &QWindow::visibleChanged, &tray, [&tray](bool visible) {
+            if (visible) tray.hide();
+        });
+    }
 
     // Load Blaze Bar as a completely independent top-level overlay Window (zero owner link to Main window!)
     const QUrl bar_url(QStringLiteral("qrc:/qt/qml/BlazeLauncher/qml/components/BlazeBarWindow.qml"));

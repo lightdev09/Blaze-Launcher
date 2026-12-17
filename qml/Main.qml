@@ -172,10 +172,8 @@ ApplicationWindow {
         function onRequestAuthModal() {
             authModal.open()
         }
-        function onRequestMinimizeWindow() {
-            win.showMinimized()
-        }
         function onRequestRefocusWindow() {
+            if (!win.visible) win.show()
             if (win.visibility === Window.Minimized) {
                 win.showNormal()
             }

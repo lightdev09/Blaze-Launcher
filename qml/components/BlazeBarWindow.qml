@@ -422,6 +422,18 @@ Window {
                         ctx.strokeRect(10, 2.5, 5.5, 5.5)
                         ctx.strokeRect(2.5, 10, 5.5, 5.5)
                         ctx.strokeRect(10, 10, 5.5, 5.5)
+                    } else if (brb.iconKind === "settings") {
+                        ctx.beginPath()
+                        for (let i = 0; i < 32; ++i) {
+                            const angle = (i + 0.5) * Math.PI / 16
+                            const r = i % 4 < 2 ? 7.7 : 5.7
+                            ctx.lineTo(9 + r * Math.cos(angle), 9 + r * Math.sin(angle))
+                        }
+                        ctx.closePath()
+                        ctx.stroke()
+                        ctx.beginPath()
+                        ctx.arc(9, 9, 2.4, 0, Math.PI * 2)
+                        ctx.stroke()
                     } else if (brb.iconKind === "tools") {
                         // Flask / crafting tool icon
                         ctx.beginPath()
@@ -608,7 +620,7 @@ Window {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
 
-                    // Outer-Edge Mini-Rail (7 Registered Tabs)
+                    // Outer-edge navigation
                     Rectangle {
                         id: barTabRail
                         x: barWin.dockLeft ? 0 : (parent.width - width)
@@ -633,6 +645,7 @@ Window {
                             BarRailBtn { tabId: "servers";    iconKind: "servers";    tip: "Server Control" }
 
                             Item { Layout.fillHeight: true }
+                            BarRailBtn { tabId: "settings"; iconKind: "settings"; tip: "Blaze Bar settings" }
                         }
 
                         Rectangle {
@@ -1710,8 +1723,24 @@ Window {
                             sourceComponent: BarAppearance {}
                         }
 
+                        Flickable {
+                            anchors.fill: parent
+                            anchors.margins: 14
+                            visible: blaze.blazeBarActiveTab === "settings"
+                            clip: true
+                            boundsBehavior: Flickable.StopAtBounds
+                            contentHeight: barSettings.implicitHeight
+                            ScrollBar.vertical: ScrollBar {}
+                            BarSettings {
+                                id: barSettings
+                                width: parent.width
+                                inGame: true
+                            }
+                        }
+
                         ColumnLayout {
-                            visible: blaze.blazeBarActiveTab !== "quick" && blaze.blazeBarActiveTab !== "scratchpad"
+                            visible: blaze.blazeBarActiveTab !== "settings"
+                                     && blaze.blazeBarActiveTab !== "quick" && blaze.blazeBarActiveTab !== "scratchpad"
                                      && blaze.blazeBarActiveTab !== "skins"
                             anchors.centerIn: parent
                             width: parent.width - 52

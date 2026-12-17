@@ -5,6 +5,7 @@
 #include "mojang/java_finder.h"
 #include "mojang/version_manifest.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -26,7 +27,10 @@ struct LauncherConfig {
     std::string default_pre_launch_cmd;
     std::string default_wrapper_cmd;
     std::string default_post_exit_cmd;
-    std::string on_launch_behavior = "stay";       // "stay", "minimize"
+    std::string on_launch_behavior = "stay";
+    void SetLaunchBehavior(const std::string& mode) {
+        on_launch_behavior = (mode == "minimize" || mode == "tray") ? mode : "stay";
+    }
     bool refocus_on_exit = true;
     bool show_playtime = true;
     bool auto_open_logs_on_crash = false;
@@ -63,6 +67,15 @@ struct LauncherConfig {
     std::string blaze_bar_edge = "right"; // "right" | "left"
     int blaze_bar_dim_percent = 35;       // 0 (no dim) .. 70 (max dim)
     bool privacy_mode = false;
+    std::string pin_layout = "labels";
+    int pin_limit = 4;
+    int pin_seconds = 5;
+
+    void SetPinDisplay(const std::string& layout, int limit, int seconds) {
+        pin_layout = (layout == "tiles" || layout == "text") ? layout : "labels";
+        pin_limit = std::clamp(limit, 1, 12);
+        pin_seconds = std::clamp(seconds, 2, 30);
+    }
 
     std::string EffectiveMsClientId() const {
         if constexpr (blaze::build_config::kIsOfficialRelease) {

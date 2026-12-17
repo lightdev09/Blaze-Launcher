@@ -81,6 +81,7 @@ endif()
 find_package(Qt6 6.5 REQUIRED COMPONENTS
     Core
     Gui
+    Widgets
     Qml
     Quick
     QuickControls2
@@ -194,6 +195,8 @@ qt_add_qml_module(BlazeLauncher
         qml/components/MaterialPin.qml
         qml/components/MaterialCheck.qml
         qml/components/MaterialOverlay.qml
+        qml/components/PinnedMaterials.qml
+        qml/components/BarSettings.qml
         qml/components/MaterialAmount.qml
         qml/components/SchematicPacks.qml
         qml/components/MaterialIcon.qml
@@ -276,6 +279,7 @@ target_link_libraries(BlazeLauncher PRIVATE
     BlazeCore
     Qt6::Core
     Qt6::Gui
+    Qt6::Widgets
     Qt6::Qml
     Qt6::Quick
     Qt6::QuickControls2
@@ -330,7 +334,7 @@ if(BUILD_TESTING)
     add_executable(BlazeTests tests/regression.cpp)
     target_link_libraries(BlazeTests PRIVATE BlazeCore Qt6::Network Qt6::Qml)
     target_compile_definitions(BlazeTests PRIVATE MATERIAL_SCRIPT="${CMAKE_CURRENT_SOURCE_DIR}/qml/components/MaterialList.js")
-    foreach(suite IN ITEMS files snapshots server schematics downloads scratchpad appearance materials)
+    foreach(suite IN ITEMS files snapshots server schematics downloads scratchpad appearance materials overlay)
         add_test(NAME ${suite} COMMAND BlazeTests ${suite})
         set_tests_properties(${suite} PROPERTIES TIMEOUT 45)
         if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.22)
