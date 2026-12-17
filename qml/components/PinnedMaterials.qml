@@ -6,7 +6,9 @@ Item {
     required property var items
     readonly property bool tiles: styleName === "tiles"
     readonly property bool textOnly: styleName === "text"
-    readonly property int cell: tiles ? 52 : textOnly ? 28 : 44
+    property int iconSize: blaze.pinIconSize
+    property bool onLeft: blaze.pinX < 0.5
+    readonly property int cell: textOnly ? 28 : iconSize + 20
     readonly property int gap: textOnly ? 0 : 5
     readonly property int inset: textOnly ? 7 : 0
     readonly property int extent: Math.max(1, items.length * (cell + gap) - gap)
@@ -33,12 +35,14 @@ Item {
             Rectangle {
                 width: parent.width
                 height: 2
+                y: frame.slot ? parent.height - height : 0
                 color: frame.slot ? blaze.accentColor : blaze.themeBorderStrong
             }
             Rectangle {
                 visible: !frame.slot
                 height: parent.height
                 width: 3
+                x: panel.onLeft ? parent.width - width : 0
                 color: blaze.accentColor
             }
         }
@@ -68,8 +72,8 @@ Item {
                 MaterialSprite {
                     anchors.horizontalCenter: parent.horizontalCenter
                     anchors.top: parent.top
-                    anchors.topMargin: 5
-                    side: panel.cell - 18
+                    anchors.topMargin: 3
+                    side: panel.iconSize
                     icon: panel.textOnly ? "" : (entry.modelData.icon || "")
                 }
             }
@@ -85,7 +89,7 @@ Item {
             Rectangle {
                 id: amount
                 x: panel.textOnly ? 0 : panel.cell - width - 3
-                y: panel.textOnly ? (parent.height - height) / 2 : parent.height - height - 3
+                y: panel.textOnly ? (parent.height - height) / 2 : parent.height - height - 5
                 width: Math.min(count.implicitWidth + 7, panel.textOnly ? parent.width * 0.48 : panel.cell - 6)
                 height: panel.textOnly ? parent.height : 14
                 color: panel.textOnly ? "transparent" : Qt.alpha(blaze.themeBgWindow, .92)

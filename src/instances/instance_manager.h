@@ -70,6 +70,16 @@ struct LauncherConfig {
     std::string pin_layout = "labels";
     int pin_limit = 4;
     int pin_seconds = 5;
+    int pin_icon_size = 32;
+    // Fractions of the space the panel can travel inside Minecraft.
+    double pin_x = 1.0;
+    double pin_y = 0.0;
+
+    void SetPinPosition(double x, double y) {
+        pin_x = std::clamp(x, 0.0, 1.0);
+        pin_y = std::clamp(y, 0.0, 1.0);
+    }
+    void SetPinIconSize(int size) { pin_icon_size = std::clamp(size, 16, 64); }
 
     void SetPinDisplay(const std::string& layout, int limit, int seconds) {
         pin_layout = (layout == "tiles" || layout == "text") ? layout : "labels";

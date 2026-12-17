@@ -318,6 +318,8 @@ void InstanceManager::Load() {
             config_.privacy_mode = cj.value("privacy_mode", false);
             config_.SetPinDisplay(cj.value("pin_layout", "labels"), cj.value("pin_limit", 4),
                                   cj.value("pin_seconds", 5));
+            config_.SetPinIconSize(cj.value("pin_icon_size", 32));
+            config_.SetPinPosition(cj.value("pin_x", 1.0), cj.value("pin_y", 0.0));
         } catch (...) {}
     }
     if (!config_.snapshot_ignore_customized && config_.snapshot_ignore_patterns.empty()) {
@@ -469,6 +471,9 @@ void InstanceManager::SaveConfig() const {
         {"pin_layout", config_.pin_layout},
         {"pin_limit", config_.pin_limit},
         {"pin_seconds", config_.pin_seconds},
+        {"pin_icon_size", config_.pin_icon_size},
+        {"pin_x", config_.pin_x},
+        {"pin_y", config_.pin_y},
         {"privacy_mode", config_.privacy_mode}
     };
     std::ofstream ofs(paths::ConfigFile(), std::ios::trunc);

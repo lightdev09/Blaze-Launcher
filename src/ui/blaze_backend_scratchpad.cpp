@@ -105,16 +105,38 @@ QVariantList BlazeBackend::scratchpadTargets(bool inGame) const {
     return targets;
 }
 
+void BlazeBackend::setPinIconSize(int size) {
+    if (size == pinIconSize()) return;
+    instances_.Config().SetPinIconSize(size);
+    instances_.SaveConfig();
+    emit pinDisplayChanged();
+}
+
+void BlazeBackend::setPinPosition(double x, double y) {
+    if (!qIsFinite(x) || !qIsFinite(y) || (x == pinX() && y == pinY())) return;
+    instances_.Config().SetPinPosition(x, y);
+    instances_.SaveConfig();
+    emit pinPositionChanged();
+}
+
 QVariantMap BlazeBackend::materialOverlayTarget() const {
 #ifdef _WIN32
-    if (blaze_bar_visible_ || running_processes_.empty()) return {};
-    uintptr_t handle = 0;
-    const auto pid = GlobalHotkeyFilter::GetForegroundWindowInfo(handle);
+    if (running_processes_.empty()) return {};
+    // While the drawer owns focus, use the game that opened it. Still
+    // validate the saved window against the running game processes below.
+    uintptr_t handle = prev_external_hwnd_;
+    DWORD pid = 0;
+    if (blaze_bar_visible_) {
+        if (!handle || bar_closing_) return {};
+        GetWindowThreadProcessId(reinterpret_cast<HWND>(handle), &pid);
+    } else {
+        pid = GlobalHotkeyFilter::GetForegroundWindowInfo(handle);
+    }
     if (!pid || pid == GetCurrentProcessId()) return {};
     const auto hwnd = reinterpret_cast<HWND>(handle);
     RECT client{};
     POINT origin{};
-    if (IsIconic(hwnd) || !GetClientRect(hwnd, &client) || !ClientToScreen(hwnd, &origin)) return {};
+    if (!IsWindowVisible(hwnd) || IsIconic(hwnd) || !GetClientRect(hwnd, &client) || !ClientToScreen(hwnd, &origin)) return {};
     std::vector<uint32_t> roots;
     for (const auto& [id, proc] : running_processes_)
         if (proc && proc->IsRunning() && proc->Pid()) roots.push_back(proc->Pid());
@@ -129,7 +151,7 @@ QVariantMap BlazeBackend::materialOverlayTarget() const {
         const auto scale = screen->devicePixelRatio();
         const auto base = screen->geometry().topLeft();
         for (const auto& [id, proc] : running_processes_) {
-            if (!proc || proc->Pid() != matched) continue;
+            if (!proc || proc->Pid() != matched || (blaze_bar_visible_ && id != active_bar_instance_id_)) continue;
             return {{"instance", QString::fromStdString(id)},
                     {"x", base.x() + qRound((origin.x - monitor.rcMonitor.left) / scale)},
                     {"y", base.y() + qRound((origin.y - monitor.rcMonitor.top) / scale)},

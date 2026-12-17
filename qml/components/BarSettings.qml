@@ -40,7 +40,7 @@ ColumnLayout {
             onClicked: control.edited(Math.max(control.minimum, control.value - control.step))
         }
         Text {
-            Layout.preferredWidth: 44
+            Layout.preferredWidth: 52
             horizontalAlignment: Text.AlignHCenter
             text: control.value + control.suffix
             color: blaze.accentSoft
@@ -132,6 +132,16 @@ ColumnLayout {
                 onEdited: next => blaze.setPinDisplay(blaze.pinLayout, next, blaze.pinSeconds)
             }
             Stepper {
+                visible: blaze.pinLayout !== "text"
+                label: "Icon size"
+                value: blaze.pinIconSize
+                suffix: " px"
+                minimum: 16
+                maximum: 64
+                step: 4
+                onEdited: next => blaze.pinIconSize = next
+            }
+            Stepper {
                 label: "Switch every"
                 value: blaze.pinSeconds
                 suffix: " s"
@@ -141,7 +151,7 @@ ColumnLayout {
             }
             Text {
                 Layout.fillWidth: true
-                text: "Extra pins rotate in groups. Smaller game windows may show fewer items."
+                text: "Drag pins while Blaze Bar is open to save their position. Pins covered by the bar move aside temporarily. Extra pins rotate in groups."
                 color: blaze.themeTextMuted
                 font.family: blaze.uiFontFamily
                 font.pixelSize: 12
@@ -162,20 +172,6 @@ ColumnLayout {
             anchors.fill: parent
             anchors.margins: 16
             spacing: 12
-            RowLayout {
-                Layout.fillWidth: true
-                Heading { text: "Dock side" }
-                Repeater {
-                    model: ["left", "right"]
-                    delegate: TactileButton {
-                        implicitHeight: 32
-                        fontSize: 10
-                        text: modelData === "left" ? "Left" : "Right"
-                        variant: blaze.blazeBarEdge === modelData ? "primary" : "ghost"
-                        onClicked: blaze.setBlazeBarEdge(modelData)
-                    }
-                }
-            }
             Stepper {
                 label: "Background dim"
                 value: blaze.blazeBarDimPercent

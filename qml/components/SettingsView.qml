@@ -37,7 +37,7 @@ Rectangle {
         { id: "hooks",      title: "Launch Hooks",      subtitle: "Global pre-launch, wrapper, and post-exit commands",   icon: "hooks"     },
         { id: "profiles",   title: "Profile Syncing",   subtitle: "Saved settings presets and cross-instance sync",       icon: "sync"      },
         { id: "snapshots",  title: "Snapshots",         subtitle: "Global auto-snapshot, JAR backup, and retention rules", icon: "snapshots" },
-        { id: "blazebar",   title: "Blaze Bar",         subtitle: "Pinned materials, dock side, dim and keybinds", icon: "blazebar"  }
+        { id: "blazebar",   title: "Blaze Bar",         subtitle: "Pinned materials, dim and keybinds", icon: "blazebar"  }
     ]
 
     readonly property var activeCategoryMeta: {
@@ -3304,7 +3304,7 @@ Rectangle {
 
                         BarSettings { Layout.fillWidth: true }
 
-                        // Overlay Enable, Dock Side & Background Dim Card
+                        // Overlay Enable & Background Dim Card
                         Rectangle {
                             Layout.fillWidth: true
                             implicitHeight: bbMainCardCol.implicitHeight + 36
@@ -3360,48 +3360,6 @@ Rectangle {
 
                                 Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: blaze.themeDivider }
 
-                                // Dock Side Selector
-                                ColumnLayout {
-                                    Layout.fillWidth: true
-                                    spacing: 6
-                                    enabled: blaze.blazeBarEnabled
-                                    opacity: enabled ? 1.0 : 0.45
-
-                                    Text {
-                                        text: "SIDEBAR DOCK EDGE"
-                                        color: blaze.themeTextMuted
-                                        font.family: blaze.pixelFontFamily
-                                        font.pixelSize: 10
-                                    }
-                                    Text {
-                                        text: "Navigation tabs automatically sit on the outer edge of the screen."
-                                        color: blaze.themeTextDim
-                                        font.family: blaze.uiFontFamily
-                                        font.pixelSize: 11
-                                    }
-                                    RowLayout {
-                                        Layout.fillWidth: true
-                                        spacing: 8
-                                        TactileButton {
-                                            text: "Right Edge"
-                                            variant: blaze.blazeBarEdge !== "left" ? "primary" : "ghost"
-                                            fontSize: 10
-                                            implicitHeight: 34
-                                            onClicked: blaze.setBlazeBarEdge("right")
-                                        }
-                                        TactileButton {
-                                            text: "Left Edge"
-                                            variant: blaze.blazeBarEdge === "left" ? "primary" : "ghost"
-                                            fontSize: 10
-                                            implicitHeight: 34
-                                            onClicked: blaze.setBlazeBarEdge("left")
-                                        }
-                                        Item { Layout.fillWidth: true }
-                                    }
-                                }
-
-                                Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: blaze.themeDivider }
-
                                 // Background Dim Intensity Slider (0% - 70%)
                                 ColumnLayout {
                                     Layout.fillWidth: true
@@ -3445,25 +3403,6 @@ Rectangle {
                                         stepSize: 5
                                         value: blaze.blazeBarDimPercent
                                         onMoved: blaze.setBlazeBarDimPercent(Math.round(value))
-                                    }
-
-                                    RowLayout {
-                                        Layout.fillWidth: true
-                                        spacing: 6
-                                        Repeater {
-                                            model: [0, 20, 35, 50, 70]
-                                            delegate: TactileButton {
-                                                text: modelData === 0 ? "0% (Off)" : (modelData + "%")
-                                                variant: blaze.blazeBarDimPercent === modelData ? "primary" : "ghost"
-                                                fontSize: 9
-                                                implicitHeight: 28
-                                                onClicked: {
-                                                    bbDimSlider.value = modelData
-                                                    blaze.setBlazeBarDimPercent(modelData)
-                                                }
-                                            }
-                                        }
-                                        Item { Layout.fillWidth: true }
                                     }
                                 }
                             }

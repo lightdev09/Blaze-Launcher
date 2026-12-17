@@ -335,6 +335,7 @@ class BlazeBackend : public QObject {
     Q_PROPERTY(QString syncPullPreviewError READ syncPullPreviewError NOTIFY githubSyncChanged)
 
     // Blaze Bar Overlay & Streamer Privacy Mode
+    Q_PROPERTY(QObject* blazeBarWindow READ blazeBarWindow NOTIFY blazeBarChanged)
     Q_PROPERTY(bool blazeBarVisible READ blazeBarVisible NOTIFY blazeBarChanged)
     Q_PROPERTY(bool blazeBarEnabled READ blazeBarEnabled NOTIFY blazeBarChanged)
     Q_PROPERTY(QString blazeBarEdge READ blazeBarEdge NOTIFY blazeBarChanged)
@@ -342,6 +343,9 @@ class BlazeBackend : public QObject {
     Q_PROPERTY(QString pinLayout READ pinLayout NOTIFY pinDisplayChanged)
     Q_PROPERTY(int pinLimit READ pinLimit NOTIFY pinDisplayChanged)
     Q_PROPERTY(int pinSeconds READ pinSeconds NOTIFY pinDisplayChanged)
+    Q_PROPERTY(int pinIconSize READ pinIconSize WRITE setPinIconSize NOTIFY pinDisplayChanged)
+    Q_PROPERTY(double pinX READ pinX NOTIFY pinPositionChanged)
+    Q_PROPERTY(double pinY READ pinY NOTIFY pinPositionChanged)
     Q_PROPERTY(int blazeBarX READ blazeBarX NOTIFY blazeBarChanged)
     Q_PROPERTY(int blazeBarY READ blazeBarY NOTIFY blazeBarChanged)
     Q_PROPERTY(int blazeBarWidth READ blazeBarWidth NOTIFY blazeBarChanged)
@@ -360,6 +364,7 @@ public:
 
     void Initialize();
     void SetGlobalHotkeyFilter(GlobalHotkeyFilter* filter);
+    QObject* blazeBarWindow() const;
     void SetOverlayWindow(QWindow* win);
     void SetQmlEngine(QQmlEngine* engine) { qml_engine_ = engine; }
     void SetPixelFontFamily(const QString& family) { pixel_font_family_ = family; }
@@ -657,6 +662,11 @@ public:
     QString pinLayout() const { return QString::fromStdString(instances_.Config().pin_layout); }
     int pinLimit() const { return instances_.Config().pin_limit; }
     int pinSeconds() const { return instances_.Config().pin_seconds; }
+    int pinIconSize() const { return instances_.Config().pin_icon_size; }
+    double pinX() const { return instances_.Config().pin_x; }
+    double pinY() const { return instances_.Config().pin_y; }
+    void setPinIconSize(int size);
+    Q_INVOKABLE void setPinPosition(double x, double y);
     Q_INVOKABLE void setPinDisplay(const QString& layout, int limit, int seconds);
     QString blazeBarHotkey() const { return QString::fromStdString(instances_.Config().blaze_bar_hotkey); }
     QString privacyHotkey() const { return QString::fromStdString(instances_.Config().privacy_hotkey); }
@@ -1197,6 +1207,7 @@ signals:
     void githubSyncChanged();
     void blazeBarChanged();
     void pinDisplayChanged();
+    void pinPositionChanged();
     void privacyModeChanged();
     void requestAuthModal();
     void requestMinimizeWindow();

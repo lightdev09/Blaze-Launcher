@@ -334,6 +334,9 @@ static void OverlaySettings() {
     CHECK(cfg.on_launch_behavior == "stay" && cfg.pin_limit == 4 && cfg.pin_seconds == 5);
     cfg.SetLaunchBehavior("tray");
     cfg.SetPinDisplay("tiles", 7, 8);
+    CHECK(cfg.pin_x == 1.0 && cfg.pin_y == 0.0 && cfg.pin_icon_size == 32);
+    cfg.SetPinPosition(.125, .75);
+    cfg.SetPinIconSize(48);
     manager.SaveConfig();
 
     instances::InstanceManager restored;
@@ -341,6 +344,12 @@ static void OverlaySettings() {
     auto& saved = restored.Config();
     CHECK(saved.on_launch_behavior == "tray" && saved.pin_layout == "tiles");
     CHECK(saved.pin_limit == 7 && saved.pin_seconds == 8);
+    CHECK(saved.pin_x == .125 && saved.pin_y == .75 && saved.pin_icon_size == 48);
+    saved.SetPinPosition(-.5, 2);
+    saved.SetPinIconSize(1024);
+    CHECK(saved.pin_x == 0 && saved.pin_y == 1 && saved.pin_icon_size == 64);
+    saved.SetPinIconSize(0);
+    CHECK(saved.pin_icon_size == 16);
     saved.SetPinDisplay("text", -1, 999);
     CHECK(saved.pin_layout == "text" && saved.pin_limit == 1 && saved.pin_seconds == 30);
     saved.SetPinDisplay("unknown", 99, 0);

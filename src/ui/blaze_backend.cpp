@@ -15494,6 +15494,10 @@ void BlazeBackend::SetGlobalHotkeyFilter(GlobalHotkeyFilter* filter) {
     }
 }
 
+QObject* BlazeBackend::blazeBarWindow() const {
+    return overlay_window_;
+}
+
 void BlazeBackend::SetOverlayWindow(QWindow* win) {
     overlay_window_ = win;
     if (overlay_window_) {
