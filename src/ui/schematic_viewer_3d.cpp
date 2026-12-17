@@ -133,7 +133,7 @@ std::string PrettyBlockDisplayName(const std::string& full_id) {
 
 // Draw a small orthographic inventory view using the same resolved geometry
 // and UVs as the preview. Bake once per material on the loading thread.
-QString MaterialIcon(const schematic::Model& model, const BlockFaceTextures& ft,
+QImage MaterialIcon(const schematic::Model& model, const BlockFaceTextures& ft,
                      const std::unordered_map<std::string, QImage>& tiles) {
     QImage image(40, 40, QImage::Format_ARGB32_Premultiplied);
     image.fill(Qt::transparent);
@@ -185,6 +185,11 @@ QString MaterialIcon(const schematic::Model& model, const BlockFaceTextures& ft,
             painter.restore();
         }
     }
+    return image;
+}
+
+QString IconData(const QImage& image) {
+    if (image.isNull()) return {};
     QByteArray bytes;
     QBuffer buffer(&bytes);
     buffer.open(QIODevice::WriteOnly);
@@ -745,23 +750,6 @@ QImage MakeFallbackTile(const std::string& key) {
         }
     }
     return img;
-}
-
-std::filesystem::path FindMinecraftClientJar(const std::string& mc_version) {
-    std::error_code ec;
-    const auto vdir = blaze::paths::VersionsDir();
-    if (!mc_version.empty()) {
-        const auto exact = vdir / mc_version / (mc_version + ".jar");
-        if (std::filesystem::exists(exact, ec)) return exact;
-    }
-    if (std::filesystem::exists(vdir, ec) && std::filesystem::is_directory(vdir, ec)) {
-        for (const auto& entry : std::filesystem::directory_iterator(vdir, ec)) {
-            if (!entry.is_directory(ec)) continue;
-            const auto candidate = entry.path() / (entry.path().filename().string() + ".jar");
-            if (std::filesystem::exists(candidate, ec)) return candidate;
-        }
-    }
-    return {};
 }
 
 // Push a single oriented textured quad (2 triangles, CCW front-facing)
@@ -1525,9 +1513,43 @@ QImage MaterialUnitProvider::requestImage(const QString& id, QSize* size, const 
     const auto unit = id.section('/', 0, 0);
     const auto version = id.section('/', 1, 1);
     if (version.contains("..") || version.contains('\\') || version.contains(':')) return {};
-    const auto jar = FindMinecraftClientJar(version.toStdString());
-    core::SchematicResources assets;
-    if (!assets.Add(QString::fromStdWString(jar.wstring()))) return {};
+    const auto jar = core::FindMinecraftClientJar(version.toStdString());
+    // Reuse the archive index on the image loading thread while typing.
+    thread_local std::filesystem::path cachedJar;
+    thread_local core::SchematicResources assets;
+    if (jar.empty()) return {};
+    if (jar != cachedJar) {
+        core::SchematicResources next;
+        if (!next.Add(QString::fromStdWString(jar.wstring()))) return {};
+        assets = std::move(next);
+        cachedJar = jar;
+    }
+    if (unit == "block") {
+        const auto name = id.section('/', 2, 2).toStdString();
+        if (name.empty() || name.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_") != std::string::npos)
+            return {};
+        if (name == "chest" || name == "shulker_box")
+            return requestImage((name == "chest" ? "Chests/" : "Shulkers/") + version, size, {});
+        const core::SchematicBlockState state{"minecraft:" + name, {}};
+        auto icon = assets.Texture("minecraft:@item/" + name, 64);
+        if (icon.isNull()) {
+            const auto model = schematic::BlockModels(assets).Resolve(state);
+            auto ft = ResolveFaceTextures(state);
+            std::unordered_map<std::string, QImage> tiles;
+            auto load = [&](const std::string& key) {
+                if (key.empty() || tiles.contains(key)) return;
+                auto tile = assets.Texture(key, 64);
+                if (!tile.isNull()) tiles.emplace(key, std::move(tile));
+            };
+            for (const auto& face : model.faces) load(face.texture);
+            load(ft.side);
+            icon = MaterialIcon(model, ft, tiles);
+        }
+        if (icon.isNull()) icon = assets.Texture(state.name, 64);
+        if (icon.isNull()) icon = QImage(":/qt/qml/BlazeLauncher/assets/icons/default_mc_icon.png");
+        if (size) *size = icon.size();
+        return icon;
+    }
 
     // Chest and shulker inventory items use entity skins. Assemble the visible
     // faces in the skin's 64x64 UV space, then project them like an inventory cube.
@@ -1835,7 +1857,7 @@ void SchematicViewportItem::StartLoadAsync(bool preserveView) {
         }
 
         std::unordered_map<std::string, QImage> tiles;
-        const auto mc_jar = FindMinecraftClientJar(mc_ver);
+        const auto mc_jar = core::FindMinecraftClientJar(mc_ver);
         core::SchematicResources resources;
         QStringList skipped;
         for (const auto& name : packNames) {
@@ -1986,7 +2008,7 @@ void SchematicViewportItem::StartLoadAsync(bool preserveView) {
 
             auto& model = models[i];
             if (!st.IsAir() && !icons.contains(st.name))
-                icons.emplace(st.name, MaterialIcon(model, ft, tiles));
+                icons.emplace(st.name, IconData(MaterialIcon(model, ft, tiles)));
             if (model.faces.empty() || !std::all_of(model.faces.begin(), model.faces.end(),
                     [&](const auto& face) { return tiles.contains(face.texture); })) continue;
             for (auto& face : model.faces) {

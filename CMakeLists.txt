@@ -134,6 +134,7 @@ target_include_directories(miniz SYSTEM INTERFACE "${miniz_SOURCE_DIR}" "${miniz
 add_library(BlazeCore STATIC
     src/core/file_batch.cpp
     src/core/scratchpad.cpp
+    src/core/scratchpad_materials.cpp
     src/core/scratchpad.h
     src/core/paths.cpp
     src/core/crypto.cpp
@@ -190,6 +191,9 @@ qt_add_qml_module(BlazeLauncher
         qml/components/BlazeBarWindow.qml
         qml/components/BarAppearance.qml
         qml/components/ScratchpadView.qml
+        qml/components/MaterialPin.qml
+        qml/components/MaterialCheck.qml
+        qml/components/MaterialOverlay.qml
         qml/components/MaterialAmount.qml
         qml/components/SchematicPacks.qml
         qml/components/MaterialIcon.qml
@@ -326,7 +330,7 @@ if(BUILD_TESTING)
     add_executable(BlazeTests tests/regression.cpp)
     target_link_libraries(BlazeTests PRIVATE BlazeCore Qt6::Network Qt6::Qml)
     target_compile_definitions(BlazeTests PRIVATE MATERIAL_SCRIPT="${CMAKE_CURRENT_SOURCE_DIR}/qml/components/MaterialList.js")
-    foreach(suite IN ITEMS files snapshots server schematics downloads scratchpad appearance)
+    foreach(suite IN ITEMS files snapshots server schematics downloads scratchpad appearance materials)
         add_test(NAME ${suite} COMMAND BlazeTests ${suite})
         set_tests_properties(${suite} PROPERTIES TIMEOUT 45)
         if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.22)

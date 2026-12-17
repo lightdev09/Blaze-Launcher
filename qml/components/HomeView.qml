@@ -4613,6 +4613,10 @@ Rectangle {
                                             entry: modelData
                                             unit: homeRoot.materialUnit
                                         }
+                                        MaterialPin {
+                                            entry: modelData
+                                            origin: "schematic/" + homeRoot.activeSchematicPath
+                                        }
                                     }
                                 }
                             }

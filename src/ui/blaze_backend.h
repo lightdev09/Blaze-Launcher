@@ -1021,6 +1021,7 @@ public:
 
     // Blaze Bar Overlay & Streamer Privacy Mode
     Q_INVOKABLE QVariantList scratchpadTargets(bool inGame) const;
+    Q_INVOKABLE QVariantMap materialOverlayTarget() const;
     Q_INVOKABLE bool pasteScratchpad(const QString& text, bool openChat);
     Q_INVOKABLE void toggleBlazeBar();
     Q_INVOKABLE void showBlazeBar(const QString& tab = QString());

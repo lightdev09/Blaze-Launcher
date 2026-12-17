@@ -152,6 +152,8 @@ int main(int argc, char* argv[]) {
         }
     }
 
+    engine.load(QUrl(QStringLiteral("qrc:/qt/qml/BlazeLauncher/qml/components/MaterialOverlay.qml")));
+
     // Optional automated UI visual verification mode (--capture-ui <dir>)
     // Executes each step strictly sequentially so animations/network settles never race or invert.
     if (!capture_dir.isEmpty() && !engine.rootObjects().isEmpty()) {

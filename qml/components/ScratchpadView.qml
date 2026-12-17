@@ -18,6 +18,8 @@ Item {
     property int completed: 0
     property string status: ""
     property bool confirming: false
+    readonly property var pins: scratchpad.pins.filter(p => p.instance === blaze.selectedId)
+    onPinsChanged: if (page === "pins" && !pins.length) back()
 
     function flash(text) {
         status = text
@@ -216,7 +218,7 @@ Item {
             LabelText {
                 Layout.fillWidth: true
                 text: pad.page === "library" ? "SCRATCHPAD" : pad.page === "scopes" ? "Choose a scope"
-                      : pad.page === "note" ? noteEditor.title : pad.list ? pad.list.title : ""
+                      : pad.page === "pins" ? "PINNED MATERIALS" : pad.page === "note" ? noteEditor.title : pad.list ? pad.list.title : ""
                 Layout.preferredWidth: 1
                 font.family: blaze.pixelFontFamily
                 font.pixelSize: blaze.isVolcanicTheme ? 12 : 15
@@ -263,6 +265,43 @@ Item {
             text: pad.scopeLabel
             detail: pad.scopeKey === pad.detectedKey && pad.scopeKey !== "global" ? "Current game" : "Scope"
             onClicked: pad.page = "scopes"
+        }
+        LibraryButton {
+            visible: pad.page === "library" && pad.pins.length > 0
+            Layout.fillWidth: true
+            implicitHeight: 38
+            glyph: "pin"
+            text: "Pinned materials"
+            detail: pad.pins.length
+            onClicked: pad.page = "pins"
+        }
+        ListView {
+            visible: pad.page === "pins"
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            spacing: 4
+            clip: true
+            model: pad.pins
+            delegate: PadFrame {
+                required property var modelData
+                width: ListView.view.width - 8
+                height: 44
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.margins: 8
+                    spacing: 8
+                    Image {
+                        Layout.preferredWidth: 24
+                        Layout.preferredHeight: 24
+                        source: modelData.icon || "qrc:/qt/qml/BlazeLauncher/assets/icons/default_mc_icon.png"
+                        asynchronous: true
+                        smooth: false
+                    }
+                    LabelText { Layout.fillWidth: true; Layout.preferredWidth: 1; text: modelData.displayName }
+                    LabelText { text: "×" + modelData.count; color: blaze.accentSoft }
+                    MaterialPin { entry: modelData; origin: modelData.source }
+                }
+            }
         }
         ListView {
             id: libraryView
@@ -334,56 +373,17 @@ Item {
                     anchors.leftMargin: 10
                     anchors.rightMargin: 7
                     spacing: 6
-                    CheckBox {
+                    MaterialCheck {
                         id: check
-                        objectName: "materialCheck"
-                        Layout.fillWidth: true
-                        Layout.preferredWidth: 1
-                        clip: true
-                        Layout.fillHeight: true
-                        checked: itemRow.done
-                        Accessible.name: itemRow.modelData.displayName
-                        nextCheckState: function() { return check.checkState }
+                        entry: itemRow.modelData
+                        done: itemRow.done
+                        unit: pad.list ? pad.list.unit : "Exact"
                         onClicked: pad.toggle(itemRow.index)
-                        padding: 0
-                        indicator: Rectangle {
-                            width: 16; height: 16
-                            anchors.verticalCenter: parent.verticalCenter
-                            color: check.checked ? blaze.accentBright : blaze.themeBgInput
-                            border.color: check.checked || check.visualFocus ? blaze.accentBright : blaze.themeBorderStrong
-                            Text { anchors.centerIn: parent; text: check.checked ? "✓" : ""; color: "#ffffff"; font.bold: true }
-                        }
-                        contentItem: RowLayout {
-                            spacing: 8
-                            Item { Layout.preferredWidth: 16 }
-                            Image {
-                                source: itemRow.modelData.icon || "qrc:/qt/qml/BlazeLauncher/assets/icons/default_mc_icon.png"
-                                Layout.preferredWidth: 24
-                                Layout.preferredHeight: 24
-                                smooth: false
-                                opacity: itemRow.done ? .6 : 1
-                            }
-                            LabelText {
-                                Layout.fillWidth: true
-                                Layout.preferredWidth: 1
-                                maximumLineCount: 2
-                                wrapMode: Text.Wrap
-                                font.pixelSize: 12
-                                color: itemRow.done ? blaze.themeTextDim : blaze.themeTextPrimary
-                                font.strikeout: itemRow.done
-                                text: itemRow.modelData.displayName
-                            }
-                            MaterialAmount {
-                                entry: itemRow.modelData
-                                Layout.minimumWidth: implicitWidth
-                                unit: pad.list ? pad.list.unit : "Exact"
-                                tint: itemRow.done ? blaze.themeTextDim : blaze.accentSoft
-                                opacity: itemRow.done ? .65 : 1
-                            }
-                        }
-                        ToolTip.visible: hovered
-                        ToolTip.delay: 400
-                        ToolTip.text: itemRow.modelData.displayName + " × " + itemRow.modelData.count
+                    }
+                    MaterialPin {
+                        visible: !itemRow.done
+                        entry: Object.assign({}, itemRow.modelData, {checked: itemRow.done})
+                        origin: pad.list ? "list/" + pad.scopeKey + "/" + pad.list.id : ""
                     }
                     IconAction {
                         objectName: "copyMaterial"

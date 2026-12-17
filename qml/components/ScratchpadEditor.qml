@@ -12,8 +12,30 @@ ColumnLayout {
     property bool dirty: false
     property bool stored: false
     property bool previewMode: false
+    property bool dismissed: false
     readonly property string title: editor.text.trim().split("\n", 1)[0].replace(/^#+\s*/, "") || "New note"
     signal message(string text)
+    readonly property var choices: dismissed || previewMode || !visible || loading || editor.inputMethodComposing ||
+                                   editor.selectionStart !== editor.selectionEnd ? [] :
+                                   scratchpad.suggestions(editor.text, editor.cursorPosition, blaze.selectedVersion)
+    function task(item, checked) {
+        return (checked ? "- [x] " : "- [ ] ") + item.displayName + " × " + item.count
+    }
+    function accept(item) {
+        var end = editor.cursorPosition
+        var start = editor.text.lastIndexOf("\n", end - 1) + 1
+        var line = task(item, item.checked) + "\n"
+        editor.remove(start, end)
+        editor.insert(start, line)
+        editor.cursorPosition = start + line.length
+        editor.forceActiveFocus()
+    }
+    function toggle(item) {
+        var lines = editor.text.split("\n")
+        lines[item.line] = task(item, !item.checked)
+        editor.text = lines.join("\n")
+        flush()
+    }
 
     function begin(scope, id) {
         var data = id ? scratchpad.readNote(scope, id) : {ok:true, text:""}
@@ -57,7 +79,12 @@ ColumnLayout {
         return true
     }
     function content() {
-        if (previewMode && rendered.selectedText) return rendered.selectedText
+        if (previewMode) {
+            for (var i = 0; i < segments.count; ++i) {
+                var part = segments.itemAt(i).item
+                if (part && part.selectedText) return part.selectedText
+            }
+        }
         return scratchpad.plainText(!previewMode && editor.selectedText ? editor.selectedText : editor.text)
     }
     function paste() {
@@ -108,6 +135,7 @@ ColumnLayout {
         ScrollView {
             anchors.fill: parent
             anchors.margins: 6
+            id: writing
             clip: true
             visible: !pad.previewMode
             contentWidth: availableWidth
@@ -125,15 +153,24 @@ ColumnLayout {
                 font.family: blaze.monoFontFamily
                 font.pixelSize: 13
                 padding: 8
-                placeholderText: "# My notes\n\n- [ ] Gather supplies\n- [ ] Mark base coordinates\n\nThe first line names your note."
+                placeholderText: "# My notes\n\nType a material and press Enter to add a checkbox.\nTry 64 stone or oak planks x12."
                 placeholderTextColor: blaze.themeTextDim
                 background: null
+                onCursorPositionChanged: pad.dismissed = false
                 onTextChanged: if (!pad.loading && !readOnly) {
+                    pad.dismissed = false
                     pad.dirty = true
                     autosave.restart()
                 }
                 Keys.onPressed: function(event) {
-                    if (event.matches(StandardKey.Save)) { pad.flush(true); event.accepted = true }
+                    if (event.matches(StandardKey.Save)) { pad.flush(true); event.accepted = true; return }
+                    if ((event.modifiers & ~Qt.KeypadModifier) || !pad.choices.length) return
+                    if (event.key === Qt.Key_Escape) { pad.dismissed = true; event.accepted = true; return }
+                    var enter = event.key === Qt.Key_Return || event.key === Qt.Key_Enter
+                    if (event.key === Qt.Key_Tab || (enter && pad.choices[0].confident)) {
+                        pad.accept(pad.choices[0])
+                        event.accepted = true
+                    }
                 }
             }
         }
@@ -144,27 +181,130 @@ ColumnLayout {
             visible: pad.previewMode
             contentWidth: availableWidth
             ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
-            TextArea {
+            Column {
                 id: rendered
-                objectName: "scratchPreview"
-                readOnly: true
-                textFormat: TextEdit.RichText
-                text: pad.previewMode ? scratchpad.preview(editor.text) : ""
-                wrapMode: TextEdit.Wrap
-                selectByMouse: true
-                persistentSelection: true
-                color: blaze.themeTextPrimary
-                selectionColor: blaze.accentBright
-                font.family: blaze.uiFontFamily
-                font.pixelSize: 14
-                background: null
-                onLinkActivated: function(link) {
-                    if (/^https?:\/\//i.test(link)) blaze.openUrl(link)
+                width: parent.width
+                spacing: 4
+                Repeater {
+                    id: segments
+                    model: pad.previewMode ? scratchpad.noteRows(editor.text, blaze.selectedVersion) : []
+                    Loader {
+                        required property var modelData
+                        width: rendered.width
+                        sourceComponent: modelData.blockId ? materialRow : prose
+                    }
+                }
+            }
+        }
+        ColumnLayout {
+            visible: pad.choices.length > 0
+            id: completions
+            x: 12
+            width: parent.width - 24
+            readonly property real caret: editor.cursorRectangle.y - writing.contentItem.contentY + 6
+            readonly property real below: caret + editor.cursorRectangle.height + 5
+            y: below + height + 6 <= parent.height ? below : Math.max(5, caret - height - 5)
+            spacing: 2
+            Repeater {
+                model: pad.choices.slice(0, Math.max(1, Math.floor((writing.height - 32) / 72)))
+                Button {
+                    id: option
+                    required property int index
+                    required property var modelData
+                    objectName: "suggestMaterial"
+                    Layout.fillWidth: true
+                    implicitHeight: 34
+                    padding: 5
+                    focusPolicy: Qt.NoFocus
+                    Accessible.name: "Add " + modelData.count + " " + modelData.displayName
+                    onClicked: pad.accept(modelData)
+                    background: Rectangle {
+                        radius: blaze.themeRadiusControl
+                        color: option.hovered ? blaze.themeBgCardHover : blaze.themeBgCardAlt
+                        border.color: option.hovered || option.index === 0 ? blaze.accentColor : blaze.themeBorderSubtle
+                    }
+                    contentItem: RowLayout {
+                        spacing: 7
+                        Image {
+                            Layout.preferredWidth: 24
+                            Layout.preferredHeight: 24
+                            asynchronous: true
+                            source: option.modelData.icon
+                            smooth: false
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            Layout.preferredWidth: 1
+                            text: option.modelData.displayName
+                            textFormat: Text.PlainText
+                            font.family: blaze.uiFontFamily
+                            font.pixelSize: 13
+                            elide: Text.ElideRight
+                            color: blaze.themeTextPrimary
+                        }
+                        Text {
+                            text: "×" + option.modelData.count
+                            color: blaze.accentSoft
+                            font.family: blaze.monoFontFamily
+                            font.pixelSize: 12
+                        }
+                        Text {
+                            visible: option.index === 0
+                            text: option.modelData.confident ? "Enter" : "Tab"
+                            font.family: blaze.monoFontFamily
+                            font.pixelSize: 11
+                            color: blaze.themeTextMuted
+                        }
+                    }
                 }
             }
         }
     }
-
+    Component {
+        id: prose
+        TextArea {
+            objectName: "scratchPreview"
+            readOnly: true
+            textFormat: TextEdit.RichText
+            text: parent.modelData.html
+            wrapMode: TextEdit.Wrap
+            selectByMouse: true
+            persistentSelection: true
+            color: blaze.themeTextPrimary
+            selectionColor: blaze.accentBright
+            font.family: blaze.uiFontFamily
+            font.pixelSize: 14
+            background: null
+            onLinkActivated: function(link) {
+                if (/^https?:\/\//i.test(link)) blaze.openUrl(link)
+            }
+        }
+    }
+    Component {
+        id: materialRow
+        Rectangle {
+            id: row
+            readonly property var entry: parent.modelData
+            implicitHeight: 44
+            color: blaze.themeBgCardAlt
+            border.color: blaze.themeBorderSubtle
+            radius: blaze.themeRadiusControl
+            RowLayout {
+                anchors.fill: parent
+                anchors.margins: 7
+                MaterialCheck {
+                    entry: row.entry
+                    done: row.entry.checked
+                    onClicked: pad.toggle(row.entry)
+                }
+                MaterialPin {
+                    visible: !row.entry.checked
+                    entry: row.entry
+                    origin: "note/" + pad.scopeKey + "/" + pad.noteId
+                }
+            }
+        }
+    }
     CheckBox {
         id: openChat
         Layout.fillWidth: true

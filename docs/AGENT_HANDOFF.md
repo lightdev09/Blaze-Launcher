@@ -1,6 +1,6 @@
 # Blaze Launcher developer handoff
 
-Updated 14 December 2026. This document covers the resource pack preview, material quantities and Blaze Bar theme updates. Use the source checkout and follow the project workflow in AGENTS.md. The existing ZIP and packaged builds may be older.
+Updated 17 December 2026. This document covers the schematic viewer, Blaze Bar, Scratchpad and material overlay. Use the source checkout and follow the project workflow in AGENTS.md. The existing ZIP and packaged builds may be older.
 
 ## Start here
 
@@ -10,9 +10,17 @@ Blaze Launcher is a Windows Minecraft Java launcher written in C++20 and Qt Quic
 | --- | --- |
 | BlazeCore | Static library shared by the app and tests. Owns the non-UI implementation under src. |
 | BlazeLauncher | GUI executable with main.cpp, src/ui, QML and bundled assets. |
-| BlazeTests | Console regression runner enabled by BUILD_TESTING. CTest registers six suites. |
+| BlazeTests | Console regression runner enabled by BUILD_TESTING. CTest registers eight suites. |
 
-The entry point registers the 3D viewports and publishes BlazeBackend to QML as **blaze**. It loads Main.qml and the separate BlazeBarWindow.qml overlay. Keep the public properties, invokables and signals in blaze_backend.h. Add implementation files to the appropriate CMake target. Keep filesystem work in BlazeCore so tests can exercise it without launching the GUI.
+The entry point registers the 3D viewports and publishes BlazeBackend to QML as **blaze**. It loads Main.qml, BlazeBarWindow.qml and the independent click-through MaterialOverlay.qml window. Keep the public properties, invokables and signals in blaze_backend.h. Add implementation files to the appropriate CMake target. Keep filesystem work in BlazeCore so tests can exercise it without launching the GUI.
+
+## Working with two agents
+
+The original checkout uses `Blaze_Bar`. The second checkout uses `codex/scratchpad`. Each has its own files, staging area and CMake build directory. Check `git status -sb` and `git worktree list` before editing. Keep build outputs local to the checkout. Use a temporary APPDATA directory for test profiles because both builds otherwise share the same launcher data and global hotkeys.
+
+1. Agree on which files each agent will change. Commit, test and push each branch separately.
+2. In the second checkout, with a clean working tree, run `git fetch origin` and `git merge origin/Blaze_Bar`. Resolve any conflicts, run the build and tests, then push `codex/scratchpad`.
+3. To integrate, the agent in the original checkout fetches again, reviews `git diff HEAD...origin/codex/scratchpad` and runs `git merge --ff-only origin/codex/scratchpad`. If the branches have diverged, repeat step 2 first. Rebuild, test and push `Blaze_Bar`. A plain pull only updates the current branch from its own upstream.
 
 ## Source map
 
@@ -31,6 +39,9 @@ Blaze Launcher/
       MaterialList.js                  Quantities, estimated difficulty and sort order
       ScratchpadView.qml               Library, scope navigation and focused checklists
       ScratchpadEditor.qml             Markdown note editing, preview, autosave and chat controls
+      MaterialCheck.qml                Shared note and imported list checkbox
+      MaterialPin.qml                  Pin and unpin a material for the current instance
+      MaterialOverlay.qml              Non-activating Minecraft window overlay
       MaterialAmount.qml               Full containers, stacks and loose items
       MaterialIcon.qml                 Pixel icons for units and Scratchpad actions
       InstanceSnapshotsTab.qml         History, comparison and recovery
@@ -45,7 +56,8 @@ Blaze Launcher/
   src/
     main.cpp                           Startup, QML context, CLI and UI captures
     core/
-      scratchpad.h/.cpp                Scoped Markdown and checklist persistence
+      scratchpad.h/.cpp                Scoped Markdown, checklist persistence and session pins
+      scratchpad_materials.cpp         Client item catalog, spelling suggestions and note rows
       file_batch.h/.cpp                NEW staged replacements, undo and atomic writes
       http_client.h/.cpp               WinHTTP API requests and file downloads
       crypto.h/.cpp                    File digests and local crypto
@@ -71,7 +83,7 @@ Blaze Launcher/
       blaze_backend.h/.cpp             QML interface, state, workers and orchestration
       blaze_backend_schematics.cpp     NEW list, import, delete and reveal schematics
       backend_format.h                 NEW shared case, size and timestamp helpers
-      blaze_backend_scratchpad.cpp     Scope discovery and guarded Minecraft chat paste
+      blaze_backend_scratchpad.cpp     Scope discovery, game window bounds and chat paste
       schematic_block_models.h         Layered blockstate, model and UV resolution
       schematic_viewer_3d.cpp          Rendering, 3D interaction and material icons
       ...                              Hero scene, icons and global hotkeys
@@ -118,6 +130,10 @@ Blaze Launcher/
 
 ### Materials and Scratchpad
 
+- Put one material on a line. Examples include `stone`, `64 stones`, `oak planks x12` and `8 cobble`. Enter accepts a confident match. Tab or a click selects a suggestion. Escape dismisses it. The editor saves standard Markdown task lines. Preview provides interactive checkboxes and icons while keeping prose and fenced code separate.
+- The catalog uses English names from the installed Java client with a small fallback vocabulary. MaterialUnitProvider reuses schematic geometry and textures. The viewer keeps its own resource pack icons.
+- Pins from notes, saved lists and the viewer last for this launcher session. Open Scratchpad → Pinned materials to remove pins without reopening their sources. Completing an item or deleting its note or list removes that pin. The overlay displays exact target counts in the focused Blaze-launched game. It does not read inventory. Use windowed or borderless Minecraft for desktop overlays.
+
 - The HomeView materials drawer offers exact counts, stacks, shulkers and double chests. A shulker uses 27 slots and a double chest uses 54. In container modes the row shows full boxes, then full slots, then loose items. A requirement below one stack stays a plain number. For example, 385 ordinary blocks use 6 full slots plus 1 loose block. The storage estimate counts all 7 occupied slots. MaterialUnitProvider renders the selector icons from the installed client textures. Stack rows use the actual material icon and its stack limit. The storage summary estimates space for the entire filtered list separately. The view and clipboard recompute quantities from raw counts so older 27-slot chest exports still work. The storage estimate totals the occupied slots for each visible material and excludes shulker boxes from nesting. The count stays in blocks and the display includes remainders. Easy and hard are survival estimates based on material names. Search only affects the view. To Scratchpad exports the full ordered list, including each stored quantity and a PNG icon generated on the viewer loading thread.
 - The scratchpad context object is created in main.cpp. It stores UTF-8 Markdown files named by UUID, the original note.md if present, and one JSON file per schematic under scratchpad/global or scratchpad/<scope hash> in the launcher data directory. World identity combines instance ID and save folder. Servers use normalized addresses. These files are local, outside the game folder. Re-exporting the same schematic path updates its checklist and keeps checked items when their required count has not increased.
 - The Scratchpad library shows all notes and lists in the selected scope. A note uses its first line as its title. It saves automatically or with Save and Ctrl+S. Open a list to check items and copy individual rows. The three-dot menu provides Copy list and confirmed deletion. Only notes have chat controls.
@@ -150,5 +166,6 @@ ctest --test-dir build-review --output-on-failure
 | downloads | Local HTTP responses with short bodies, bad hashes and valid replacement data |
 | scratchpad | Markdown, scope isolation, counts, sorting, icons, re-export and checkbox persistence |
 | appearance | Wardrobe import, slim model, offline cape restriction and texture cache changes |
+| materials | Name recognition, counts, spelling suggestions, Markdown boundaries and pin lifecycle |
 
 Tests create temporary files and the HTTP fixture binds to loopback. The desktop official Release configuration was also built and tested locally. Release QA still needs a disposable instance and server for Microsoft login, gameplay, live mod services, GPU rendering and multiplayer.

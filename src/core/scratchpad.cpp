@@ -80,14 +80,24 @@ QVariantMap Scratchpad::readNote(const QString& key, const QString& id) const {
     return {{"ok", file.error() == QFileDevice::NoError}, {"text", QString::fromUtf8(bytes)}};
 }
 
-bool Scratchpad::saveNote(const QString& key, const QString& id, const QString& text) const {
+bool Scratchpad::saveNote(const QString& key, const QString& id, const QString& text) {
     const auto path = NoteFile(folder(key), id);
-    return !key.isEmpty() && !path.isEmpty() && files::WriteAtomic(path.toStdWString(), text.toUtf8().toStdString());
+    if (key.isEmpty() || path.isEmpty() || !files::WriteAtomic(path.toStdWString(), text.toUtf8().toStdString())) return false;
+    const auto source = "note/" + key + "/" + id;
+    for (const auto& pin : std::as_const(pins_)) {
+        if (pin.toMap().value("source") == source) {
+            refreshPins(source, noteRows(text, version_));
+            break;
+        }
+    }
+    return true;
 }
 
 bool Scratchpad::removeNote(const QString& key, const QString& id) {
     const auto path = NoteFile(folder(key), id);
-    return !key.isEmpty() && !path.isEmpty() && QFile::remove(path);
+    if (key.isEmpty() || path.isEmpty() || !QFile::remove(path)) return false;
+    refreshPins("note/" + key + "/" + id, {});
+    return true;
 }
 
 QVariantList Scratchpad::lists(const QString& key) const {
@@ -121,6 +131,7 @@ bool Scratchpad::storeList(const QString& key, const QString& source, const QStr
     }
     if (!WriteList(file, {{"id", id}, {"title", title}, {"unit", unit}, {"order", order}, {"rows", saved}}))
         return false;
+    refreshPins("list/" + key + "/" + id, saved);
     emit listsChanged(key, id);
     return true;
 }
@@ -135,14 +146,63 @@ bool Scratchpad::checkItem(const QString& key, const QString& id, int index, boo
     row["checked"] = checked;
     rows[index] = row;
     list["rows"] = rows;
-    return WriteList(file, list);
+    if (!WriteList(file, list)) return false;
+    if (checked) refreshPins("list/" + key + "/" + id, rows);
+    return true;
 }
 
 bool Scratchpad::removeList(const QString& key, const QString& id) {
     const auto file = ListFile(folder(key), id);
     if (file.isEmpty() || !QFile::remove(file)) return false;
+    refreshPins("list/" + key + "/" + id, {});
     emit listsChanged(key, {});
     return true;
+}
+
+static bool SameItem(const QVariantMap& first, const QVariantMap& second) {
+    return first.value("blockId") == second.value("blockId") &&
+           first.value("occurrence").toInt() == second.value("occurrence").toInt();
+}
+
+void Scratchpad::setPin(const QString& instance, const QString& source, const QVariantMap& row, bool pin) {
+    if (source.isEmpty() || row.value("blockId").toString().isEmpty()) return;
+    for (int i = 0; i < pins_.size(); ++i) {
+        const auto item = pins_[i].toMap();
+        if (item.value("instance") != instance || item.value("source") != source || !SameItem(item, row)) continue;
+        if (pin) return;
+        pins_.removeAt(i);
+        emit pinsChanged();
+        return;
+    }
+    if (!pin || row.value("checked").toBool() || row.value("count").toInt() <= 0) return;
+    auto item = row;
+    item["instance"] = instance;
+    item["source"] = source;
+    pins_.append(item);
+    emit pinsChanged();
+}
+
+void Scratchpad::refreshPins(const QString& source, const QVariantList& rows) {
+    auto next = pins_;
+    for (int i = next.size() - 1; i >= 0; --i) {
+        const auto pin = next[i].toMap();
+        if (pin.value("source") != source) continue;
+        QVariantMap replacement;
+        for (const auto& entry : rows) {
+            auto row = entry.toMap();
+            if (!SameItem(pin, row) || row.value("checked").toBool()) continue;
+            replacement = row;
+            replacement["source"] = source;
+            replacement["instance"] = pin.value("instance");
+            break;
+        }
+        if (replacement.isEmpty()) next.removeAt(i);
+        else next[i] = replacement;
+    }
+    if (next != pins_) {
+        pins_ = next;
+        emit pinsChanged();
+    }
 }
 
 QString Scratchpad::preview(const QString& markdown) const {

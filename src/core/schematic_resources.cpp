@@ -1,4 +1,5 @@
 #include "core/schematic_resources.h"
+#include "core/paths.h"
 
 #include <QBuffer>
 #include <QDir>
@@ -11,6 +12,24 @@
 #include <algorithm>
 
 namespace blaze::core {
+
+std::filesystem::path FindMinecraftClientJar(const std::string& mc_version) {
+    std::error_code ec;
+    const auto vdir = blaze::paths::VersionsDir();
+    if (mc_version == ".." || mc_version.find_first_of("/\\:") != std::string::npos) return {};
+    if (!mc_version.empty()) {
+        const auto exact = vdir / mc_version / (mc_version + ".jar");
+        if (std::filesystem::exists(exact, ec)) return exact;
+    }
+    if (std::filesystem::exists(vdir, ec) && std::filesystem::is_directory(vdir, ec)) {
+        for (const auto& entry : std::filesystem::directory_iterator(vdir, ec)) {
+            if (!entry.is_directory(ec)) continue;
+            const auto candidate = entry.path() / (entry.path().filename().string() + ".jar");
+            if (std::filesystem::exists(candidate, ec)) return candidate;
+        }
+    }
+    return {};
+}
 
 ResourcePacks ResourcePacks::Scan(const QString& gameDir) {
     ResourcePacks result;

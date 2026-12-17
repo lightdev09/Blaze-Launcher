@@ -4,10 +4,13 @@
 #include <QJsonObject>
 #include <QStringList>
 #include <QVariantMap>
+#include <filesystem>
 #include <memory>
 #include <vector>
 
 namespace blaze::core {
+
+std::filesystem::path FindMinecraftClientJar(const std::string& mc_version);
 
 struct ResourcePacks {
     QStringList installed;

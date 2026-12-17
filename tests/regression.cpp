@@ -314,6 +314,60 @@ static void Appearance(const fs::path& root) {
     CHECK(profile.cached_skin_path.empty());
 }
 
+static void Materials(const fs::path& root) {
+    CHECK(fs::equivalent(paths::DataDir().parent_path(), root));
+    const auto jar = paths::VersionsDir() / "fixture/fixture.jar";
+    Write(jar / "assets/minecraft/lang/en_us.json", R"({
+        "block.minecraft.stone":"Stone", "block.minecraft.stone_bricks":"Stone Bricks",
+        "block.minecraft.oak_planks":"Oak Planks", "block.minecraft.cobblestone":"Cobblestone",
+        "item.minecraft.stick":"Stick", "block.minecraft.chest":"Chest",
+        "block.minecraft.copper_bulb":"Copper Bulb", "block.minecraft.air":"Air"
+    })");
+    Scratchpad pad(root / "pad");
+    auto suggest = [&](const QString& text) { return pad.suggestions(text, text.size(), "fixture"); };
+    auto first = [&](const QString& text) {
+        auto choices = suggest(text);
+        CHECK(!choices.isEmpty());
+        return choices.first().toMap();
+    };
+    CHECK(first("stone")["blockId"] == "minecraft:stone");
+    CHECK(first("stone block")["displayName"] == "Stone");
+    CHECK(first("cobble")["displayName"] == "Cobblestone");
+    CHECK(first("sticks x8")["count"] == 8);
+    CHECK(first("12x oak_planks")["count"] == 12);
+    CHECK(first("oak plnaks 12")["displayName"] == "Oak Planks");
+    CHECK(first("stone bricks × 36")["count"] == 36);
+    CHECK(first("stnoe")["confident"].toBool());
+    CHECK(!first("sto")["confident"].toBool());
+    CHECK(first("copper bul")["displayName"] == "Copper Bulb");
+    CHECK(suggest("# Stone").isEmpty() && suggest("0 stone").isEmpty());
+    CHECK(suggest("Gather stone tomorrow.").isEmpty());
+    CHECK(suggest("~~~\nstone").isEmpty() && suggest("    stone").isEmpty());
+    CHECK(pad.suggestions("stone", 3, "fixture").isEmpty());
+    const auto text = QStringLiteral("# Base\n64 stones\n- [x] Oak Planks × 12\n~~~\nstone\n~~~\nA sentence about stone.");
+    auto rows = pad.noteRows(text, "fixture");
+    CHECK(rows.size() == 4 && rows[0].toMap().contains("html") && rows[3].toMap().contains("html"));
+    auto stone = rows[1].toMap();
+    CHECK(stone["count"] == 64 && stone["line"] == 1 && stone["icon"].toString().endsWith("/stone"));
+    CHECK(rows[2].toMap()["checked"].toBool());
+    CHECK(pad.saveNote("global", "note", text));
+    pad.setPin("one", "note/global/note", stone, true);
+    pad.setPin("one", "note/global/note", stone, true);
+    CHECK(pad.pins().size() == 1);
+    CHECK(pad.saveNote("global", "note", "Stone x32"));
+    CHECK(pad.pins().size() == 1 && pad.pins()[0].toMap()["count"] == 32);
+    CHECK(pad.saveNote("global", "note", "- [x] Stone x32"));
+    CHECK(pad.pins().isEmpty());
+    CHECK(pad.storeList("global", "house", "House", "Stacks", "Highest first", {stone}));
+    const auto list = pad.lists("global").first().toMap()["id"].toString();
+    pad.setPin("one", "list/global/" + list, stone, true);
+    pad.setPin("two", "schematic/other", stone, true);
+    CHECK(pad.checkItem("global", list, 0, true));
+    CHECK(pad.pins().size() == 1 && pad.pins()[0].toMap()["instance"] == "two");
+    pad.setPin("two", "schematic/other", stone, false);
+    CHECK(pad.pins().isEmpty());
+}
+
 static void ScratchpadRegression(const fs::path& root) {
     const QString world = "world/vanilla/Base";
     const QString server = "server/play.example";
@@ -445,6 +499,7 @@ int main(int argc, char** argv) try {
     else if (suite == "downloads") Downloads(root);
     else if (suite == "scratchpad") ScratchpadRegression(root);
     else if (suite == "appearance") Appearance(root);
+    else if (suite == "materials") Materials(root);
     else return 2;
     return 0;
 } catch (const std::exception& e) {

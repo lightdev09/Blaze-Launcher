@@ -4,6 +4,7 @@
 #include <QGuiApplication>
 #include <QRegularExpression>
 #include <QSet>
+#include <QScreen>
 #ifdef _WIN32
 #include <windows.h>
 #endif
@@ -102,6 +103,41 @@ QVariantList BlazeBackend::scratchpadTargets(bool inGame) const {
         }
     }
     return targets;
+}
+
+QVariantMap BlazeBackend::materialOverlayTarget() const {
+#ifdef _WIN32
+    if (blaze_bar_visible_ || running_processes_.empty()) return {};
+    uintptr_t handle = 0;
+    const auto pid = GlobalHotkeyFilter::GetForegroundWindowInfo(handle);
+    if (!pid || pid == GetCurrentProcessId()) return {};
+    const auto hwnd = reinterpret_cast<HWND>(handle);
+    RECT client{};
+    POINT origin{};
+    if (IsIconic(hwnd) || !GetClientRect(hwnd, &client) || !ClientToScreen(hwnd, &origin)) return {};
+    std::vector<uint32_t> roots;
+    for (const auto& [id, proc] : running_processes_)
+        if (proc && proc->IsRunning() && proc->Pid()) roots.push_back(proc->Pid());
+    uint32_t matched = 0;
+    if (!GlobalHotkeyFilter::IsPidMatchingOrChildOf(pid, roots, matched)) return {};
+
+    MONITORINFOEXW monitor{};
+    monitor.cbSize = sizeof(monitor);
+    if (!GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &monitor)) return {};
+    for (auto* screen : QGuiApplication::screens()) {
+        if (screen->name() != QString::fromWCharArray(monitor.szDevice)) continue;
+        const auto scale = screen->devicePixelRatio();
+        const auto base = screen->geometry().topLeft();
+        for (const auto& [id, proc] : running_processes_) {
+            if (!proc || proc->Pid() != matched) continue;
+            return {{"instance", QString::fromStdString(id)},
+                    {"x", base.x() + qRound((origin.x - monitor.rcMonitor.left) / scale)},
+                    {"y", base.y() + qRound((origin.y - monitor.rcMonitor.top) / scale)},
+                    {"width", qRound(client.right / scale)}, {"height", qRound(client.bottom / scale)}};
+        }
+    }
+#endif
+    return {};
 }
 
 bool BlazeBackend::pasteScratchpad(const QString& text, bool openChat) {

@@ -85,6 +85,15 @@ Item {
                 rect(12,3,2,14,ink)
                 rect(3,6,14,2,ink)
                 rect(3,12,14,2,ink)
+            } else if (kind === "pin") {
+                ctx.translate(10,10)
+                ctx.rotate(Math.PI/4)
+                ctx.translate(-10,-10)
+                rect(5,1,10,2,ink)
+                rect(7,3,6,6,ink)
+                rect(5,9,10,2,ink)
+                rect(3,11,14,2,ink)
+                rect(9,13,2,6,ink)
             } else if (kind === "note") {
                 rect(3,2,14,2,ink)
                 rect(3,16,14,2,ink)
