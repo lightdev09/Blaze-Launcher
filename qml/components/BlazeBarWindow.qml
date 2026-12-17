@@ -505,9 +505,27 @@ Window {
         ToolTip.text: brb.tip
     }
 
+    Loader {
+        anchors.fill: parent
+        active: blaze.hudEditing
+        focus: active
+        sourceComponent: HudEditor {
+            inGame: true
+            onFinished: blaze.endHudEditor()
+        }
+        onActiveChanged: if (!active && barWin.visible) barKeyScope.forceActiveFocus()
+    }
+    Timer {
+        running: blaze.hudEditing
+        interval: 250
+        repeat: true
+        onTriggered: blaze.refreshHudBounds()
+    }
+
     // Full-height docked drawer (background dim handled by flicker-free native Win32 scrim)
     FocusScope {
         id: barKeyScope
+        visible: !blaze.hudEditing
         anchors.fill: parent
         focus: true
         Keys.onEscapePressed: blaze.hideBlazeBar()

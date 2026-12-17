@@ -335,7 +335,7 @@ class BlazeBackend : public QObject {
     Q_PROPERTY(QString syncPullPreviewError READ syncPullPreviewError NOTIFY githubSyncChanged)
 
     // Blaze Bar Overlay & Streamer Privacy Mode
-    Q_PROPERTY(QObject* blazeBarWindow READ blazeBarWindow NOTIFY blazeBarChanged)
+    Q_PROPERTY(bool hudEditing READ hudEditing NOTIFY hudEditingChanged)
     Q_PROPERTY(bool blazeBarVisible READ blazeBarVisible NOTIFY blazeBarChanged)
     Q_PROPERTY(bool blazeBarEnabled READ blazeBarEnabled NOTIFY blazeBarChanged)
     Q_PROPERTY(QString blazeBarEdge READ blazeBarEdge NOTIFY blazeBarChanged)
@@ -364,7 +364,10 @@ public:
 
     void Initialize();
     void SetGlobalHotkeyFilter(GlobalHotkeyFilter* filter);
-    QObject* blazeBarWindow() const;
+    bool hudEditing() const { return hud_editing_; }
+    Q_INVOKABLE bool beginHudEditor();
+    Q_INVOKABLE void endHudEditor();
+    Q_INVOKABLE void refreshHudBounds();
     void SetOverlayWindow(QWindow* win);
     void SetQmlEngine(QQmlEngine* engine) { qml_engine_ = engine; }
     void SetPixelFontFamily(const QString& family) { pixel_font_family_ = family; }
@@ -1208,6 +1211,7 @@ signals:
     void blazeBarChanged();
     void pinDisplayChanged();
     void pinPositionChanged();
+    void hudEditingChanged();
     void privacyModeChanged();
     void requestAuthModal();
     void requestMinimizeWindow();
@@ -1678,6 +1682,7 @@ private:
     GlobalHotkeyFilter* hotkey_filter_ = nullptr;
     QWindow* overlay_window_ = nullptr;
     bool blaze_bar_visible_ = false;
+    bool hud_editing_ = false;
     bool bar_closing_ = false;
     bool bar_pending_restore_focus_ = false;
     double bar_slide_progress_ = 0.0;

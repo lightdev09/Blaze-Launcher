@@ -15494,8 +15494,45 @@ void BlazeBackend::SetGlobalHotkeyFilter(GlobalHotkeyFilter* filter) {
     }
 }
 
-QObject* BlazeBackend::blazeBarWindow() const {
-    return overlay_window_;
+// Keep the existing focused overlay window and its Alt+B / focus-loss
+// handling, but give the editor the entire Minecraft client area.
+bool BlazeBackend::beginHudEditor() {
+    if (!blaze_bar_visible_ || bar_closing_ || !overlay_window_) return false;
+    if (hud_editing_) return true;
+    bar_slide_anim_.stop();
+    bar_slide_progress_ = 1.0;
+    hud_editing_ = true;
+    refreshHudBounds();
+    if (!hud_editing_) return false;
+    if (hotkey_filter_) hotkey_filter_->SetDimScrimAlphaByte(0);
+    emit hudEditingChanged();
+    return true;
+}
+
+void BlazeBackend::refreshHudBounds() {
+    if (!hud_editing_ || !overlay_window_) return;
+    const auto game = materialOverlayTarget();
+    const QRect bounds(game.value("x").toInt(), game.value("y").toInt(),
+                       game.value("width").toInt(), game.value("height").toInt());
+    if (bounds.width() < 240 || bounds.height() < 140) {
+        endHudEditor();
+        return;
+    }
+    if (overlay_window_->geometry() != bounds) overlay_window_->setGeometry(bounds);
+}
+
+void BlazeBackend::endHudEditor() {
+    if (!hud_editing_) return;
+    hud_editing_ = false;
+    UpdateBlazeBarGeometryAndScrim(prev_external_hwnd_);
+    if (overlay_window_) {
+        overlay_window_->setGeometry(blaze_bar_x_, blaze_bar_y_, blaze_bar_w_, blaze_bar_h_);
+        GlobalHotkeyFilter::MoveWindowFast(static_cast<uintptr_t>(overlay_window_->winId()),
+                                           bar_px_target_x_, bar_px_y_);
+    }
+    if (hotkey_filter_) hotkey_filter_->SetDimScrimAlphaByte(
+        static_cast<uint8_t>(blazeBarDimPercent() * 255 / 100));
+    emit hudEditingChanged();
 }
 
 void BlazeBackend::SetOverlayWindow(QWindow* win) {
@@ -15741,7 +15778,7 @@ void BlazeBackend::showBlazeBar(const QString& tab) {
     emit stateChanged();
     emit blazeBarChanged();
     QTimer::singleShot(10, this, [this]() {
-        if (!blaze_bar_visible_ || bar_closing_ || !overlay_window_) return;
+        if (!blaze_bar_visible_ || bar_closing_ || hud_editing_ || !overlay_window_) return;
         const uintptr_t bar_hwnd = static_cast<uintptr_t>(overlay_window_->winId());
         overlay_window_->setTransientParent(nullptr);
         const int cur_px_x = static_cast<int>(
@@ -15786,6 +15823,7 @@ void BlazeBackend::HideBlazeBarInternal(bool restore_focus) {
         if (restore_focus) bar_pending_restore_focus_ = true;
         return;
     }
+    endHudEditor();
     bar_closing_ = true;
     bar_pending_restore_focus_ = restore_focus;
     bar_slide_anim_.stop();

@@ -1,9 +1,34 @@
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Controls
 
 ColumnLayout {
     id: settings
     property bool inGame: false
+    property bool targetMissing: false
+    readonly property bool custom: !([0, 0.5, 1].includes(blaze.pinX) && [0, 1].includes(blaze.pinY))
+
+    Popup {
+        id: desktopEditor
+        parent: settings.Window.window ? settings.Window.window.contentItem : null
+        width: parent ? parent.width : 0
+        height: parent ? parent.height : 0
+        x: 0
+        y: 0
+        padding: 0
+        modal: true
+        focus: true
+        closePolicy: Popup.CloseOnEscape
+        background: Rectangle { color: blaze.themeBgWindow }
+        contentItem: Loader {
+            active: desktopEditor.visible
+            focus: true
+            sourceComponent: HudEditor {
+                inGame: false
+                onFinished: desktopEditor.close()
+            }
+        }
+    }
     readonly property bool compact: width < 360
     readonly property bool wide: width >= 600
     spacing: 12
@@ -173,41 +198,97 @@ ColumnLayout {
             Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: blaze.themeDivider }
             RowLayout {
                 Layout.fillWidth: true
-                spacing: 8
-                Rectangle {
-                    implicitWidth: 34
-                    implicitHeight: 22
-                    color: blaze.themeBgInput
-                    border.color: blaze.themeBorderStrong
-                    radius: blaze.themeRadiusSmall
-                    Rectangle {
-                        width: 7
-                        height: 5
-                        color: blaze.accentBright
-                        x: 3 + Math.round((parent.width - width - 6) * blaze.pinX)
-                        y: 3 + Math.round((parent.height - height - 6) * blaze.pinY)
+                Heading { text: "Position" }
+                Text {
+                    visible: settings.custom && !settings.compact
+                    text: Math.round(blaze.pinX * 100) + "% / " + Math.round(blaze.pinY * 100) + "%"
+                    font.family: blaze.monoFontFamily
+                    font.pixelSize: 11
+                    color: blaze.themeTextMuted
+                }
+                TactileButton {
+                    objectName: "openHudEditor"
+                    text: "Custom HUD"
+                    variant: settings.custom ? "primary" : "ghost"
+                    implicitHeight: 32
+                    fontSize: 10
+                    onClicked: {
+                        if (settings.inGame) settings.targetMissing = !blaze.beginHudEditor()
+                        else desktopEditor.open()
                     }
                 }
-                Text {
-                    Layout.fillWidth: true
-                    text: "Position"
-                    color: blaze.themeTextPrimary
-                    font.family: blaze.uiFontFamily
-                    font.pixelSize: 13
-                }
-                Text {
-                    text: "X " + Math.round(blaze.pinX * 100) + "%   Y " + Math.round(blaze.pinY * 100) + "%"
-                    color: blaze.accentSoft
-                    font.family: blaze.monoFontFamily
-                    font.pixelSize: 12
+            }
+            GridLayout {
+                Layout.fillWidth: true
+                columns: 3
+                rowSpacing: 6
+                columnSpacing: 6
+                Repeater {
+                    model: ["Top left", "Top center", "Top right", "Bottom left", "Bottom center", "Bottom right"]
+                    delegate: Rectangle {
+                        id: preset
+                        required property int index
+                        required property string modelData
+                        readonly property real px: (index % 3) / 2
+                        readonly property real py: index < 3 ? 0 : 1
+                        readonly property bool selected: blaze.pinX === px && blaze.pinY === py
+                        objectName: "pinPreset" + index
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: 1
+                        implicitHeight: settings.compact ? 54 : 40
+                        radius: blaze.themeRadiusControl
+                        color: selected ? blaze.accentTint : hoverPreset.hovered ? blaze.themeBgCardHover : blaze.themeBgInput
+                        border.color: selected || activeFocus ? blaze.accentBright : blaze.themeBorderStrong
+                        border.width: selected ? 2 : 1
+                        Accessible.role: Accessible.RadioButton
+                        Accessible.name: modelData
+                        Accessible.checked: selected
+                        Accessible.onPressAction: choose()
+                        activeFocusOnTab: true
+                        function choose() { blaze.setPinPosition(px, py) }
+                        Keys.onSpacePressed: choose()
+                        Keys.onReturnPressed: choose()
+                        HoverHandler { id: hoverPreset; cursorShape: Qt.PointingHandCursor }
+                        TapHandler { onTapped: preset.choose() }
+                        Rectangle {
+                            width: 24
+                            height: 16
+                            x: settings.compact ? Math.round((parent.width - width) / 2) : 9
+                            y: settings.compact ? 7 : 12
+                            color: blaze.themeBgFrame
+                            border.color: preset.selected ? blaze.accentBorderMuted : blaze.themeBorderStrong
+                            Rectangle {
+                                width: 6
+                                height: 4
+                                x: 3 + 12 * preset.px
+                                y: 3 + 6 * preset.py
+                                color: preset.selected ? blaze.accentBright : blaze.themeTextSecondary
+                            }
+                        }
+                        Text {
+                            x: settings.compact ? 4 : 39
+                            width: parent.width - x - 4
+                            y: settings.compact ? 25 : 0
+                            height: parent.height - y
+                            horizontalAlignment: settings.compact ? Text.AlignHCenter : Text.AlignLeft
+                            verticalAlignment: Text.AlignVCenter
+                            text: preset.modelData
+                            font.family: blaze.uiFontFamily
+                            font.pixelSize: settings.compact ? 11 : 12
+                            minimumPixelSize: 9
+                            fontSizeMode: Text.HorizontalFit
+                            font.weight: Font.DemiBold
+                            color: preset.selected ? blaze.accentSoft : blaze.themeTextPrimary
+                        }
+                    }
                 }
             }
             Text {
                 Layout.fillWidth: true
-                text: settings.inGame
-                    ? "Drag the pinned list over Minecraft to move it. Pins behind the bar move aside until you close it."
-                    : "Pin an item, then open Blaze Bar (" + blaze.blazeBarHotkey + ") in Minecraft and drag the list. Its position saves when you let go."
-                color: blaze.themeTextMuted
+                text: settings.targetMissing ? "Return to Minecraft and reopen Blaze Bar to edit the HUD."
+                    : settings.inGame ? "Custom HUD hides the sidebar so you can drag pins anywhere in the game."
+                    : "Open Custom HUD here for a preview, or from Blaze Bar to position pins over Minecraft."
+                color: settings.targetMissing ? blaze.accentSoft : blaze.themeTextMuted
                 font.family: blaze.uiFontFamily
                 font.pixelSize: 12
                 wrapMode: Text.WordWrap

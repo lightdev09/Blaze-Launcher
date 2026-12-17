@@ -202,6 +202,7 @@ qt_add_qml_module(BlazeLauncher
         qml/components/MaterialPin.qml
         qml/components/MaterialCheck.qml
         qml/components/MaterialOverlay.qml
+        qml/components/HudEditor.qml
         qml/components/PinnedMaterials.qml
         qml/components/BarSettings.qml
         qml/components/MaterialAmount.qml
