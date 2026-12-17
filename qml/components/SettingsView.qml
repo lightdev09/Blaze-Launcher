@@ -641,6 +641,7 @@ Rectangle {
                 visible: blaze.settingsNotice.length > 0
                 color: blaze.themeBgFrame
                 radius: blaze.isModernTheme ? Math.round(height / 2) : blaze.themeRadiusControl
+                Layout.maximumWidth: settingsRoot.width * 0.4
                 implicitWidth: savedNoticeTxt.implicitWidth + 24
                 implicitHeight: 32
                 Rectangle {
@@ -653,6 +654,8 @@ Rectangle {
                 Text {
                     id: savedNoticeTxt
                     anchors.centerIn: parent
+                    width: parent.width - 24
+                    elide: Text.ElideRight
                     text: blaze.settingsNotice
                     color: blaze.themeSuccessFg
                     font.family: blaze.monoFontFamily
@@ -743,10 +746,13 @@ Rectangle {
                 Layout.fillHeight: true
                 clip: true
                 contentWidth: availableWidth
+                contentHeight: categoryContent.implicitHeight
+                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                ScrollBar.vertical.policy: contentHeight > availableHeight ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
 
                 ColumnLayout {
                     id: categoryContent
-                    width: Math.min(860, settingsScroll.availableWidth)
+                    width: Math.min(860, settingsScroll.availableWidth - 14)
                     spacing: 14
 
                     NumberAnimation {
@@ -3327,6 +3333,7 @@ Rectangle {
                                     spacing: 10
                                     Text {
                                         text: "Blaze Bar In-Game Overlay"
+                                        wrapMode: Text.WordWrap
                                         color: blaze.themeTextPrimary
                                         font.family: blaze.pixelFontFamily
                                         font.pixelSize: 13

@@ -375,7 +375,7 @@ Window {
         property string iconKind: ""
         readonly property bool selected: blaze.blazeBarActiveTab === tabId
         Layout.fillWidth: true
-        Layout.preferredHeight: 42
+        Layout.preferredHeight: barTabRail.buttonHeight
 
         HoverHandler { id: brbHover }
 
@@ -391,8 +391,8 @@ Window {
 
         Rectangle {
             anchors.centerIn: parent
-            width: 36
-            height: 36
+            width: Math.min(36, brb.height)
+            height: width
             radius: blaze.isModernTheme ? 10 : blaze.themeRadiusControl
             color: brb.selected
                    ? blaze.accentTint
@@ -623,6 +623,8 @@ Window {
                     // Outer-edge navigation
                     Rectangle {
                         id: barTabRail
+                        // Keep the settings gear reachable on short displays.
+                        readonly property int buttonHeight: Math.max(28, Math.min(42, Math.floor((height - 48) / 9)))
                         x: barWin.dockLeft ? 0 : (parent.width - width)
                         y: 0
                         width: 52
@@ -635,16 +637,27 @@ Window {
                             anchors.bottomMargin: 8
                             spacing: 4
 
-                            BarRailBtn { tabId: "quick";      iconKind: "quick";      tip: "Quick Actions" }
-                            BarRailBtn { tabId: "tools";      iconKind: "tools";      tip: "Tools" }
-                            BarRailBtn { tabId: "scratchpad"; iconKind: "scratchpad"; tip: "ScratchPad" }
-                            BarRailBtn { tabId: "skins";      iconKind: "skins";      tip: "Skins and capes" }
-                            BarRailBtn { tabId: "console";    iconKind: "console";    tip: "Console" }
-                            BarRailBtn { tabId: "perf";       iconKind: "perf";       tip: "Performance Analyzer" }
-                            BarRailBtn { tabId: "snapshots";  iconKind: "snapshots";  tip: "Snapshot Manager" }
-                            BarRailBtn { tabId: "servers";    iconKind: "servers";    tip: "Server Control" }
-
-                            Item { Layout.fillHeight: true }
+                            Flickable {
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                clip: true
+                                contentWidth: width
+                                contentHeight: tabs.implicitHeight
+                                boundsBehavior: Flickable.StopAtBounds
+                                ColumnLayout {
+                                    id: tabs
+                                    width: parent.width
+                                    spacing: 4
+                                    BarRailBtn { tabId: "quick";      iconKind: "quick";      tip: "Quick Actions" }
+                                    BarRailBtn { tabId: "tools";      iconKind: "tools";      tip: "Tools" }
+                                    BarRailBtn { tabId: "scratchpad"; iconKind: "scratchpad"; tip: "ScratchPad" }
+                                    BarRailBtn { tabId: "skins";      iconKind: "skins";      tip: "Skins and capes" }
+                                    BarRailBtn { tabId: "console";    iconKind: "console";    tip: "Console" }
+                                    BarRailBtn { tabId: "perf";       iconKind: "perf";       tip: "Performance Analyzer" }
+                                    BarRailBtn { tabId: "snapshots";  iconKind: "snapshots";  tip: "Snapshot Manager" }
+                                    BarRailBtn { tabId: "servers";    iconKind: "servers";    tip: "Server Control" }
+                                }
+                            }
                             BarRailBtn { tabId: "settings"; iconKind: "settings"; tip: "Blaze Bar settings" }
                         }
 
@@ -1735,11 +1748,17 @@ Window {
                             visible: blaze.blazeBarActiveTab === "settings"
                             clip: true
                             boundsBehavior: Flickable.StopAtBounds
+                            id: settingsPane
+                            contentWidth: width
                             contentHeight: barSettings.implicitHeight
-                            ScrollBar.vertical: ScrollBar {}
+                            flickableDirection: Flickable.VerticalFlick
+                            ScrollBar.vertical: ScrollBar {
+                                id: settingsBar
+                                policy: settingsPane.contentHeight > settingsPane.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
+                            }
                             BarSettings {
                                 id: barSettings
-                                width: parent.width
+                                width: settingsPane.width - (settingsBar.visible ? settingsBar.width + 4 : 0)
                                 inGame: true
                             }
                         }
