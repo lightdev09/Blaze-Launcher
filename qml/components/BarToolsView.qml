@@ -15,17 +15,15 @@ Item {
             id: "coords",
             title: "Coords",
             subtitle: "Overworld / Nether",
-            iconKind: "coords",
-            iconLiquid: "#59A83B",
+            iconKind: "blaze_coords",
             tip: "Convert Overworld and Nether coordinates like a unit converter"
         },
         {
             id: "potions",
             title: "Potion Maker",
             subtitle: "Brewing Stand",
-            iconKind: "potion",
-            iconLiquid: "#CD5CAB",
-            tip: "Animated JEI-style interactive potion brewing workbench"
+            iconKind: "blaze_potion",
+            tip: "Animated Minecraft Brewing Stand with drag-and-drop & Ponder recipes"
         }
     ]
 

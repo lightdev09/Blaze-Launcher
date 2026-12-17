@@ -113,8 +113,10 @@ int main(int argc, char* argv[]) {
     }
 
     blaze::Scratchpad scratchpad(blaze::paths::DataDir() / "scratchpad");
+    blaze::ui::BlazeToolsHelper tools_helper;
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty(QStringLiteral("scratchpad"), &scratchpad);
+    engine.rootContext()->setContextProperty(QStringLiteral("blazeTools"), &tools_helper);
     backend.SetQmlEngine(&engine);
     engine.addImageProvider(QStringLiteral("blaze"), head_provider);
     engine.addImageProvider(QStringLiteral("modicon"), new blaze::ui::ModIconProvider());

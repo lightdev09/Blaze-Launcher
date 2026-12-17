@@ -3,16 +3,16 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import "ToolPotionsData.js" as Potions
 
-// Animated JEI-style Brewing Stand + Create Ponder-style step-by-step Potion Maker
+// Real Theme-Skinned Minecraft Brewing Stand + Create Ponder Playback + Free Drag-and-Drop Experiment Workbench
 Item {
     id: potionRoot
 
     property var brewState: Potions.makeInitialState()
-    property var displayState: Potions.makeInitialState() // animated state shown inside the stand
+    property var displayState: Potions.makeInitialState()
     property string activeIngredientId: ""
-    property string prevBottleColor: "#385DC6"
-    property string prevBottleForm: "normal"
+    property string activeIngredientTexUrl: ""
     property string ponderCaption: ""
+    property bool ponderCaptionError: false
     property bool ponderPlaying: false
     property int ponderIndex: 0
     property var ponderFullSteps: []
@@ -21,27 +21,118 @@ Item {
     property real bubblePhase: 0.0
     property real bottlePulse: 1.0
     property real dropOffsetY: 0.0
+    property real slotShakeX: 0.0
     property string ponderFocus: "" // "" | "ingredient" | "result"
+
+    property string viewMode: "brew" // "brew" | "catalog"
+    property string ingSearchQuery: ""
+    property string searchQuery: ""
+    property bool copiedFlash: false
+    property var pendingBrewResult: null
+
+    // Free drag-and-drop state
+    property bool draggingItem: false
+    property var draggedIng: null
+    property real dragX: 0
+    property real dragY: 0
+    property bool dropTargetHot: false
+
+    // Modded brewing scan cache for active instance
+    property var moddedIngredients: []
+    property var moddedRecipes: []
 
     readonly property string mcVer: {
         var v = String((blaze.activeBarInstance && blaze.activeBarInstance.mcVersion) || blaze.selectedVersion || "")
         return v.length > 0 ? v : "default"
     }
 
+    readonly property string activeGameDir: {
+        var inst = blaze.activeBarInstance || ({})
+        return String(inst.gameDir || inst.path || "")
+    }
+
+    onActiveGameDirChanged: refreshModdedBrewing()
+    Component.onCompleted: refreshModdedBrewing()
+
+    function refreshModdedBrewing() {
+        if (typeof blazeTools === "undefined" || !blazeTools || activeGameDir.length === 0) {
+            moddedIngredients = []
+            moddedRecipes = []
+            return
+        }
+        var res = blazeTools.scanInstanceBrewing(activeGameDir)
+        moddedIngredients = (res && res.ingredients) ? res.ingredients : []
+        moddedRecipes = (res && res.recipes) ? res.recipes : []
+    }
+
+    function stripHex(colVal, fallback) {
+        var s = String(colVal || fallback || "1A202D")
+        if (s.charAt(0) === "#") s = s.substring(1)
+        if (s.length === 8) s = s.substring(2)
+        return s.length === 6 ? s : (fallback || "1A202D")
+    }
+
+    // Dynamic resource-pack theme colors passed straight into image://mcasset/gui/...
+    readonly property string guiThemePath: {
+        var pHex  = stripHex(blaze.themeBgCard, "1B202C")
+        var sHex  = stripHex(blaze.themeBgInput, "10141E")
+        var hiHex = stripHex(blaze.themeBorderStrong, "3B455C")
+        var loHex = stripHex(blaze.themeBgFrame, "090C12")
+        return pHex + "/" + sHex + "/" + hiHex + "/" + loHex + "/" + (blaze.isLightTheme ? "1" : "0")
+    }
+
+    readonly property string brewingBgUrl: "image://mcasset/gui/" + encodeURIComponent(mcVer) + "/brewing_bg/" + guiThemePath
+    readonly property string guiSlotUrl:   "image://mcasset/gui/" + encodeURIComponent(mcVer) + "/slot/" + guiThemePath
+
     // Authentic Minecraft BrewingStandScreen.BUBBLELENGTHS = [29, 24, 20, 16, 11, 6, 0]
     readonly property int mcBubbleHeight: {
         var lengths = [0, 6, 11, 16, 20, 24, 29]
-        var active = singleBrewAnim.running || ponderPlaying
-        if (!active) return 0
+        if (!(singleBrewAnim.running || ponderPlaying)) return 0
         var idx = Math.floor(bubblePhase * lengths.length) % lengths.length
         return lengths[idx]
     }
 
-    property string viewMode: "brew" // "brew" | "catalog"
-    property string searchQuery: ""
-    property bool copiedFlash: false
+    readonly property var info: {
+        if (displayState && displayState.modOutputName) {
+            return {
+                title: displayState.modOutputName,
+                color: displayState.modOutputColor || "#B57CFF",
+                effect: "Modded potion (" + (displayState.modId || "mod") + ")",
+                duration: "Modded",
+                isBase: false
+            }
+        }
+        return Potions.describeState(displayState)
+    }
 
-    readonly property var info: Potions.describeState(displayState)
+    // Combined list of ALL vanilla + discovered modded brewing ingredients
+    readonly property var allIngredients: {
+        var list = []
+        for (var i = 0; i < Potions.INGREDIENTS.length; ++i) {
+            list.push(Potions.INGREDIENTS[i])
+        }
+        for (var j = 0; j < moddedIngredients.length; ++j) {
+            list.push(moddedIngredients[j])
+        }
+        return list
+    }
+
+    readonly property var filteredIngredients: {
+        var q = ingSearchQuery.trim().toLowerCase()
+        var src = allIngredients
+        if (q.length === 0) return src
+        var out = []
+        for (var i = 0; i < src.length; ++i) {
+            var it = src[i]
+            if (String(it.name || "").toLowerCase().indexOf(q) >= 0 ||
+                String(it.id || "").toLowerCase().indexOf(q) >= 0 ||
+                String(it.hint || "").toLowerCase().indexOf(q) >= 0 ||
+                String(it.modId || "").toLowerCase().indexOf(q) >= 0) {
+                out.push(it)
+            }
+        }
+        return out
+    }
 
     readonly property var filteredPotions: {
         var q = searchQuery.trim().toLowerCase()
@@ -60,69 +151,118 @@ Item {
         return out
     }
 
-    function ingredientsInGroup(groupName) {
-        var out = []
-        for (var i = 0; i < Potions.INGREDIENTS.length; ++i) {
-            if (Potions.INGREDIENTS[i].group === groupName) {
-                out.push(Potions.INGREDIENTS[i])
+    function findIngredientMeta(ingId) {
+        if (Potions.INGREDIENT_MAP[ingId]) return Potions.INGREDIENT_MAP[ingId]
+        for (var i = 0; i < moddedIngredients.length; ++i) {
+            if (moddedIngredients[i].id === ingId) return moddedIngredients[i]
+        }
+        return null
+    }
+
+    function canBrewAny(st, ingId) {
+        if (Potions.canBrewIngredient(st, ingId)) return true
+        for (var i = 0; i < moddedRecipes.length; ++i) {
+            var r = moddedRecipes[i]
+            if (r.ingredientId === ingId && (r.inputPotion === st.potionId || r.inputPotion === "awkward" && st.potionId === "awkward")) {
+                return true
             }
         }
-        return out
+        return false
     }
 
     function stopPonder(snapFinal) {
         ponderTimer.stop()
         ponderPlaying = false
         ponderCaption = ""
+        ponderCaptionError = false
         ponderFocus = ""
         if (snapFinal) {
             displayState = Potions.cloneState(brewState)
             var st = brewState.steps || []
             activeIngredientId = st.length > 0 ? st[st.length - 1] : ""
-            updatePrevBottleFromState(brewState)
+            var meta = findIngredientMeta(activeIngredientId)
+            activeIngredientTexUrl = (meta && meta.textureUrl) ? meta.textureUrl : ""
         }
     }
 
-    function updatePrevBottleFromState(st) {
-        var steps = st.steps || []
-        if (steps.length <= 1) {
-            prevBottleColor = "#385DC6"
-            prevBottleForm = "normal"
-            return
-        }
-        var prev = Potions.makeInitialState()
-        for (var i = 0; i < steps.length - 1; ++i) {
-            var n = Potions.applyIngredient(prev, steps[i])
-            if (n) prev = n
-        }
-        var pi = Potions.describeState(prev)
-        prevBottleColor = pi.color
-        prevBottleForm = prev.form
-    }
-
-    function triggerSingleBrewAnimation(prevSt, nextSt, ingId, captionText) {
-        var pi = Potions.describeState(prevSt)
-        prevBottleColor = pi.color
-        prevBottleForm = prevSt.form
+    function triggerSingleBrewAnimation(prevSt, nextSt, ingId, texUrl, captionText) {
         activeIngredientId = ingId
+        activeIngredientTexUrl = texUrl || ""
         ponderCaption = captionText || ""
+        ponderCaptionError = false
         displayState = Potions.cloneState(prevSt)
         pendingBrewResult = Potions.cloneState(nextSt)
         singleBrewAnim.restart()
     }
 
-    property var pendingBrewResult: null
+    function hintForInvalidReaction(st, ingItem) {
+        var name = ingItem ? ingItem.name : "That item"
+        if (st.potionId === "water") {
+            if (ingItem && ingItem.group === "modifier") {
+                return name + " modifies brewed potions — try Nether Wart on Water Bottle first!"
+            }
+            if (ingItem && ingItem.group === "effect") {
+                return name + " needs Awkward Potion — drop Nether Wart on Water Bottle first!"
+            }
+            return name + " has no reaction with Water Bottle."
+        }
+        if (st.potionId === "awkward") {
+            if (ingItem && ingItem.id === "nether_wart") return "Already an Awkward Potion — drop an effect ingredient next!"
+            if (ingItem && ingItem.group === "modifier") return name + " needs an effect potion first (e.g. Sugar, Blaze Powder, Golden Carrot)!"
+            return name + " cannot brew directly into Awkward Potion."
+        }
+        if (ingItem && ingItem.id === "redstone") return "This potion cannot be extended with Redstone Dust."
+        if (ingItem && ingItem.id === "glowstone") return "This potion cannot be amplified with Glowstone Dust."
+        if (ingItem && ingItem.id === "dragons_breath") return "Convert to Splash Potion with Gunpowder before adding Dragon's Breath!"
+        if (ingItem && ingItem.id === "gunpowder") return "Already a Splash or Lingering potion."
+        return name + " has no brewing reaction with " + Potions.describeState(st).title + "."
+    }
 
-    function addIngredient(ingId) {
+    // Free experimentation handler — works for BOTH drag-and-drop AND click!
+    function experimentIngredient(ingItem) {
+        if (!ingItem) return
         stopPonder(true)
+        var ingId = ingItem.id
+        var texUrl = ingItem.textureUrl || ""
+
+        // 1. Check vanilla brewing engine
         var next = Potions.applyIngredient(brewState, ingId)
-        if (!next) return
-        var prev = Potions.cloneState(brewState)
-        brewState = next
-        var ingObj = Potions.INGREDIENT_MAP[ingId]
-        var nextInfo = Potions.describeState(next)
-        triggerSingleBrewAnimation(prev, next, ingId,
-            "Brewing " + (ingObj ? ingObj.name : ingId) + " -> " + nextInfo.title)
+        if (next) {
+            var prev = Potions.cloneState(brewState)
+            brewState = next
+            var nextInfo = Potions.describeState(next)
+            triggerSingleBrewAnimation(prev, next, ingId, texUrl,
+                "Brewing " + ingItem.name + " -> " + nextInfo.title)
+            return
+        }
+
+        // 2. Check discovered modded recipes
+        for (var i = 0; i < moddedRecipes.length; ++i) {
+            var r = moddedRecipes[i]
+            if (r.ingredientId === ingId && r.inputPotion === brewState.potionId) {
+                var prevM = Potions.cloneState(brewState)
+                var nextM = Potions.cloneState(brewState)
+                nextM.modOutputName = r.outputName
+                nextM.modOutputColor = r.outputColor || "#B57CFF"
+                nextM.modId = r.modId || "mod"
+                nextM.steps.push(ingId)
+                brewState = nextM
+                triggerSingleBrewAnimation(prevM, nextM, ingId, texUrl,
+                    "Brewing " + ingItem.name + " -> " + r.outputName)
+                return
+            }
+        }
+
+        // 3. Free experimentation feedback: briefly drop item into slot, gentle shake, show helpful hint!
+        singleBrewAnim.stop()
+        activeIngredientId = ingId
+        activeIngredientTexUrl = texUrl
+        brewArrowProgress = 0.0
+        ponderFocus = "ingredient"
+        ponderCaptionError = true
+        ponderCaption = hintForInvalidReaction(brewState, ingItem)
+        rejectShakeAnim.restart()
+        captionFadeTimer.restart()
     }
 
     function jumpToStep(stepCount) {
@@ -136,33 +276,36 @@ Item {
         brewState = rebuilt
         displayState = Potions.cloneState(rebuilt)
         activeIngredientId = steps.length > 0 ? steps[steps.length - 1] : ""
-        updatePrevBottleFromState(rebuilt)
+        var meta = findIngredientMeta(activeIngredientId)
+        activeIngredientTexUrl = (meta && meta.textureUrl) ? meta.textureUrl : ""
         brewArrowProgress = steps.length > 0 ? 1.0 : 0.0
     }
 
     function resetBottle() {
         stopPonder(false)
         singleBrewAnim.stop()
+        rejectShakeAnim.stop()
         brewState = Potions.makeInitialState()
         displayState = Potions.makeInitialState()
         activeIngredientId = ""
-        prevBottleColor = "#385DC6"
-        prevBottleForm = "normal"
+        activeIngredientTexUrl = ""
         brewArrowProgress = 0.0
         ponderCaption = ""
+        ponderCaptionError = false
+        ponderFocus = ""
     }
 
     function startPonderPlayback() {
         var steps = (brewState.steps || []).slice()
         if (steps.length === 0) return
         singleBrewAnim.stop()
+        rejectShakeAnim.stop()
         ponderTimer.stop()
         ponderFullSteps = steps
         ponderIndex = 0
         ponderPlaying = true
+        ponderCaptionError = false
         displayState = Potions.makeInitialState()
-        prevBottleColor = "#385DC6"
-        prevBottleForm = "normal"
         runNextPonderStep()
     }
 
@@ -170,6 +313,7 @@ Item {
         if (!ponderPlaying || ponderIndex >= ponderFullSteps.length) {
             ponderPlaying = false
             ponderCaption = ""
+            ponderFocus = ""
             displayState = Potions.cloneState(brewState)
             return
         }
@@ -180,11 +324,11 @@ Item {
             stopPonder(true)
             return
         }
-        var ingObj = Potions.INGREDIENT_MAP[ingId]
+        var ingObj = findIngredientMeta(ingId)
         var nextInfo = Potions.describeState(next)
         var cap = "Step " + (ponderIndex + 1) + "/" + ponderFullSteps.length + ": " +
                   (ingObj ? ingObj.name : ingId) + " -> " + nextInfo.title
-        triggerSingleBrewAnimation(cur, next, ingId, cap)
+        triggerSingleBrewAnimation(cur, next, ingId, (ingObj && ingObj.textureUrl) ? ingObj.textureUrl : "", cap)
         ponderIndex += 1
     }
 
@@ -194,16 +338,32 @@ Item {
         startPonderPlayback()
     }
 
-    // Continuous subtle rising bubble animation when stand has an active brew or is animating
+    function isPointInBrewDropZone(px, py) {
+        var pt = standCard.mapFromItem(potionRoot, px, py)
+        return pt.x >= -12 && pt.x <= standCard.width + 12 &&
+               pt.y >= -12 && pt.y <= standCard.height + 12
+    }
+
+    // Continuous authentic Minecraft ticking bubbles while brewing or pondering
     NumberAnimation on bubblePhase {
-        running: potionRoot.visible && (singleBrewAnim.running || potionRoot.ponderPlaying || potionRoot.activeIngredientId.length > 0)
+        running: potionRoot.visible && (singleBrewAnim.running || potionRoot.ponderPlaying)
         from: 0.0
         to: 1.0
         duration: 1400
         loops: Animation.Infinite
     }
 
-    // Create Ponder-style smooth drop + vanilla brew arrow fill + liquid color transition + pulse
+    // Gentle slot shake when experimenting with an incompatible ingredient
+    SequentialAnimation {
+        id: rejectShakeAnim
+        NumberAnimation { target: potionRoot; property: "slotShakeX"; to: -5; duration: 45 }
+        NumberAnimation { target: potionRoot; property: "slotShakeX"; to: 5;  duration: 45 }
+        NumberAnimation { target: potionRoot; property: "slotShakeX"; to: -3; duration: 40 }
+        NumberAnimation { target: potionRoot; property: "slotShakeX"; to: 3;  duration: 40 }
+        NumberAnimation { target: potionRoot; property: "slotShakeX"; to: 0;  duration: 35 }
+    }
+
+    // Create Ponder-style smooth drop + vanilla brew arrow fill + bottle color morph & pulse
     SequentialAnimation {
         id: singleBrewAnim
 
@@ -217,7 +377,7 @@ Item {
                 property: "dropOffsetY"
                 from: -14
                 to: 0
-                duration: 220
+                duration: 210
                 easing.type: Easing.OutBounce
             }
             NumberAnimation {
@@ -225,7 +385,7 @@ Item {
                 property: "brewArrowProgress"
                 from: 0.0
                 to: 1.0
-                duration: 620
+                duration: 600
                 easing.type: Easing.Linear
             }
         }
@@ -240,8 +400,8 @@ Item {
         }
 
         SequentialAnimation {
-            NumberAnimation { target: potionRoot; property: "bottlePulse"; from: 1.0; to: 1.18; duration: 115; easing.type: Easing.OutQuad }
-            NumberAnimation { target: potionRoot; property: "bottlePulse"; from: 1.18; to: 1.0; duration: 165; easing.type: Easing.OutBack }
+            NumberAnimation { target: potionRoot; property: "bottlePulse"; from: 1.0; to: 1.18; duration: 110; easing.type: Easing.OutQuad }
+            NumberAnimation { target: potionRoot; property: "bottlePulse"; from: 1.18; to: 1.0; duration: 160; easing.type: Easing.OutBack }
         }
 
         ScriptAction {
@@ -263,10 +423,11 @@ Item {
 
     Timer {
         id: captionFadeTimer
-        interval: 1800
+        interval: 2600
         onTriggered: {
             if (!potionRoot.ponderPlaying) {
                 potionRoot.ponderCaption = ""
+                potionRoot.ponderCaptionError = false
                 potionRoot.ponderFocus = ""
             }
         }
@@ -278,7 +439,7 @@ Item {
         onTriggered: potionRoot.copiedFlash = false
     }
 
-    // Authentic Minecraft 18x18 GUI inventory slot (falls back to sunken dark bevel if no JAR is installed)
+    // Theme-skinned authentic Minecraft 18x18 inventory slot
     component JeiSlot: Item {
         id: jslot
         property bool highlighted: false
@@ -287,7 +448,7 @@ Item {
         Image {
             id: slotTex
             anchors.fill: parent
-            source: "image://mcasset/gui/" + encodeURIComponent(potionRoot.mcVer) + "/slot"
+            source: potionRoot.guiSlotUrl
             smooth: false
             mipmap: false
             fillMode: Image.Stretch
@@ -296,100 +457,29 @@ Item {
         Rectangle {
             anchors.fill: parent
             visible: slotTex.status !== Image.Ready
-            color: "#373737"
+            color: blaze.themeBgFrame
             Rectangle {
                 anchors.fill: parent
                 anchors.topMargin: 1
                 anchors.leftMargin: 1
-                color: "#FFFFFF"
+                color: blaze.themeBorderStrong
                 Rectangle {
                     anchors.fill: parent
                     anchors.rightMargin: 1
                     anchors.bottomMargin: 1
-                    color: "#8B8B8B"
+                    color: blaze.themeBgInput
                 }
             }
         }
 
-        // Authentic Minecraft slot hover / Ponder selection highlight
         Rectangle {
             anchors.fill: parent
             anchors.margins: 1
             visible: jslot.highlighted
-            color: "#55FFFFFF"
+            color: blaze.isLightTheme ? "#44FFFFFF" : "#30FFFFFF"
             border.color: jslot.glowColor
             border.width: 1
         }
-    }
-
-    component IngredientSlotTile: Rectangle {
-        id: ingTile
-        required property var ingData
-        readonly property bool canUse: Potions.canBrewIngredient(potionRoot.brewState, ingData.id)
-
-        Layout.fillWidth: true
-        implicitHeight: 36
-        color: blaze.themeBgFrame
-        radius: blaze.themeRadiusControl
-        opacity: canUse ? 1.0 : 0.34
-        Behavior on opacity { NumberAnimation { duration: 110 } }
-
-        HoverHandler { id: ingHov }
-
-        Rectangle {
-            anchors.fill: parent
-            anchors.margins: blaze.themeFrameWidth
-            radius: blaze.themeRadiusControl
-            color: (ingTile.canUse && ingHov.hovered)
-                   ? blaze.accentTint
-                   : (ingTile.canUse ? blaze.themeBgCardAlt : blaze.themeBgInput)
-            border.color: (ingTile.canUse && ingHov.hovered)
-                          ? blaze.accentBright
-                          : (ingTile.canUse ? blaze.themeBorderStrong : blaze.themeBorderSubtle)
-            border.width: 1
-            Behavior on color { ColorAnimation { duration: 90 } }
-        }
-
-        RowLayout {
-            anchors.fill: parent
-            anchors.leftMargin: 6
-            anchors.rightMargin: 8
-            spacing: 7
-
-            JeiSlot {
-                Layout.preferredWidth: 24
-                Layout.preferredHeight: 24
-                highlighted: ingTile.canUse && ingHov.hovered
-                ToolsIcon {
-                    anchors.centerIn: parent
-                    kind: ingTile.ingData.id
-                    liquidColor: ingTile.ingData.color
-                    implicitWidth: 18
-                    implicitHeight: 18
-                }
-            }
-
-            Text {
-                text: ingTile.ingData.name
-                color: ingTile.canUse ? blaze.themeTextPrimary : blaze.themeTextMuted
-                font.family: blaze.uiFontFamily
-                font.pixelSize: 11
-                font.weight: ingTile.canUse ? Font.DemiBold : Font.Normal
-                elide: Text.ElideRight
-                Layout.fillWidth: true
-            }
-        }
-
-        MouseArea {
-            anchors.fill: parent
-            enabled: ingTile.canUse
-            cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-            onClicked: potionRoot.addIngredient(ingTile.ingData.id)
-        }
-
-        ToolTip.visible: ingHov.hovered && Boolean(ingTile.ingData.hint)
-        ToolTip.delay: 280
-        ToolTip.text: ingTile.ingData.hint || ""
     }
 
     ColumnLayout {
@@ -397,11 +487,12 @@ Item {
         spacing: 10
 
         // =====================================================================
-        // 1. ANIMATED JEI BREWING STAND + CREATE PONDER STAGE
+        // 1. REAL THEME-SKINNED MINECRAFT BREWING STAND + CREATE PONDER STAGE
         // =====================================================================
         Rectangle {
+            id: standCard
             Layout.fillWidth: true
-            implicitHeight: standCardCol.implicitHeight + 20
+            implicitHeight: standCardCol.implicitHeight + 18
             color: blaze.themeBgFrame
             radius: blaze.themeRadiusCard
 
@@ -410,9 +501,11 @@ Item {
                 anchors.margins: blaze.themeFrameWidth
                 radius: blaze.themeRadiusCard
                 color: blaze.themeBgCard
-                border.color: potionRoot.info.isBase ? blaze.themeBorder : potionRoot.info.color
-                border.width: 1
-                Behavior on border.color { ColorAnimation { duration: 220 } }
+                border.color: potionRoot.dropTargetHot
+                              ? blaze.accentBright
+                              : (potionRoot.info.isBase ? blaze.themeBorder : potionRoot.info.color)
+                border.width: potionRoot.dropTargetHot ? 2 : 1
+                Behavior on border.color { ColorAnimation { duration: 180 } }
             }
 
             ColumnLayout {
@@ -420,371 +513,374 @@ Item {
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.top: parent.top
-                anchors.margins: 10
-                spacing: 8
+                anchors.margins: 9
+                spacing: 7
 
-                // Real Minecraft Brewing Stand GUI + Create Ponder Animated Stage
-                ColumnLayout {
+                // Real Theme-Skinned Minecraft Brewing Stand GUI (176x84 @ crisp 2x -> 352x168)
+                Item {
+                    id: standViewport
                     Layout.fillWidth: true
-                    spacing: 6
+                    readonly property real guiScale: Math.min(2.0, Math.max(1.5, Math.floor((width / 176.0) * 4) / 4))
+                    readonly property real guiW: Math.round(176 * guiScale)
+                    readonly property real guiH: Math.round(84 * guiScale)
+                    Layout.preferredHeight: guiH
 
                     Item {
-                        id: standViewport
-                        Layout.fillWidth: true
-                        readonly property real guiScale: Math.min(2.0, Math.max(1.5, Math.floor((width / 176.0) * 4) / 4))
-                        readonly property real guiW: Math.round(176 * guiScale)
-                        readonly property real guiH: Math.round(84 * guiScale)
-                        Layout.preferredHeight: guiH
+                        id: mcGui
+                        anchors.centerIn: parent
+                        width: standViewport.guiW
+                        height: standViewport.guiH
+                        readonly property real s: standViewport.guiScale
 
-                        // Centered 1:1 pixel-crisp Minecraft Brewing Stand panel (176x84 native -> 352x168 @ 2x)
+                        // Authentic Minecraft Brewing Stand GUI re-skinned dynamically to Blaze's active theme
+                        Image {
+                            id: brewBgImg
+                            anchors.fill: parent
+                            source: potionRoot.brewingBgUrl
+                            smooth: false
+                            mipmap: false
+                            fillMode: Image.Stretch
+                        }
+
+                        Rectangle {
+                            anchors.fill: parent
+                            visible: brewBgImg.status !== Image.Ready
+                            color: blaze.themeBgCardAlt
+                            border.color: blaze.themeBorder
+                            border.width: 2
+                        }
+
+                        // Container Title ("Brewing Stand") in active theme text tone
+                        Text {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            y: Math.round(5 * mcGui.s)
+                            text: "Brewing Stand"
+                            color: blaze.themeTextSecondary
+                            font.family: blaze.pixelFontFamily
+                            font.pixelSize: Math.max(8, Math.round(7.5 * mcGui.s))
+                        }
+
+                        // 1. REAL Fuel Length Bar (18x4 at 60, 44)
                         Item {
-                            id: mcGui
-                            anchors.centerIn: parent
-                            width: standViewport.guiW
-                            height: standViewport.guiH
-                            readonly property real s: standViewport.guiScale
+                            x: Math.round(60 * mcGui.s)
+                            y: Math.round(44 * mcGui.s)
+                            width: Math.round(18 * mcGui.s)
+                            height: Math.round(4 * mcGui.s)
+                            clip: true
 
-                            // Authentic vanilla Brewing Stand GUI texture (cropped cleanly to 176x84 with beveled edges)
                             Image {
-                                id: brewBgImg
-                                anchors.fill: parent
-                                source: "image://mcasset/gui/" + encodeURIComponent(potionRoot.mcVer) + "/brewing_bg"
+                                anchors.left: parent.left
+                                anchors.top: parent.top
+                                width: Math.round(18 * mcGui.s)
+                                height: Math.round(4 * mcGui.s)
+                                source: "image://mcasset/gui/" + encodeURIComponent(potionRoot.mcVer) + "/brewing_fuel"
                                 smooth: false
                                 mipmap: false
                                 fillMode: Image.Stretch
                             }
+                        }
 
-                            // Fallback vanilla gray beveled panel if no Minecraft JAR is installed yet
-                            Rectangle {
-                                anchors.fill: parent
-                                visible: brewBgImg.status !== Image.Ready
-                                color: "#C6C6C6"
-                                border.color: "#373737"
-                                border.width: 2
-                            }
+                        // 2. REAL Rising Bubbles Sprite (12x29 at 63, 14 — clipped bottom-up)
+                        Item {
+                            readonly property int pixH: potionRoot.mcBubbleHeight
+                            x: Math.round(63 * mcGui.s)
+                            y: Math.round((14 + (29 - pixH)) * mcGui.s)
+                            width: Math.round(12 * mcGui.s)
+                            height: Math.round(pixH * mcGui.s)
+                            clip: true
+                            visible: pixH > 0
 
-                            // Authentic Minecraft container title ("Brewing Stand" centered at y=6 in #404040)
-                            Text {
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                y: Math.round(5 * mcGui.s)
-                                text: "Brewing Stand"
-                                color: "#404040"
-                                font.family: blaze.pixelFontFamily
-                                font.pixelSize: Math.max(8, Math.round(7.5 * mcGui.s))
-                            }
-
-                            // 1. REAL Fuel Length Bar (18x4 sprite at 60, 44)
-                            Item {
-                                x: Math.round(60 * mcGui.s)
-                                y: Math.round(44 * mcGui.s)
-                                width: Math.round(18 * mcGui.s)
-                                height: Math.round(4 * mcGui.s)
-                                clip: true
-
-                                Image {
-                                    anchors.left: parent.left
-                                    anchors.top: parent.top
-                                    width: Math.round(18 * mcGui.s)
-                                    height: Math.round(4 * mcGui.s)
-                                    source: "image://mcasset/gui/" + encodeURIComponent(potionRoot.mcVer) + "/brewing_fuel"
-                                    smooth: false
-                                    mipmap: false
-                                    fillMode: Image.Stretch
-                                }
-                            }
-
-                            // 2. REAL Rising Bubbles Sprite (12x29 at 63, 14 — clipped bottom-up using vanilla BUBBLELENGTHS)
-                            Item {
-                                readonly property int pixH: potionRoot.mcBubbleHeight
-                                x: Math.round(63 * mcGui.s)
-                                y: Math.round((14 + (29 - pixH)) * mcGui.s)
+                            Image {
+                                anchors.left: parent.left
+                                anchors.bottom: parent.bottom
                                 width: Math.round(12 * mcGui.s)
-                                height: Math.round(pixH * mcGui.s)
-                                clip: true
-                                visible: pixH > 0
-
-                                Image {
-                                    anchors.left: parent.left
-                                    anchors.bottom: parent.bottom
-                                    width: Math.round(12 * mcGui.s)
-                                    height: Math.round(29 * mcGui.s)
-                                    source: "image://mcasset/gui/" + encodeURIComponent(potionRoot.mcVer) + "/brewing_bubbles"
-                                    smooth: false
-                                    mipmap: false
-                                    fillMode: Image.Stretch
-                                }
-                            }
-
-                            // 3. REAL Downward Brew Progress Arrow Sprite (9x28 at 97, 16 — clipped top-down)
-                            Item {
-                                readonly property int pixH: Math.round(28 * potionRoot.brewArrowProgress)
-                                x: Math.round(97 * mcGui.s)
-                                y: Math.round(16 * mcGui.s)
-                                width: Math.round(9 * mcGui.s)
-                                height: Math.round(pixH * mcGui.s)
-                                clip: true
-                                visible: pixH > 0
-
-                                Image {
-                                    anchors.left: parent.left
-                                    anchors.top: parent.top
-                                    width: Math.round(9 * mcGui.s)
-                                    height: Math.round(28 * mcGui.s)
-                                    source: "image://mcasset/gui/" + encodeURIComponent(potionRoot.mcVer) + "/brewing_progress"
-                                    smooth: false
-                                    mipmap: false
-                                    fillMode: Image.Stretch
-                                }
-                            }
-
-                            // 4. Blaze Powder Fuel Slot (16x16 at 17, 17)
-                            Item {
-                                x: Math.round(17 * mcGui.s)
-                                y: Math.round(17 * mcGui.s)
-                                width: Math.round(16 * mcGui.s)
-                                height: Math.round(16 * mcGui.s)
-
-                                ToolsIcon {
-                                    anchors.fill: parent
-                                    kind: "blaze_powder"
-                                }
-                                Rectangle {
-                                    anchors.fill: parent
-                                    visible: fuelHov.hovered
-                                    color: "#80FFFFFF"
-                                }
-                                HoverHandler { id: fuelHov }
-                                ToolTip.visible: fuelHov.hovered
-                                ToolTip.delay: 180
-                                ToolTip.text: "Blaze Powder (Fuel: 20 brews)"
-                            }
-
-                            // 5. Top Ingredient Input Slot (16x16 at 79, 17) with Ponder drop & callout ring
-                            Item {
-                                id: ingSlotHit
-                                x: Math.round(79 * mcGui.s)
-                                y: Math.round(17 * mcGui.s)
-                                width: Math.round(16 * mcGui.s)
-                                height: Math.round(16 * mcGui.s)
-
-                                // Create Ponder pulsing callout ring when highlighting the ingredient step
-                                Rectangle {
-                                    anchors.fill: parent
-                                    anchors.margins: -3
-                                    visible: potionRoot.ponderFocus === "ingredient"
-                                    color: "transparent"
-                                    border.color: "#FFB830"
-                                    border.width: 2
-                                    radius: 2
-                                    SequentialAnimation on opacity {
-                                        running: potionRoot.ponderFocus === "ingredient"
-                                        loops: Animation.Infinite
-                                        NumberAnimation { from: 1.0; to: 0.35; duration: 360 }
-                                        NumberAnimation { from: 0.35; to: 1.0; duration: 360 }
-                                    }
-                                }
-
-                                ToolsIcon {
-                                    visible: potionRoot.activeIngredientId.length > 0
-                                    x: 0
-                                    y: potionRoot.dropOffsetY
-                                    width: parent.width
-                                    height: parent.height
-                                    kind: potionRoot.activeIngredientId.length > 0 ? potionRoot.activeIngredientId : "nether_wart"
-                                }
-
-                                Rectangle {
-                                    anchors.fill: parent
-                                    visible: ingSlotHov.hovered
-                                    color: "#80FFFFFF"
-                                }
-                                HoverHandler { id: ingSlotHov }
-                                ToolTip.visible: ingSlotHov.hovered
-                                ToolTip.delay: 180
-                                ToolTip.text: {
-                                    if (potionRoot.activeIngredientId.length === 0) return "Ingredient Slot (pick an ingredient below)"
-                                    var o = Potions.INGREDIENT_MAP[potionRoot.activeIngredientId]
-                                    return o ? (o.name + " — " + o.hint) : potionRoot.activeIngredientId
-                                }
-                            }
-
-                            // 6. Left Potion Slot (16x16 at 56, 51)
-                            Item {
-                                x: Math.round(56 * mcGui.s)
-                                y: Math.round(51 * mcGui.s)
-                                width: Math.round(16 * mcGui.s)
-                                height: Math.round(16 * mcGui.s)
-
-                                ToolsIcon {
-                                    anchors.fill: parent
-                                    scale: potionRoot.bottlePulse
-                                    kind: "potion"
-                                    liquidColor: potionRoot.info.color
-                                    bottleForm: potionRoot.displayState.form
-                                }
-                                Rectangle {
-                                    anchors.fill: parent
-                                    visible: bLeftHov.hovered
-                                    color: "#80FFFFFF"
-                                }
-                                HoverHandler { id: bLeftHov }
-                                ToolTip.visible: bLeftHov.hovered
-                                ToolTip.delay: 180
-                                ToolTip.text: potionRoot.info.title + " (" + potionRoot.info.duration + ")"
-                            }
-
-                            // 7. Center Potion Slot (16x16 at 79, 58) with Ponder result callout ring
-                            Item {
-                                x: Math.round(79 * mcGui.s)
-                                y: Math.round(58 * mcGui.s)
-                                width: Math.round(16 * mcGui.s)
-                                height: Math.round(16 * mcGui.s)
-
-                                Rectangle {
-                                    anchors.fill: parent
-                                    anchors.margins: -3
-                                    visible: potionRoot.ponderFocus === "result"
-                                    color: "transparent"
-                                    border.color: potionRoot.info.color
-                                    border.width: 2
-                                    radius: 2
-                                }
-
-                                ToolsIcon {
-                                    anchors.fill: parent
-                                    scale: potionRoot.bottlePulse
-                                    kind: "potion"
-                                    liquidColor: potionRoot.info.color
-                                    bottleForm: potionRoot.displayState.form
-                                }
-                                Rectangle {
-                                    anchors.fill: parent
-                                    visible: bMidHov.hovered
-                                    color: "#80FFFFFF"
-                                }
-                                HoverHandler { id: bMidHov }
-                                ToolTip.visible: bMidHov.hovered
-                                ToolTip.delay: 180
-                                ToolTip.text: potionRoot.info.title + "\n" + potionRoot.info.effect
-                            }
-
-                            // 8. Right Potion Slot (16x16 at 102, 51)
-                            Item {
-                                x: Math.round(102 * mcGui.s)
-                                y: Math.round(51 * mcGui.s)
-                                width: Math.round(16 * mcGui.s)
-                                height: Math.round(16 * mcGui.s)
-
-                                ToolsIcon {
-                                    anchors.fill: parent
-                                    scale: potionRoot.bottlePulse
-                                    kind: "potion"
-                                    liquidColor: potionRoot.info.color
-                                    bottleForm: potionRoot.displayState.form
-                                }
-                                Rectangle {
-                                    anchors.fill: parent
-                                    visible: bRightHov.hovered
-                                    color: "#80FFFFFF"
-                                }
-                                HoverHandler { id: bRightHov }
-                                ToolTip.visible: bRightHov.hovered
-                                ToolTip.delay: 180
-                                ToolTip.text: potionRoot.info.title + " (" + potionRoot.info.duration + ")"
-                            }
-
-                            // Top-Right Create Ponder Replay Icon Button (overlaid cleanly on right margin of GUI)
-                            Rectangle {
-                                visible: (potionRoot.brewState.steps || []).length > 0
-                                anchors.top: parent.top
-                                anchors.right: parent.right
-                                anchors.margins: Math.round(5 * mcGui.s)
-                                width: 24
-                                height: 24
-                                radius: 3
-                                color: playHov.hovered ? "#E61B2335" : "#CC121622"
-                                border.color: potionRoot.ponderPlaying ? blaze.accentBright : "#5A6278"
-                                border.width: 1
-
-                                HoverHandler { id: playHov }
-
-                                ToolsIcon {
-                                    anchors.centerIn: parent
-                                    kind: "play"
-                                    ink: (potionRoot.ponderPlaying || playHov.hovered) ? blaze.accentSoft : "#FFFFFF"
-                                    implicitWidth: 13
-                                    implicitHeight: 13
-                                }
-
-                                MouseArea {
-                                    anchors.fill: parent
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: {
-                                        if (potionRoot.ponderPlaying) potionRoot.stopPonder(true)
-                                        else potionRoot.startPonderPlayback()
-                                    }
-                                }
-
-                                ToolTip.visible: playHov.hovered
-                                ToolTip.delay: 200
-                                ToolTip.text: potionRoot.ponderPlaying ? "Stop Ponder playback" : "Ponder step-by-step animation"
+                                height: Math.round(29 * mcGui.s)
+                                source: "image://mcasset/gui/" + encodeURIComponent(potionRoot.mcVer) + "/brewing_bubbles"
+                                smooth: false
+                                mipmap: false
+                                fillMode: Image.Stretch
                             }
                         }
-                    }
 
-                    // Create Ponder Narration + Step Progress Bar (appears during Ponder or brewing)
-                    Rectangle {
-                        visible: potionRoot.ponderCaption.length > 0 || potionRoot.ponderPlaying
-                        Layout.fillWidth: true
-                        implicitHeight: ponderBarCol.implicitHeight + 10
-                        radius: blaze.themeRadiusControl
-                        color: "#E8100018"
-                        border.color: potionRoot.ponderFocus === "result" ? potionRoot.info.color : "#7B3FE4"
-                        border.width: 1
+                        // 3. REAL Downward Brew Progress Arrow Sprite (9x28 at 97, 16 — clipped top-down)
+                        Item {
+                            readonly property int pixH: Math.round(28 * potionRoot.brewArrowProgress)
+                            x: Math.round(97 * mcGui.s)
+                            y: Math.round(16 * mcGui.s)
+                            width: Math.round(9 * mcGui.s)
+                            height: Math.round(pixH * mcGui.s)
+                            clip: true
+                            visible: pixH > 0
 
-                        ColumnLayout {
-                            id: ponderBarCol
-                            anchors.left: parent.left
-                            anchors.right: parent.right
-                            anchors.verticalCenter: parent.verticalCenter
-                            anchors.leftMargin: 8
-                            anchors.rightMargin: 8
-                            spacing: 4
+                            Image {
+                                anchors.left: parent.left
+                                anchors.top: parent.top
+                                width: Math.round(9 * mcGui.s)
+                                height: Math.round(28 * mcGui.s)
+                                source: "image://mcasset/gui/" + encodeURIComponent(potionRoot.mcVer) + "/brewing_progress"
+                                smooth: false
+                                mipmap: false
+                                fillMode: Image.Stretch
+                            }
+                        }
 
-                            Text {
-                                text: potionRoot.ponderCaption
-                                color: "#F2E9FF"
-                                font.family: blaze.monoFontFamily
-                                font.pixelSize: 9
-                                font.weight: Font.Bold
-                                horizontalAlignment: Text.AlignHCenter
-                                elide: Text.ElideRight
-                                Layout.fillWidth: true
+                        // 4. Blaze Powder Fuel Slot (16x16 at 17, 17)
+                        Item {
+                            x: Math.round(17 * mcGui.s)
+                            y: Math.round(17 * mcGui.s)
+                            width: Math.round(16 * mcGui.s)
+                            height: Math.round(16 * mcGui.s)
+
+                            ToolsIcon {
+                                anchors.fill: parent
+                                kind: "blaze_powder"
+                            }
+                            Rectangle {
+                                anchors.fill: parent
+                                visible: fuelHov.hovered
+                                color: "#60FFFFFF"
+                            }
+                            HoverHandler { id: fuelHov }
+                            ToolTip.visible: fuelHov.hovered
+                            ToolTip.delay: 180
+                            ToolTip.text: "Blaze Powder (Fuel: 20 brews)"
+                        }
+
+                        // 5. Top Ingredient Input Slot (16x16 at 79, 17) — Drag Drop Target + Ponder Focus Ring
+                        Item {
+                            id: ingSlotHit
+                            x: Math.round(79 * mcGui.s) + potionRoot.slotShakeX
+                            y: Math.round(17 * mcGui.s)
+                            width: Math.round(16 * mcGui.s)
+                            height: Math.round(16 * mcGui.s)
+
+                            // Drop target / Ponder highlight ring
+                            Rectangle {
+                                anchors.fill: parent
+                                anchors.margins: -3
+                                visible: potionRoot.draggingItem || potionRoot.ponderFocus === "ingredient"
+                                color: potionRoot.dropTargetHot ? blaze.accentTint : "transparent"
+                                border.color: potionRoot.ponderCaptionError ? "#FF5C6C" : blaze.accentBright
+                                border.width: 2
+                                radius: 2
+                                SequentialAnimation on opacity {
+                                    running: potionRoot.draggingItem || potionRoot.ponderFocus === "ingredient"
+                                    loops: Animation.Infinite
+                                    NumberAnimation { from: 1.0; to: 0.35; duration: 340 }
+                                    NumberAnimation { from: 0.35; to: 1.0; duration: 340 }
+                                }
                             }
 
-                            // Create Ponder step timeline bar
-                            RowLayout {
-                                visible: potionRoot.ponderFullSteps.length > 1 && potionRoot.ponderPlaying
-                                Layout.fillWidth: true
-                                spacing: 4
-                                Repeater {
-                                    model: potionRoot.ponderFullSteps.length
-                                    delegate: Rectangle {
-                                        Layout.fillWidth: true
-                                        height: 3
+                            ToolsIcon {
+                                visible: potionRoot.activeIngredientId.length > 0
+                                x: 0
+                                y: potionRoot.dropOffsetY
+                                width: parent.width
+                                height: parent.height
+                                kind: potionRoot.activeIngredientId.length > 0 ? potionRoot.activeIngredientId : "nether_wart"
+                                customTextureUrl: potionRoot.activeIngredientTexUrl
+                            }
+
+                            Rectangle {
+                                anchors.fill: parent
+                                visible: ingSlotHov.hovered
+                                color: "#60FFFFFF"
+                            }
+                            HoverHandler { id: ingSlotHov }
+                            ToolTip.visible: ingSlotHov.hovered
+                            ToolTip.delay: 180
+                            ToolTip.text: {
+                                if (potionRoot.activeIngredientId.length === 0) return "Drop or click any ingredient below to brew"
+                                var o = potionRoot.findIngredientMeta(potionRoot.activeIngredientId)
+                                return o ? (o.name + (o.hint ? (" — " + o.hint) : "")) : potionRoot.activeIngredientId
+                            }
+                        }
+
+                        // 6. Left Potion Slot (16x16 at 56, 51)
+                        Item {
+                            x: Math.round(56 * mcGui.s)
+                            y: Math.round(51 * mcGui.s)
+                            width: Math.round(16 * mcGui.s)
+                            height: Math.round(16 * mcGui.s)
+
+                            ToolsIcon {
+                                anchors.fill: parent
+                                scale: potionRoot.bottlePulse
+                                kind: "potion"
+                                liquidColor: potionRoot.info.color
+                                bottleForm: potionRoot.displayState.form
+                            }
+                            Rectangle {
+                                anchors.fill: parent
+                                visible: bLeftHov.hovered
+                                color: "#60FFFFFF"
+                            }
+                            HoverHandler { id: bLeftHov }
+                            ToolTip.visible: bLeftHov.hovered
+                            ToolTip.delay: 180
+                            ToolTip.text: potionRoot.info.title + " (" + potionRoot.info.duration + ")"
+                        }
+
+                        // 7. Center Potion Slot (16x16 at 79, 58)
+                        Item {
+                            x: Math.round(79 * mcGui.s)
+                            y: Math.round(58 * mcGui.s)
+                            width: Math.round(16 * mcGui.s)
+                            height: Math.round(16 * mcGui.s)
+
+                            Rectangle {
+                                anchors.fill: parent
+                                anchors.margins: -3
+                                visible: potionRoot.ponderFocus === "result"
+                                color: "transparent"
+                                border.color: potionRoot.info.color
+                                border.width: 2
+                                radius: 2
+                            }
+
+                            ToolsIcon {
+                                anchors.fill: parent
+                                scale: potionRoot.bottlePulse
+                                kind: "potion"
+                                liquidColor: potionRoot.info.color
+                                bottleForm: potionRoot.displayState.form
+                            }
+                            Rectangle {
+                                anchors.fill: parent
+                                visible: bMidHov.hovered
+                                color: "#60FFFFFF"
+                            }
+                            HoverHandler { id: bMidHov }
+                            ToolTip.visible: bMidHov.hovered
+                            ToolTip.delay: 180
+                            ToolTip.text: potionRoot.info.title + "\n" + potionRoot.info.effect
+                        }
+
+                        // 8. Right Potion Slot (16x16 at 102, 51)
+                        Item {
+                            x: Math.round(102 * mcGui.s)
+                            y: Math.round(51 * mcGui.s)
+                            width: Math.round(16 * mcGui.s)
+                            height: Math.round(16 * mcGui.s)
+
+                            ToolsIcon {
+                                anchors.fill: parent
+                                scale: potionRoot.bottlePulse
+                                kind: "potion"
+                                liquidColor: potionRoot.info.color
+                                bottleForm: potionRoot.displayState.form
+                            }
+                            Rectangle {
+                                anchors.fill: parent
+                                visible: bRightHov.hovered
+                                color: "#60FFFFFF"
+                            }
+                            HoverHandler { id: bRightHov }
+                            ToolTip.visible: bRightHov.hovered
+                            ToolTip.delay: 180
+                            ToolTip.text: potionRoot.info.title + " (" + potionRoot.info.duration + ")"
+                        }
+
+                        // Top-Right Create Ponder Replay Icon Button
+                        Rectangle {
+                            visible: (potionRoot.brewState.steps || []).length > 0
+                            anchors.top: parent.top
+                            anchors.right: parent.right
+                            anchors.margins: Math.round(5 * mcGui.s)
+                            width: 24
+                            height: 24
+                            radius: blaze.themeRadiusSmall
+                            color: playHov.hovered ? blaze.accentTint : blaze.themeBgInput
+                            border.color: potionRoot.ponderPlaying ? blaze.accentBright : blaze.themeBorderStrong
+                            border.width: 1
+
+                            HoverHandler { id: playHov }
+
+                            ToolsIcon {
+                                anchors.centerIn: parent
+                                width: 13
+                                height: 13
+                                kind: "play"
+                                ink: (potionRoot.ponderPlaying || playHov.hovered) ? blaze.accentSoft : blaze.themeTextPrimary
+                            }
+
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    if (potionRoot.ponderPlaying) potionRoot.stopPonder(true)
+                                    else potionRoot.startPonderPlayback()
+                                }
+                            }
+
+                            ToolTip.visible: playHov.hovered
+                            ToolTip.delay: 200
+                            ToolTip.text: potionRoot.ponderPlaying ? "Stop Ponder playback" : "Replay Ponder step-by-step"
+                        }
+                    }
+                }
+
+                // Create Ponder Narration / Drag Prompt / Experiment Hint Bar
+                Rectangle {
+                    visible: potionRoot.draggingItem || potionRoot.ponderCaption.length > 0 || potionRoot.ponderPlaying
+                    Layout.fillWidth: true
+                    implicitHeight: ponderBarCol.implicitHeight + 10
+                    radius: blaze.themeRadiusControl
+                    color: potionRoot.ponderCaptionError ? blaze.themeDangerBg : blaze.themeBgInput
+                    border.color: potionRoot.ponderCaptionError
+                                  ? blaze.themeDangerBorder
+                                  : (potionRoot.dropTargetHot ? blaze.accentBright : blaze.accentBorderMuted)
+                    border.width: 1
+
+                    ColumnLayout {
+                        id: ponderBarCol
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.leftMargin: 8
+                        anchors.rightMargin: 8
+                        spacing: 4
+
+                        Text {
+                            text: {
+                                if (potionRoot.draggingItem && potionRoot.draggedIng) {
+                                    return potionRoot.dropTargetHot
+                                           ? ("Release to brew " + potionRoot.draggedIng.name + "!")
+                                           : ("Drag " + potionRoot.draggedIng.name + " onto the Brewing Stand")
+                                }
+                                return potionRoot.ponderCaption
+                            }
+                            color: potionRoot.ponderCaptionError ? blaze.themeDangerFg : blaze.themeTextPrimary
+                            font.family: blaze.monoFontFamily
+                            font.pixelSize: 9
+                            font.weight: Font.Bold
+                            horizontalAlignment: Text.AlignHCenter
+                            wrapMode: Text.WordWrap
+                            Layout.fillWidth: true
+                        }
+
+                        // Create Ponder step timeline segments
+                        RowLayout {
+                            visible: potionRoot.ponderFullSteps.length > 1 && potionRoot.ponderPlaying && !potionRoot.draggingItem
+                            Layout.fillWidth: true
+                            spacing: 4
+                            Repeater {
+                                model: potionRoot.ponderFullSteps.length
+                                delegate: Rectangle {
+                                    Layout.fillWidth: true
+                                    height: 3
+                                    radius: 1
+                                    color: blaze.themeBorder
+                                    Rectangle {
+                                        anchors.left: parent.left
+                                        anchors.top: parent.top
+                                        anchors.bottom: parent.bottom
                                         radius: 1
-                                        color: "#2E2545"
-                                        Rectangle {
-                                            anchors.left: parent.left
-                                            anchors.top: parent.top
-                                            anchors.bottom: parent.bottom
-                                            radius: 1
-                                            color: blaze.accentBright
-                                            width: {
-                                                if (index < potionRoot.ponderIndex - 1) return parent.width
-                                                if (index === potionRoot.ponderIndex - 1) return Math.round(parent.width * potionRoot.brewArrowProgress)
-                                                return 0
-                                            }
+                                        color: blaze.accentBright
+                                        width: {
+                                            if (index < potionRoot.ponderIndex - 1) return parent.width
+                                            if (index === potionRoot.ponderIndex - 1) return Math.round(parent.width * potionRoot.brewArrowProgress)
+                                            return 0
                                         }
                                     }
                                 }
@@ -829,14 +925,14 @@ Item {
 
                 Text {
                     text: potionRoot.info.effect
-                    color: blaze.themeTextMuted
+                    color: blaze.themeTextSecondary
                     font.family: blaze.uiFontFamily
                     font.pixelSize: 10
                     wrapMode: Text.WordWrap
                     Layout.fillWidth: true
                 }
 
-                // Clickable JEI Recipe Chain + Compact Copy/Reset Icons
+                // Clickable JEI Recipe Chain + Compact Copy & Reset Icons
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 6
@@ -849,21 +945,23 @@ Item {
                         clip: true
                         boundsBehavior: Flickable.StopAtBounds
 
-                        RowLayout {
+                        Row {
                             id: chainRow
+                            height: 28
                             spacing: 4
 
                             // Water Bottle base slot (click to reset to water)
                             JeiSlot {
-                                Layout.preferredWidth: 26
-                                Layout.preferredHeight: 26
+                                width: 26
+                                height: 26
+                                anchors.verticalCenter: parent.verticalCenter
                                 highlighted: (potionRoot.brewState.steps || []).length === 0
                                 ToolsIcon {
                                     anchors.centerIn: parent
+                                    width: 18
+                                    height: 18
                                     kind: "potion"
                                     liquidColor: "#385DC6"
-                                    implicitWidth: 18
-                                    implicitHeight: 18
                                 }
                                 MouseArea {
                                     anchors.fill: parent
@@ -871,31 +969,39 @@ Item {
                                     onClicked: potionRoot.resetBottle()
                                 }
                                 ToolTip.visible: wHov.hovered
-                                ToolTip.delay: 250
+                                ToolTip.delay: 200
                                 ToolTip.text: "Water Bottle (click to reset)"
                                 HoverHandler { id: wHov }
                             }
 
                             Repeater {
                                 model: potionRoot.brewState.steps || []
-                                delegate: RowLayout {
+                                delegate: Row {
+                                    required property var modelData
+                                    required property int index
+                                    height: 28
                                     spacing: 4
+
                                     Text {
+                                        anchors.verticalCenter: parent.verticalCenter
                                         text: ">"
-                                        color: blaze.themeTextDim
+                                        color: blaze.themeTextMuted
                                         font.family: blaze.monoFontFamily
                                         font.pixelSize: 10
                                     }
+
                                     JeiSlot {
-                                        readonly property var ingObj: Potions.INGREDIENT_MAP[modelData]
-                                        Layout.preferredWidth: 26
-                                        Layout.preferredHeight: 26
+                                        readonly property var ingObj: potionRoot.findIngredientMeta(modelData)
+                                        width: 26
+                                        height: 26
+                                        anchors.verticalCenter: parent.verticalCenter
                                         highlighted: index === ((potionRoot.brewState.steps || []).length - 1)
                                         ToolsIcon {
                                             anchors.centerIn: parent
+                                            width: 18
+                                            height: 18
                                             kind: modelData
-                                            implicitWidth: 18
-                                            implicitHeight: 18
+                                            customTextureUrl: (ingObj && ingObj.textureUrl) ? ingObj.textureUrl : ""
                                         }
                                         MouseArea {
                                             anchors.fill: parent
@@ -903,7 +1009,7 @@ Item {
                                             onClicked: potionRoot.jumpToStep(index + 1)
                                         }
                                         ToolTip.visible: sHov.hovered
-                                        ToolTip.delay: 250
+                                        ToolTip.delay: 200
                                         ToolTip.text: (ingObj ? ingObj.name : modelData) + " (click to rewind here)"
                                         HoverHandler { id: sHov }
                                     }
@@ -918,16 +1024,16 @@ Item {
                         implicitHeight: 28
                         radius: blaze.themeRadiusControl
                         opacity: !potionRoot.info.isBase ? 1.0 : 0.4
-                        color: potionRoot.copiedFlash ? "#10281B" : (cpHov.hovered ? blaze.themeBgCardHover : blaze.themeBgInput)
-                        border.color: potionRoot.copiedFlash ? "#2D8A56" : blaze.themeBorder
+                        color: potionRoot.copiedFlash ? blaze.themeSuccessBg : (cpHov.hovered ? blaze.themeBgCardHover : blaze.themeBgInput)
+                        border.color: potionRoot.copiedFlash ? blaze.themeSuccessBorder : blaze.themeBorder
                         border.width: 1
                         HoverHandler { id: cpHov }
                         ToolsIcon {
                             anchors.centerIn: parent
+                            width: 15
+                            height: 15
                             kind: "copy"
-                            ink: potionRoot.copiedFlash ? "#6CF5A8" : blaze.themeTextPrimary
-                            implicitWidth: 15
-                            implicitHeight: 15
+                            ink: potionRoot.copiedFlash ? blaze.themeSuccessFg : blaze.themeTextPrimary
                         }
                         MouseArea {
                             anchors.fill: parent
@@ -940,7 +1046,7 @@ Item {
                             }
                         }
                         ToolTip.visible: cpHov.hovered
-                        ToolTip.delay: 250
+                        ToolTip.delay: 200
                         ToolTip.text: potionRoot.copiedFlash ? "Copied!" : "Copy brewing recipe"
                     }
 
@@ -956,10 +1062,10 @@ Item {
                         HoverHandler { id: rsHov }
                         ToolsIcon {
                             anchors.centerIn: parent
+                            width: 15
+                            height: 15
                             kind: "reset"
                             ink: blaze.themeTextPrimary
-                            implicitWidth: 15
-                            implicitHeight: 15
                         }
                         MouseArea {
                             anchors.fill: parent
@@ -968,7 +1074,7 @@ Item {
                             onClicked: potionRoot.resetBottle()
                         }
                         ToolTip.visible: rsHov.hovered
-                        ToolTip.delay: 250
+                        ToolTip.delay: 200
                         ToolTip.text: "Clear stand back to Water Bottle"
                     }
                 }
@@ -976,7 +1082,7 @@ Item {
         }
 
         // =====================================================================
-        // 2. MODE SWITCHER (INGREDIENTS SHELF vs ALL POTIONS CATALOG)
+        // 2. MODE SWITCHER (DRAG INGREDIENTS SHELF vs ALL POTIONS CATALOG)
         // =====================================================================
         RowLayout {
             Layout.fillWidth: true
@@ -1001,9 +1107,9 @@ Item {
                 RowLayout {
                     anchors.centerIn: parent
                     spacing: 5
-                    ToolsIcon { kind: "brewing"; implicitWidth: 14; implicitHeight: 14 }
+                    ToolsIcon { kind: "brewing"; width: 14; height: 14; implicitWidth: 14; implicitHeight: 14 }
                     Text {
-                        text: "Ingredients"
+                        text: "Ingredients (" + potionRoot.allIngredients.length + ")"
                         color: potionRoot.viewMode === "brew" ? blaze.accentSoft : blaze.themeTextSecondary
                         font.family: blaze.pixelFontFamily
                         font.pixelSize: 9
@@ -1035,7 +1141,7 @@ Item {
                 RowLayout {
                     anchors.centerIn: parent
                     spacing: 5
-                    ToolsIcon { kind: "potion"; liquidColor: "#33EBFF"; implicitWidth: 14; implicitHeight: 14 }
+                    ToolsIcon { kind: "potion"; liquidColor: "#33EBFF"; width: 14; height: 14; implicitWidth: 14; implicitHeight: 14 }
                     Text {
                         text: "All Potions (" + Potions.ALL_BREWABLE_IDS.length + ")"
                         color: potionRoot.viewMode === "catalog" ? blaze.accentSoft : blaze.themeTextSecondary
@@ -1052,78 +1158,204 @@ Item {
         }
 
         // =====================================================================
-        // 3A. INTERACTIVE INGREDIENT SHELF (JEI SLOTS WITH REAL PIXEL ART)
+        // 3A. FREE DRAG-AND-DROP INGREDIENT INVENTORY (VANILLA + MODDED)
         // =====================================================================
-        ScrollView {
+        ColumnLayout {
             visible: potionRoot.viewMode === "brew"
             Layout.fillWidth: true
             Layout.fillHeight: true
-            clip: true
-            contentWidth: availableWidth
-            ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
-            background: Item {}
+            spacing: 7
 
-            ColumnLayout {
-                width: parent.width
-                spacing: 8
+            // Search bar + Drag hint
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 6
 
-                Text {
-                    text: "BASE & CORRUPTION"
-                    color: blaze.themeTextMuted
-                    font.family: blaze.pixelFontFamily
-                    font.pixelSize: 9
-                }
-                GridLayout {
+                TextField {
+                    id: ingSearchField
                     Layout.fillWidth: true
-                    columns: 2
-                    columnSpacing: 6
-                    rowSpacing: 6
-                    Repeater {
-                        model: potionRoot.ingredientsInGroup("catalyst")
-                        delegate: IngredientSlotTile { ingData: modelData }
+                    implicitHeight: 28
+                    text: potionRoot.ingSearchQuery
+                    onTextChanged: potionRoot.ingSearchQuery = text
+                    placeholderText: "Drag or click any ingredient to experiment..."
+                    placeholderTextColor: blaze.themeTextDim
+                    color: blaze.themeTextPrimary
+                    font.family: blaze.monoFontFamily
+                    font.pixelSize: 10
+                    leftPadding: 8
+                    background: Rectangle {
+                        color: blaze.themeBgFrame
+                        radius: blaze.themeRadiusControl
+                        Rectangle {
+                            anchors.fill: parent
+                            anchors.margins: blaze.themeFrameWidth
+                            radius: blaze.themeRadiusControl
+                            color: blaze.themeBgInput
+                            border.color: ingSearchField.activeFocus ? blaze.accentBright : blaze.themeBorder
+                            border.width: 1
+                        }
                     }
                 }
 
-                Text {
-                    text: "MODIFIERS"
-                    color: blaze.themeTextMuted
-                    font.family: blaze.pixelFontFamily
-                    font.pixelSize: 9
-                }
-                GridLayout {
-                    Layout.fillWidth: true
-                    columns: 2
-                    columnSpacing: 6
-                    rowSpacing: 6
-                    Repeater {
-                        model: potionRoot.ingredientsInGroup("modifier")
-                        delegate: IngredientSlotTile { ingData: modelData }
+                Rectangle {
+                    visible: potionRoot.moddedIngredients.length > 0
+                    implicitWidth: modCntLbl.implicitWidth + 10
+                    implicitHeight: 24
+                    radius: blaze.themeRadiusSmall
+                    color: blaze.accentTint
+                    border.color: blaze.accentBorderMuted
+                    border.width: 1
+                    Text {
+                        id: modCntLbl
+                        anchors.centerIn: parent
+                        text: "+" + potionRoot.moddedIngredients.length + " mod"
+                        color: blaze.accentSoft
+                        font.family: blaze.monoFontFamily
+                        font.pixelSize: 9
+                        font.weight: Font.Bold
                     }
                 }
+            }
 
-                Text {
-                    text: "EFFECT INGREDIENTS"
-                    color: blaze.themeTextMuted
-                    font.family: blaze.pixelFontFamily
-                    font.pixelSize: 9
-                }
-                GridLayout {
-                    Layout.fillWidth: true
-                    columns: 2
-                    columnSpacing: 6
-                    rowSpacing: 6
-                    Repeater {
-                        model: potionRoot.ingredientsInGroup("effect")
-                        delegate: IngredientSlotTile { ingData: modelData }
+            // Crisp Minecraft-Inventory-Style Draggable Ingredient Grid (All items active & freely draggable!)
+            GridView {
+                id: ingGrid
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+                interactive: !potionRoot.draggingItem
+                property int cols: Math.max(5, Math.floor(width / 54))
+                cellWidth: Math.floor(width / cols)
+                cellHeight: 54
+                boundsBehavior: Flickable.StopAtBounds
+                model: potionRoot.filteredIngredients
+                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                delegate: Item {
+                    id: gridCell
+                    required property var modelData
+                    width: ingGrid.cellWidth
+                    height: ingGrid.cellHeight
+
+                    readonly property bool validNow: potionRoot.canBrewAny(potionRoot.brewState, modelData.id)
+                    readonly property bool isModded: modelData.group === "modded"
+
+                    JeiSlot {
+                        id: invSlot
+                        anchors.centerIn: parent
+                        width: 44
+                        height: 44
+                        highlighted: slotHover.hovered
+                        glowColor: gridCell.validNow ? blaze.accentBright : blaze.themeBorderStrong
+
+                        ToolsIcon {
+                            anchors.centerIn: parent
+                            width: 28
+                            height: 28
+                            kind: gridCell.modelData.id
+                            liquidColor: gridCell.modelData.color || "#FFFFFF"
+                            customTextureUrl: gridCell.modelData.textureUrl || ""
+                        }
+
+                        // Subtle corner dot when this ingredient reacts with the current bottle
+                        Rectangle {
+                            visible: gridCell.validNow
+                            anchors.right: parent.right
+                            anchors.bottom: parent.bottom
+                            anchors.margins: 4
+                            width: 5
+                            height: 5
+                            radius: 2.5
+                            color: blaze.accentBright
+                        }
+
+                        // Subtle modded badge dot at top-left
+                        Rectangle {
+                            visible: gridCell.isModded
+                            anchors.left: parent.left
+                            anchors.top: parent.top
+                            anchors.margins: 4
+                            width: 5
+                            height: 5
+                            radius: 2.5
+                            color: "#B57CFF"
+                        }
+
+                        HoverHandler { id: slotHover }
+
+                        MouseArea {
+                            id: dragArea
+                            anchors.fill: parent
+                            cursorShape: potionRoot.draggingItem ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+                            preventStealing: true
+
+                            property real pressX: 0
+                            property real pressY: 0
+                            property bool movedEnough: false
+
+                            onPressed: function(mouse) {
+                                pressX = mouse.x
+                                pressY = mouse.y
+                                movedEnough = false
+                            }
+
+                            onPositionChanged: function(mouse) {
+                                var dx = mouse.x - pressX
+                                var dy = mouse.y - pressY
+                                if (!movedEnough && (dx * dx + dy * dy) > 36) {
+                                    movedEnough = true
+                                    potionRoot.draggingItem = true
+                                    potionRoot.draggedIng = gridCell.modelData
+                                }
+                                if (movedEnough) {
+                                    var pt = dragArea.mapToItem(potionRoot, mouse.x, mouse.y)
+                                    potionRoot.dragX = pt.x
+                                    potionRoot.dragY = pt.y
+                                    potionRoot.dropTargetHot = potionRoot.isPointInBrewDropZone(pt.x, pt.y)
+                                }
+                            }
+
+                            onReleased: function(mouse) {
+                                if (movedEnough) {
+                                    var pt = dragArea.mapToItem(potionRoot, mouse.x, mouse.y)
+                                    var dropped = potionRoot.isPointInBrewDropZone(pt.x, pt.y)
+                                    var picked = potionRoot.draggedIng
+                                    potionRoot.draggingItem = false
+                                    potionRoot.draggedIng = null
+                                    potionRoot.dropTargetHot = false
+                                    if (dropped && picked) {
+                                        potionRoot.experimentIngredient(picked)
+                                    }
+                                } else {
+                                    // Quick click also brews / experiments immediately
+                                    potionRoot.experimentIngredient(gridCell.modelData)
+                                }
+                                movedEnough = false
+                            }
+
+                            onCanceled: {
+                                potionRoot.draggingItem = false
+                                potionRoot.draggedIng = null
+                                potionRoot.dropTargetHot = false
+                                movedEnough = false
+                            }
+                        }
+
+                        ToolTip.visible: slotHover.hovered && !potionRoot.draggingItem
+                        ToolTip.delay: 180
+                        ToolTip.text: {
+                            var nm = gridCell.modelData.name
+                            var extra = gridCell.modelData.hint ? ("\n" + gridCell.modelData.hint) : ""
+                            var status = gridCell.validNow ? "\n(Reacts with current bottle)" : "\n(Drag onto Brewing Stand to test)"
+                            return nm + extra + status
+                        }
                     }
                 }
-
-                Item { Layout.preferredHeight: 6 }
             }
         }
 
         // =====================================================================
-        // 3B. SEARCHABLE ALL-POTIONS CATALOG (CLICK TO PONDER-PLAY RECIPE!)
+        // 3B. SEARCHABLE ALL-POTIONS CATALOG (CLICK TO PONDER-REPLAY RECIPE!)
         // =====================================================================
         ColumnLayout {
             visible: potionRoot.viewMode === "catalog"
@@ -1134,7 +1366,7 @@ Item {
             TextField {
                 id: potionSearchField
                 Layout.fillWidth: true
-                implicitHeight: 32
+                implicitHeight: 30
                 text: potionRoot.searchQuery
                 onTextChanged: potionRoot.searchQuery = text
                 placeholderText: "Search potions or effects..."
@@ -1168,6 +1400,7 @@ Item {
                 ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
                 delegate: Rectangle {
+                    required property var modelData
                     width: potionCatalogList.width - (potionCatalogList.ScrollBar.vertical.visible ? 10 : 0)
                     height: 50
                     color: blaze.themeBgFrame
@@ -1197,10 +1430,10 @@ Item {
                             glowColor: modelData.color
                             ToolsIcon {
                                 anchors.centerIn: parent
+                                width: 22
+                                height: 22
                                 kind: "potion"
                                 liquidColor: modelData.color
-                                implicitWidth: 22
-                                implicitHeight: 22
                             }
                         }
 
@@ -1248,6 +1481,29 @@ Item {
                     }
                 }
             }
+        }
+    }
+
+    // =========================================================================
+    // FLOATING DRAGGED ITEM GHOST (FOLLOWS CURSOR FREELY DURING DRAG-AND-DROP)
+    // =========================================================================
+    Item {
+        visible: potionRoot.draggingItem && potionRoot.draggedIng !== null
+        z: 999
+        x: potionRoot.dragX - 18
+        y: potionRoot.dragY - 18
+        width: 36
+        height: 36
+
+        ToolsIcon {
+            anchors.centerIn: parent
+            width: 32
+            height: 32
+            scale: potionRoot.dropTargetHot ? 1.15 : 1.0
+            Behavior on scale { NumberAnimation { duration: 90 } }
+            kind: potionRoot.draggedIng ? potionRoot.draggedIng.id : "nether_wart"
+            liquidColor: (potionRoot.draggedIng && potionRoot.draggedIng.color) ? potionRoot.draggedIng.color : "#FFFFFF"
+            customTextureUrl: (potionRoot.draggedIng && potionRoot.draggedIng.textureUrl) ? potionRoot.draggedIng.textureUrl : ""
         }
     }
 }

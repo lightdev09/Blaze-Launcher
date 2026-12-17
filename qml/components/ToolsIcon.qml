@@ -8,6 +8,7 @@ Item {
     property color ink: blaze.themeTextPrimary
     property color liquidColor: "#385DC6"
     property string bottleForm: "normal" // "normal" | "splash" | "lingering" | "bottle"
+    property string customTextureUrl: ""
 
     implicitWidth: 20
     implicitHeight: 20
@@ -26,7 +27,10 @@ Item {
     }
 
     readonly property string mcTextureUrl: {
+        if (root.customTextureUrl && root.customTextureUrl.length > 0) return root.customTextureUrl
         var k = root.kind
+        // Blaze's own theme-matched icons (rendered by Canvas, never overridden by MC textures)
+        if (k === "blaze_coords" || k === "blaze_potion") return ""
         var v = encodeURIComponent(root.mcVer)
         if (k === "potion") {
             return "image://mcasset/potion/" + v + "/" + encodeURIComponent(root.bottleForm || "normal") + "/" + root.hexTint
@@ -83,11 +87,13 @@ Item {
         property color cInk: root.ink
         property color cLiq: root.liquidColor
         property string form: root.bottleForm
+        property color cAcc: blaze.accentBright
 
         onKChanged: if (visible) requestPaint()
         onCInkChanged: if (visible) requestPaint()
         onCLiqChanged: if (visible) requestPaint()
         onFormChanged: if (visible) requestPaint()
+        onCAccChanged: if (visible) requestPaint()
         onVisibleChanged: if (visible) requestPaint()
 
         onPaint: {
@@ -100,7 +106,64 @@ Item {
                 ctx.fillRect(x, y, w, h)
             }
 
-            if (k === "coords") {
+            if (k === "blaze_coords") {
+                // Blaze theme-matched geometric compass/coordinate icon (matches sidebar stroke style)
+                ctx.strokeStyle = cInk
+                ctx.lineWidth = 1.6
+                ctx.lineCap = "round"
+                ctx.lineJoin = "round"
+                ctx.beginPath()
+                ctx.arc(10, 10, 6.6, 0, Math.PI * 2)
+                ctx.stroke()
+                ctx.beginPath()
+                ctx.moveTo(10, 1.5); ctx.lineTo(10, 3.8)
+                ctx.moveTo(10, 16.2); ctx.lineTo(10, 18.5)
+                ctx.moveTo(1.5, 10); ctx.lineTo(3.8, 10)
+                ctx.moveTo(16.2, 10); ctx.lineTo(18.5, 10)
+                ctx.stroke()
+                // Compass diamond pointer in theme accent
+                ctx.fillStyle = cAcc
+                ctx.beginPath()
+                ctx.moveTo(10, 5.2)
+                ctx.lineTo(12.2, 10)
+                ctx.lineTo(10, 14.8)
+                ctx.lineTo(7.8, 10)
+                ctx.closePath()
+                ctx.fill()
+            } else if (k === "blaze_potion") {
+                // Blaze theme-matched geometric flask icon (matches Blaze Bar Tools rail icon)
+                ctx.strokeStyle = cInk
+                ctx.lineWidth = 1.6
+                ctx.lineCap = "round"
+                ctx.lineJoin = "round"
+                // Liquid fill inside lower flask in active theme accent
+                ctx.fillStyle = cAcc
+                ctx.globalAlpha = 0.28
+                ctx.beginPath()
+                ctx.moveTo(6.2, 11.8)
+                ctx.lineTo(13.8, 11.8)
+                ctx.lineTo(16.2, 16.2)
+                ctx.lineTo(3.8, 16.2)
+                ctx.closePath()
+                ctx.fill()
+                ctx.globalAlpha = 1.0
+                // Liquid surface line in accent
+                ctx.strokeStyle = cAcc
+                ctx.beginPath()
+                ctx.moveTo(6.0, 11.8)
+                ctx.lineTo(14.0, 11.8)
+                ctx.stroke()
+                // Flask glass outline in theme ink
+                ctx.strokeStyle = cInk
+                ctx.beginPath()
+                ctx.moveTo(7.2, 2.8); ctx.lineTo(12.8, 2.8)
+                ctx.moveTo(8.4, 2.8); ctx.lineTo(8.4, 7.6); ctx.lineTo(3.6, 16.2)
+                ctx.lineTo(16.4, 16.2); ctx.lineTo(11.6, 7.6); ctx.lineTo(11.6, 2.8)
+                ctx.stroke()
+                // Small accent bubble
+                ctx.fillStyle = cAcc
+                ctx.fillRect(9.2, 13.4, 1.6, 1.6)
+            } else if (k === "coords") {
                 px(9, 1, 2, 4, cInk); px(9, 15, 2, 4, cInk)
                 px(1, 9, 4, 2, cInk); px(15, 9, 4, 2, cInk)
                 px(6, 4, 8, 2, cInk); px(6, 14, 8, 2, cInk)
