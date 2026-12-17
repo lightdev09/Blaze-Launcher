@@ -198,6 +198,23 @@ Item {
                 px(10, 6, 2, 8, cInk)
                 px(12, 7, 2, 6, cInk)
                 px(14, 9, 2, 2, cInk)
+            } else if (k === "pause") {
+                px(5, 4, 3, 12, cInk)
+                px(12, 4, 3, 12, cInk)
+            } else if (k === "prev") {
+                px(4, 4, 2, 12, cInk)
+                px(14, 4, 2, 12, cInk)
+                px(12, 5, 2, 10, cInk)
+                px(10, 6, 2, 8, cInk)
+                px(8, 7, 2, 6, cInk)
+                px(6, 9, 2, 2, cInk)
+            } else if (k === "next") {
+                px(14, 4, 2, 12, cInk)
+                px(4, 4, 2, 12, cInk)
+                px(6, 5, 2, 10, cInk)
+                px(8, 6, 2, 8, cInk)
+                px(10, 7, 2, 6, cInk)
+                px(12, 9, 2, 2, cInk)
             } else if (k === "potion") {
                 var glass = "#DCE8F7"
                 var shade = "#8CA2BD"

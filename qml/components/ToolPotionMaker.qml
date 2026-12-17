@@ -7,6 +7,14 @@ import "ToolPotionsData.js" as Potions
 Item {
     id: potionRoot
 
+    // Full non-destructive step history: index 0 = Water Bottle, index k = result after step k
+    property var stepSnapshots: [({
+        state: Potions.makeInitialState(),
+        ingId: "",
+        ingName: "Water Bottle",
+        texUrl: ""
+    })]
+    property int currentStepIndex: 0
     property var brewState: Potions.makeInitialState()
     property var displayState: Potions.makeInitialState()
     property string activeIngredientId: ""
@@ -14,8 +22,9 @@ Item {
     property string ponderCaption: ""
     property bool ponderCaptionError: false
     property bool ponderPlaying: false
-    property int ponderIndex: 0
-    property var ponderFullSteps: []
+    property int ponderTargetIndex: 0
+
+    readonly property int totalBrewSteps: Math.max(0, (stepSnapshots ? stepSnapshots.length : 1) - 1)
 
     property real brewArrowProgress: 0.0
     property real bubblePhase: 0.0
@@ -170,18 +179,34 @@ Item {
         return false
     }
 
-    function stopPonder(snapFinal) {
+    function describeAnyState(st) {
+        if (st && st.modOutputName) {
+            return {
+                title: st.modOutputName,
+                color: st.modOutputColor || "#B57CFF",
+                effect: "Modded potion (" + (st.modId || "mod") + ")",
+                duration: "Modded",
+                isBase: false
+            }
+        }
+        return Potions.describeState(st || Potions.makeInitialState())
+    }
+
+    function pausePonder(snapToCurrent) {
         ponderTimer.stop()
+        singleBrewAnim.stop()
         ponderPlaying = false
-        ponderCaption = ""
-        ponderCaptionError = false
-        ponderFocus = ""
-        if (snapFinal) {
-            displayState = Potions.cloneState(brewState)
-            var st = brewState.steps || []
-            activeIngredientId = st.length > 0 ? st[st.length - 1] : ""
-            var meta = findIngredientMeta(activeIngredientId)
-            activeIngredientTexUrl = (meta && meta.textureUrl) ? meta.textureUrl : ""
+        if (snapToCurrent) {
+            var snap = stepSnapshots[Math.max(0, Math.min(currentStepIndex, stepSnapshots.length - 1))]
+            if (snap) {
+                brewState = Potions.cloneState(snap.state)
+                displayState = Potions.cloneState(snap.state)
+                activeIngredientId = snap.ingId || ""
+                activeIngredientTexUrl = snap.texUrl || ""
+                brewArrowProgress = currentStepIndex > 0 ? 1.0 : 0.0
+            }
+            ponderFocus = ""
+            ponderCaptionError = false
         }
     }
 
@@ -215,78 +240,129 @@ Item {
         if (ingItem && ingItem.id === "glowstone") return "This potion cannot be amplified with Glowstone Dust."
         if (ingItem && ingItem.id === "dragons_breath") return "Convert to Splash Potion with Gunpowder before adding Dragon's Breath!"
         if (ingItem && ingItem.id === "gunpowder") return "Already a Splash or Lingering potion."
-        return name + " has no brewing reaction with " + Potions.describeState(st).title + "."
+        return name + " has no brewing reaction with " + describeAnyState(st).title + "."
     }
 
     // Free experimentation handler — works for BOTH drag-and-drop AND click!
+    // If currently inspecting an earlier step, branches cleanly from that step.
     function experimentIngredient(ingItem) {
         if (!ingItem) return
-        stopPonder(true)
+        pausePonder(true)
         var ingId = ingItem.id
         var texUrl = ingItem.textureUrl || ""
 
-        // 1. Check vanilla brewing engine
-        var next = Potions.applyIngredient(brewState, ingId)
-        if (next) {
-            var prev = Potions.cloneState(brewState)
-            brewState = next
-            var nextInfo = Potions.describeState(next)
-            triggerSingleBrewAnimation(prev, next, ingId, texUrl,
-                "Brewing " + ingItem.name + " -> " + nextInfo.title)
-            return
-        }
+        var prev = Potions.cloneState(brewState)
+        var next = Potions.applyIngredient(prev, ingId)
+        var outTitle = ""
 
-        // 2. Check discovered modded recipes
-        for (var i = 0; i < moddedRecipes.length; ++i) {
-            var r = moddedRecipes[i]
-            if (r.ingredientId === ingId && r.inputPotion === brewState.potionId) {
-                var prevM = Potions.cloneState(brewState)
-                var nextM = Potions.cloneState(brewState)
-                nextM.modOutputName = r.outputName
-                nextM.modOutputColor = r.outputColor || "#B57CFF"
-                nextM.modId = r.modId || "mod"
-                nextM.steps.push(ingId)
-                brewState = nextM
-                triggerSingleBrewAnimation(prevM, nextM, ingId, texUrl,
-                    "Brewing " + ingItem.name + " -> " + r.outputName)
-                return
+        if (next) {
+            outTitle = describeAnyState(next).title
+        } else {
+            // Check discovered modded recipes
+            for (var i = 0; i < moddedRecipes.length; ++i) {
+                var r = moddedRecipes[i]
+                if (r.ingredientId === ingId && r.inputPotion === prev.potionId) {
+                    next = Potions.cloneState(prev)
+                    next.modOutputName = r.outputName
+                    next.modOutputColor = r.outputColor || "#B57CFF"
+                    next.modId = r.modId || "mod"
+                    next.steps.push(ingId)
+                    outTitle = r.outputName
+                    break
+                }
             }
         }
 
-        // 3. Free experimentation feedback: briefly drop item into slot, gentle shake, show helpful hint!
+        if (next) {
+            var baseHist = stepSnapshots.slice(0, currentStepIndex + 1)
+            baseHist.push({
+                state: Potions.cloneState(next),
+                ingId: ingId,
+                ingName: ingItem.name,
+                texUrl: texUrl
+            })
+            stepSnapshots = baseHist
+            currentStepIndex = baseHist.length - 1
+            brewState = Potions.cloneState(next)
+            triggerSingleBrewAnimation(prev, next, ingId, texUrl,
+                "Step " + currentStepIndex + "/" + (baseHist.length - 1) + ": " + ingItem.name + " -> " + outTitle)
+            return
+        }
+
+        // Free experimentation feedback: gentle shake + helpful reaction hint
         singleBrewAnim.stop()
         activeIngredientId = ingId
         activeIngredientTexUrl = texUrl
         brewArrowProgress = 0.0
         ponderFocus = "ingredient"
         ponderCaptionError = true
-        ponderCaption = hintForInvalidReaction(brewState, ingItem)
+        ponderCaption = hintForInvalidReaction(prev, ingItem)
         rejectShakeAnim.restart()
         captionFadeTimer.restart()
     }
 
-    function jumpToStep(stepCount) {
-        stopPonder(false)
-        var steps = (brewState.steps || []).slice(0, Math.max(0, stepCount))
-        var rebuilt = Potions.makeInitialState()
-        for (var i = 0; i < steps.length; ++i) {
-            var n = Potions.applyIngredient(rebuilt, steps[i])
-            if (n) rebuilt = n
+    // Jump non-destructively to ANY step (0 .. totalBrewSteps) to inspect what you get at that step!
+    function goToStep(targetIdx, animateStep) {
+        pausePonder(false)
+        rejectShakeAnim.stop()
+        if (!stepSnapshots || stepSnapshots.length === 0) return
+        var clamped = Math.max(0, Math.min(targetIdx, stepSnapshots.length - 1))
+        var snap = stepSnapshots[clamped]
+        var total = stepSnapshots.length - 1
+        currentStepIndex = clamped
+        brewState = Potions.cloneState(snap.state)
+        ponderCaptionError = false
+
+        var snapInfo = describeAnyState(snap.state)
+        if (clamped === 0) {
+            displayState = Potions.cloneState(snap.state)
+            activeIngredientId = ""
+            activeIngredientTexUrl = ""
+            brewArrowProgress = 0.0
+            ponderFocus = "result"
+            ponderCaption = total > 0 ? ("Step 0/" + total + ": Water Bottle (Starting Base)") : ""
+            return
         }
-        brewState = rebuilt
-        displayState = Potions.cloneState(rebuilt)
-        activeIngredientId = steps.length > 0 ? steps[steps.length - 1] : ""
-        var meta = findIngredientMeta(activeIngredientId)
-        activeIngredientTexUrl = (meta && meta.textureUrl) ? meta.textureUrl : ""
-        brewArrowProgress = steps.length > 0 ? 1.0 : 0.0
+
+        var cap = "Step " + clamped + "/" + total + ": " + snap.ingName + " -> " + snapInfo.title
+        if (animateStep && clamped > 0) {
+            var prevSnap = stepSnapshots[clamped - 1]
+            triggerSingleBrewAnimation(prevSnap.state, snap.state, snap.ingId, snap.texUrl, cap)
+        } else {
+            displayState = Potions.cloneState(snap.state)
+            activeIngredientId = snap.ingId
+            activeIngredientTexUrl = snap.texUrl || ""
+            brewArrowProgress = 1.0
+            ponderFocus = "result"
+            ponderCaption = cap
+        }
+    }
+
+    function stepBack() {
+        if (currentStepIndex > 0) {
+            goToStep(currentStepIndex - 1, false)
+        }
+    }
+
+    function stepForward() {
+        if (currentStepIndex < totalBrewSteps) {
+            goToStep(currentStepIndex + 1, true)
+        }
     }
 
     function resetBottle() {
-        stopPonder(false)
-        singleBrewAnim.stop()
+        pausePonder(false)
         rejectShakeAnim.stop()
-        brewState = Potions.makeInitialState()
-        displayState = Potions.makeInitialState()
+        var initSt = Potions.makeInitialState()
+        stepSnapshots = [{
+            state: initSt,
+            ingId: "",
+            ingName: "Water Bottle",
+            texUrl: ""
+        }]
+        currentStepIndex = 0
+        brewState = Potions.cloneState(initSt)
+        displayState = Potions.cloneState(initSt)
         activeIngredientId = ""
         activeIngredientTexUrl = ""
         brewArrowProgress = 0.0
@@ -295,47 +371,82 @@ Item {
         ponderFocus = ""
     }
 
-    function startPonderPlayback() {
-        var steps = (brewState.steps || []).slice()
-        if (steps.length === 0) return
+    function togglePonderPlayback() {
+        if (totalBrewSteps <= 0) return
+        if (ponderPlaying) {
+            pausePonder(true)
+            return
+        }
+        startPonderPlayback(currentStepIndex >= totalBrewSteps ? 0 : currentStepIndex)
+    }
+
+    function startPonderPlayback(fromStep) {
+        if (totalBrewSteps <= 0) return
         singleBrewAnim.stop()
         rejectShakeAnim.stop()
         ponderTimer.stop()
-        ponderFullSteps = steps
-        ponderIndex = 0
+        var startIdx = (fromStep !== undefined) ? Math.max(0, Math.min(fromStep, totalBrewSteps - 1)) : 0
+        currentStepIndex = startIdx
+        var startSnap = stepSnapshots[startIdx]
+        brewState = Potions.cloneState(startSnap.state)
+        displayState = Potions.cloneState(startSnap.state)
+        ponderTargetIndex = startIdx + 1
         ponderPlaying = true
         ponderCaptionError = false
-        displayState = Potions.makeInitialState()
         runNextPonderStep()
     }
 
     function runNextPonderStep() {
-        if (!ponderPlaying || ponderIndex >= ponderFullSteps.length) {
+        if (!ponderPlaying || ponderTargetIndex >= stepSnapshots.length) {
             ponderPlaying = false
-            ponderCaption = ""
-            ponderFocus = ""
-            displayState = Potions.cloneState(brewState)
+            ponderFocus = "result"
+            if (stepSnapshots.length > 0) {
+                var lastIdx = stepSnapshots.length - 1
+                currentStepIndex = lastIdx
+                var lastSnap = stepSnapshots[lastIdx]
+                brewState = Potions.cloneState(lastSnap.state)
+                displayState = Potions.cloneState(lastSnap.state)
+                ponderCaption = "Step " + lastIdx + "/" + totalBrewSteps + ": " +
+                                lastSnap.ingName + " -> " + describeAnyState(lastSnap.state).title
+            }
             return
         }
-        var ingId = ponderFullSteps[ponderIndex]
-        var cur = Potions.cloneState(displayState)
-        var next = Potions.applyIngredient(cur, ingId)
-        if (!next) {
-            stopPonder(true)
-            return
-        }
-        var ingObj = findIngredientMeta(ingId)
-        var nextInfo = Potions.describeState(next)
-        var cap = "Step " + (ponderIndex + 1) + "/" + ponderFullSteps.length + ": " +
-                  (ingObj ? ingObj.name : ingId) + " -> " + nextInfo.title
-        triggerSingleBrewAnimation(cur, next, ingId, (ingObj && ingObj.textureUrl) ? ingObj.textureUrl : "", cap)
-        ponderIndex += 1
+        var prevSnap = stepSnapshots[ponderTargetIndex - 1]
+        var nextSnap = stepSnapshots[ponderTargetIndex]
+        currentStepIndex = ponderTargetIndex
+        brewState = Potions.cloneState(nextSnap.state)
+        var cap = "Step " + ponderTargetIndex + "/" + totalBrewSteps + ": " +
+                  nextSnap.ingName + " -> " + describeAnyState(nextSnap.state).title
+        triggerSingleBrewAnimation(prevSnap.state, nextSnap.state, nextSnap.ingId, nextSnap.texUrl, cap)
+        ponderTargetIndex += 1
     }
 
     function loadPotionPreset(potionId) {
-        brewState = Potions.buildStateForPotion(potionId)
+        var finalState = Potions.buildStateForPotion(potionId)
+        var steps = (finalState.steps || []).slice()
+        var cur = Potions.makeInitialState()
+        var snaps = [{
+            state: Potions.cloneState(cur),
+            ingId: "",
+            ingName: "Water Bottle",
+            texUrl: ""
+        }]
+        for (var i = 0; i < steps.length; ++i) {
+            var n = Potions.applyIngredient(cur, steps[i])
+            if (!n) break
+            var meta = findIngredientMeta(steps[i])
+            snaps.push({
+                state: Potions.cloneState(n),
+                ingId: steps[i],
+                ingName: meta ? meta.name : steps[i],
+                texUrl: (meta && meta.textureUrl) ? meta.textureUrl : ""
+            })
+            cur = n
+        }
+        stepSnapshots = snaps
+        currentStepIndex = 0
         viewMode = "brew"
-        startPonderPlayback()
+        startPonderPlayback(0)
     }
 
     function isPointInBrewDropZone(px, py) {
@@ -780,51 +891,14 @@ Item {
                             ToolTip.delay: 180
                             ToolTip.text: potionRoot.info.title + " (" + potionRoot.info.duration + ")"
                         }
-
-                        // Top-Right Create Ponder Replay Icon Button
-                        Rectangle {
-                            visible: (potionRoot.brewState.steps || []).length > 0
-                            anchors.top: parent.top
-                            anchors.right: parent.right
-                            anchors.margins: Math.round(5 * mcGui.s)
-                            width: 24
-                            height: 24
-                            radius: blaze.themeRadiusSmall
-                            color: playHov.hovered ? blaze.accentTint : blaze.themeBgInput
-                            border.color: potionRoot.ponderPlaying ? blaze.accentBright : blaze.themeBorderStrong
-                            border.width: 1
-
-                            HoverHandler { id: playHov }
-
-                            ToolsIcon {
-                                anchors.centerIn: parent
-                                width: 13
-                                height: 13
-                                kind: "play"
-                                ink: (potionRoot.ponderPlaying || playHov.hovered) ? blaze.accentSoft : blaze.themeTextPrimary
-                            }
-
-                            MouseArea {
-                                anchors.fill: parent
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: {
-                                    if (potionRoot.ponderPlaying) potionRoot.stopPonder(true)
-                                    else potionRoot.startPonderPlayback()
-                                }
-                            }
-
-                            ToolTip.visible: playHov.hovered
-                            ToolTip.delay: 200
-                            ToolTip.text: potionRoot.ponderPlaying ? "Stop Ponder playback" : "Replay Ponder step-by-step"
-                        }
                     }
                 }
 
                 // Create Ponder Narration / Drag Prompt / Experiment Hint Bar
                 Rectangle {
-                    visible: potionRoot.draggingItem || potionRoot.ponderCaption.length > 0 || potionRoot.ponderPlaying
+                    visible: potionRoot.draggingItem || potionRoot.ponderCaption.length > 0
                     Layout.fillWidth: true
-                    implicitHeight: ponderBarCol.implicitHeight + 10
+                    implicitHeight: ponderCaptionTxt.implicitHeight + 10
                     radius: blaze.themeRadiusControl
                     color: potionRoot.ponderCaptionError ? blaze.themeDangerBg : blaze.themeBgInput
                     border.color: potionRoot.ponderCaptionError
@@ -832,64 +906,31 @@ Item {
                                   : (potionRoot.dropTargetHot ? blaze.accentBright : blaze.accentBorderMuted)
                     border.width: 1
 
-                    ColumnLayout {
-                        id: ponderBarCol
+                    Text {
+                        id: ponderCaptionTxt
                         anchors.left: parent.left
                         anchors.right: parent.right
                         anchors.verticalCenter: parent.verticalCenter
                         anchors.leftMargin: 8
                         anchors.rightMargin: 8
-                        spacing: 4
-
-                        Text {
-                            text: {
-                                if (potionRoot.draggingItem && potionRoot.draggedIng) {
-                                    return potionRoot.dropTargetHot
-                                           ? ("Release to brew " + potionRoot.draggedIng.name + "!")
-                                           : ("Drag " + potionRoot.draggedIng.name + " onto the Brewing Stand")
-                                }
-                                return potionRoot.ponderCaption
+                        text: {
+                            if (potionRoot.draggingItem && potionRoot.draggedIng) {
+                                return potionRoot.dropTargetHot
+                                       ? ("Release to brew " + potionRoot.draggedIng.name + "!")
+                                       : ("Drag " + potionRoot.draggedIng.name + " onto the Brewing Stand")
                             }
-                            color: potionRoot.ponderCaptionError ? blaze.themeDangerFg : blaze.themeTextPrimary
-                            font.family: blaze.monoFontFamily
-                            font.pixelSize: 9
-                            font.weight: Font.Bold
-                            horizontalAlignment: Text.AlignHCenter
-                            wrapMode: Text.WordWrap
-                            Layout.fillWidth: true
+                            return potionRoot.ponderCaption
                         }
-
-                        // Create Ponder step timeline segments
-                        RowLayout {
-                            visible: potionRoot.ponderFullSteps.length > 1 && potionRoot.ponderPlaying && !potionRoot.draggingItem
-                            Layout.fillWidth: true
-                            spacing: 4
-                            Repeater {
-                                model: potionRoot.ponderFullSteps.length
-                                delegate: Rectangle {
-                                    Layout.fillWidth: true
-                                    height: 3
-                                    radius: 1
-                                    color: blaze.themeBorder
-                                    Rectangle {
-                                        anchors.left: parent.left
-                                        anchors.top: parent.top
-                                        anchors.bottom: parent.bottom
-                                        radius: 1
-                                        color: blaze.accentBright
-                                        width: {
-                                            if (index < potionRoot.ponderIndex - 1) return parent.width
-                                            if (index === potionRoot.ponderIndex - 1) return Math.round(parent.width * potionRoot.brewArrowProgress)
-                                            return 0
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        color: potionRoot.ponderCaptionError ? blaze.themeDangerFg : blaze.themeTextPrimary
+                        font.family: blaze.monoFontFamily
+                        font.pixelSize: 9
+                        font.weight: Font.Bold
+                        horizontalAlignment: Text.AlignHCenter
+                        wrapMode: Text.WordWrap
                     }
                 }
 
-                // Result Name + Duration + Effect Summary
+                // Result Name + Duration + Effect Summary (reflects the currently inspected step!)
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 6
@@ -932,150 +973,267 @@ Item {
                     Layout.fillWidth: true
                 }
 
-                // Clickable JEI Recipe Chain + Compact Copy & Reset Icons
-                RowLayout {
+                // =============================================================
+                // INTERACTIVE CREATE PONDER STEP SCRUBBER BAR (CLICK ANY STEP!)
+                // =============================================================
+                ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 6
 
-                    Flickable {
+                    // Clickable Step Timeline Segments (Step 0 Water Bottle .. Step N Final Potion)
+                    RowLayout {
+                        visible: potionRoot.totalBrewSteps > 0
                         Layout.fillWidth: true
-                        Layout.preferredHeight: 28
-                        contentWidth: chainRow.implicitWidth
-                        contentHeight: 28
-                        clip: true
-                        boundsBehavior: Flickable.StopAtBounds
+                        spacing: 4
 
-                        Row {
-                            id: chainRow
-                            height: 28
-                            spacing: 4
+                        Repeater {
+                            model: potionRoot.stepSnapshots
+                            delegate: Rectangle {
+                                id: stepSeg
+                                required property var modelData
+                                required property int index
 
-                            // Water Bottle base slot (click to reset to water)
-                            JeiSlot {
-                                width: 26
-                                height: 26
-                                anchors.verticalCenter: parent.verticalCenter
-                                highlighted: (potionRoot.brewState.steps || []).length === 0
+                                readonly property bool isCurrent: index === potionRoot.currentStepIndex
+                                readonly property bool isReached: index <= potionRoot.currentStepIndex
+                                readonly property var stepInfo: potionRoot.describeAnyState(modelData.state)
+
+                                Layout.fillWidth: true
+                                implicitHeight: 34
+                                radius: blaze.themeRadiusSmall
+                                color: isCurrent
+                                       ? blaze.accentTint
+                                       : (segHov.hovered ? blaze.themeBgCardHover : blaze.themeBgInput)
+                                border.color: isCurrent
+                                              ? blaze.accentBright
+                                              : (segHov.hovered ? blaze.themeBorderStrong : blaze.themeBorderSubtle)
+                                border.width: 1
+                                opacity: isReached || segHov.hovered ? 1.0 : 0.52
+                                Behavior on opacity { NumberAnimation { duration: 100 } }
+
+                                HoverHandler { id: segHov }
+
+                                // Real Minecraft icon for this step (Water Bottle at 0, Ingredient at 1..N)
                                 ToolsIcon {
-                                    anchors.centerIn: parent
+                                    anchors.horizontalCenter: parent.horizontalCenter
+                                    y: 4
                                     width: 18
                                     height: 18
-                                    kind: "potion"
-                                    liquidColor: "#385DC6"
+                                    kind: stepSeg.index === 0 ? "potion" : stepSeg.modelData.ingId
+                                    liquidColor: stepSeg.index === 0 ? "#385DC6" : "#FFFFFF"
+                                    customTextureUrl: stepSeg.modelData.texUrl || ""
                                 }
+
+                                // Create-style bottom timeline progress bar inside each segment
+                                Rectangle {
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.bottom: parent.bottom
+                                    anchors.margins: 3
+                                    height: 3
+                                    radius: 1
+                                    color: blaze.themeBorderSubtle
+                                    Rectangle {
+                                        anchors.left: parent.left
+                                        anchors.top: parent.top
+                                        anchors.bottom: parent.bottom
+                                        radius: 1
+                                        color: stepSeg.isCurrent ? blaze.accentBright : blaze.accentSoft
+                                        width: {
+                                            if (stepSeg.index < potionRoot.currentStepIndex) return parent.width
+                                            if (stepSeg.index === potionRoot.currentStepIndex) {
+                                                return stepSeg.index === 0
+                                                       ? parent.width
+                                                       : Math.round(parent.width * Math.max(0.15, potionRoot.brewArrowProgress))
+                                            }
+                                            return 0
+                                        }
+                                    }
+                                }
+
                                 MouseArea {
                                     anchors.fill: parent
                                     cursorShape: Qt.PointingHandCursor
-                                    onClicked: potionRoot.resetBottle()
+                                    onClicked: {
+                                        // Clicking forward animates into that step; clicking back jumps directly to inspect it
+                                        potionRoot.goToStep(stepSeg.index, stepSeg.index > potionRoot.currentStepIndex)
+                                    }
                                 }
-                                ToolTip.visible: wHov.hovered
-                                ToolTip.delay: 200
-                                ToolTip.text: "Water Bottle (click to reset)"
-                                HoverHandler { id: wHov }
-                            }
 
-                            Repeater {
-                                model: potionRoot.brewState.steps || []
-                                delegate: Row {
-                                    required property var modelData
-                                    required property int index
-                                    height: 28
-                                    spacing: 4
-
-                                    Text {
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        text: ">"
-                                        color: blaze.themeTextMuted
-                                        font.family: blaze.monoFontFamily
-                                        font.pixelSize: 10
-                                    }
-
-                                    JeiSlot {
-                                        readonly property var ingObj: potionRoot.findIngredientMeta(modelData)
-                                        width: 26
-                                        height: 26
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        highlighted: index === ((potionRoot.brewState.steps || []).length - 1)
-                                        ToolsIcon {
-                                            anchors.centerIn: parent
-                                            width: 18
-                                            height: 18
-                                            kind: modelData
-                                            customTextureUrl: (ingObj && ingObj.textureUrl) ? ingObj.textureUrl : ""
-                                        }
-                                        MouseArea {
-                                            anchors.fill: parent
-                                            cursorShape: Qt.PointingHandCursor
-                                            onClicked: potionRoot.jumpToStep(index + 1)
-                                        }
-                                        ToolTip.visible: sHov.hovered
-                                        ToolTip.delay: 200
-                                        ToolTip.text: (ingObj ? ingObj.name : modelData) + " (click to rewind here)"
-                                        HoverHandler { id: sHov }
-                                    }
+                                ToolTip.visible: segHov.hovered
+                                ToolTip.delay: 160
+                                ToolTip.text: {
+                                    if (stepSeg.index === 0) return "Step 0: Water Bottle (click to inspect)"
+                                    return "Step " + stepSeg.index + ": " + stepSeg.modelData.ingName +
+                                           "\nResult: " + stepSeg.stepInfo.title + " (" + stepSeg.stepInfo.duration + ")"
                                 }
                             }
                         }
                     }
 
-                    // Single Copy Recipe Icon Button
-                    Rectangle {
-                        implicitWidth: 28
-                        implicitHeight: 28
-                        radius: blaze.themeRadiusControl
-                        opacity: !potionRoot.info.isBase ? 1.0 : 0.4
-                        color: potionRoot.copiedFlash ? blaze.themeSuccessBg : (cpHov.hovered ? blaze.themeBgCardHover : blaze.themeBgInput)
-                        border.color: potionRoot.copiedFlash ? blaze.themeSuccessBorder : blaze.themeBorder
-                        border.width: 1
-                        HoverHandler { id: cpHov }
-                        ToolsIcon {
-                            anchors.centerIn: parent
-                            width: 15
-                            height: 15
-                            kind: "copy"
-                            ink: potionRoot.copiedFlash ? blaze.themeSuccessFg : blaze.themeTextPrimary
-                        }
-                        MouseArea {
-                            anchors.fill: parent
-                            enabled: !potionRoot.info.isBase
-                            cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-                            onClicked: {
-                                blaze.copyToClipboard(Potions.recipeTextSummary(potionRoot.brewState))
-                                potionRoot.copiedFlash = true
-                                recipeCopyTimer.restart()
-                            }
-                        }
-                        ToolTip.visible: cpHov.hovered
-                        ToolTip.delay: 200
-                        ToolTip.text: potionRoot.copiedFlash ? "Copied!" : "Copy brewing recipe"
-                    }
+                    // Compact Ponder Transport Bar (Step Back | Play/Pause | Step Forward | Step X/N | Copy | Reset)
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 5
 
-                    // Single Reset Bottle Icon Button
-                    Rectangle {
-                        implicitWidth: 28
-                        implicitHeight: 28
-                        radius: blaze.themeRadiusControl
-                        opacity: (potionRoot.brewState.steps || []).length > 0 ? 1.0 : 0.4
-                        color: rsHov.hovered ? blaze.themeBgCardHover : blaze.themeBgInput
-                        border.color: blaze.themeBorder
-                        border.width: 1
-                        HoverHandler { id: rsHov }
-                        ToolsIcon {
-                            anchors.centerIn: parent
-                            width: 15
-                            height: 15
-                            kind: "reset"
-                            ink: blaze.themeTextPrimary
+                        // Step Back (<|)
+                        Rectangle {
+                            implicitWidth: 28
+                            implicitHeight: 26
+                            radius: blaze.themeRadiusControl
+                            opacity: potionRoot.currentStepIndex > 0 ? 1.0 : 0.35
+                            color: prevHov.hovered ? blaze.themeBgCardHover : blaze.themeBgInput
+                            border.color: prevHov.hovered && potionRoot.currentStepIndex > 0 ? blaze.accentBright : blaze.themeBorder
+                            border.width: 1
+                            HoverHandler { id: prevHov }
+                            ToolsIcon {
+                                anchors.centerIn: parent
+                                width: 13
+                                height: 13
+                                kind: "prev"
+                                ink: blaze.themeTextPrimary
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                enabled: potionRoot.currentStepIndex > 0
+                                cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                onClicked: potionRoot.stepBack()
+                            }
+                            ToolTip.visible: prevHov.hovered
+                            ToolTip.delay: 180
+                            ToolTip.text: "Go back 1 step"
                         }
-                        MouseArea {
-                            anchors.fill: parent
-                            enabled: (potionRoot.brewState.steps || []).length > 0
-                            cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-                            onClicked: potionRoot.resetBottle()
+
+                        // Play / Pause Ponder Animation (single place on page!)
+                        Rectangle {
+                            implicitWidth: 28
+                            implicitHeight: 26
+                            radius: blaze.themeRadiusControl
+                            opacity: potionRoot.totalBrewSteps > 0 ? 1.0 : 0.35
+                            color: potionRoot.ponderPlaying
+                                   ? blaze.accentTint
+                                   : (playHov.hovered ? blaze.themeBgCardHover : blaze.themeBgInput)
+                            border.color: (potionRoot.ponderPlaying || (playHov.hovered && potionRoot.totalBrewSteps > 0))
+                                          ? blaze.accentBright : blaze.themeBorder
+                            border.width: 1
+                            HoverHandler { id: playHov }
+                            ToolsIcon {
+                                anchors.centerIn: parent
+                                width: 13
+                                height: 13
+                                kind: potionRoot.ponderPlaying ? "pause" : "play"
+                                ink: potionRoot.ponderPlaying ? blaze.accentSoft : blaze.themeTextPrimary
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                enabled: potionRoot.totalBrewSteps > 0
+                                cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                onClicked: potionRoot.togglePonderPlayback()
+                            }
+                            ToolTip.visible: playHov.hovered
+                            ToolTip.delay: 180
+                            ToolTip.text: potionRoot.ponderPlaying ? "Pause Ponder" : "Play Ponder step-by-step"
                         }
-                        ToolTip.visible: rsHov.hovered
-                        ToolTip.delay: 200
-                        ToolTip.text: "Clear stand back to Water Bottle"
+
+                        // Step Forward (|>)
+                        Rectangle {
+                            implicitWidth: 28
+                            implicitHeight: 26
+                            radius: blaze.themeRadiusControl
+                            opacity: potionRoot.currentStepIndex < potionRoot.totalBrewSteps ? 1.0 : 0.35
+                            color: nextHov.hovered ? blaze.themeBgCardHover : blaze.themeBgInput
+                            border.color: nextHov.hovered && potionRoot.currentStepIndex < potionRoot.totalBrewSteps ? blaze.accentBright : blaze.themeBorder
+                            border.width: 1
+                            HoverHandler { id: nextHov }
+                            ToolsIcon {
+                                anchors.centerIn: parent
+                                width: 13
+                                height: 13
+                                kind: "next"
+                                ink: blaze.themeTextPrimary
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                enabled: potionRoot.currentStepIndex < potionRoot.totalBrewSteps
+                                cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                onClicked: potionRoot.stepForward()
+                            }
+                            ToolTip.visible: nextHov.hovered
+                            ToolTip.delay: 180
+                            ToolTip.text: "Go forward 1 step"
+                        }
+
+                        // Step Readout
+                        Text {
+                            text: potionRoot.totalBrewSteps > 0
+                                  ? ("Step " + potionRoot.currentStepIndex + " / " + potionRoot.totalBrewSteps)
+                                  : "Ready to brew"
+                            color: blaze.themeTextMuted
+                            font.family: blaze.monoFontFamily
+                            font.pixelSize: 9
+                            elide: Text.ElideRight
+                            Layout.fillWidth: true
+                            Layout.leftMargin: 4
+                        }
+
+                        // Single Copy Recipe Icon Button
+                        Rectangle {
+                            implicitWidth: 28
+                            implicitHeight: 26
+                            radius: blaze.themeRadiusControl
+                            opacity: !potionRoot.info.isBase ? 1.0 : 0.35
+                            color: potionRoot.copiedFlash ? blaze.themeSuccessBg : (cpHov.hovered ? blaze.themeBgCardHover : blaze.themeBgInput)
+                            border.color: potionRoot.copiedFlash ? blaze.themeSuccessBorder : blaze.themeBorder
+                            border.width: 1
+                            HoverHandler { id: cpHov }
+                            ToolsIcon {
+                                anchors.centerIn: parent
+                                width: 14
+                                height: 14
+                                kind: "copy"
+                                ink: potionRoot.copiedFlash ? blaze.themeSuccessFg : blaze.themeTextPrimary
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                enabled: !potionRoot.info.isBase
+                                cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                onClicked: {
+                                    blaze.copyToClipboard(Potions.recipeTextSummary(potionRoot.brewState))
+                                    potionRoot.copiedFlash = true
+                                    recipeCopyTimer.restart()
+                                }
+                            }
+                            ToolTip.visible: cpHov.hovered
+                            ToolTip.delay: 180
+                            ToolTip.text: potionRoot.copiedFlash ? "Copied!" : "Copy brewing recipe"
+                        }
+
+                        // Single Reset Bottle Icon Button
+                        Rectangle {
+                            implicitWidth: 28
+                            implicitHeight: 26
+                            radius: blaze.themeRadiusControl
+                            opacity: potionRoot.totalBrewSteps > 0 ? 1.0 : 0.35
+                            color: rsHov.hovered ? blaze.themeBgCardHover : blaze.themeBgInput
+                            border.color: blaze.themeBorder
+                            border.width: 1
+                            HoverHandler { id: rsHov }
+                            ToolsIcon {
+                                anchors.centerIn: parent
+                                width: 14
+                                height: 14
+                                kind: "reset"
+                                ink: blaze.themeTextPrimary
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                enabled: potionRoot.totalBrewSteps > 0
+                                cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                onClicked: potionRoot.resetBottle()
+                            }
+                            ToolTip.visible: rsHov.hovered
+                            ToolTip.delay: 180
+                            ToolTip.text: "Clear stand back to Water Bottle"
+                        }
                     }
                 }
             }
