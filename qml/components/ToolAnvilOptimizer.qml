@@ -9,6 +9,7 @@ Item {
 
     property string selectedItemId: "boots"
     property var manualBooks: []          // [ { enchId, level }, ... ] in user's order
+    property var bookLevels: ({})         // user-selected level per book (defaults to maxLevel)
     property string viewPlanMode: "manual" // "manual" (Your Order) | "optimal" (Best Order)
     property string bottomTab: "books"     // "books" | "order"
     property bool showAllBooks: false
@@ -139,10 +140,40 @@ Item {
         }
     }
 
+    function levelFor(enchId) {
+        if (bookLevels && bookLevels[enchId] > 0) return bookLevels[enchId]
+        var m = Anvil.ENCHANTS[enchId]
+        return m ? m.maxLevel : 1
+    }
+
+    function cycleLevel(enchId) {
+        var m = Anvil.ENCHANTS[enchId]
+        if (!m || m.maxLevel <= 1) return
+        var cur = levelFor(enchId)
+        var nextLvl = (cur > 1) ? (cur - 1) : m.maxLevel
+        var copy = {}
+        for (var k in bookLevels) copy[k] = bookLevels[k]
+        copy[enchId] = nextLvl
+        bookLevels = copy
+
+        // If already applied on the item, update its level live so costs recalculate immediately
+        var changed = false
+        var updated = []
+        for (var i = 0; i < manualBooks.length; ++i) {
+            if (manualBooks[i].enchId === enchId) {
+                updated.push({ enchId: enchId, level: nextLvl })
+                changed = true
+            } else {
+                updated.push(manualBooks[i])
+            }
+        }
+        if (changed) manualBooks = updated
+    }
+
     function applyBook(enchId) {
         var meta = Anvil.ENCHANTS[enchId]
         if (!meta) return
-        var lvl = meta.maxLevel
+        var lvl = levelFor(enchId)
         var label = Anvil.formatEnchLabel(enchId, lvl)
 
         // 1. Wrong gear type
@@ -209,7 +240,7 @@ Item {
             var tid = hintTargetId
             var meta = Anvil.ENCHANTS[tid]
             clearHint()
-            if (meta) kept.push({ enchId: tid, level: meta.maxLevel })
+            if (meta) kept.push({ enchId: tid, level: levelFor(tid) })
             viewPlanMode = "manual"
             manualBooks = kept
             currentStepIdx = kept.length - 1
@@ -868,10 +899,12 @@ Item {
 
                     readonly property var meta: Anvil.ENCHANTS[modelData]
                     readonly property bool isOn: Boolean(anvilRoot.selectedMap && anvilRoot.selectedMap[modelData] > 0)
+                    readonly property int curLvl: isOn ? anvilRoot.selectedMap[modelData] : anvilRoot.levelFor(modelData)
+                    readonly property bool multiLvl: meta !== undefined && meta.maxLevel > 1
                     readonly property bool fits: Anvil.itemSupportsEnchant(anvilRoot.selectedItemId, modelData)
                     readonly property var confs: Anvil.conflictsWithSelected(modelData, anvilRoot.selectedMap)
                     readonly property bool bad: !isOn && (!fits || confs.length > 0)
-                    readonly property string lbl: meta ? Anvil.formatEnchLabel(modelData, meta.maxLevel) : modelData
+                    readonly property string lbl: meta ? Anvil.formatEnchLabel(modelData, curLvl) : modelData
 
                     Rectangle {
                         anchors.fill: parent
@@ -892,20 +925,20 @@ Item {
                         RowLayout {
                             anchors.fill: parent
                             anchors.leftMargin: 5
-                            anchors.rightMargin: 6
-                            spacing: 6
+                            anchors.rightMargin: 5
+                            spacing: 5
 
                             ToolsIcon {
-                                width: 20
-                                height: 20
-                                implicitWidth: 20
-                                implicitHeight: 20
+                                width: 18
+                                height: 18
+                                implicitWidth: 18
+                                implicitHeight: 18
                                 kind: "enchanted_book"
                             }
 
                             Text {
                                 Layout.fillWidth: true
-                                text: bCell.lbl
+                                text: bCell.meta ? bCell.meta.name : bCell.modelData
                                 color: bCell.bad ? blaze.themeDangerFg : blaze.themeTextPrimary
                                 font.family: blaze.uiFontFamily
                                 font.pixelSize: 10
@@ -913,13 +946,46 @@ Item {
                                 elide: Text.ElideRight
                             }
 
-                            // Tiny Treasure dot ONLY on treasure-only books (keeps grid calm & minimal)
+                            // Tiny Treasure dot ONLY on treasure-only books
                             Rectangle {
                                 visible: bCell.meta && bCell.meta.source === "treasure_only" && !bCell.isOn
-                                width: 6
-                                height: 6
-                                radius: 3
+                                width: 5
+                                height: 5
+                                radius: 2.5
                                 color: "#B57CFF"
+                            }
+
+                            // Minimal clickable Roman numeral pill (click to cycle V -> IV -> III -> II -> I)
+                            Rectangle {
+                                visible: bCell.multiLvl
+                                Layout.preferredWidth: 22
+                                Layout.preferredHeight: 20
+                                radius: 3
+                                z: 3
+                                color: lvlPillHov.hovered
+                                       ? blaze.accentBright
+                                       : (bCell.isOn ? blaze.themeBgCard : blaze.themeBgInput)
+                                border.color: (lvlPillHov.hovered || bCell.isOn) ? blaze.accentBright : blaze.themeBorder
+                                border.width: 1
+                                HoverHandler { id: lvlPillHov }
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: Anvil.roman(bCell.curLvl)
+                                    color: lvlPillHov.hovered
+                                           ? "#0B0E14"
+                                           : (bCell.isOn ? blaze.accentSoft : blaze.themeTextSecondary)
+                                    font.family: blaze.monoFontFamily
+                                    font.pixelSize: 8
+                                    font.weight: Font.Bold
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: anvilRoot.cycleLevel(bCell.modelData)
+                                }
+                                ToolTip.visible: lvlPillHov.hovered && !anvilRoot.draggingBook
+                                ToolTip.delay: 160
+                                ToolTip.text: "Level " + Anvil.roman(bCell.curLvl) + " (click to cycle I–" + Anvil.roman(bCell.meta ? bCell.meta.maxLevel : 1) + ")"
                             }
 
                             Text {
@@ -937,6 +1003,8 @@ Item {
                         MouseArea {
                             id: bDrag
                             anchors.fill: parent
+                            anchors.rightMargin: bCell.multiLvl ? (bCell.isOn || bCell.bad ? 38 : 28) : 0
+                            acceptedButtons: Qt.LeftButton | Qt.RightButton
                             cursorShape: anvilRoot.draggingBook ? Qt.ClosedHandCursor : Qt.PointingHandCursor
                             preventStealing: true
 
@@ -944,8 +1012,17 @@ Item {
                             property real py: 0
                             property bool moved: false
 
-                            onPressed: function(mouse) { px = mouse.x; py = mouse.y; moved = false }
+                            onPressed: function(mouse) {
+                                if (mouse.button === Qt.RightButton) {
+                                    anvilRoot.cycleLevel(bCell.modelData)
+                                    return
+                                }
+                                px = mouse.x
+                                py = mouse.y
+                                moved = false
+                            }
                             onPositionChanged: function(mouse) {
+                                if (!(mouse.buttons & Qt.LeftButton)) return
                                 var dx = mouse.x - px
                                 var dy = mouse.y - py
                                 if (!moved && (dx * dx + dy * dy) > 36) {
@@ -961,6 +1038,7 @@ Item {
                                 }
                             }
                             onReleased: function(mouse) {
+                                if (mouse.button !== Qt.LeftButton) return
                                 if (moved) {
                                     var pt = bDrag.mapToItem(anvilRoot, mouse.x, mouse.y)
                                     var ok = anvilRoot.isPointInAnvil(pt.x, pt.y)
@@ -982,7 +1060,7 @@ Item {
                             }
                         }
 
-                        ToolTip.visible: bHov.hovered && !anvilRoot.draggingBook && bCell.meta !== undefined
+                        ToolTip.visible: bHov.hovered && !lvlPillHov.hovered && !anvilRoot.draggingBook && bCell.meta !== undefined
                         ToolTip.delay: 180
                         ToolTip.text: {
                             if (!bCell.meta) return ""
@@ -992,7 +1070,8 @@ Item {
                                 var cn = Anvil.ENCHANTS[bCell.confs[0]] ? Anvil.ENCHANTS[bCell.confs[0]].name : bCell.confs[0]
                                 return line1 + "\nConflicts with " + cn
                             }
-                            return line1 + (bCell.isOn ? "\nClick to remove" : "\nDrag onto Anvil or click to add")
+                            var extra = bCell.multiLvl ? " · Right-click to change level" : ""
+                            return line1 + (bCell.isOn ? ("\nClick to remove" + extra) : ("\nDrag onto Anvil or click to add" + extra))
                         }
                     }
                 }
