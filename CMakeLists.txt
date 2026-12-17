@@ -178,6 +178,8 @@ qt_add_executable(BlazeLauncher
     src/ui/schematic_viewer_3d.cpp
     src/ui/mod_icon_provider.h
     src/ui/mod_icon_provider.cpp
+    src/ui/mc_asset_provider.h
+    src/ui/mc_asset_provider.cpp
     src/ui/global_hotkey_filter.h
     src/ui/global_hotkey_filter.cpp
     src/ui/blaze_backend.h

@@ -3,6 +3,7 @@
 #include "ui/blaze_backend.h"
 #include "ui/global_hotkey_filter.h"
 #include "ui/hero_scene_3d.h"
+#include "ui/mc_asset_provider.h"
 #include "ui/mod_icon_provider.h"
 #include "ui/schematic_viewer_3d.h"
 
@@ -117,6 +118,7 @@ int main(int argc, char* argv[]) {
     backend.SetQmlEngine(&engine);
     engine.addImageProvider(QStringLiteral("blaze"), head_provider);
     engine.addImageProvider(QStringLiteral("modicon"), new blaze::ui::ModIconProvider());
+    engine.addImageProvider(QStringLiteral("mcasset"), new blaze::ui::McAssetProvider());
     engine.addImageProvider(QStringLiteral("materialunit"), new blaze::ui::MaterialUnitProvider());
     engine.rootContext()->setContextProperty(QStringLiteral("blaze"), &backend);
 

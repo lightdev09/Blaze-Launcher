@@ -1,27 +1,94 @@
 import QtQuick
 
-// Dedicated pixel-art icon component for Blaze Bar Tools (kept separate from MaterialIcon.qml).
+// Dedicated Minecraft-texture icon component for Blaze Bar Tools (kept separate from MaterialIcon.qml).
+// Uses real textures directly from the installed Minecraft client JAR with pixel-art fallback.
 Item {
     id: root
     required property string kind
     property color ink: blaze.themeTextPrimary
     property color liquidColor: "#385DC6"
-    property string bottleForm: "normal" // "normal" | "splash" | "lingering"
+    property string bottleForm: "normal" // "normal" | "splash" | "lingering" | "bottle"
 
     implicitWidth: 20
     implicitHeight: 20
 
+    readonly property string mcVer: {
+        var v = String((blaze.activeBarInstance && blaze.activeBarInstance.mcVersion) || blaze.selectedVersion || "")
+        return v.length > 0 ? v : "default"
+    }
+
+    readonly property string hexTint: {
+        var s = String(root.liquidColor || "#385DC6")
+        if (s.charAt(0) === "#") s = s.substring(1)
+        // Strip alpha prefix if Qt returns AARRGGBB (8 hex digits)
+        if (s.length === 8) s = s.substring(2)
+        return s.length === 6 ? s : "385DC6"
+    }
+
+    readonly property string mcTextureUrl: {
+        var k = root.kind
+        var v = encodeURIComponent(root.mcVer)
+        if (k === "potion") {
+            return "image://mcasset/potion/" + v + "/" + encodeURIComponent(root.bottleForm || "normal") + "/" + root.hexTint
+        }
+        if (k === "overworld") return "image://materialunit/block/" + v + "/grass_block"
+        if (k === "nether") return "image://materialunit/block/" + v + "/netherrack"
+        if (k === "slime_block") return "image://materialunit/block/" + v + "/slime_block"
+        if (k === "stone") return "image://materialunit/block/" + v + "/stone"
+
+        var itemMap = {
+            "coords": "compass_16",
+            "brewing": "brewing_stand",
+            "nether_wart": "nether_wart",
+            "fermented_spider_eye": "fermented_spider_eye",
+            "golden_carrot": "golden_carrot",
+            "rabbit_foot": "rabbit_foot",
+            "magma_cream": "magma_cream",
+            "sugar": "sugar",
+            "turtle_helmet": "turtle_helmet",
+            "pufferfish": "pufferfish",
+            "glistering_melon": "glistering_melon_slice",
+            "spider_eye": "spider_eye",
+            "ghast_tear": "ghast_tear",
+            "blaze_powder": "blaze_powder",
+            "phantom_membrane": "phantom_membrane",
+            "breeze_rod": "breeze_rod",
+            "cobweb": "cobweb",
+            "redstone": "redstone",
+            "glowstone": "glowstone_dust",
+            "gunpowder": "gunpowder",
+            "dragons_breath": "dragon_breath"
+        }
+        var mapped = itemMap[k]
+        if (mapped) return "image://mcasset/item/" + v + "/" + mapped
+        return ""
+    }
+
+    Image {
+        id: mcTex
+        anchors.fill: parent
+        visible: root.mcTextureUrl.length > 0 && status === Image.Ready
+        source: root.mcTextureUrl
+        fillMode: Image.PreserveAspectFit
+        smooth: false
+        mipmap: false
+        asynchronous: true
+        cache: true
+    }
+
     Canvas {
         anchors.fill: parent
+        visible: !mcTex.visible
         property string k: root.kind
         property color cInk: root.ink
         property color cLiq: root.liquidColor
         property string form: root.bottleForm
 
-        onKChanged: requestPaint()
-        onCInkChanged: requestPaint()
-        onCLiqChanged: requestPaint()
-        onFormChanged: requestPaint()
+        onKChanged: if (visible) requestPaint()
+        onCInkChanged: if (visible) requestPaint()
+        onCLiqChanged: if (visible) requestPaint()
+        onFormChanged: if (visible) requestPaint()
+        onVisibleChanged: if (visible) requestPaint()
 
         onPaint: {
             var ctx = getContext("2d")
