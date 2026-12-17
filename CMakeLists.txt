@@ -180,6 +180,8 @@ qt_add_executable(BlazeLauncher
     src/ui/mod_icon_provider.cpp
     src/ui/mc_asset_provider.h
     src/ui/mc_asset_provider.cpp
+    src/ui/bar_telemetry.h
+    src/ui/bar_telemetry.cpp
     src/ui/global_hotkey_filter.h
     src/ui/global_hotkey_filter.cpp
     src/ui/blaze_backend.h
@@ -193,6 +195,8 @@ qt_add_qml_module(BlazeLauncher
         qml/Main.qml
         qml/components/BlazeBarWindow.qml
         qml/components/BarAppearance.qml
+        qml/components/BarConsoleView.qml
+        qml/components/BarPerfView.qml
         qml/components/BarToolsView.qml
         qml/components/ToolCoordCalculator.qml
         qml/components/ToolPotionMaker.qml
