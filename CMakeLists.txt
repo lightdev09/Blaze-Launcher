@@ -197,6 +197,8 @@ qt_add_qml_module(BlazeLauncher
         qml/components/ToolCoordCalculator.qml
         qml/components/ToolPotionMaker.qml
         qml/components/ToolPotionsData.js
+        qml/components/ToolAnvilOptimizer.qml
+        qml/components/ToolAnvilData.js
         qml/components/ToolsIcon.qml
         qml/components/ScratchpadView.qml
         qml/components/MaterialPin.qml

@@ -30,7 +30,7 @@ Item {
         if (root.customTextureUrl && root.customTextureUrl.length > 0) return root.customTextureUrl
         var k = root.kind
         // Blaze's own theme-matched icons (rendered by Canvas, never overridden by MC textures)
-        if (k === "blaze_coords" || k === "blaze_potion") return ""
+        if (k === "blaze_coords" || k === "blaze_potion" || k === "blaze_anvil") return ""
         var v = encodeURIComponent(root.mcVer)
         if (k === "potion") {
             return "image://mcasset/potion/" + v + "/" + encodeURIComponent(root.bottleForm || "normal") + "/" + root.hexTint
@@ -61,7 +61,25 @@ Item {
             "redstone": "redstone",
             "glowstone": "glowstone_dust",
             "gunpowder": "gunpowder",
-            "dragons_breath": "dragon_breath"
+            "dragons_breath": "dragon_breath",
+            "netherite_sword": "netherite_sword",
+            "netherite_pickaxe": "netherite_pickaxe",
+            "netherite_axe": "netherite_axe",
+            "netherite_shovel": "netherite_shovel",
+            "netherite_hoe": "netherite_hoe",
+            "netherite_helmet": "netherite_helmet",
+            "netherite_chestplate": "netherite_chestplate",
+            "netherite_leggings": "netherite_leggings",
+            "netherite_boots": "netherite_boots",
+            "bow": "bow",
+            "crossbow_standby": "crossbow_standby",
+            "trident": "trident",
+            "mace": "mace",
+            "elytra": "elytra",
+            "fishing_rod": "fishing_rod",
+            "enchanted_book": "enchanted_book",
+            "experience_bottle": "experience_bottle",
+            "emerald": "emerald"
         }
         var mapped = itemMap[k]
         if (mapped) return "image://mcasset/item/" + v + "/" + mapped
@@ -163,6 +181,40 @@ Item {
                 // Small accent bubble
                 ctx.fillStyle = cAcc
                 ctx.fillRect(9.2, 13.4, 1.6, 1.6)
+            } else if (k === "blaze_anvil") {
+                // Blaze theme-matched geometric anvil + enchantment glint icon
+                ctx.strokeStyle = cInk
+                ctx.lineWidth = 1.6
+                ctx.lineCap = "round"
+                ctx.lineJoin = "round"
+                // Accent top plate highlight
+                ctx.fillStyle = cAcc
+                ctx.globalAlpha = 0.28
+                ctx.fillRect(3.2, 7.2, 13.6, 3.0)
+                ctx.globalAlpha = 1.0
+                // Anvil silhouette (wide top, narrow waist, flared base)
+                ctx.beginPath()
+                ctx.moveTo(2.6, 7.2)
+                ctx.lineTo(17.4, 7.2)
+                ctx.lineTo(16.0, 10.6)
+                ctx.lineTo(12.2, 10.6)
+                ctx.lineTo(12.2, 13.4)
+                ctx.lineTo(15.4, 15.2)
+                ctx.lineTo(15.4, 17.0)
+                ctx.lineTo(4.6, 17.0)
+                ctx.lineTo(4.6, 15.2)
+                ctx.lineTo(7.8, 13.4)
+                ctx.lineTo(7.8, 10.6)
+                ctx.lineTo(4.0, 10.6)
+                ctx.closePath()
+                ctx.stroke()
+                // Small accent enchantment sparkle above anvil
+                ctx.strokeStyle = cAcc
+                ctx.lineWidth = 1.4
+                ctx.beginPath()
+                ctx.moveTo(10, 2.0); ctx.lineTo(10, 5.2)
+                ctx.moveTo(8.4, 3.6); ctx.lineTo(11.6, 3.6)
+                ctx.stroke()
             } else if (k === "coords") {
                 px(9, 1, 2, 4, cInk); px(9, 15, 2, 4, cInk)
                 px(1, 9, 4, 2, cInk); px(15, 9, 4, 2, cInk)
