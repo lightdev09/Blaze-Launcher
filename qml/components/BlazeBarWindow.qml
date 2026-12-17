@@ -1719,6 +1719,12 @@ Window {
 
                         Loader {
                             anchors.fill: parent
+                            active: blaze.blazeBarActiveTab === "tools" && barWin.visible
+                            sourceComponent: BarToolsView {}
+                        }
+
+                        Loader {
+                            anchors.fill: parent
                             active: blaze.blazeBarActiveTab === "skins" && barWin.visible
                             sourceComponent: BarAppearance {}
                         }
@@ -1739,9 +1745,7 @@ Window {
                         }
 
                         ColumnLayout {
-                            visible: blaze.blazeBarActiveTab !== "settings"
-                                     && blaze.blazeBarActiveTab !== "quick" && blaze.blazeBarActiveTab !== "scratchpad"
-                                     && blaze.blazeBarActiveTab !== "skins"
+                            visible: !["quick", "scratchpad", "skins", "settings", "tools"].includes(blaze.blazeBarActiveTab)
                             anchors.centerIn: parent
                             width: parent.width - 52
                             spacing: 10
