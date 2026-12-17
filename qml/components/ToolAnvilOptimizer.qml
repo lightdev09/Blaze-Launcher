@@ -3,26 +3,70 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import "ToolAnvilData.js" as Anvil
 
-// Real Theme-Skinned Minecraft Anvil GUI + Exact Binary-Tree Enchantment Order Optimizer
+// Real Theme-Skinned Minecraft Anvil GUI + Free Drag-and-Drop Enchanted Books + Live Order & Conflict Advisor
 Item {
     id: anvilRoot
 
-    property string selectedItemId: "sword"
-    property var selectedEnchants: ({}) // map of { enchId: level }
-    property string optMode: "xp"       // "xp" (min total XP) | "levels" (min peak single step)
-    property string subTab: "enchants"  // "enchants" | "steps"
-    property int currentStepIdx: 0      // 0 .. plan.steps.length - 1
+    property string selectedItemId: "boots"
+    // User's exact applied book sequence: [ { enchId, level }, ... ]
+    property var manualBooks: []
+    // Preferred level chosen for each book in the shelf before dragging (defaults to maxLevel)
+    property var shelfLevels: ({})
+
+    // "manual" = user's own drag/click order | "optimal" = DP binary-tree optimal order
+    property string viewPlanMode: "manual"
+    property string optMode: "xp"        // "xp" (min total XP) | "levels" (min peak step)
+    property string subTab: "books"      // "books" | "steps"
+    property bool showAllBooks: false    // false = item-compatible books | true = all 40 MC books (to test incompatibles!)
+    property string bookSearch: ""
+
+    property int currentStepIdx: -1      // -1 = empty base item | 0..stepCount-1 = active combine step
     property bool stepPlaying: false
     property real sacrificeDropY: 0.0
     property real outputPulse: 1.0
+    property real slotShakeX: 0.0
     property bool copiedFlash: false
 
+    // Free drag-and-drop state
+    property bool draggingBook: false
+    property var draggedBook: null       // { enchId, level, name }
+    property real dragX: 0
+    property real dragY: 0
+    property bool dropTargetHot: false
+
+    // Live incompatibility / advisor feedback state
+    property bool rejectFlash: false
+    property string advisorBannerText: ""
+    property string advisorActionLabel: ""
+    property string advisorActionKind: ""   // "" | "swap" | "suggest_book" | "use_optimal"
+    property string advisorTargetEnchId: ""
+    property var advisorConflictIds: []
+
     readonly property var currentItem: Anvil.getItem(selectedItemId)
-    readonly property var plan: Anvil.optimizeAnvilOrder(selectedItemId, selectedEnchants, optMode)
-    readonly property int stepCount: (plan && plan.steps) ? plan.steps.length : 0
+
+    // Selected map derived from manualBooks up to full sequence
+    readonly property var selectedMap: {
+        var m = {}
+        for (var i = 0; i < manualBooks.length; ++i) {
+            m[manualBooks[i].enchId] = manualBooks[i].level
+        }
+        return m
+    }
+
+    readonly property var manualPlan: Anvil.evaluateManualOrder(selectedItemId, manualBooks)
+    readonly property var optimalPlan: Anvil.optimizeAnvilOrder(selectedItemId, selectedMap, optMode)
+    readonly property var activePlan: (viewPlanMode === "optimal") ? optimalPlan : manualPlan
+    readonly property int stepCount: (activePlan && activePlan.steps) ? activePlan.steps.length : 0
     readonly property var activeStep: (stepCount > 0 && currentStepIdx >= 0 && currentStepIdx < stepCount)
-                                      ? plan.steps[currentStepIdx]
+                                      ? activePlan.steps[currentStepIdx]
                                       : null
+
+    // Savings calculation comparing user's order against optimal binary-tree order
+    readonly property int levelSavings: Math.max(0, manualPlan.totalLevels - optimalPlan.totalLevels)
+    readonly property int xpSavings: Math.max(0, manualPlan.totalXp - optimalPlan.totalXp)
+    readonly property bool manualSuboptimal: manualBooks.length >= 2 &&
+                                             (manualPlan.anyTooExpensive && !optimalPlan.anyTooExpensive ||
+                                              levelSavings > 0 || xpSavings > 0)
 
     readonly property string mcVer: {
         var v = String((blaze.activeBarInstance && blaze.activeBarInstance.mcVersion) || blaze.selectedVersion || "")
@@ -49,69 +93,217 @@ Item {
     readonly property string anvilErrorUrl: "image://mcasset/gui/" + encodeURIComponent(mcVer) + "/anvil_error"
     readonly property string guiSlotUrl:    "image://mcasset/gui/" + encodeURIComponent(mcVer) + "/slot/" + guiThemePath
 
-    Component.onCompleted: applyPresetForItem("sword")
-
-    function cloneMap(m) {
-        var out = {}
-        if (!m) return out
-        for (var k in m) {
-            if (m[k] > 0) out[k] = m[k]
+    readonly property var visibleBookIds: {
+        var src = showAllBooks ? Anvil.ALL_ENCHANT_IDS : (currentItem ? currentItem.enchants : [])
+        var q = bookSearch.trim().toLowerCase()
+        if (q.length === 0) return src
+        var out = []
+        for (var i = 0; i < src.length; ++i) {
+            var eid = src[i]
+            var meta = Anvil.ENCHANTS[eid]
+            if (!meta) continue
+            if (meta.name.toLowerCase().indexOf(q) >= 0 ||
+                eid.indexOf(q) >= 0 ||
+                meta.sourceLabel.toLowerCase().indexOf(q) >= 0) {
+                out.push(eid)
+            }
         }
         return out
     }
 
+    function bookLevelFor(enchId) {
+        if (shelfLevels && shelfLevels[enchId] > 0) return shelfLevels[enchId]
+        var e = Anvil.ENCHANTS[enchId]
+        return e ? e.maxLevel : 1
+    }
+
+    function setShelfLevel(enchId, lvl) {
+        var next = {}
+        for (var k in shelfLevels) next[k] = shelfLevels[k]
+        next[enchId] = lvl
+        shelfLevels = next
+        // If already applied on the item, update its level live as well
+        var found = false
+        var list = []
+        for (var i = 0; i < manualBooks.length; ++i) {
+            if (manualBooks[i].enchId === enchId) {
+                list.push({ enchId: enchId, level: lvl })
+                found = true
+            } else {
+                list.push(manualBooks[i])
+            }
+        }
+        if (found) manualBooks = list
+    }
+
+    function clearAdvisorBanner() {
+        rejectFlash = false
+        advisorBannerText = ""
+        advisorActionLabel = ""
+        advisorActionKind = ""
+        advisorTargetEnchId = ""
+        advisorConflictIds = []
+    }
+
     function selectItem(itemId) {
         stopPlayback()
+        clearAdvisorBanner()
         selectedItemId = itemId
-        applyPresetForItem(itemId)
+        manualBooks = []
+        viewPlanMode = "manual"
+        currentStepIdx = -1
     }
 
-    function applyPresetForItem(itemId) {
+    function clearAll() {
         stopPlayback()
-        var it = Anvil.getItem(itemId)
-        selectedEnchants = cloneMap(it.preset)
-        currentStepIdx = 0
+        clearAdvisorBanner()
+        manualBooks = []
+        viewPlanMode = "manual"
+        currentStepIdx = -1
     }
 
-    function clearEnchants() {
+    function removeBookById(enchId) {
         stopPlayback()
-        selectedEnchants = ({})
-        currentStepIdx = 0
+        clearAdvisorBanner()
+        var out = []
+        for (var i = 0; i < manualBooks.length; ++i) {
+            if (manualBooks[i].enchId !== enchId) out.push(manualBooks[i])
+        }
+        manualBooks = out
+        if (out.length === 0) {
+            viewPlanMode = "manual"
+            currentStepIdx = -1
+        } else if (currentStepIdx >= activePlan.steps.length) {
+            currentStepIdx = activePlan.steps.length - 1
+        }
     }
 
-    function toggleEnchant(enchId) {
+    // Core free-experimentation handler: applies ANY dragged/clicked book onto the Anvil
+    // and runs live compatibility, conflict, "Too Expensive!", and optimal-order checks!
+    function tryApplyBook(enchId, level) {
         stopPlayback()
-        var next = cloneMap(selectedEnchants)
-        var e = Anvil.ENCHANTS[enchId]
-        if (!e) return
-        if (next[enchId] && next[enchId] > 0) {
-            delete next[enchId]
-        } else {
-            // Auto-resolve conflicts by disabling conflicting enchants when selecting this one
-            for (var i = 0; i < e.conflicts.length; ++i) {
-                delete next[e.conflicts[i]]
+        var meta = Anvil.ENCHANTS[enchId]
+        if (!meta) return
+        var lvl = (level && level > 0) ? level : bookLevelFor(enchId)
+        var bookTitle = Anvil.formatEnchLabel(enchId, lvl)
+
+        // 1. Check if this book is incompatible with the chosen gear item
+        if (!Anvil.itemSupportsEnchant(selectedItemId, enchId)) {
+            var fits = Anvil.compatibleItemsForEnchant(enchId)
+            var sugg = Anvil.suggestCompatibleEnchant(selectedItemId, selectedMap)
+            rejectFlash = true
+            advisorBannerText = bookTitle + " cannot be applied to " + currentItem.name +
+                                (fits.length > 0 ? (" (fits: " + fits.slice(0, 3).join(", ") + ")") : "")
+            if (sugg.length > 0 && Anvil.ENCHANTS[sugg]) {
+                advisorActionKind = "suggest_book"
+                advisorTargetEnchId = sugg
+                advisorActionLabel = "Try " + Anvil.formatEnchLabel(sugg, Anvil.ENCHANTS[sugg].maxLevel)
+            } else {
+                advisorActionKind = ""
+                advisorActionLabel = ""
             }
-            next[enchId] = e.maxLevel
+            rejectShakeAnim.restart()
+            return
         }
-        selectedEnchants = next
-        if (currentStepIdx >= stepCount) currentStepIdx = Math.max(0, stepCount - 1)
+
+        // 2. Check if this book conflicts with an already-applied enchantment (e.g. Mending vs Infinity)
+        var conflicts = Anvil.conflictsWithSelected(enchId, selectedMap)
+        if (conflicts.length > 0) {
+            var conflictNames = []
+            for (var c = 0; c < conflicts.length; ++c) {
+                var cm = Anvil.ENCHANTS[conflicts[c]]
+                conflictNames.push(cm ? cm.name : conflicts[c])
+            }
+            rejectFlash = true
+            advisorBannerText = bookTitle + " conflicts with " + conflictNames.join(" & ") + " on " + currentItem.name
+            advisorActionKind = "swap"
+            advisorTargetEnchId = enchId
+            advisorConflictIds = conflicts
+            advisorActionLabel = "Swap to " + bookTitle
+            rejectShakeAnim.restart()
+            return
+        }
+
+        // 3. Check if already applied (upgrade level if higher, or toggle/remove info if identical)
+        for (var j = 0; j < manualBooks.length; ++j) {
+            if (manualBooks[j].enchId === enchId) {
+                if (manualBooks[j].level !== lvl) {
+                    setShelfLevel(enchId, lvl)
+                    clearAdvisorBanner()
+                    combineAnim.restart()
+                } else {
+                    rejectFlash = true
+                    advisorBannerText = bookTitle + " is already applied on " + currentItem.name + " (click again on shelf to remove)"
+                    advisorActionKind = ""
+                    advisorActionLabel = ""
+                    rejectShakeAnim.restart()
+                }
+                return
+            }
+        }
+
+        // 4. Valid book! Append to user's manual order (branching if user stepped back in manual mode)
+        clearAdvisorBanner()
+        var baseList = (viewPlanMode === "manual" && currentStepIdx >= 0 && currentStepIdx < manualBooks.length - 1)
+                       ? manualBooks.slice(0, currentStepIdx + 1)
+                       : manualBooks.slice()
+        baseList.push({ enchId: enchId, level: lvl })
+        viewPlanMode = "manual"
+        manualBooks = baseList
+        currentStepIdx = baseList.length - 1
+        combineAnim.restart()
     }
 
-    function setEnchantLevel(enchId, lvl) {
-        stopPlayback()
-        var next = cloneMap(selectedEnchants)
-        var e = Anvil.ENCHANTS[enchId]
-        if (!e) return
-        for (var i = 0; i < e.conflicts.length; ++i) {
-            delete next[e.conflicts[i]]
+    function executeAdvisorAction() {
+        if (advisorActionKind === "swap" && advisorTargetEnchId.length > 0) {
+            var cleaned = []
+            for (var i = 0; i < manualBooks.length; ++i) {
+                if (advisorConflictIds.indexOf(manualBooks[i].enchId) < 0) {
+                    cleaned.push(manualBooks[i])
+                }
+            }
+            var targetId = advisorTargetEnchId
+            var targetLvl = bookLevelFor(targetId)
+            clearAdvisorBanner()
+            cleaned.push({ enchId: targetId, level: targetLvl })
+            viewPlanMode = "manual"
+            manualBooks = cleaned
+            currentStepIdx = cleaned.length - 1
+            combineAnim.restart()
+        } else if (advisorActionKind === "suggest_book" && advisorTargetEnchId.length > 0) {
+            var sid = advisorTargetEnchId
+            clearAdvisorBanner()
+            tryApplyBook(sid, bookLevelFor(sid))
+        } else if (advisorActionKind === "use_optimal") {
+            switchToOptimalOrder(true)
         }
-        next[enchId] = Math.max(1, Math.min(e.maxLevel, lvl))
-        selectedEnchants = next
-        if (currentStepIdx >= stepCount) currentStepIdx = Math.max(0, stepCount - 1)
+    }
+
+    function switchToOptimalOrder(autoPlay) {
+        if (manualBooks.length === 0) return
+        stopPlayback()
+        clearAdvisorBanner()
+        viewPlanMode = "optimal"
+        currentStepIdx = 0
+        if (autoPlay && optimalPlan.steps.length > 0) {
+            stepPlaying = true
+            combineAnim.restart()
+            stepPlayTimer.restart()
+        } else {
+            combineAnim.restart()
+        }
+    }
+
+    function switchToManualOrder() {
+        stopPlayback()
+        clearAdvisorBanner()
+        viewPlanMode = "manual"
+        currentStepIdx = Math.max(-1, manualBooks.length - 1)
     }
 
     function jumpToStep(idx, animate) {
         stopPlayback()
+        rejectFlash = false
         if (stepCount <= 0) return
         currentStepIdx = Math.max(0, Math.min(idx, stepCount - 1))
         if (animate) combineAnim.restart()
@@ -142,6 +334,12 @@ Item {
         stepPlayTimer.restart()
     }
 
+    function isPointInAnvilDropZone(px, py) {
+        var pt = anvilCard.mapFromItem(anvilRoot, px, py)
+        return pt.x >= -12 && pt.x <= anvilCard.width + 12 &&
+               pt.y >= -12 && pt.y <= anvilCard.height + 12
+    }
+
     SequentialAnimation {
         id: combineAnim
         NumberAnimation { target: anvilRoot; property: "sacrificeDropY"; from: -12; to: 0; duration: 190; easing.type: Easing.OutBounce }
@@ -151,9 +349,18 @@ Item {
         }
     }
 
+    SequentialAnimation {
+        id: rejectShakeAnim
+        NumberAnimation { target: anvilRoot; property: "slotShakeX"; to: -5; duration: 45 }
+        NumberAnimation { target: anvilRoot; property: "slotShakeX"; to: 5;  duration: 45 }
+        NumberAnimation { target: anvilRoot; property: "slotShakeX"; to: -3; duration: 40 }
+        NumberAnimation { target: anvilRoot; property: "slotShakeX"; to: 3;  duration: 40 }
+        NumberAnimation { target: anvilRoot; property: "slotShakeX"; to: 0;  duration: 35 }
+    }
+
     Timer {
         id: stepPlayTimer
-        interval: 1250
+        interval: 1200
         repeat: true
         onTriggered: {
             if (!anvilRoot.stepPlaying || anvilRoot.currentStepIdx >= anvilRoot.stepCount - 1) {
@@ -204,14 +411,15 @@ Item {
 
     ColumnLayout {
         anchors.fill: parent
-        spacing: 9
+        spacing: 8
 
         // =====================================================================
-        // 1. REAL THEME-SKINNED MINECRAFT ANVIL GUI + STEP SCRUBBER
+        // 1. REAL THEME-SKINNED MINECRAFT ANVIL GUI + LIVE SMART ORDER ADVISOR
         // =====================================================================
         Rectangle {
+            id: anvilCard
             Layout.fillWidth: true
-            implicitHeight: anvilCardCol.implicitHeight + 18
+            implicitHeight: anvilCardCol.implicitHeight + 16
             color: blaze.themeBgFrame
             radius: blaze.themeRadiusCard
 
@@ -220,10 +428,13 @@ Item {
                 anchors.margins: blaze.themeFrameWidth
                 radius: blaze.themeRadiusCard
                 color: blaze.themeBgCard
-                border.color: (anvilRoot.plan && anvilRoot.plan.anyTooExpensive)
-                              ? blaze.themeDangerBorder
-                              : blaze.themeBorder
-                border.width: 1
+                border.color: anvilRoot.dropTargetHot
+                              ? blaze.accentBright
+                              : ((anvilRoot.rejectFlash || (anvilRoot.activeStep && anvilRoot.activeStep.tooExpensive))
+                                 ? blaze.themeDangerBorder
+                                 : (anvilRoot.viewPlanMode === "optimal" ? blaze.themeSuccessBorder : blaze.themeBorder))
+                border.width: anvilRoot.dropTargetHot ? 2 : 1
+                Behavior on border.color { ColorAnimation { duration: 150 } }
             }
 
             ColumnLayout {
@@ -231,8 +442,8 @@ Item {
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.top: parent.top
-                anchors.margins: 9
-                spacing: 7
+                anchors.margins: 8
+                spacing: 6
 
                 // Real Theme-Skinned Minecraft Anvil GUI (176x84 @ crisp 2x -> 352x168)
                 Item {
@@ -267,12 +478,12 @@ Item {
                             border.width: 2
                         }
 
-                        // Vanilla Anvil Title ("Repair & Name" at x=60, y=6)
+                        // Vanilla Anvil Title ("Repair & Name" + Order badge)
                         Text {
                             x: Math.round(60 * mcAnvil.s)
                             y: Math.round(6 * mcAnvil.s)
-                            text: "Repair & Name"
-                            color: blaze.themeTextSecondary
+                            text: anvilRoot.viewPlanMode === "optimal" ? "Optimal Anvil" : "Repair & Name"
+                            color: anvilRoot.viewPlanMode === "optimal" ? blaze.themeSuccessFg : blaze.themeTextSecondary
                             font.family: blaze.pixelFontFamily
                             font.pixelSize: Math.max(8, Math.round(7.5 * mcAnvil.s))
                         }
@@ -298,10 +509,16 @@ Item {
                                 anchors.right: parent.right
                                 anchors.leftMargin: Math.round(4 * mcAnvil.s)
                                 anchors.rightMargin: Math.round(4 * mcAnvil.s)
-                                text: anvilRoot.activeStep
-                                      ? ("Step " + anvilRoot.activeStep.stepNum + ": " +
-                                         (anvilRoot.activeStep.resultIsItem ? ("Apply to " + anvilRoot.currentItem.name) : "Merge Books"))
-                                      : (anvilRoot.currentItem.name + " (Select enchants)")
+                                text: {
+                                    if (anvilRoot.draggingBook && anvilRoot.draggedBook) {
+                                        return "Drop " + anvilRoot.draggedBook.name
+                                    }
+                                    if (anvilRoot.activeStep) {
+                                        return "Step " + anvilRoot.activeStep.stepNum + ": " +
+                                               (anvilRoot.activeStep.resultIsItem ? anvilRoot.currentItem.name : "Merge Books")
+                                    }
+                                    return anvilRoot.currentItem.name + " (Drop books)"
+                                }
                                 color: blaze.themeTextPrimary
                                 font.family: blaze.pixelFontFamily
                                 font.pixelSize: Math.max(8, Math.round(6.5 * mcAnvil.s))
@@ -331,19 +548,36 @@ Item {
                             ToolTip.visible: lSlotHov.hovered
                             ToolTip.delay: 160
                             ToolTip.text: {
-                                if (!anvilRoot.activeStep) return anvilRoot.currentItem.name
+                                if (!anvilRoot.activeStep) return anvilRoot.currentItem.name + " (Base item — drag books below)"
                                 var s = anvilRoot.activeStep
                                 var en = s.leftEnchs.length > 0 ? ("\n" + s.leftEnchs.join(", ")) : "\n(Unenchanted)"
                                 return "Target: " + s.leftLabel + en + "\nPrior Work Penalty: +" + s.targetPenalty + " lvls"
                             }
                         }
 
-                        // Right Sacrifice Slot (16x16 at x=76, y=47)
+                        // Right Sacrifice Slot (16x16 at x=76, y=47) — Drag Drop Zone!
                         Item {
-                            x: Math.round(76 * mcAnvil.s)
+                            x: Math.round(76 * mcAnvil.s) + anvilRoot.slotShakeX
                             y: Math.round(47 * mcAnvil.s)
                             width: Math.round(16 * mcAnvil.s)
                             height: Math.round(16 * mcAnvil.s)
+
+                            // Pulsing drop target ring when dragging a book
+                            Rectangle {
+                                anchors.fill: parent
+                                anchors.margins: -3
+                                visible: anvilRoot.draggingBook
+                                color: anvilRoot.dropTargetHot ? blaze.accentTint : "transparent"
+                                border.color: blaze.accentBright
+                                border.width: 2
+                                radius: 2
+                                SequentialAnimation on opacity {
+                                    running: anvilRoot.draggingBook
+                                    loops: Animation.Infinite
+                                    NumberAnimation { from: 1.0; to: 0.35; duration: 340 }
+                                    NumberAnimation { from: 0.35; to: 1.0; duration: 340 }
+                                }
+                            }
 
                             ToolsIcon {
                                 visible: anvilRoot.activeStep !== null
@@ -359,19 +593,19 @@ Item {
                                 color: "#60FFFFFF"
                             }
                             HoverHandler { id: rSlotHov }
-                            ToolTip.visible: rSlotHov.hovered && anvilRoot.activeStep !== null
+                            ToolTip.visible: rSlotHov.hovered
                             ToolTip.delay: 160
                             ToolTip.text: {
-                                if (!anvilRoot.activeStep) return ""
+                                if (!anvilRoot.activeStep) return "Sacrifice Slot — drag or click any enchanted book below"
                                 var s = anvilRoot.activeStep
                                 return "Sacrifice: " + s.rightLabel + "\n" + s.rightEnchs.join(", ") +
                                        "\nEnchant Cost: +" + s.enchantCost + " | PWP: +" + s.sacrificePenalty
                             }
                         }
 
-                        // Real Red X Error Sprite (28x21 at x=99, y=45) when step >= 40 lvls ("Too Expensive!")
+                        // Real Red X Error Sprite (28x21 at x=99, y=45) when incompatible OR Too Expensive! (40+ lvls)
                         Image {
-                            visible: anvilRoot.activeStep !== null && anvilRoot.activeStep.tooExpensive
+                            visible: anvilRoot.rejectFlash || (anvilRoot.activeStep !== null && anvilRoot.activeStep.tooExpensive)
                             x: Math.round(99 * mcAnvil.s)
                             y: Math.round(45 * mcAnvil.s)
                             width: Math.round(28 * mcAnvil.s)
@@ -390,7 +624,7 @@ Item {
                             height: Math.round(16 * mcAnvil.s)
 
                             ToolsIcon {
-                                visible: anvilRoot.activeStep !== null
+                                visible: anvilRoot.activeStep !== null && !anvilRoot.activeStep.tooExpensive
                                 anchors.fill: parent
                                 scale: anvilRoot.outputPulse
                                 kind: (anvilRoot.activeStep && anvilRoot.activeStep.resultIsItem)
@@ -408,12 +642,13 @@ Item {
                             ToolTip.text: {
                                 if (!anvilRoot.activeStep) return ""
                                 var s = anvilRoot.activeStep
+                                if (s.tooExpensive) return "Too Expensive! (" + s.stepLevels + " lvls >= 40)\nUse Optimal Order to fix this!"
                                 return "Result: " + s.resultLabel + "\n" + s.resultEnchs.join(", ") +
                                        "\nNew Prior Work Uses: " + s.resultWork
                             }
                         }
 
-                        // Authentic Vanilla Bottom-Right Cost Line (green #80FF20 or red #FF6060)
+                        // Authentic Vanilla Bottom-Right Cost Line
                         Text {
                             visible: anvilRoot.activeStep !== null
                             anchors.right: parent.right
@@ -433,38 +668,118 @@ Item {
                     }
                 }
 
-                // Active Step Formula Breakdown Banner
+                // =============================================================
+                // LIVE SMART ADVISOR BANNER (INCOMPATIBLE / TOO EXPENSIVE / BETTER ORDER)
+                // =============================================================
                 Rectangle {
-                    visible: anvilRoot.activeStep !== null
+                    id: advisorCard
+                    readonly property bool showReject: anvilRoot.advisorBannerText.length > 0
+                    readonly property bool showManualWarn: !showReject && anvilRoot.viewPlanMode === "manual" && anvilRoot.manualSuboptimal
+                    readonly property bool showOptimalActive: !showReject && anvilRoot.viewPlanMode === "optimal" && anvilRoot.manualSuboptimal
+                    readonly property bool showAlreadyOptimal: !showReject && anvilRoot.viewPlanMode === "manual" && anvilRoot.manualBooks.length >= 2 && !anvilRoot.manualSuboptimal
+                    visible: showReject || showManualWarn || showOptimalActive || showAlreadyOptimal || anvilRoot.draggingBook
+
                     Layout.fillWidth: true
-                    implicitHeight: stepFormulaTxt.implicitHeight + 10
+                    implicitHeight: advRow.implicitHeight + 10
                     radius: blaze.themeRadiusControl
-                    color: (anvilRoot.activeStep && anvilRoot.activeStep.tooExpensive) ? blaze.themeDangerBg : blaze.themeBgInput
-                    border.color: (anvilRoot.activeStep && anvilRoot.activeStep.tooExpensive) ? blaze.themeDangerBorder : blaze.accentBorderMuted
+                    color: {
+                        if (anvilRoot.draggingBook) return blaze.themeBgInput
+                        if (showReject || (showManualWarn && anvilRoot.manualPlan.anyTooExpensive)) return blaze.themeDangerBg
+                        if (showManualWarn) return blaze.accentTint
+                        return blaze.themeSuccessBg
+                    }
+                    border.color: {
+                        if (anvilRoot.draggingBook) return anvilRoot.dropTargetHot ? blaze.accentBright : blaze.accentBorderMuted
+                        if (showReject || (showManualWarn && anvilRoot.manualPlan.anyTooExpensive)) return blaze.themeDangerBorder
+                        if (showManualWarn) return blaze.accentBright
+                        return blaze.themeSuccessBorder
+                    }
                     border.width: 1
 
-                    Text {
-                        id: stepFormulaTxt
+                    RowLayout {
+                        id: advRow
                         anchors.left: parent.left
                         anchors.right: parent.right
                         anchors.verticalCenter: parent.verticalCenter
                         anchors.leftMargin: 8
                         anchors.rightMargin: 8
-                        text: {
-                            if (!anvilRoot.activeStep) return ""
-                            var s = anvilRoot.activeStep
-                            return s.leftLabel + "  +  " + s.rightLabel + "  ->  " + s.stepLevels + " lvls (" + s.stepXp + " XP)"
+                        spacing: 6
+
+                        Text {
+                            Layout.fillWidth: true
+                            wrapMode: Text.WordWrap
+                            font.family: blaze.monoFontFamily
+                            font.pixelSize: 9
+                            font.weight: Font.Bold
+                            color: {
+                                if (anvilRoot.draggingBook) return blaze.themeTextPrimary
+                                if (advisorCard.showReject || (advisorCard.showManualWarn && anvilRoot.manualPlan.anyTooExpensive)) return blaze.themeDangerFg
+                                if (advisorCard.showManualWarn) return blaze.accentSoft
+                                return blaze.themeSuccessFg
+                            }
+                            text: {
+                                if (anvilRoot.draggingBook && anvilRoot.draggedBook) {
+                                    return anvilRoot.dropTargetHot
+                                           ? ("Release to apply " + anvilRoot.draggedBook.name + " onto " + anvilRoot.currentItem.name + "!")
+                                           : ("Drag " + anvilRoot.draggedBook.name + " onto the Anvil")
+                                }
+                                if (advisorCard.showReject) return anvilRoot.advisorBannerText
+                                if (advisorCard.showManualWarn) {
+                                    if (anvilRoot.manualPlan.anyTooExpensive && !anvilRoot.optimalPlan.anyTooExpensive) {
+                                        return "Can't apply in this order (hits " + anvilRoot.manualPlan.maxStepLevels +
+                                               " lvls >= 40)! Better order drops peak to " + anvilRoot.optimalPlan.maxStepLevels +
+                                               " lvls (saves " + anvilRoot.levelSavings + " lvls)."
+                                    }
+                                    return "Better order saves " + anvilRoot.levelSavings + " lvls (" + anvilRoot.xpSavings +
+                                           " XP) — Optimal: " + anvilRoot.optimalPlan.totalLevels + "L vs Yours: " + anvilRoot.manualPlan.totalLevels + "L"
+                                }
+                                if (advisorCard.showOptimalActive) {
+                                    return "Optimal binary-tree order: " + anvilRoot.optimalPlan.totalLevels +
+                                           " lvls (peak " + anvilRoot.optimalPlan.maxStepLevels + "L · saved " + anvilRoot.levelSavings + " lvls!)"
+                                }
+                                return "Your order is already optimal (" + anvilRoot.manualPlan.totalLevels + " lvls · peak " + anvilRoot.manualPlan.maxStepLevels + "L)"
+                            }
                         }
-                        color: (anvilRoot.activeStep && anvilRoot.activeStep.tooExpensive) ? blaze.themeDangerFg : blaze.themeTextPrimary
-                        font.family: blaze.monoFontFamily
-                        font.pixelSize: 9
-                        font.weight: Font.Bold
-                        horizontalAlignment: Text.AlignHCenter
-                        wrapMode: Text.WordWrap
+
+                        // Single context-sensitive action button (Swap / Try Suggested / Use Optimal / Your Order)
+                        Rectangle {
+                            visible: !anvilRoot.draggingBook &&
+                                     ((advisorCard.showReject && anvilRoot.advisorActionLabel.length > 0) ||
+                                      advisorCard.showManualWarn || advisorCard.showOptimalActive)
+                            implicitWidth: actBtnTxt.implicitWidth + 12
+                            implicitHeight: 22
+                            radius: blaze.themeRadiusSmall
+                            color: actHov.hovered ? blaze.accentBright : blaze.themeBgCard
+                            border.color: blaze.accentBright
+                            border.width: 1
+                            HoverHandler { id: actHov }
+                            Text {
+                                id: actBtnTxt
+                                anchors.centerIn: parent
+                                text: {
+                                    if (advisorCard.showReject) return anvilRoot.advisorActionLabel
+                                    if (advisorCard.showManualWarn) return "Use Better Order"
+                                    return "Your Order"
+                                }
+                                color: actHov.hovered ? "#0B0E14" : blaze.accentSoft
+                                font.family: blaze.monoFontFamily
+                                font.pixelSize: 8
+                                font.weight: Font.Bold
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    if (advisorCard.showReject) anvilRoot.executeAdvisorAction()
+                                    else if (advisorCard.showManualWarn) anvilRoot.switchToOptimalOrder(true)
+                                    else anvilRoot.switchToManualOrder()
+                                }
+                            }
+                        }
                     }
                 }
 
-                // Compact Summary Metrics + Mode Toggle (Min XP vs Min Peak Step)
+                // Compact Summary Metrics Row (Your Order vs Optimal Cost Readout)
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 6
@@ -480,8 +795,9 @@ Item {
                             id: totLbl
                             anchors.centerIn: parent
                             text: anvilRoot.stepCount > 0
-                                  ? ("Total: " + anvilRoot.plan.totalLevels + " lvls (" + anvilRoot.plan.totalXp + " XP)")
-                                  : "0 enchants"
+                                  ? ((anvilRoot.viewPlanMode === "optimal" ? "Optimal: " : "Yours: ") +
+                                     anvilRoot.activePlan.totalLevels + "L (" + anvilRoot.activePlan.totalXp + " XP)")
+                                  : (anvilRoot.currentItem.name + " · 0 books")
                             color: blaze.themeTextPrimary
                             font.family: blaze.monoFontFamily
                             font.pixelSize: 9
@@ -491,19 +807,19 @@ Item {
 
                     Rectangle {
                         visible: anvilRoot.stepCount > 0
-                        implicitWidth: maxLbl.implicitWidth + 10
+                        implicitWidth: pkLbl.implicitWidth + 10
                         implicitHeight: 20
                         radius: blaze.themeRadiusSmall
-                        color: anvilRoot.plan.anyTooExpensive ? blaze.themeDangerBg : blaze.themeSuccessBg
-                        border.color: anvilRoot.plan.anyTooExpensive ? blaze.themeDangerBorder : blaze.themeSuccessBorder
+                        color: anvilRoot.activePlan.anyTooExpensive ? blaze.themeDangerBg : blaze.themeSuccessBg
+                        border.color: anvilRoot.activePlan.anyTooExpensive ? blaze.themeDangerBorder : blaze.themeSuccessBorder
                         border.width: 1
                         Text {
-                            id: maxLbl
+                            id: pkLbl
                             anchors.centerIn: parent
-                            text: anvilRoot.plan.anyTooExpensive
-                                  ? ("Peak: " + anvilRoot.plan.maxStepLevels + " (Too Exp!)")
-                                  : ("Peak: " + anvilRoot.plan.maxStepLevels + " lvls")
-                            color: anvilRoot.plan.anyTooExpensive ? blaze.themeDangerFg : blaze.themeSuccessFg
+                            text: anvilRoot.activePlan.anyTooExpensive
+                                  ? ("Peak: " + anvilRoot.activePlan.maxStepLevels + "L!")
+                                  : ("Peak: " + anvilRoot.activePlan.maxStepLevels + "L")
+                            color: anvilRoot.activePlan.anyTooExpensive ? blaze.themeDangerFg : blaze.themeSuccessFg
                             font.family: blaze.monoFontFamily
                             font.pixelSize: 9
                             font.weight: Font.Bold
@@ -512,22 +828,23 @@ Item {
 
                     Item { Layout.fillWidth: true }
 
-                    // Single Optimization Mode Toggle (Min Total XP vs Lowest Peak Step)
+                    // Optimization preference chip (Min XP vs Min Peak Step)
                     Rectangle {
-                        implicitWidth: modeLbl.implicitWidth + 12
+                        visible: anvilRoot.manualBooks.length >= 2
+                        implicitWidth: modeLbl.implicitWidth + 10
                         implicitHeight: 20
                         radius: blaze.themeRadiusSmall
-                        color: modeHov.hovered ? blaze.accentTint : blaze.themeBgInput
-                        border.color: modeHov.hovered ? blaze.accentBright : blaze.themeBorderStrong
+                        color: mHov.hovered ? blaze.accentTint : blaze.themeBgInput
+                        border.color: mHov.hovered ? blaze.accentBright : blaze.themeBorderStrong
                         border.width: 1
-                        HoverHandler { id: modeHov }
+                        HoverHandler { id: mHov }
                         Text {
                             id: modeLbl
                             anchors.centerIn: parent
                             text: anvilRoot.optMode === "xp" ? "Min XP" : "Min Peak"
                             color: blaze.accentSoft
                             font.family: blaze.monoFontFamily
-                            font.pixelSize: 9
+                            font.pixelSize: 8
                             font.weight: Font.Bold
                         }
                         MouseArea {
@@ -535,25 +852,24 @@ Item {
                             cursorShape: Qt.PointingHandCursor
                             onClicked: {
                                 anvilRoot.optMode = (anvilRoot.optMode === "xp") ? "levels" : "xp"
-                                anvilRoot.currentStepIdx = 0
+                                if (anvilRoot.viewPlanMode === "optimal") anvilRoot.currentStepIdx = 0
                             }
                         }
-                        ToolTip.visible: modeHov.hovered
-                        ToolTip.delay: 200
+                        ToolTip.visible: mHov.hovered; ToolTip.delay: 200
                         ToolTip.text: anvilRoot.optMode === "xp"
-                                      ? "Optimizing for lowest total XP points (click for lowest peak step)"
-                                      : "Optimizing for lowest single-step level cost (click for lowest total XP)"
+                                      ? "Optimizer targets lowest total XP (click for lowest peak step)"
+                                      : "Optimizer targets lowest peak step (click for lowest total XP)"
                     }
                 }
 
-                // Interactive Step Scrubber Segments (Click any step 1..N to inspect on the Anvil!)
+                // Interactive Step Scrubber Segments (Click ANY step #1..N to inspect on the Anvil!)
                 RowLayout {
                     visible: anvilRoot.stepCount > 0
                     Layout.fillWidth: true
                     spacing: 4
 
                     Repeater {
-                        model: anvilRoot.plan ? anvilRoot.plan.steps : []
+                        model: anvilRoot.activePlan ? anvilRoot.activePlan.steps : []
                         delegate: Rectangle {
                             id: segItem
                             required property var modelData
@@ -594,9 +910,10 @@ Item {
                             }
 
                             ToolTip.visible: segHov.hovered
-                            ToolTip.delay: 150
+                            ToolTip.delay: 140
                             ToolTip.text: "Step " + modelData.stepNum + ": " + modelData.leftLabel + " + " + modelData.rightLabel +
-                                          "\nCost: " + modelData.stepLevels + " lvls (" + modelData.stepXp + " XP)"
+                                          "\nCost: " + modelData.stepLevels + " lvls (" + modelData.stepXp + " XP)" +
+                                          (modelData.tooExpensive ? "\nTOO EXPENSIVE! (40+ lvls)" : "")
                         }
                     }
                 }
@@ -622,7 +939,7 @@ Item {
                             cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
                             onClicked: anvilRoot.stepBack()
                         }
-                        ToolTip.visible: pHov.hovered; ToolTip.delay: 180; ToolTip.text: "Previous combine step"
+                        ToolTip.visible: pHov.hovered; ToolTip.delay: 180; ToolTip.text: "Go back 1 step"
                     }
 
                     Rectangle {
@@ -665,16 +982,17 @@ Item {
                             cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
                             onClicked: anvilRoot.stepForward()
                         }
-                        ToolTip.visible: nHov.hovered; ToolTip.delay: 180; ToolTip.text: "Next combine step"
+                        ToolTip.visible: nHov.hovered; ToolTip.delay: 180; ToolTip.text: "Go forward 1 step"
                     }
 
                     Text {
                         text: anvilRoot.stepCount > 0
                               ? ("Step " + (anvilRoot.currentStepIdx + 1) + " / " + anvilRoot.stepCount)
-                              : "Pick enchants"
+                              : "Drag books onto Anvil"
                         color: blaze.themeTextMuted
                         font.family: blaze.monoFontFamily
                         font.pixelSize: 9
+                        elide: Text.ElideRight
                         Layout.fillWidth: true
                         Layout.leftMargin: 4
                     }
@@ -697,20 +1015,21 @@ Item {
                             enabled: anvilRoot.stepCount > 0
                             cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
                             onClicked: {
-                                blaze.copyToClipboard(Anvil.buildCopySummary(anvilRoot.selectedItemId, anvilRoot.plan))
+                                var label = anvilRoot.viewPlanMode === "optimal" ? "Optimal Anvil Order" : "Custom Anvil Order"
+                                blaze.copyToClipboard(Anvil.buildCopySummary(anvilRoot.selectedItemId, anvilRoot.activePlan, label))
                                 anvilRoot.copiedFlash = true
                                 copyTimer.restart()
                             }
                         }
                         ToolTip.visible: cpHov.hovered; ToolTip.delay: 180
-                        ToolTip.text: anvilRoot.copiedFlash ? "Copied!" : "Copy combine order"
+                        ToolTip.text: anvilRoot.copiedFlash ? "Copied!" : "Copy combine steps"
                     }
 
                     Rectangle {
                         implicitWidth: 28
                         implicitHeight: 26
                         radius: blaze.themeRadiusControl
-                        opacity: anvilRoot.stepCount > 0 ? 1.0 : 0.35
+                        opacity: anvilRoot.manualBooks.length > 0 ? 1.0 : 0.35
                         color: clrHov.hovered ? blaze.themeBgCardHover : blaze.themeBgInput
                         border.color: blaze.themeBorder
                         border.width: 1
@@ -718,18 +1037,18 @@ Item {
                         ToolsIcon { anchors.centerIn: parent; width: 14; height: 14; kind: "reset"; ink: blaze.themeTextPrimary }
                         MouseArea {
                             anchors.fill: parent
-                            enabled: anvilRoot.stepCount > 0
+                            enabled: anvilRoot.manualBooks.length > 0
                             cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-                            onClicked: anvilRoot.clearEnchants()
+                            onClicked: anvilRoot.clearAll()
                         }
-                        ToolTip.visible: clrHov.hovered; ToolTip.delay: 180; ToolTip.text: "Clear selected enchantments"
+                        ToolTip.visible: clrHov.hovered; ToolTip.delay: 180; ToolTip.text: "Clear item & books"
                     }
                 }
             }
         }
 
         // =====================================================================
-        // 2. SUB-VIEW SWITCHER (ENCHANTMENTS vs BINARY-TREE COMBINE STEPS)
+        // 2. SUB-VIEW SWITCHER (DRAG BOOKS SHELF vs COMBINE STEPS LIST)
         // =====================================================================
         RowLayout {
             Layout.fillWidth: true
@@ -745,10 +1064,10 @@ Item {
                     anchors.fill: parent
                     anchors.margins: blaze.themeFrameWidth
                     radius: blaze.themeRadiusControl
-                    color: anvilRoot.subTab === "enchants"
+                    color: anvilRoot.subTab === "books"
                            ? blaze.accentTint
                            : (etHov.hovered ? blaze.themeBgCardHover : blaze.themeBgInput)
-                    border.color: anvilRoot.subTab === "enchants" ? blaze.accentBright : blaze.themeBorder
+                    border.color: anvilRoot.subTab === "books" ? blaze.accentBright : blaze.themeBorder
                     border.width: 1
                 }
                 RowLayout {
@@ -756,8 +1075,8 @@ Item {
                     spacing: 5
                     ToolsIcon { kind: "enchanted_book"; width: 14; height: 14; implicitWidth: 14; implicitHeight: 14 }
                     Text {
-                        text: "Enchantments"
-                        color: anvilRoot.subTab === "enchants" ? blaze.accentSoft : blaze.themeTextSecondary
+                        text: "Books (" + anvilRoot.visibleBookIds.length + ")"
+                        color: anvilRoot.subTab === "books" ? blaze.accentSoft : blaze.themeTextSecondary
                         font.family: blaze.pixelFontFamily
                         font.pixelSize: 9
                     }
@@ -765,7 +1084,7 @@ Item {
                 MouseArea {
                     anchors.fill: parent
                     cursorShape: Qt.PointingHandCursor
-                    onClicked: anvilRoot.subTab = "enchants"
+                    onClicked: anvilRoot.subTab = "books"
                 }
             }
 
@@ -805,161 +1124,186 @@ Item {
         }
 
         // =====================================================================
-        // 3A. GEAR SELECTOR + ENCHANTMENT TOGGLES (WITH CONFLICT & SOURCE TAGS)
+        // 3A. GEAR PICKER + FREE DRAG-AND-DROP ENCHANTED BOOKS SHELF
         // =====================================================================
         ColumnLayout {
-            visible: anvilRoot.subTab === "enchants"
+            visible: anvilRoot.subTab === "books"
             Layout.fillWidth: true
             Layout.fillHeight: true
-            spacing: 7
+            spacing: 6
 
-            // Horizontal Scrollable Gear Picker (Real Minecraft Textures) + Max Preset Chip
+            // Horizontal Gear Picker Strip (Real Minecraft Textures)
+            Flickable {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 38
+                contentWidth: gearRow.implicitWidth
+                contentHeight: 38
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+
+                Row {
+                    id: gearRow
+                    height: 38
+                    spacing: 4
+                    Repeater {
+                        model: Anvil.ITEMS
+                        delegate: AnvilSlot {
+                            id: gSlot
+                            required property var modelData
+                            width: 34
+                            height: 34
+                            anchors.verticalCenter: parent.verticalCenter
+                            highlighted: anvilRoot.selectedItemId === modelData.id || gHov.hovered
+                            glowColor: anvilRoot.selectedItemId === modelData.id ? blaze.accentBright : blaze.themeBorderStrong
+
+                            ToolsIcon {
+                                anchors.centerIn: parent
+                                width: 22
+                                height: 22
+                                kind: gSlot.modelData.icon
+                            }
+                            HoverHandler { id: gHov }
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: anvilRoot.selectItem(gSlot.modelData.id)
+                            }
+                            ToolTip.visible: gHov.hovered
+                            ToolTip.delay: 150
+                            ToolTip.text: gSlot.modelData.name
+                        }
+                    }
+                }
+            }
+
+            // Search bar + Item-Only vs All 40 Books Toggle
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 6
 
-                Flickable {
+                TextField {
+                    id: bookSearchField
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 38
-                    contentWidth: gearRow.implicitWidth
-                    contentHeight: 38
-                    clip: true
-                    boundsBehavior: Flickable.StopAtBounds
-
-                    Row {
-                        id: gearRow
-                        height: 38
-                        spacing: 4
-                        Repeater {
-                            model: Anvil.ITEMS
-                            delegate: AnvilSlot {
-                                id: gSlot
-                                required property var modelData
-                                width: 34
-                                height: 34
-                                anchors.verticalCenter: parent.verticalCenter
-                                highlighted: anvilRoot.selectedItemId === modelData.id || gHov.hovered
-                                glowColor: anvilRoot.selectedItemId === modelData.id ? blaze.accentBright : blaze.themeBorderStrong
-
-                                ToolsIcon {
-                                    anchors.centerIn: parent
-                                    width: 22
-                                    height: 22
-                                    kind: gSlot.modelData.icon
-                                }
-                                HoverHandler { id: gHov }
-                                MouseArea {
-                                    anchors.fill: parent
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: anvilRoot.selectItem(gSlot.modelData.id)
-                                }
-                                ToolTip.visible: gHov.hovered
-                                ToolTip.delay: 160
-                                ToolTip.text: gSlot.modelData.name
-                            }
+                    implicitHeight: 28
+                    text: anvilRoot.bookSearch
+                    onTextChanged: anvilRoot.bookSearch = text
+                    placeholderText: "Drag or click any book onto the Anvil..."
+                    placeholderTextColor: blaze.themeTextDim
+                    color: blaze.themeTextPrimary
+                    font.family: blaze.monoFontFamily
+                    font.pixelSize: 10
+                    leftPadding: 8
+                    background: Rectangle {
+                        color: blaze.themeBgFrame
+                        radius: blaze.themeRadiusControl
+                        Rectangle {
+                            anchors.fill: parent
+                            anchors.margins: blaze.themeFrameWidth
+                            radius: blaze.themeRadiusControl
+                            color: blaze.themeBgInput
+                            border.color: bookSearchField.activeFocus ? blaze.accentBright : blaze.themeBorder
+                            border.width: 1
                         }
                     }
                 }
 
-                // Single Max Preset Button for active gear
                 Rectangle {
-                    implicitWidth: maxPresetLbl.implicitWidth + 12
-                    implicitHeight: 34
+                    implicitWidth: scopeLbl.implicitWidth + 12
+                    implicitHeight: 28
                     radius: blaze.themeRadiusControl
-                    color: mpHov.hovered ? blaze.accentTint : blaze.themeBgInput
-                    border.color: mpHov.hovered ? blaze.accentBright : blaze.themeBorderStrong
+                    color: anvilRoot.showAllBooks ? blaze.accentTint : (scHov.hovered ? blaze.themeBgCardHover : blaze.themeBgInput)
+                    border.color: anvilRoot.showAllBooks ? blaze.accentBright : blaze.themeBorderStrong
                     border.width: 1
-                    HoverHandler { id: mpHov }
+                    HoverHandler { id: scHov }
                     Text {
-                        id: maxPresetLbl
+                        id: scopeLbl
                         anchors.centerIn: parent
-                        text: "Max"
-                        color: blaze.accentSoft
-                        font.family: blaze.pixelFontFamily
+                        text: anvilRoot.showAllBooks ? "All (40)" : anvilRoot.currentItem.name
+                        color: anvilRoot.showAllBooks ? blaze.accentSoft : blaze.themeTextSecondary
+                        font.family: blaze.monoFontFamily
                         font.pixelSize: 9
+                        font.weight: Font.Bold
                     }
                     MouseArea {
                         anchors.fill: parent
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: anvilRoot.applyPresetForItem(anvilRoot.selectedItemId)
+                        onClicked: anvilRoot.showAllBooks = !anvilRoot.showAllBooks
                     }
-                    ToolTip.visible: mpHov.hovered
-                    ToolTip.delay: 180
-                    ToolTip.text: "Load standard maxed preset for " + anvilRoot.currentItem.name
+                    ToolTip.visible: scHov.hovered; ToolTip.delay: 180
+                    ToolTip.text: anvilRoot.showAllBooks
+                                  ? "Showing all 40 Minecraft books (click to filter to " + anvilRoot.currentItem.name + ")"
+                                  : "Showing books for " + anvilRoot.currentItem.name + " (click to show all 40 books)"
                 }
             }
 
-            // Enchantment List for selected gear
+            // Free Draggable Enchanted Books List
             ListView {
-                id: enchList
+                id: bookList
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 clip: true
+                interactive: !anvilRoot.draggingBook
                 spacing: 5
                 boundsBehavior: Flickable.StopAtBounds
-                model: anvilRoot.currentItem ? anvilRoot.currentItem.enchants : []
+                model: anvilRoot.visibleBookIds
                 ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
                 delegate: Rectangle {
-                    id: enchRow
+                    id: bookRow
                     required property var modelData
                     readonly property var eMeta: Anvil.ENCHANTS[modelData]
-                    readonly property int curLvl: (anvilRoot.selectedEnchants && anvilRoot.selectedEnchants[modelData]) ? anvilRoot.selectedEnchants[modelData] : 0
-                    readonly property bool isOn: curLvl > 0
-                    readonly property var conflicts: Anvil.conflictsWithSelected(modelData, anvilRoot.selectedEnchants)
-                    readonly property bool hasConflict: !isOn && conflicts.length > 0
+                    readonly property int appliedLvl: (anvilRoot.selectedMap && anvilRoot.selectedMap[modelData]) ? anvilRoot.selectedMap[modelData] : 0
+                    readonly property bool isApplied: appliedLvl > 0
+                    readonly property int pickLvl: isApplied ? appliedLvl : anvilRoot.bookLevelFor(modelData)
+                    readonly property bool fitsItem: Anvil.itemSupportsEnchant(anvilRoot.selectedItemId, modelData)
+                    readonly property var conflicts: Anvil.conflictsWithSelected(modelData, anvilRoot.selectedMap)
+                    readonly property bool hasConflict: !isApplied && conflicts.length > 0
 
-                    width: enchList.width - (enchList.ScrollBar.vertical.visible ? 10 : 0)
-                    height: 44
+                    width: bookList.width - (bookList.ScrollBar.vertical.visible ? 10 : 0)
+                    height: 46
                     color: blaze.themeBgFrame
                     radius: blaze.themeRadiusControl
 
-                    HoverHandler { id: eHov }
+                    HoverHandler { id: bHov }
 
                     Rectangle {
                         anchors.fill: parent
                         anchors.margins: blaze.themeFrameWidth
                         radius: blaze.themeRadiusControl
-                        color: enchRow.isOn
+                        color: bookRow.isApplied
                                ? blaze.accentTint
-                               : (enchRow.hasConflict
+                               : ((bookRow.hasConflict || !bookRow.fitsItem)
                                   ? blaze.themeDangerBg
-                                  : (eHov.hovered ? blaze.themeBgCardHover : blaze.themeBgCardAlt))
-                        border.color: enchRow.isOn
+                                  : (bHov.hovered ? blaze.themeBgCardHover : blaze.themeBgCardAlt))
+                        border.color: bookRow.isApplied
                                       ? blaze.accentBright
-                                      : (enchRow.hasConflict
+                                      : ((bookRow.hasConflict || !bookRow.fitsItem)
                                          ? blaze.themeDangerBorder
-                                         : (eHov.hovered ? blaze.themeBorderStrong : blaze.themeBorderSubtle))
+                                         : (bHov.hovered ? blaze.themeBorderStrong : blaze.themeBorderSubtle))
                         border.width: 1
                     }
 
                     RowLayout {
                         anchors.fill: parent
-                        anchors.leftMargin: 8
+                        anchors.leftMargin: 6
                         anchors.rightMargin: 8
                         spacing: 7
 
-                        // Selection checkbox indicator
-                        Rectangle {
-                            Layout.preferredWidth: 16
-                            Layout.preferredHeight: 16
-                            radius: 3
-                            color: enchRow.isOn ? blaze.accentBright : blaze.themeBgInput
-                            border.color: enchRow.isOn
-                                          ? blaze.accentSoft
-                                          : (enchRow.hasConflict ? blaze.themeDangerBorder : blaze.themeBorderStrong)
-                            border.width: 1
-                            Text {
+                        // Real Enchanted Book slot icon
+                        AnvilSlot {
+                            Layout.preferredWidth: 30
+                            Layout.preferredHeight: 30
+                            highlighted: bookRow.isApplied || bHov.hovered
+                            glowColor: bookRow.isApplied ? blaze.accentBright : blaze.themeBorderStrong
+                            ToolsIcon {
                                 anchors.centerIn: parent
-                                text: enchRow.isOn ? "✓" : (enchRow.hasConflict ? "!" : "")
-                                color: enchRow.isOn ? "#0B0E14" : blaze.themeDangerFg
-                                font.family: blaze.monoFontFamily
-                                font.pixelSize: 10
-                                font.weight: Font.Bold
+                                width: 20
+                                height: 20
+                                kind: "enchanted_book"
                             }
                         }
 
-                        // Name + Conflict / Source Tag subline
+                        // Name + Source Tag + Conflict / Incompatible hint
                         ColumnLayout {
                             Layout.fillWidth: true
                             spacing: 2
@@ -969,46 +1313,46 @@ Item {
                                 spacing: 5
 
                                 Text {
-                                    text: enchRow.eMeta ? enchRow.eMeta.name : enchRow.modelData
-                                    color: enchRow.hasConflict ? blaze.themeDangerFg : blaze.themeTextPrimary
+                                    text: bookRow.eMeta ? Anvil.formatEnchLabel(bookRow.modelData, bookRow.pickLvl) : bookRow.modelData
+                                    color: (bookRow.hasConflict || !bookRow.fitsItem) ? blaze.themeDangerFg : blaze.themeTextPrimary
                                     font.family: blaze.uiFontFamily
                                     font.pixelSize: 11
-                                    font.weight: enchRow.isOn ? Font.Bold : Font.Medium
+                                    font.weight: bookRow.isApplied ? Font.Bold : Font.Medium
                                     elide: Text.ElideRight
                                 }
 
-                                // Source Tag Pill: Treasure-Only vs Treasure/Librarian vs Librarian
+                                // Treasure-Only vs Treasure/Librarian vs Librarian tag
                                 Rectangle {
-                                    visible: enchRow.eMeta !== undefined
-                                    implicitWidth: srcLbl.implicitWidth + 8
+                                    visible: bookRow.eMeta !== undefined
+                                    implicitWidth: srcTxt.implicitWidth + 8
                                     implicitHeight: 15
                                     radius: 3
                                     color: {
-                                        if (!enchRow.eMeta) return blaze.themeBgInput
-                                        if (enchRow.eMeta.source === "treasure_only") return "#2B1842"
-                                        if (enchRow.eMeta.source === "treasure_librarian") return "#1A2B3C"
+                                        if (!bookRow.eMeta) return blaze.themeBgInput
+                                        if (bookRow.eMeta.source === "treasure_only") return "#2B1842"
+                                        if (bookRow.eMeta.source === "treasure_librarian") return "#1A2B3C"
                                         return blaze.themeBgInput
                                     }
                                     border.color: {
-                                        if (!enchRow.eMeta) return blaze.themeBorder
-                                        if (enchRow.eMeta.source === "treasure_only") return "#9E5CFF"
-                                        if (enchRow.eMeta.source === "treasure_librarian") return "#3DA5D9"
+                                        if (!bookRow.eMeta) return blaze.themeBorder
+                                        if (bookRow.eMeta.source === "treasure_only") return "#9E5CFF"
+                                        if (bookRow.eMeta.source === "treasure_librarian") return "#3DA5D9"
                                         return blaze.themeBorderSubtle
                                     }
                                     border.width: 1
                                     Text {
-                                        id: srcLbl
+                                        id: srcTxt
                                         anchors.centerIn: parent
                                         text: {
-                                            if (!enchRow.eMeta) return ""
-                                            if (enchRow.eMeta.source === "treasure_only") return "TREASURE ONLY"
-                                            if (enchRow.eMeta.source === "treasure_librarian") return "TREASURE / LIB"
+                                            if (!bookRow.eMeta) return ""
+                                            if (bookRow.eMeta.source === "treasure_only") return "TREASURE ONLY"
+                                            if (bookRow.eMeta.source === "treasure_librarian") return "TREASURE / LIB"
                                             return "LIBRARIAN"
                                         }
                                         color: {
-                                            if (!enchRow.eMeta) return blaze.themeTextMuted
-                                            if (enchRow.eMeta.source === "treasure_only") return "#D4A8FF"
-                                            if (enchRow.eMeta.source === "treasure_librarian") return "#7DD3FC"
+                                            if (!bookRow.eMeta) return blaze.themeTextMuted
+                                            if (bookRow.eMeta.source === "treasure_only") return "#D4A8FF"
+                                            if (bookRow.eMeta.source === "treasure_librarian") return "#7DD3FC"
                                             return blaze.themeTextMuted
                                         }
                                         font.family: blaze.monoFontFamily
@@ -1019,15 +1363,18 @@ Item {
                             }
 
                             Text {
-                                visible: enchRow.hasConflict || (enchRow.eMeta && enchRow.eMeta.source === "treasure_only")
                                 text: {
-                                    if (enchRow.hasConflict) {
-                                        var cname = Anvil.ENCHANTS[enchRow.conflicts[0]] ? Anvil.ENCHANTS[enchRow.conflicts[0]].name : enchRow.conflicts[0]
-                                        return "Conflicts with " + cname + " (click to swap)"
+                                    if (!bookRow.fitsItem) return "Incompatible with " + anvilRoot.currentItem.name + " (drag to test)"
+                                    if (bookRow.hasConflict) {
+                                        var cn = Anvil.ENCHANTS[bookRow.conflicts[0]] ? Anvil.ENCHANTS[bookRow.conflicts[0]].name : bookRow.conflicts[0]
+                                        return "Conflicts with " + cn + " (drag/click to swap)"
                                     }
-                                    return enchRow.eMeta ? enchRow.eMeta.sourceLabel : ""
+                                    if (bookRow.isApplied) return "Applied — click to remove"
+                                    return bookRow.eMeta ? (bookRow.eMeta.sourceLabel + " · ×" + bookRow.eMeta.weight + " cost") : ""
                                 }
-                                color: enchRow.hasConflict ? blaze.themeDangerFg : "#C49BFF"
+                                color: (!bookRow.fitsItem || bookRow.hasConflict)
+                                       ? blaze.themeDangerFg
+                                       : (bookRow.isApplied ? blaze.accentSoft : blaze.themeTextMuted)
                                 font.family: blaze.monoFontFamily
                                 font.pixelSize: 8
                                 elide: Text.ElideRight
@@ -1035,27 +1382,27 @@ Item {
                             }
                         }
 
-                        // Level Picker Pills (I..V) when active & maxLevel > 1
+                        // Compact Level Picker Pills (I..V) on right side
                         Row {
-                            visible: enchRow.isOn && enchRow.eMeta && enchRow.eMeta.maxLevel > 1
+                            visible: bookRow.eMeta && bookRow.eMeta.maxLevel > 1
                             spacing: 2
-                            z: 2
+                            z: 3
                             Repeater {
-                                model: enchRow.eMeta ? enchRow.eMeta.maxLevel : 0
+                                model: bookRow.eMeta ? bookRow.eMeta.maxLevel : 0
                                 delegate: Rectangle {
                                     required property int index
-                                    readonly property int lvlVal: index + 1
-                                    readonly property bool lvlActive: enchRow.curLvl === lvlVal
-                                    width: 18
+                                    readonly property int lv: index + 1
+                                    readonly property bool lvOn: bookRow.pickLvl === lv
+                                    width: 17
                                     height: 20
                                     radius: 3
-                                    color: lvlActive ? blaze.accentBright : blaze.themeBgInput
-                                    border.color: lvlActive ? blaze.accentSoft : blaze.themeBorder
+                                    color: lvOn ? blaze.accentBright : blaze.themeBgInput
+                                    border.color: lvOn ? blaze.accentSoft : blaze.themeBorder
                                     border.width: 1
                                     Text {
                                         anchors.centerIn: parent
-                                        text: Anvil.roman(lvlVal)
-                                        color: lvlActive ? "#0B0E14" : blaze.themeTextSecondary
+                                        text: Anvil.roman(lv)
+                                        color: lvOn ? "#0B0E14" : blaze.themeTextSecondary
                                         font.family: blaze.monoFontFamily
                                         font.pixelSize: 8
                                         font.weight: Font.Bold
@@ -1063,41 +1410,86 @@ Item {
                                     MouseArea {
                                         anchors.fill: parent
                                         cursorShape: Qt.PointingHandCursor
-                                        onClicked: anvilRoot.setEnchantLevel(enchRow.modelData, lvlVal)
+                                        onClicked: anvilRoot.setShelfLevel(bookRow.modelData, lv)
                                     }
                                 }
                             }
                         }
+                    }
 
-                        // Book Weight Multiplier badge when inactive
-                        Text {
-                            visible: !enchRow.isOn && enchRow.eMeta !== undefined
-                            text: enchRow.eMeta ? ("×" + enchRow.eMeta.weight) : ""
-                            color: blaze.themeTextDim
-                            font.family: blaze.monoFontFamily
-                            font.pixelSize: 9
+                    // Drag-and-Drop OR Click MouseArea covering row left of level pills
+                    MouseArea {
+                        id: bookDragArea
+                        anchors.fill: parent
+                        anchors.rightMargin: (bookRow.eMeta && bookRow.eMeta.maxLevel > 1)
+                                             ? (bookRow.eMeta.maxLevel * 19 + 10) : 0
+                        cursorShape: anvilRoot.draggingBook ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+                        preventStealing: true
+
+                        property real pressX: 0
+                        property real pressY: 0
+                        property bool dragged: false
+
+                        onPressed: function(mouse) {
+                            pressX = mouse.x
+                            pressY = mouse.y
+                            dragged = false
+                        }
+
+                        onPositionChanged: function(mouse) {
+                            var dx = mouse.x - pressX
+                            var dy = mouse.y - pressY
+                            if (!dragged && (dx * dx + dy * dy) > 36) {
+                                dragged = true
+                                anvilRoot.draggingBook = true
+                                anvilRoot.draggedBook = {
+                                    enchId: bookRow.modelData,
+                                    level: bookRow.pickLvl,
+                                    name: Anvil.formatEnchLabel(bookRow.modelData, bookRow.pickLvl)
+                                }
+                            }
+                            if (dragged) {
+                                var pt = bookDragArea.mapToItem(anvilRoot, mouse.x, mouse.y)
+                                anvilRoot.dragX = pt.x
+                                anvilRoot.dragY = pt.y
+                                anvilRoot.dropTargetHot = anvilRoot.isPointInAnvilDropZone(pt.x, pt.y)
+                            }
+                        }
+
+                        onReleased: function(mouse) {
+                            if (dragged) {
+                                var pt = bookDragArea.mapToItem(anvilRoot, mouse.x, mouse.y)
+                                var dropped = anvilRoot.isPointInAnvilDropZone(pt.x, pt.y)
+                                var picked = anvilRoot.draggedBook
+                                anvilRoot.draggingBook = false
+                                anvilRoot.draggedBook = null
+                                anvilRoot.dropTargetHot = false
+                                if (dropped && picked) {
+                                    anvilRoot.tryApplyBook(picked.enchId, picked.level)
+                                }
+                            } else {
+                                if (bookRow.isApplied) {
+                                    anvilRoot.removeBookById(bookRow.modelData)
+                                } else {
+                                    anvilRoot.tryApplyBook(bookRow.modelData, bookRow.pickLvl)
+                                }
+                            }
+                            dragged = false
+                        }
+
+                        onCanceled: {
+                            anvilRoot.draggingBook = false
+                            anvilRoot.draggedBook = null
+                            anvilRoot.dropTargetHot = false
+                            dragged = false
                         }
                     }
-
-                    MouseArea {
-                        anchors.fill: parent
-                        anchors.rightMargin: (enchRow.isOn && enchRow.eMeta && enchRow.eMeta.maxLevel > 1)
-                                             ? (enchRow.eMeta.maxLevel * 20 + 12) : 0
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: anvilRoot.toggleEnchant(enchRow.modelData)
-                    }
-
-                    ToolTip.visible: eHov.hovered && enchRow.eMeta !== undefined
-                    ToolTip.delay: 240
-                    ToolTip.text: enchRow.eMeta
-                                  ? (enchRow.eMeta.name + " (Max " + Anvil.roman(enchRow.eMeta.maxLevel) + " · Book multiplier ×" + enchRow.eMeta.weight + ")\nSource: " + enchRow.eMeta.sourceLabel)
-                                  : ""
                 }
             }
         }
 
         // =====================================================================
-        // 3B. COMPLETE BINARY-TREE COMBINE STEPS LIST (CLICK TO INSPECT ON ANVIL)
+        // 3B. COMPLETE COMBINE STEPS LIST (CLICK ANY STEP TO INSPECT ON ANVIL)
         // =====================================================================
         ListView {
             visible: anvilRoot.subTab === "steps"
@@ -1106,7 +1498,7 @@ Item {
             clip: true
             spacing: 6
             boundsBehavior: Flickable.StopAtBounds
-            model: anvilRoot.plan ? anvilRoot.plan.steps : []
+            model: anvilRoot.activePlan ? anvilRoot.activePlan.steps : []
             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
             delegate: Rectangle {
@@ -1141,7 +1533,6 @@ Item {
                     anchors.rightMargin: 8
                     spacing: 7
 
-                    // Step # badge
                     Rectangle {
                         Layout.preferredWidth: 22
                         Layout.preferredHeight: 22
@@ -1159,7 +1550,6 @@ Item {
                         }
                     }
 
-                    // Left Icon + "+" + Right Icon
                     AnvilSlot {
                         Layout.preferredWidth: 26
                         Layout.preferredHeight: 26
@@ -1178,7 +1568,6 @@ Item {
                         }
                     }
 
-                    // Step description + XP breakdown
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 2
@@ -1203,7 +1592,6 @@ Item {
                         }
                     }
 
-                    // Level cost badge
                     Rectangle {
                         implicitWidth: costBadgeTxt.implicitWidth + 10
                         implicitHeight: 20
@@ -1229,6 +1617,27 @@ Item {
                     onClicked: anvilRoot.jumpToStep(stepCard.index, true)
                 }
             }
+        }
+    }
+
+    // =========================================================================
+    // FLOATING DRAGGED ENCHANTED BOOK GHOST
+    // =========================================================================
+    Item {
+        visible: anvilRoot.draggingBook && anvilRoot.draggedBook !== null
+        z: 999
+        x: anvilRoot.dragX - 18
+        y: anvilRoot.dragY - 18
+        width: 36
+        height: 36
+
+        ToolsIcon {
+            anchors.centerIn: parent
+            width: 32
+            height: 32
+            scale: anvilRoot.dropTargetHot ? 1.16 : 1.0
+            Behavior on scale { NumberAnimation { duration: 90 } }
+            kind: "enchanted_book"
         }
     }
 }

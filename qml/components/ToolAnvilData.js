@@ -532,13 +532,132 @@ function optimizeAnvilOrder(itemId, selectedMap, mode) {
     }
 }
 
-function buildCopySummary(itemId, plan) {
+function buildCopySummary(itemId, plan, titlePrefix) {
     var item = getItem(itemId)
-    if (!plan || !plan.steps || plan.steps.length === 0) return item.name + " (no enchantments selected)"
-    var lines = [item.name + " — Optimal Anvil Order (" + plan.totalLevels + " lvls, " + plan.totalXp + " XP, max step " + plan.maxStepLevels + " lvls):"]
+    if (!plan || !plan.steps || plan.steps.length === 0) return item.name + " (no enchantments applied)"
+    var heading = titlePrefix || "Anvil Order"
+    var lines = [item.name + " — " + heading + " (" + plan.totalLevels + " lvls, " + plan.totalXp + " XP, peak " + plan.maxStepLevels + " lvls):"]
     for (var i = 0; i < plan.steps.length; ++i) {
         var s = plan.steps[i]
         lines.push((i + 1) + ". " + s.leftLabel + " + " + s.rightLabel + " -> " + s.resultLabel + " [" + s.stepLevels + " lvls" + (s.tooExpensive ? " TOO EXPENSIVE!" : "") + "]")
     }
     return lines.join("\n")
+}
+
+// Ordered list of all vanilla enchantment IDs (for "All Books" free experimentation shelf)
+var ALL_ENCHANT_IDS = Object.keys(ENCHANTS)
+
+function itemSupportsEnchant(itemId, enchId) {
+    var item = getItem(itemId)
+    return item.enchants.indexOf(enchId) >= 0
+}
+
+function compatibleItemsForEnchant(enchId) {
+    var out = []
+    for (var i = 0; i < ITEMS.length; ++i) {
+        if (ITEMS[i].enchants.indexOf(enchId) >= 0) {
+            out.push(ITEMS[i].name)
+        }
+    }
+    return out
+}
+
+// Suggests a great compatible enchantment for `itemId` not yet applied and not conflicting with `selectedMap`
+function suggestCompatibleEnchant(itemId, selectedMap) {
+    var item = getItem(itemId)
+    // Prefer preset enchants first, then any compatible enchant
+    for (var pid in item.preset) {
+        if ((!selectedMap || !selectedMap[pid]) && conflictsWithSelected(pid, selectedMap).length === 0) {
+            return pid
+        }
+    }
+    for (var i = 0; i < item.enchants.length; ++i) {
+        var eid = item.enchants[i]
+        if ((!selectedMap || !selectedMap[eid]) && conflictsWithSelected(eid, selectedMap).length === 0) {
+            return eid
+        }
+    }
+    return ""
+}
+
+// Evaluates the user's EXACT manual sequential order: applying each book in `manualBooks`
+// ([ { enchId, level }, ... ]) one-by-one onto the item in the order they dragged/clicked them.
+// Returns the exact same plan shape as optimizeAnvilOrder so both render identically on the Anvil UI!
+function evaluateManualOrder(itemId, manualBooks) {
+    var item = getItem(itemId)
+    if (!manualBooks || manualBooks.length === 0) {
+        return {
+            steps: [],
+            totalLevels: 0,
+            totalXp: 0,
+            maxStepLevels: 0,
+            anyTooExpensive: false,
+            bookCount: 0
+        }
+    }
+
+    var steps = []
+    var curWork = 0
+    var curEnchs = []
+    var totalLevels = 0
+    var totalXp = 0
+    var maxStepLevels = 0
+    var anyTooExpensive = false
+
+    for (var i = 0; i < manualBooks.length; ++i) {
+        var b = manualBooks[i]
+        var meta = ENCHANTS[b.enchId]
+        if (!meta) continue
+
+        var bookLbl = formatEnchLabel(b.enchId, b.level)
+        var tPen = priorPenalty(curWork)
+        var sPen = 0
+        var eCost = meta.weight * b.level
+        var stepLvls = tPen + sPen + eCost
+        var stepXp = levelsToXp(stepLvls)
+        var tooExp = stepLvls >= 40
+        var leftLabel = curEnchs.length === 0 ? item.name : (item.name + " [" + curEnchs.length + "]")
+        var nextEnchs = curEnchs.concat([bookLbl])
+        var nextWork = curWork + 1
+
+        steps.push({
+            stepNum: steps.length + 1,
+            enchId: b.enchId,
+            level: b.level,
+            leftLabel: leftLabel,
+            leftIsItem: true,
+            leftEnchs: curEnchs.slice(),
+            leftWork: curWork,
+            rightLabel: bookLbl,
+            rightIsItem: false,
+            rightEnchs: [bookLbl],
+            rightWork: 0,
+            resultLabel: item.name + " (" + nextEnchs.length + " ench)",
+            resultIsItem: true,
+            resultEnchs: nextEnchs.slice(),
+            resultWork: nextWork,
+            targetPenalty: tPen,
+            sacrificePenalty: sPen,
+            enchantCost: eCost,
+            stepLevels: stepLvls,
+            stepXp: stepXp,
+            tooExpensive: tooExp
+        })
+
+        totalLevels += stepLvls
+        totalXp += stepXp
+        if (stepLvls > maxStepLevels) maxStepLevels = stepLvls
+        if (tooExp) anyTooExpensive = true
+        curEnchs = nextEnchs
+        curWork = nextWork
+    }
+
+    return {
+        steps: steps,
+        totalLevels: totalLevels,
+        totalXp: totalXp,
+        maxStepLevels: maxStepLevels,
+        anyTooExpensive: anyTooExpensive,
+        bookCount: steps.length
+    }
 }
