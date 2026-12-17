@@ -27,10 +27,10 @@ Item {
         },
         {
             id: "anvil",
-            title: "Anvil Order",
-            subtitle: "Min XP Enchants",
+            title: "Anvil",
+            subtitle: "Enchant Order",
             iconKind: "blaze_anvil",
-            tip: "Optimal binary-tree anvil combine order to avoid Too Expensive!"
+            tip: "Find the cheapest order to enchant your gear without hitting Too Expensive"
         }
     ]
 

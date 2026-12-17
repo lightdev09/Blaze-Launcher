@@ -465,14 +465,19 @@ function optimizeAnvilOrder(itemId, selectedMap, mode) {
         return { steps: [], totalLevels: 0, totalXp: 0, maxStepLevels: 0, anyTooExpensive: false, bookCount: n - 1 }
     }
 
-    // Post-order flatten the optimal binary tree into human-friendly sequential Anvil steps
+    // Post-order flatten into plain-English sequential Anvil steps (no jargon, real enchant names)
     var steps = []
-    var bookCounter = 0
+
+    function shortBookNames(enchs) {
+        if (!enchs || enchs.length === 0) return "Book"
+        if (enchs.length <= 2) return enchs.join(" + ")
+        return enchs[0] + " + " + enchs[1] + " (+" + (enchs.length - 2) + ")"
+    }
 
     function flatten(node) {
         if (!node.left && !node.right) {
             return {
-                label: node.label,
+                label: node.isItem ? item.name : node.label,
                 isItem: node.isItem,
                 enchs: node.enchs,
                 work: node.work
@@ -481,28 +486,28 @@ function optimizeAnvilOrder(itemId, selectedMap, mode) {
         var lRes = flatten(node.left)
         var rRes = flatten(node.right)
         var combinedEnchs = lRes.enchs.concat(rRes.enchs)
-        var resLabel = ""
-        if (node.isItem) {
-            resLabel = item.name + " (" + combinedEnchs.length + " ench)"
-        } else {
-            bookCounter += 1
-            resLabel = "Book #" + bookCounter + " (" + combinedEnchs.join(" + ") + ")"
-        }
+        var leftText = lRes.isItem ? item.name : shortBookNames(lRes.enchs)
+        var rightText = rRes.isItem ? item.name : shortBookNames(rRes.enchs)
+        var resText = node.isItem ? item.name : shortBookNames(combinedEnchs)
+        var plainAction = node.isItem
+                          ? ("Put " + rightText + " on " + item.name)
+                          : ("Combine " + leftText + " + " + rightText)
 
         var stepObj = {
             stepNum: steps.length + 1,
-            leftLabel: lRes.label,
+            leftLabel: leftText,
             leftIsItem: lRes.isItem,
             leftEnchs: lRes.enchs,
             leftWork: lRes.work,
-            rightLabel: rRes.label,
+            rightLabel: rightText,
             rightIsItem: rRes.isItem,
             rightEnchs: rRes.enchs,
             rightWork: rRes.work,
-            resultLabel: resLabel,
+            resultLabel: resText,
             resultIsItem: node.isItem,
             resultEnchs: combinedEnchs,
             resultWork: node.work,
+            plainAction: plainAction,
             targetPenalty: node.targetPenalty,
             sacrificePenalty: node.sacrificePenalty,
             enchantCost: node.enchantCost,
@@ -513,7 +518,7 @@ function optimizeAnvilOrder(itemId, selectedMap, mode) {
         steps.push(stepObj)
 
         return {
-            label: node.isItem ? (item.name + " [" + combinedEnchs.length + "]") : ("Book #" + bookCounter),
+            label: resText,
             isItem: node.isItem,
             enchs: combinedEnchs,
             work: node.work
@@ -536,10 +541,10 @@ function buildCopySummary(itemId, plan, titlePrefix) {
     var item = getItem(itemId)
     if (!plan || !plan.steps || plan.steps.length === 0) return item.name + " (no enchantments applied)"
     var heading = titlePrefix || "Anvil Order"
-    var lines = [item.name + " — " + heading + " (" + plan.totalLevels + " lvls, " + plan.totalXp + " XP, peak " + plan.maxStepLevels + " lvls):"]
+    var lines = [item.name + " — " + heading + " (" + plan.totalLevels + " levels total):"]
     for (var i = 0; i < plan.steps.length; ++i) {
         var s = plan.steps[i]
-        lines.push((i + 1) + ". " + s.leftLabel + " + " + s.rightLabel + " -> " + s.resultLabel + " [" + s.stepLevels + " lvls" + (s.tooExpensive ? " TOO EXPENSIVE!" : "") + "]")
+        lines.push((i + 1) + ". " + (s.plainAction || (s.leftLabel + " + " + s.rightLabel)) + " (" + s.stepLevels + " levels" + (s.tooExpensive ? " — TOO EXPENSIVE" : "") + ")")
     }
     return lines.join("\n")
 }
@@ -616,7 +621,7 @@ function evaluateManualOrder(itemId, manualBooks) {
         var stepLvls = tPen + sPen + eCost
         var stepXp = levelsToXp(stepLvls)
         var tooExp = stepLvls >= 40
-        var leftLabel = curEnchs.length === 0 ? item.name : (item.name + " [" + curEnchs.length + "]")
+        var leftLabel = item.name
         var nextEnchs = curEnchs.concat([bookLbl])
         var nextWork = curWork + 1
 
@@ -632,10 +637,11 @@ function evaluateManualOrder(itemId, manualBooks) {
             rightIsItem: false,
             rightEnchs: [bookLbl],
             rightWork: 0,
-            resultLabel: item.name + " (" + nextEnchs.length + " ench)",
+            resultLabel: item.name,
             resultIsItem: true,
             resultEnchs: nextEnchs.slice(),
             resultWork: nextWork,
+            plainAction: "Put " + bookLbl + " on " + item.name,
             targetPenalty: tPen,
             sacrificePenalty: sPen,
             enchantCost: eCost,
