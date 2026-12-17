@@ -190,6 +190,11 @@ qt_add_qml_module(BlazeLauncher
         qml/Main.qml
         qml/components/BlazeBarWindow.qml
         qml/components/BarAppearance.qml
+        qml/components/BarToolsView.qml
+        qml/components/ToolCoordCalculator.qml
+        qml/components/ToolPotionMaker.qml
+        qml/components/ToolPotionsData.js
+        qml/components/ToolsIcon.qml
         qml/components/ScratchpadView.qml
         qml/components/MaterialPin.qml
         qml/components/MaterialCheck.qml
