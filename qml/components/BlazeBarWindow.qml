@@ -89,6 +89,20 @@ Window {
 
     readonly property var activeInst: blaze.activeBarInstance || ({})
 
+    function syncBarTelemetryTarget() {
+        if (typeof barTelemetry === "undefined" || !barTelemetry) return
+        var inst = activeInst || ({})
+        barTelemetry.setTargetInstance(
+            String(inst.gameDir || ""),
+            String(inst.name || ""),
+            Number(inst.ramMb || 4096),
+            Boolean(inst.isRunning)
+        )
+    }
+
+    onActiveInstChanged: syncBarTelemetryTarget()
+    Component.onCompleted: syncBarTelemetryTarget()
+
     readonly property var filteredPackItems: {
         var src = []
         if (contentSubTab === "mods") src = blaze.instanceMods || []
@@ -628,6 +642,144 @@ Window {
                         anchors.bottom: parent.bottom
                         height: 1
                         color: blaze.themeDivider
+                    }
+                }
+
+                // =============================================================
+                // DISCREET WATCHDOG ALERT PILL (FREEZE / EXCEPTION SPAM)
+                // =============================================================
+                Rectangle {
+                    visible: typeof barTelemetry !== "undefined" && barTelemetry.watchdogAlertActive
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: visible ? (wdAlertRow.implicitHeight + 12) : 0
+                    color: blaze.themeDangerBg
+
+                    RowLayout {
+                        id: wdAlertRow
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.leftMargin: 10
+                        anchors.rightMargin: 8
+                        spacing: 6
+
+                        Rectangle {
+                            Layout.preferredWidth: 7
+                            Layout.preferredHeight: 7
+                            radius: 3.5
+                            color: "#EF4444"
+                            SequentialAnimation on opacity {
+                                running: typeof barTelemetry !== "undefined" && barTelemetry.watchdogAlertActive
+                                loops: Animation.Infinite
+                                NumberAnimation { from: 1.0; to: 0.25; duration: 450 }
+                                NumberAnimation { from: 0.25; to: 1.0; duration: 450 }
+                            }
+                        }
+
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 1
+                            Text {
+                                text: barTelemetry.watchdogTitle
+                                color: blaze.themeDangerFg
+                                font.family: blaze.pixelFontFamily
+                                font.pixelSize: 9
+                                elide: Text.ElideRight
+                                Layout.fillWidth: true
+                            }
+                            Text {
+                                text: barTelemetry.watchdogDetail
+                                color: blaze.themeTextSecondary
+                                font.family: blaze.monoFontFamily
+                                font.pixelSize: 8
+                                elide: Text.ElideRight
+                                Layout.fillWidth: true
+                            }
+                        }
+
+                        Rectangle {
+                            implicitWidth: anTxt.implicitWidth + 10
+                            implicitHeight: 22
+                            radius: blaze.themeRadiusSmall
+                            color: anHov.hovered ? blaze.accentBright : blaze.themeBgCard
+                            border.color: blaze.accentBright
+                            border.width: 1
+                            HoverHandler { id: anHov }
+                            Text {
+                                id: anTxt
+                                anchors.centerIn: parent
+                                text: "Analyze"
+                                color: anHov.hovered ? "#0B0E14" : blaze.accentSoft
+                                font.family: blaze.monoFontFamily
+                                font.pixelSize: 8
+                                font.weight: Font.Bold
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    blaze.focusMainLauncherWindow()
+                                    blaze.analyzeLatestInstanceCrash(-1)
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            implicitWidth: klTxt.implicitWidth + 10
+                            implicitHeight: 22
+                            radius: blaze.themeRadiusSmall
+                            color: klHov.hovered ? "#EF4444" : blaze.themeBgCard
+                            border.color: blaze.themeDangerBorder
+                            border.width: 1
+                            HoverHandler { id: klHov }
+                            Text {
+                                id: klTxt
+                                anchors.centerIn: parent
+                                text: "Kill"
+                                color: klHov.hovered ? "#FFFFFF" : blaze.themeDangerFg
+                                font.family: blaze.monoFontFamily
+                                font.pixelSize: 8
+                                font.weight: Font.Bold
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    if (!barTelemetry.forceKillGame() && barWin.activeInst.id) {
+                                        blaze.stopInstance(barWin.activeInst.id)
+                                    }
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            implicitWidth: 20
+                            implicitHeight: 20
+                            radius: blaze.themeRadiusSmall
+                            color: dmHov.hovered ? blaze.themeBgCardHover : "transparent"
+                            HoverHandler { id: dmHov }
+                            Text {
+                                anchors.centerIn: parent
+                                text: "×"
+                                color: blaze.themeTextMuted
+                                font.family: blaze.monoFontFamily
+                                font.pixelSize: 12
+                                font.weight: Font.Bold
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: barTelemetry.dismissWatchdog()
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.bottom: parent.bottom
+                        height: 1
+                        color: blaze.themeDangerBorder
                     }
                 }
 
@@ -1760,6 +1912,18 @@ Window {
                             sourceComponent: BarAppearance {}
                         }
 
+                        Loader {
+                            anchors.fill: parent
+                            active: blaze.blazeBarActiveTab === "console" && barWin.visible
+                            sourceComponent: BarConsoleView {}
+                        }
+
+                        Loader {
+                            anchors.fill: parent
+                            active: blaze.blazeBarActiveTab === "perf" && barWin.visible
+                            sourceComponent: BarPerfView {}
+                        }
+
                         Flickable {
                             anchors.fill: parent
                             anchors.margins: 14
@@ -1782,7 +1946,7 @@ Window {
                         }
 
                         ColumnLayout {
-                            visible: !["quick", "scratchpad", "skins", "settings", "tools"].includes(blaze.blazeBarActiveTab)
+                            visible: !["quick", "scratchpad", "skins", "settings", "tools", "console", "perf"].includes(blaze.blazeBarActiveTab)
                             anchors.centerIn: parent
                             width: parent.width - 52
                             spacing: 10

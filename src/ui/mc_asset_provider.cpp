@@ -301,6 +301,37 @@ QImage BuildBrewingGuiAsset(JarTextureReader& jar,
         return {};
     }
 
+    if (part == QStringLiteral("anvil_bg")) {
+        const QImage sheet = LoadTex(jar, "gui/container/anvil");
+        if (sheet.isNull() || sheet.width() < 176 || sheet.height() < 166) return {};
+        QImage panel(176, 84, QImage::Format_ARGB32);
+        panel.fill(Qt::transparent);
+        QPainter p(&panel);
+        p.setRenderHint(QPainter::SmoothPixmapTransform, false);
+        p.drawImage(0, 0, sheet.copy(0, 0, 176, 80));
+        p.drawImage(0, 80, sheet.copy(0, 162, 176, 4));
+        p.end();
+        return applyTheme ? SkinVanillaGuiTexture(panel, panelCol, slotCol, hiCol, loCol, isLight, false) : panel;
+    }
+
+    if (part == QStringLiteral("anvil_error")) {
+        QImage sprite = LoadTex(jar, "gui/sprites/container/anvil/error");
+        if (!sprite.isNull()) return sprite;
+        const QImage sheet = LoadTex(jar, "gui/container/anvil");
+        if (!sheet.isNull() && sheet.width() >= 204 && sheet.height() >= 21) {
+            return sheet.copy(176, 0, 28, 21);
+        }
+        return {};
+    }
+
+    if (part == QStringLiteral("anvil_field")) {
+        QImage sprite = LoadTex(jar, "gui/sprites/container/anvil/text_field");
+        if (!sprite.isNull()) {
+            return applyTheme ? SkinVanillaGuiTexture(sprite, panelCol, slotCol, hiCol, loCol, isLight, false) : sprite;
+        }
+        return {};
+    }
+
     return {};
 }
 

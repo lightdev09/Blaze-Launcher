@@ -24,6 +24,13 @@ Item {
             subtitle: "Brewing Stand",
             iconKind: "blaze_potion",
             tip: "Animated Minecraft Brewing Stand with drag-and-drop & Ponder recipes"
+        },
+        {
+            id: "anvil",
+            title: "Anvil",
+            subtitle: "Enchant Order",
+            iconKind: "blaze_anvil",
+            tip: "Find the cheapest order to enchant your gear without hitting Too Expensive"
         }
     ]
 
@@ -249,6 +256,11 @@ Item {
 
             ToolPotionMaker {
                 visible: toolsRoot.activeToolId === "potions"
+                anchors.fill: parent
+            }
+
+            ToolAnvilOptimizer {
+                visible: toolsRoot.activeToolId === "anvil"
                 anchors.fill: parent
             }
         }
